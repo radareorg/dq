@@ -14,7 +14,10 @@ import {
   il2cppStringLiteralIndex,
   isIl2CppMetadataSlotName,
 } from "../semantics/Il2Cpp.ts";
-import { registerInputs } from "../analysis/RegisterInputs.ts";
+import {
+  inputRegisterPrefix,
+  registerInputs,
+} from "../analysis/RegisterInputs.ts";
 import {
   functionAttributes,
   isVariadicParameter,
@@ -3161,10 +3164,7 @@ export class Radare2Client implements Radare2Interface {
               ? convention.args.slice(0, signature.args.length)
               : [];
           });
-          const last = convention.args.reduce(
-            (n, r, i) => inputs.has(r) ? i : n,
-            -1,
-          );
+          const registers = inputRegisterPrefix(convention.args, inputs);
           const signature = this.getFunctionSignature(address);
           const result = {
             name: goFunction.name,
@@ -3172,7 +3172,7 @@ export class Radare2Client implements Radare2Interface {
               (goReturnsVoid(cfg, address, arch, (a) => this.getGoFunctionAt(a))
                 ? "void"
                 : "int64_t"),
-            args: convention.args.slice(0, last + 1).map((_, i) => ({
+            args: registers.map((_, i) => ({
               name: `arg${i + 1}`,
               type: "int64_t",
             })),

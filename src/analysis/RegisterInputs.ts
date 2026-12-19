@@ -1,4 +1,9 @@
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
+import {
+  extractMnemonic,
+  isCallMnemonic,
+  opcodeFromOperationType,
+} from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
 import { EsilParser } from "../r2/esil.ts";
@@ -8,6 +13,7 @@ import {
   AssignExpression,
   IRExpression,
   IRMemoryRef,
+  IROpcode,
   MemoryExpression,
   RegisterExpression,
 } from "../ir/IR.ts";
@@ -60,7 +66,6 @@ export function registerInputs(
               source(arg.index);
             }
           }
-          return { reads, writes };
         }
         const read = (expr: IRExpression) => {
           const visit = (e: IRExpression): void => {
@@ -95,7 +100,7 @@ export function registerInputs(
           };
           visit(expr);
         };
-        for (const expr of lift.effects) {
+        for (const expr of lift?.effects ?? []) {
           if (
             expr instanceof AssignExpression &&
             expr.dst instanceof RegisterExpression
@@ -112,22 +117,27 @@ export function registerInputs(
             } else if (expr.dst instanceof IRExpression) read(expr.dst);
           } else read(expr);
         }
-        const loop = xtensa && xtensaLoop(op);
+        const loop = xtensa && !op.opex?.packet && xtensaLoop(op);
         if (loop) {
           const source = canonical(loop.source);
           if (source && !writes.has(source)) reads.add(source);
         }
         // A native call consumes its explicit setup and replaces caller values.
         // Implicit forwarding requires a separate, authoritative callee signature.
-        const storage = xtensa ? xtensaCallStorage(op) : undefined;
-        if (storage || /^(?:call|bl|blr)\b/.test(op.opcode ?? "")) {
+        const storage = xtensa && !op.opex?.packet
+          ? xtensaCallStorage(op)
+          : undefined;
+        const opcode = opcodeFromOperationType(op);
+        const call = opcode === IROpcode.Call ||
+          opcode === undefined && isCallMnemonic(extractMnemonic(op));
+        if (storage || call) {
           if (storage && /^callx/.test(op.opcode ?? op.disasm ?? "")) {
             const target = canonical(`a${parseInt(op.bytes!.slice(2, 4), 16)}`);
             if (target && !writes.has(target)) reads.add(target);
           }
           for (const input of callInputs?.(op) ?? []) {
             const reg = canonical(input);
-            if (reg) reads.add(reg);
+            if (reg && !writes.has(reg)) reads.add(reg);
           }
           for (const r of candidates) {
             if (!storage?.preservedRegisters?.includes(r)) writes.add(r);
@@ -157,4 +167,13 @@ export function registerInputs(
     }
   }
   return inputs;
+}
+
+/** An entry read in a later ABI slot preserves the positions before it. */
+export function inputRegisterPrefix(
+  registers: readonly string[],
+  inputs: ReadonlySet<string>,
+): string[] {
+  const count = registers.reduce((n, reg, i) => inputs.has(reg) ? i + 1 : n, 0);
+  return registers.slice(0, count);
 }

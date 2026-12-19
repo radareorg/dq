@@ -25,6 +25,7 @@ import {
   isLeaMnemonic,
   mnemonicToIROpcode,
   normalizeMnemonic,
+  opcodeFromOperationType,
 } from "../arch/Instructions.ts";
 import { parseCSharpMethodSignature } from "../semantics/CSharpTypes.ts";
 
@@ -66,7 +67,7 @@ export class DisassemblyParser {
     // example, NDS32 `jral lp, ta` is classified as `rcall`, not `call`.
     // Keeping it as a Call also prevents its ESIL link-register write from
     // being emitted as a bogus indirect call.
-    const irOp = this.opcodeFromOperationType(opJson) ??
+    const irOp = opcodeFromOperationType(opJson) ??
       mnemonicToIROpcode(mnemonic);
 
     const displayOperands = this.parseOperands(fallbackParts.operands);
@@ -251,37 +252,6 @@ export class DisassemblyParser {
       return "store";
     }
     return rawType;
-  }
-
-  private opcodeFromOperationType(
-    opJson: Partial<InstructionInfo>,
-  ): IROpcode | undefined {
-    const type = typeof opJson.type === "string"
-      ? opJson.type.toLowerCase()
-      : "";
-    switch (type) {
-      case "nop":
-        // A disabled transfer can still display a branch mnemonic.
-        return IROpcode.Nop;
-      case "call":
-      case "rcall":
-      case "ucall":
-      case "ccall":
-        return IROpcode.Call;
-      case "ret":
-        return IROpcode.Ret;
-      case "jmp":
-      case "rjmp":
-      case "ujmp":
-        return IROpcode.Jmp;
-      case "cjmp":
-      case "ucjmp":
-        return IROpcode.CJmp;
-      case "cmov":
-        return IROpcode.Cmov;
-      default:
-        return undefined;
-    }
   }
 
   private structuredOperandJson(

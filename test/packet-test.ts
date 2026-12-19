@@ -3,7 +3,17 @@ import { CFGNormalizer } from "../src/analysis/CFGNormalizer.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { registerInputs } from "../src/analysis/RegisterInputs.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { instructionExprs, UnknownEffectExpression } from "../src/ir/IR.ts";
+import { functionArchitecture } from "../src/analysis/FunctionArchitecture.ts";
+import { Structurer } from "../src/analysis/Structurer.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
+import { DeadCodeElimPass } from "../src/passes/DeadCodeElimPass.ts";
+import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
+import {
+  instructionExprs,
+  RegisterExpression,
+  UnknownEffectExpression,
+} from "../src/ir/IR.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { NativeAnalysis } from "../src/r2/NativeAnalysis.ts";
@@ -73,11 +83,11 @@ check(
   "native operand row carries packet",
 );
 const profile = {
-  alias_info: ["pc", "r0", "r0", "r1", "sp"].map((reg, i) => ({
+  alias_info: ["pc", "r0", "r0", "r1", "sp", "ra"].map((reg, i) => ({
     reg,
-    role_str: ["PC", "R0", "A0", "A1", "SP"][i],
+    role_str: ["PC", "R0", "A0", "A1", "SP", "LR"][i],
   })),
-  reg_info: ["pc", "r0", "r1", "sp"].map((name, i) => ({
+  reg_info: ["pc", "r0", "r1", "sp", "ra"].map((name, i) => ({
     name,
     size: 64,
     offset: i * 64,
@@ -85,16 +95,21 @@ const profile = {
   })),
 };
 const arch = ArchModel.fromRegisterProfile(profile);
-function lift(op: InstructionInfo) {
+function build(op: InstructionInfo, exact = false) {
   const client = Object.assign(new Radare2Client(new MetadataContext(pipe)), {
     getRegisterProfile: () => profile,
+    getNameAt: (addr: number) => addr === 4108 ? "callee" : undefined,
     getFunctionAt: () => ({
       addr: 4096,
       name: "swap",
       size: op.size,
       callconv: "native",
     }),
-    getFunctionSignature: () => ({ ret: "int", args: [] }),
+    getFunctionSignature: () => ({
+      ret: "int",
+      args: [],
+      reflowExactSignature: exact,
+    }),
     getFunctionCFG: () => graph(op),
     getFunctionVars: () => [],
     getComments: () => [],
@@ -103,9 +118,10 @@ function lift(op: InstructionInfo) {
     getEnumsJson: () => ({}),
     getCallConventionRegs: () => ({ args: ["r0", "r1"], ret: "r0" }),
   });
-  return new IRBuilder(client).buildIRForFunctionAt(4096)!.basicBlocks.get(
-    4096,
-  )!.instructions;
+  return new IRBuilder(client).buildIRForFunctionAt(4096)!;
+}
+function lift(op: InstructionInfo) {
+  return build(op).basicBlocks.get(4096)!.instructions;
 }
 const op = { ...swap, opex: { packet } };
 const insts = lift(op);
@@ -155,11 +171,12 @@ const branch = lift({
       ...packet,
       slots: [{
         ...slots[0],
+        operands: [{ type: "reg", value: "r0", rw: 1 }],
         type: "cjmp",
         mnemonic: "cb.dnez",
         jump: 4108,
         fail: 4104,
-      }, slots[1]],
+      }, { ...slots[0], bits: slots[1].bits }],
     },
   },
 });
@@ -227,3 +244,97 @@ check(
   intact.blocks[0].ops.length === 2,
   "a slot mnemonic cannot truncate a block",
 );
+
+const returning = {
+  ...op,
+  type: "ret",
+  bytes: "0000d08f0100006a",
+  opcode: "ret || copyd $r0 = $r1 ;;",
+  esil: "r1,NUM,r0,=,ra,pc,=",
+  opex: {
+    packet: {
+      ...packet,
+      slots: [{
+        ...slots[0],
+        type: "ret",
+        mnemonic: "ret",
+        operands: [{ type: "reg", value: "ra", rw: 1, implicit: true }],
+      }, { ...slots[0], bits: slots[1].bits }],
+    },
+  },
+};
+const result = build(returning);
+check(
+  result.args.length === 2 && result.args[0].ref === "r0" &&
+    result.args[1].ref === "r1" && result.args[1].type.size === 64,
+  "return packet preserves an unused earlier ABI slot",
+);
+check(
+  build(returning, true).args.length === 0,
+  "an exact signature wins over packet inputs",
+);
+const call = {
+  ...returning,
+  type: "call",
+  jump: 4108,
+  bytes: "030000980100006a",
+  opcode: "unrelated display text",
+  esil: "r1,NUM,r0,=,0x1008,ra,=,0x100c,pc,=",
+  opex: {
+    packet: {
+      ...packet,
+      slots: [{
+        ...returning.opex.packet.slots[0],
+        operands: [{ type: "reg", value: "ra", rw: 2, implicit: true }],
+        type: "call",
+        mnemonic: "call",
+      }, returning.opex.packet.slots[1]],
+    },
+  },
+};
+const caller = build(call);
+const [setup, transfer] = caller.entryBlock.instructions;
+check(
+  transfer.isCall() && setup.addr === transfer.addr &&
+    transfer.jump === call.jump,
+  "call retains the parent target and setup at the same address",
+);
+const reads = registerInputs(graph(call), 4096, arch, () => ["r0"]);
+check(
+  reads.has("r1") && !reads.has("r0"),
+  "the call consumes the new first argument",
+);
+for (const modeled of [true, false]) {
+  const producer = {
+    ...call,
+    esil: "0x1008,ra,=,0x100c,pc,=",
+    opex: {
+      packet: { ...packet, modeled, slots: [call.opex.packet.slots[0]] },
+    },
+  };
+  const cfg = graph(producer);
+  cfg.blocks[0].ops.push({ ...returning, addr: 4104 });
+  check(
+    !registerInputs(cfg, 4096, arch).has("r1"),
+    "parent call clobbers later input even without display evidence",
+  );
+}
+
+for (const fn of [caller, result]) {
+  const arch = functionArchitecture(fn);
+  new ConstPropPass(arch).apply(fn);
+  new DeadCodeElimPass(arch).apply(fn);
+  const snapshots = new ReachingDefsPass(arch).analyze(fn);
+  const incoming = snapshots.get(4096)?.regs.get("r0");
+  check(
+    incoming instanceof RegisterExpression && incoming.register.name === "r1",
+    "transfer snapshot at the packet address includes the parallel copy",
+  );
+  const source = new CCodeGenerator().generateFunction(
+    new Structurer().structure(fn, snapshots, undefined, arch),
+  );
+  check(
+    source.includes(fn === caller ? "callee(arg2);" : "return arg2;"),
+    "rendered transfer uses the incoming second argument",
+  );
+}

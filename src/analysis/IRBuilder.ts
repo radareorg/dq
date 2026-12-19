@@ -9,7 +9,7 @@ import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
-import { registerInputs } from "./RegisterInputs.ts";
+import { inputRegisterPrefix, registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
 import {
@@ -521,24 +521,20 @@ export class IRBuilder {
           : [];
       });
       const registers = this.arch.getArgumentRegisters();
-      const last = fn.goSignature
-        ? fn.goSignature.parameters.reduce(
-          (n, p) => n + goSlots(p.type)!.length,
-          -1,
+      const args = fn.goSignature
+        ? registers.slice(
+          0,
+          fn.goSignature.parameters.reduce(
+            (n, p) => n + goSlots(p.type)!.length,
+            0,
+          ),
         )
-        : Math.max(
-          -1,
-          ...[...inputs].map((r) => registers.indexOf(r)),
-        );
-      for (let i = 0; i <= last; i++) {
-        fn.args.push(
-          {
-            name: `arg${i + 1}`,
-            type: TypeInfo.integer(this.arch.registerBitWidth(registers[i])),
-            ref: registers[i],
-          } as any,
-        );
-      }
+        : inputRegisterPrefix(registers, inputs);
+      fn.args = args.map((ref, i) => ({
+        name: `arg${i + 1}`,
+        type: TypeInfo.integer(this.arch.registerBitWidth(ref)),
+        ref,
+      }));
     }
     this.mergeSignatureArgTypes(
       fn,
@@ -546,20 +542,27 @@ export class IRBuilder {
         ? null
         : signature,
     );
-    if (xtensa && signature?.reflowExactSignature !== true) {
+    const inferInputs = !go && signature?.reflowExactSignature !== true &&
+      !interrupt && !fn.attributes.variadic;
+    // A packet may consume a later argument while overwriting an earlier
+    // slot. Infer positions only for a missing register signature.
+    const packetInputs = inferInputs && !fn.args.length &&
+      !this.arch.usesStackArguments() &&
+      cfg.blocks.some((block) => block.ops.some((op) => op.opex?.packet));
+    if (packetInputs || (xtensa && signature?.reflowExactSignature !== true)) {
       const inputs = registerInputs(cfg, addr, this.arch);
-      const registers = this.arch.getArgumentRegisters();
-      const last = Math.max(
-        -1,
-        ...[...inputs].map((reg) => registers.indexOf(reg)),
+      const registers = inputRegisterPrefix(
+        this.arch.getArgumentRegisters(),
+        inputs,
       );
-      const registerArgs = registers.slice(0, last + 1).map((ref, index) => {
+      const registerArgs = registers.map((ref, index) => {
         const existing = fn.args.find((arg) => arg.ref === ref);
         return {
           name: existing && !/^arg\d+$/.test(existing.name)
             ? existing.name
             : `arg${index + 1}`,
-          type: existing?.type ?? TypeInfo.integer(32),
+          type: existing?.type ??
+            TypeInfo.integer(this.arch.registerBitWidth(ref)),
           ref,
         };
       });
@@ -567,11 +570,7 @@ export class IRBuilder {
         ...registerArgs,
         ...fn.args.filter((arg) => typeof arg.ref === "object"),
       ];
-    } else if (
-      !go && signature?.reflowExactSignature !== true &&
-      !interrupt &&
-      !fn.attributes.variadic
-    ) {
+    } else if (inferInputs) {
       this.extendArgsFromEsilInputs(fn, addr, rawCfg);
     }
     if (

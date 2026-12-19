@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — PACKET-2. Check argument recovery and control transfers
-when data effects share an instruction with a call or return.
+**Next up** — PACKET-2b. Check that a visible store survives when it
+shares an address with a conditional transfer.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -181,6 +181,9 @@ each other, SIMD element widths, delayed transfers and result latency.
   discontiguous. Execute only the parent's complete ESIL. It samples inputs,
   addresses and predicates before conflicting writes and encodes any proven
   forwarding. Slot order is for display. Keep cycle ranges as metadata.
+  KVX, Xtensa FLIX and Hexagon currently provide partial ESIL. TI C6x/C64x
+  provides decoded packets. Decide support per packet from the parent
+  evidence. Keep proven CFG edges and an unknown effect for `modeled: false`.
 - **SIMT** — Render a thread's control flow using the execution and target
   predicates supplied by the adapter. An inactive thread retains its old
   values and performs no access. Keep uniform operands, memory spaces and
@@ -440,9 +443,12 @@ Report production line changes separately from tests and documentation.
 - [x] **PACKET-1** Keep the execution packet intact through CFG recovery
   and lifting. Require complete encoding and ESIL. Preserve incoming reads
   and a barrier on failed lifts (§3).
-- [ ] **PACKET-2** Check packet transfers through optimization and rendering.
+- [x] **PACKET-2** Check packet transfers through optimization and rendering.
   Exercise distinct successors, a copy on both edges, a call and a return.
-  Audit address-keyed consumers of the zero-length preparation instruction.
+  Verify the reaching definitions at the transfer include its preparation.
+  - [ ] **PACKET-2b** Audit address-keyed consumers of the zero-length
+    preparation instruction. Test a store and branch at the same address.
+    Preserve the old address, old predicate and exactly one store.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
   against TI traces before enabling their execution. Preserve opaque packets.
 - [x] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
@@ -2244,3 +2250,29 @@ predicate producer and warp behavior remain unmodeled. The [tests](../test/simt-
 cover graph enrichment, missing or stale facts and malformed predicates.
 Both packet and SIMT fixtures type-checked and seven focused unit files
 passed. No new explicit `any` was needed.
+
+### PACKET-2 · Recover inputs before a packet transfer
+
+A KVX return packet copied `r1` to `r0` and produced `return r1;` with
+no arguments. An unused first ABI slot had hidden the second. For a
+missing register signature, keep the prefix through the last incoming
+read. Go and Xtensa share the same prefix calculation. An exact signature
+wins. Classify calls from the parent operation type even when lifting
+fails. A call consumes values prepared in the packet and clobbers the
+caller registers according to the existing convention.
+
+The [packet tests](../test/packet-test.ts) verify that the snapshot at
+the shared address includes the copy and that optimized C uses `arg2` for
+the call and return. Live KVX checks compiled and executed the swap,
+return (`0000d08f0100006a`) and branch
+(`c00000880100006a0000d00f0200006a0000d00f`) with both settings of
+`anal.delay`. The branch tests the incoming first argument and returns
+the second for zero or the third otherwise.
+
+Keep using ESIL stack operations and `NUM` for input snapshots. Add a
+native packet operation in radare2 only when a concrete packet needs
+deferred writes or explicit producer-to-consumer forwarding that this
+encoding cannot express reliably. Check the result against single-step
+traces before lowering it here. Latency can affect later packets and
+requires separate evidence of when a result becomes visible. Leave cycle
+ranges descriptive until then.
