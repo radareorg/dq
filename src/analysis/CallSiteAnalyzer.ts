@@ -87,7 +87,7 @@ import {
   jniDispatchCallInfo,
 } from "../semantics/JNI.ts";
 import { JNICallResolver } from "./JNICallResolver.ts";
-import { printfFormatIndex } from "../semantics/Printf.ts";
+import { formatArgumentIndex } from "../semantics/Printf.ts";
 import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
@@ -646,9 +646,21 @@ export class CallSiteAnalyzer {
 
     // objc_msgSend's ellipsis describes method signatures. Selector
     // arguments still occupy ordinary slots on a stack-varargs ABI.
-    const fixed = messageInfo || callInst.objcDispatch
+    const format = formatArgumentIndex(target);
+    const cf = target ? coreFoundationCallInfo(target) : undefined;
+    const variadic = format !== undefined || cf?.variadic ||
+      callInst.callSummary?.variadic;
+    const onStack = variadic && !messageInfo && !callInst.objcDispatch &&
+        !this.ctx.callArgRecovery.usesStackArguments(callInst)
+      ? this.variadicOnStack(callInst)
+      : undefined;
+    const fixed = !onStack
       ? undefined
-      : this.stackVarargStart(callInst, target, params?.types.length);
+      : format !== undefined
+      ? format + 1
+      : cf?.variadic
+      ? cf.argumentCount
+      : params?.types.length;
     if (fixed !== undefined) argRegNames = argRegNames.slice(0, fixed);
 
     const inputs = [callInst, idx, argRegNames, params?.types] as const;
@@ -671,18 +683,16 @@ export class CallSiteAnalyzer {
     }
     const snapshotArgs = this.recoverSnapshotArgs(...inputs);
     const scannedArgs = this.recoverScannedArgs(...inputs);
-    if (
-      fixed === undefined && callInst.callSummary?.variadicOnStack !== false
-    ) {
-      this.completePrintfArgs(callInst, idx, snapshotArgs);
-      this.completePrintfArgs(callInst, idx, scannedArgs);
+    if (format === 0 && onStack === undefined) {
+      this.completePrintfArgs(idx, snapshotArgs);
+      this.completePrintfArgs(idx, scannedArgs);
     }
     // On SysV the format can be a constant in the snapshot while the
     // following argument is a previous call result only the scan resolved.
     if (
       this.ctx.callArgRecovery.recompile &&
       this.ctx.callArgRecovery.archModel().passesVarargsInRegisters() &&
-      this.printfFormatIndex(callInst) === 0 &&
+      format === 0 &&
       snapshotArgs.args.length === 1 &&
       snapshotArgs.args[0] instanceof ConstExpr &&
       scannedArgs.args[1] instanceof CallExpr
@@ -715,11 +725,10 @@ export class CallSiteAnalyzer {
       this.resolveReturnRegisterArgReads(recovered.args, idx, consumed);
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
     }
-    if (fixed === undefined) {
-      this.completeVariadicRegisterArgs(callInst, argRegNames, recovered);
-    } else if (recovered.args.length >= fixed) {
-      recovered.args.length = fixed;
+    if (fixed !== undefined && recovered.args.length === fixed) {
       this.appendVarargSpills(idx, recovered);
+    } else if (format !== undefined && !onStack) {
+      this.completeVariadicRegisterArgs(format, argRegNames, recovered);
     }
     this.resolveSpilledResult(idx, recovered);
     return this.decorateJNIArgs(
@@ -736,15 +745,13 @@ export class CallSiteAnalyzer {
    * body and carry the values.
    */
   private completeVariadicRegisterArgs(
-    callInst: IRInstruction,
+    fmtIdx: number,
     argRegNames: string[],
     recovered: RecoveredArgs,
   ): void {
     if (!this.ctx.callArgRecovery.archModel().passesVarargsInRegisters()) {
       return;
     }
-    const fmtIdx = this.printfFormatIndex(callInst);
-    if (fmtIdx === undefined) return;
     const fmt = recovered.args[fmtIdx];
     if (!(fmt instanceof ConstExpr) || typeof fmt.value !== "string") return;
     const conversions =
@@ -765,20 +772,6 @@ export class CallSiteAnalyzer {
       if (mapped === undefined) break;
       recovered.args.push(mapped);
     }
-  }
-
-  /**
-   * Index of the format argument for the printf family, including glibc's
-   * fortified variants that carry it one or more slots later
-   * (`__printf_chk(flag, fmt, ...)`); undefined for other callees.
-   */
-  private printfFormatIndex(callInst: IRInstruction): number | undefined {
-    const name = (this.callTargetName(callInst) || "")
-      .replace(/^.*\./, "")
-      .replace(/^_(?=[a-z])/, "");
-    if (name === "scanf") return 0;
-    if (name === "fscanf" || name === "sscanf") return 1;
-    return printfFormatIndex.get(name);
   }
 
   /**
@@ -1443,19 +1436,6 @@ export class CallSiteAnalyzer {
     );
   }
 
-  private stackVarargStart(
-    call: IRInstruction,
-    target: string | undefined,
-    arity: number | undefined,
-  ): number | undefined {
-    const info = target ? coreFoundationCallInfo(target) : undefined;
-    if (!info?.variadic && !call.callSummary?.variadic) return;
-    if (this.ctx.callArgRecovery.usesStackArguments(call)) return;
-    if (this.variadicOnStack(call)) {
-      return info?.variadic ? info.argumentCount : arity;
-    }
-  }
-
   private variadicOnStack(call: IRInstruction): boolean | undefined {
     return call.callSummary?.variadicOnStack ??
       this.ctx.r2?.variadicOnStack?.();
@@ -1801,19 +1781,9 @@ export class CallSiteAnalyzer {
       : this.emptyRecovery();
   }
 
-  private completePrintfArgs(
-    callInst: IRInstruction,
-    callIdx: number,
-    recovered: RecoveredArgs,
-  ): void {
+  private completePrintfArgs(callIdx: number, recovered: RecoveredArgs): void {
     const args = recovered.args;
-    if (
-      args.length === 0 || args.length >= 2 || args[0] instanceof CallExpr ||
-      !this.isPrintfLikeCall(callInst)
-    ) {
-      return;
-    }
-
+    if (args.length !== 1 || args[0] instanceof CallExpr) return;
     if (this.appendVarargSpills(callIdx, recovered)) return;
 
     if (
@@ -2348,10 +2318,6 @@ export class CallSiteAnalyzer {
       (isObjectiveCMessageSend(name) ||
         (/^(?:sym\.|dbg\.|fcn\.|sub\.)/.test(name) &&
           !/^sym\.func\.[0-9a-f]+$/i.test(name)));
-  }
-
-  private isPrintfLikeCall(callInst: IRInstruction): boolean {
-    return this.printfFormatIndex(callInst) !== undefined;
   }
 
   private recoverConditionalArg(

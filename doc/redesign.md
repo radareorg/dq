@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — ABI-7c. Check the format-call fallback when the binary
-supplies the only placement evidence.
+**Next up** — ABI-8. Trace mixed integer and floating-point arguments
+through SysV and Win64 calls before replacing the register guesses.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -580,7 +580,7 @@ Report production line changes separately from tests and documentation.
 - [x] **ABI-6** Migrate clients that omit the register profile to explicit
   result roles or call storage. Preserve nested call folding and retire the
   remaining default result spelling for those clients (§2).
-- [ ] **ABI-7** Replace the remaining `x0` gates for counted and
+- [x] **ABI-7** Replace the remaining `x0` gates for counted and
   CoreFoundation varargs. Test register and stack tails on the same
   architecture. Include missing metadata and differing caller and callee
   conventions. `passesVarargsInRegisters` currently recognizes only two
@@ -591,7 +591,7 @@ Report production line changes separately from tests and documentation.
   - [x] **ABI-7b** Use the actual outgoing stores at the call. Check
     the ARM64 reduction in [CountedVarargs](../src/semantics/CountedVarargs.ts)
     against the caller's slot width and count.
-  - [ ] **ABI-7c** Check format calls lacking a summary. Resolve the
+  - [x] **ABI-7c** Check format calls lacking a summary. Resolve the
     format position once and keep a missing fixed argument distinct
     from an unnamed stack argument.
 - [ ] **ABI-8** Derive integer and floating argument slots from the
@@ -2527,3 +2527,22 @@ mismatched count and conflicting or missing ABI facts. Both plugins
 recovered the three arguments of `sum` in the Darwin fixture. With a
 reference variadic sum, the recovered caller matched the original for
 64 argument counts at each of `-O0`, `-O2` and `-O3` under UBSan.
+
+### ABI-7c · Locate the format before using stack arguments
+
+The old fallback could take a stack store as the second argument of
+`fprintf` when only the stream was available. It also missed a valid
+spill when both fixed arguments were present. Resolve the format
+position once in [Printf](../src/semantics/Printf.ts). The ellipsis
+starts one slot later. The same index serves the snapshot, scan and
+register completion paths.
+
+The [callsite tests](../test/callsite-analyzer-test.ts) cover both
+`fprintf` paths and a register ABI supplied by the binary alone. The
+older single-format-argument heuristic remains for missing placement
+metadata. ABI-8 tracks mixed and overflow arguments on register ABIs.
+
+The final build passed 259 unit files, 233 integration cases with no
+skips, 60 round trips (336 rebuilt program runs) and the runtime suites.
+CFabric plugin and parity checks passed. All 777 lines of `/bin/ls`
+output matched `600fea4`.

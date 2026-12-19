@@ -10,6 +10,18 @@ export const printfFormatIndex: ReadonlyMap<string, number> = new Map([
   ["__snprintf_chk", 4],
 ]);
 
+/** The format is the last fixed argument. Keep fortified double underscores. */
+export function formatArgumentIndex(target?: string): number | undefined {
+  if (!target) return;
+  const name = target.slice(target.lastIndexOf(".") + 1).replace(
+    /^_(?=[a-z])/,
+    "",
+  );
+  if (name === "scanf") return 0;
+  if (name === "fscanf" || name === "sscanf") return 1;
+  return printfFormatIndex.get(name);
+}
+
 // Each pair gives the signed and unsigned spellings for a length modifier.
 const integerTypes: Record<string, [string | undefined, string]> = {
   "": ["int", "unsigned int"],

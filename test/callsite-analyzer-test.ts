@@ -428,22 +428,47 @@ function analyzer(
     "other ARM64 ABIs retain register varargs",
     registers.args.some((arg) => arg instanceof ConstExpr && arg.value === 99),
   );
-  const print = call(invoke.addr, "printf");
-  print.callSummary = { ...invoke.callSummary, name: "printf" };
-  const printArgs = analyzer(
-    [
-      assignReg(0x4000, "x0", stringConst("%d")),
-      instructions[2],
-      print,
-    ],
-    undefined,
-    metadata,
-  ).recoverCallArgs(print);
-  assert(
-    "printf fallback cannot consume a spill against the callee convention",
-    printArgs.args.length === 1 &&
-      !printArgs.consumedAddrs?.includes(instructions[2].addr),
-  );
+  for (const [binary, callee] of [[true, false], [false, undefined]] as const) {
+    const print = call(invoke.addr, "printf");
+    if (callee !== undefined) {
+      print.callSummary = {
+        ...invoke.callSummary,
+        name: "printf",
+        variadicOnStack: callee,
+      };
+    }
+    const printArgs = analyzer(
+      [assignReg(0x4000, "x0", stringConst("%d")), instructions[2], print],
+      undefined,
+      { ...arm64R2, variadicOnStack: () => binary },
+    ).recoverCallArgs(print);
+    assert(
+      `printf respects register varargs with binary=${binary}, callee=${callee}`,
+      printArgs.args.length === 1 &&
+        !printArgs.consumedAddrs?.includes(instructions[2].addr),
+    );
+  }
+  for (const withFormat of [false, true]) {
+    const print = call(invoke.addr, "sym.imp._fprintf");
+    const printArgs = analyzer(
+      [
+        assignReg(0x4000, "x0", numberConst(42)),
+        ...(withFormat ? [assignReg(0x4004, "x1", stringConst("%d"))] : []),
+        instructions[2],
+        print,
+      ],
+      undefined,
+      { ...arm64R2, variadicOnStack: () => true },
+    ).recoverCallArgs(print);
+    const tail = printArgs.args[2];
+    assert(
+      "fprintf needs the stream and format before consuming any spill",
+      withFormat
+        ? tail instanceof ConstExpr && tail.value === 7 &&
+          printArgs.consumedAddrs?.includes(instructions[2].addr) === true
+        : printArgs.args.length === 1 && !printArgs.consumedAddrs?.length,
+    );
+  }
   invoke.callSummary.variadicOnStack = true;
   const bounded = analyzer(
     instructions,
