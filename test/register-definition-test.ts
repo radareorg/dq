@@ -52,10 +52,25 @@ if (scan() !== null || scan({ fallthrough: true })?.idx !== 0) {
 const guard = new ConditionalEffectExpression(write("wide", 0).src, [
   write("cursor", 100),
 ]);
+second.fail = 20;
+if (scan({ fallthrough: true }) !== null) {
+  throw Error("layout cannot contradict the CFG");
+}
+second.fail = 12;
 second.expr = guard;
 if (scan() !== null || scan({ fallthrough: true })?.idx !== 0) {
   throw Error("lifted PC guard blocked fallthrough");
 }
+second.unlifted = ["unsupported"];
+if (scan({ fallthrough: true }) !== null) {
+  throw Error("partial lift crossed a guard");
+}
+second.unlifted = undefined;
+guard.whenTrue.push(write("wide", 0));
+if (scan({ fallthrough: true }) !== null) {
+  throw Error("extra data effect hidden by PC write");
+}
+guard.whenTrue.pop();
 guard.whenFalse.push(write("byte", 9));
 if (scan({ fallthrough: true }) !== null) {
   throw Error("guarded data write leaked an earlier value");

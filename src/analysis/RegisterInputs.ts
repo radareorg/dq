@@ -1,3 +1,4 @@
+import { controlOnlyGuard } from "../arch/Instructions.ts";
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import {
   extractMnemonic,
@@ -199,26 +200,29 @@ export function registerDefinitionBefore(
   for (let idx = before - 1; idx >= 0; idx--) {
     const inst = insts[idx];
     if (
-      instructionHasStateBarrier(inst) || inst.isReturn() ||
-      inst.isCall() &&
-        !(options.preserved && arch.isPreservedByCall(inst, name)) ||
-      inst.isJump() && !(options.fallthrough && inst.opcode === IROpcode.CJmp &&
-          inst.endAddr === insts[idx + 1]?.addr)
+      inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+      inst.isReturn()
     ) return null;
+    if (
+      inst.isCall() &&
+      !(options.preserved && arch.isPreservedByCall(inst, name))
+    ) return null;
+    if (inst.isJump()) {
+      // Layout alone cannot override an explicit edge or establish a PC value.
+      if (
+        !options.fallthrough || inst.opcode !== IROpcode.CJmp ||
+        inst.endAddr !== insts[idx + 1]?.addr ||
+        (inst.fail ?? inst.endAddr) !== inst.endAddr ||
+        arch.isProgramCounter(name)
+      ) return null;
+    }
     const effects = instructionExprs(inst);
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
       if (e instanceof ConditionalEffectExpression) {
-        // A lifted guard writes the PC on its taken edge. It cannot
-        // change a data register on the verified fallthrough edge.
-        if (
-          inst.opcode === IROpcode.CJmp && !arch.isProgramCounter(name) &&
-          [...e.whenTrue, ...e.whenFalse].every((effect) =>
-            effect instanceof AssignExpression &&
-            effect.dst instanceof RegisterExpression &&
-            arch.isProgramCounter(effect.dst.register.name)
-          )
-        ) continue;
+        if (inst.opcode === IROpcode.CJmp && controlOnlyGuard(e, arch)) {
+          continue;
+        }
         return null;
       }
       if (

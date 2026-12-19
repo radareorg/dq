@@ -717,3 +717,26 @@ export function stackLiteral(
   ) return;
   return { balanced, slot, bits, result, value };
 }
+
+/** Only a sole program-counter write can finish a transparent transfer. */
+export function transparentTransfer(
+  effects: readonly IRExpression[],
+  arch: ArchModel,
+): IRExpression | undefined {
+  const write = effects[0];
+  return effects.length === 1 && write instanceof AssignExpression &&
+      write.dst instanceof RegisterExpression &&
+      arch.isProgramCounter(write.dst.register.name)
+    ? write.src
+    : undefined;
+}
+
+/** Control-only guards carry no conditional data definition. A packet
+ * with a guarded store or register write must remain a barrier. */
+export function controlOnlyGuard(
+  effect: ConditionalEffectExpression,
+  arch: ArchModel,
+): boolean {
+  return !!transparentTransfer(effect.whenTrue, arch) &&
+    (!effect.whenFalse.length || !!transparentTransfer(effect.whenFalse, arch));
+}

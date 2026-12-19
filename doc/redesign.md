@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — FLOW-1. Compare concrete join and loop failures against the existing reaching definitions.
+**Next up** — VALUE-2. Reuse register proofs for dispatch and stop on ambiguous stack writes.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -398,6 +398,15 @@ problem, drop the proposed machinery. When a failing example survives a
 change, locate the first stage that loses information and track it there.
 Report production line changes separately from tests and documentation.
 
+Treat a regression as evidence about the design. Reproduce the last good
+and first bad stage. Record which assumption failed, which other consumers
+share it and which layer owns the fix. For effect-sensitive queries, test
+the same behavior with minimal metadata and with the real lifted effects,
+then change one fact that must prevent recovery. Keep the end-to-end
+fixture. Prefer correcting an existing proof to adding a backend exception.
+If the design still needs a workaround, leave a tracked item with the
+evidence required to retire it.
+
 ### P0 · Correctness
 
 - [x] **ABI-1** Isolate each function's argument, result and receiver roles
@@ -545,6 +554,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2e** Check equivalent branch forms, conflicting edges and incomplete lifts.
   - [x] **VALUE-2d** Distinguish a guarded program counter write from a conditional data write.
   - [x] **VALUE-2c** Resolve SwiftUI state bytes at the store, before later register writes.
   - [x] **VALUE-2b** Share the nearest register definition for calls,
@@ -2886,3 +2896,14 @@ multiple effects and hardware reads stay visible. A sole call argument
 remains evaluated once. Custom frames still bypass cleanup. Prologue,
 hardware, frame, Swift state tests and the build pass. LANG-2 uses the
 existing engine stages without adding a language registry.
+
+### VALUE-2e · Review the JNI regression as a design failure
+
+The minimal test had a branch opcode without the conditional PC effect
+that the ARM64 binary actually carried. The query conflated conditional
+control with conditional data and trusted adjacency over explicit CFG
+facts. Share the PC-write proof with both thunk paths. Both branch forms
+now preserve the data input on a sequential edge. A contradictory fail
+edge, incomplete lift or extra write on either arm stops the query.
+The JNI binary still calls FindClass. Six focused tests and the build pass.
+Section 9 now requires this review when a regression turns up.

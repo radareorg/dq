@@ -1,3 +1,4 @@
+import { transparentTransfer } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import type { FunctionCFG, FunctionConvention } from "../r2/RadareInterface.ts";
 import { EsilParser } from "../r2/esil.ts";
@@ -18,19 +19,6 @@ export interface ThunkTarget {
 }
 
 type Value = { address: number } | { slot: number };
-
-/** Only a sole program-counter write can finish a transparent transfer. */
-export function transparentTransfer(
-  effects: readonly IRExpression[],
-  arch: ArchModel,
-): IRExpression | undefined {
-  const write = effects[0];
-  return effects.length === 1 && write instanceof AssignExpression &&
-      write.dst instanceof RegisterExpression &&
-      arch.isProgramCounter(write.dst.register.name)
-    ? write.src
-    : undefined;
-}
 
 /** Prove target-only setup: argument, frame and preserved state must survive. */
 export function transparentThunkTarget(

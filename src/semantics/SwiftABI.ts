@@ -19,7 +19,7 @@ import {
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
-import { transparentTransfer } from "../analysis/Thunk.ts";
+import { transparentTransfer } from "../arch/Instructions.ts";
 import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
 import { swiftNameFromMangled } from "./SwiftMangling.ts";
 import type {
