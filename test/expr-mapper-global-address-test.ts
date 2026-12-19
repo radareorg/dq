@@ -55,7 +55,11 @@ function assert(name: string, ok: boolean): void {
     mapper.mapExpr(
       new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, 64)),
     );
-  assert("selector bases follow address order", read().value === "selector32");
+  const selector = read();
+  assert(
+    "selector bases follow address order",
+    selector instanceof ConstExpr && selector.value === "selector32",
+  );
   mapper.updateContext({ currentInsts: [assign(4), assign(8, 24)] });
   assert(
     "an ambiguous base in the next function stays unresolved",

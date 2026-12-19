@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — VALUE-1. Share the nearest register definition across consumers.
+**Next up** — VALUE-2. Migrate the remaining single-register lookups.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -532,7 +532,7 @@ Report production line changes separately from tests and documentation.
     facts. Obtain frame roles from the register profile.
   - [x] **STORAGE-2g** Separate local names from access widths in `StackSlotNameMap`.
     A narrow access can name part of a larger local.
-- [ ] **VALUE-1** Start with a duplicated scan from VALUE-2. Reuse reaching
+- [x] **VALUE-1** Start with a duplicated scan from VALUE-2. Reuse reaching
   definitions, storage relations and the CFG directly. Extract only the
   queries needed to retire competing scans. The query list in §5 is a set
   of candidates.
@@ -545,6 +545,8 @@ Report production line changes separately from tests and documentation.
 - [ ] **VALUE-2** Migrate and delete private backward scans in
   `CallSiteAnalyzer`, `InstructionMapper`, `CallArgRecovery`, `ExprMapper`
   and `Structurer`. Track each migration separately in the log (§5).
+  - [x] **VALUE-2b** Share the nearest register definition for calls,
+    JNI, stored arguments and expression constants.
   - [x] **VALUE-2a** Replace the separate `push`/`pop` literal lookup in
     `InstructionMapper`. The [syscall fixtures](../test/syscall-lifting-test.ts)
     also supply abbreviated effects without pointer updates. Distinguish
@@ -2738,3 +2740,12 @@ Abbreviated lifts can supply the sampled value while retaining their
 stack effects. Only a balanced pair can be removed. The build, C
 recompile and syscall tests passed, including conflicting immediates,
 reload destinations, displacements, widths and different blocks.
+
+### VALUE-1 and VALUE-2b · One nearest-definition query
+
+Callsite, JNI, stored-argument and expression consumers now use
+[registerDefinitionBefore](../src/analysis/RegisterInputs.ts). Distinguish
+reaching entry from a blocked read. Inspect all effects in reverse order
+and stop at partial overlaps. Only JNI requests contiguous fallthrough.
+A caller can allow verified preserved values or stop at a stack change.
+The build, direct query tests and the four consumer checks passed.

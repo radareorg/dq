@@ -1,3 +1,4 @@
+import { registerDefinitionBefore } from "../analysis/RegisterInputs.ts";
 // src/structurer/ExprMapper.ts
 // Extracted from Structurer.ts - handles mapping IR expressions to AST expressions
 
@@ -1446,48 +1447,18 @@ export class ExprMapper {
     // resolved x0=arg1 to a spurious reloc constant). Only resolve when
     // the current instruction is known.
     if (!before) return undefined;
-    const start = insts.indexOf(before) - 1;
-    if (start < 0) return undefined;
-
-    for (let i = start; i >= 0; i--) {
-      const inst = insts[i];
-      if (instructionHasStateBarrier(inst)) return undefined;
-      // Stop at control flow: a constant def past a branch/label may
-      // belong to a different path than this use.
-      if (
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-        inst.opcode === IROpcode.Ret
-      ) {
-        return undefined;
-      }
-      // A call rewrites every caller-saved register, so a pre-call constant
-      // (typically the call's own argument) must not resolve a post-call use.
-      if (
-        inst.opcode === IROpcode.Call &&
-        !this.archModel().isPreservedByCall(inst, regName)
-      ) {
-        return undefined;
-      }
-      const definition = instructionExprs(inst).slice().reverse().find((
-        effect,
-      ) =>
-        effect instanceof AssignExpression &&
-        effect.dst instanceof RegisterExpression &&
-        effect.dst.register.name === regName
-      );
-      if (!(definition instanceof AssignExpression)) continue;
-      const src = definition.src;
-      if (!(src instanceof ConstantExpression)) return undefined;
-      const value = src.constant.value;
-      if (typeof value === "bigint") {
-        if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
-          return undefined;
-        }
-        return Number(value);
-      }
-      return Number.isSafeInteger(value) ? value : undefined;
-    }
-    return undefined;
+    const src = registerDefinitionBefore(
+      insts,
+      insts.indexOf(before),
+      regName,
+      this.archModel(),
+      { preserved: true },
+    )?.src;
+    if (!(src instanceof ConstantExpression)) return;
+    const value = src.constant.value;
+    if (typeof value === "bigint" && value < 0n) return;
+    const number = Number(value);
+    return Number.isSafeInteger(number) ? number : undefined;
   }
 
   /**

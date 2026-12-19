@@ -1,3 +1,4 @@
+import { registerDefinitionBefore } from "./RegisterInputs.ts";
 // Resolve indirect calls through the JNIEnv/JavaVM function tables.
 
 import {
@@ -31,17 +32,6 @@ export interface JNICallResolverContext {
   callArgRecovery: CallArgRecovery;
   currentFunctionName?: string;
   currentFunctionParams?: JNICallResolverParameter[];
-}
-
-interface RegisterDefinition {
-  src: IRExpression;
-  idx: number;
-}
-
-interface DefinitionScan {
-  definition?: RegisterDefinition;
-  /** A call, control-flow edge, or partial alias write blocked the scan. */
-  blocked: boolean;
 }
 
 interface ResolvedLoad {
@@ -160,8 +150,7 @@ export class JNICallResolver {
     if (visited.has(key)) return undefined;
     visited.add(key);
 
-    const scan = this.previousRegisterDefinition(register, beforeIdx);
-    const definition = scan.definition;
+    const definition = this.previousRegisterDefinition(register, beforeIdx);
     if (!definition) return undefined;
     if (definition.src instanceof MemoryExpression) {
       return { memory: definition.src, idx: definition.idx };
@@ -190,11 +179,11 @@ export class JNICallResolver {
     visited.add(key);
 
     const scan = this.previousRegisterDefinition(register, beforeIdx);
-    const definition = scan.definition ??
-      (scan.blocked
+    const definition = scan ??
+      (scan === null
         ? this.stableCopyDefinitionAcrossCalls(register, beforeIdx)
         : undefined);
-    if (scan.blocked && !definition) return {};
+    if (scan === null && !definition) return {};
     if (definition) {
       if (definition.src instanceof MemoryExpression) {
         if (this.isGetEnvOutputLoad(definition.src, definition.idx)) {
@@ -231,55 +220,14 @@ export class JNICallResolver {
   private previousRegisterDefinition(
     register: string,
     beforeIdx: number,
-  ): DefinitionScan {
-    const recovery = this.ctx.callArgRecovery;
-    let successorAddr = this.ctx.currentInsts[beforeIdx]?.addr;
-    for (let idx = beforeIdx - 1; idx >= 0; idx--) {
-      const inst = this.ctx.currentInsts[idx];
-      if (
-        inst.opcode === IROpcode.Call || inst.isCall() ||
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.Ret
-      ) {
-        return { blocked: true };
-      }
-      // A conditional branch's sequential successor is its explicit
-      // fallthrough edge. Definitions immediately before a null/error guard
-      // still reach that successor; never cross the non-fallthrough edge or a
-      // flattened block gap.
-      if (inst.opcode === IROpcode.CJmp) {
-        if (successorAddr === undefined || inst.endAddr !== successorAddr) {
-          return { blocked: true };
-        }
-        successorAddr = inst.addr;
-        continue;
-      }
-
-      const effects = instructionExprs(inst);
-      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
-        const effect = effects[effectIdx];
-        if (
-          !(effect instanceof AssignExpression) ||
-          !(effect.dst instanceof RegisterExpression) ||
-          !recovery.sameRegister(effect.dst.register.name, register)
-        ) {
-          continue;
-        }
-        if (
-          !recovery.registerWriteDefines(
-            effect.dst.register.name,
-            register,
-          )
-        ) {
-          return { blocked: true };
-        }
-        return {
-          definition: { src: effect.src, idx },
-          blocked: false,
-        };
-      }
-      successorAddr = inst.addr;
-    }
-    return { blocked: false };
+  ) {
+    return registerDefinitionBefore(
+      this.ctx.currentInsts,
+      beforeIdx,
+      register,
+      this.ctx.callArgRecovery.archModel(),
+      { fallthrough: true },
+    );
   }
 
   /**
@@ -290,7 +238,7 @@ export class JNICallResolver {
   private stableCopyDefinitionAcrossCalls(
     register: string,
     beforeIdx: number,
-  ): RegisterDefinition | undefined {
+  ) {
     const recovery = this.ctx.callArgRecovery;
     if (
       recovery.getArgumentIndex(register) >= 0 ||
@@ -299,35 +247,14 @@ export class JNICallResolver {
     ) {
       return undefined;
     }
-    for (let idx = beforeIdx - 1; idx >= 0; idx--) {
-      const inst = this.ctx.currentInsts[idx];
-      if (
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-        inst.opcode === IROpcode.Ret
-      ) {
-        return undefined;
-      }
-      if (inst.opcode === IROpcode.Call || inst.isCall()) continue;
-      const effects = instructionExprs(inst);
-      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
-        const effect = effects[effectIdx];
-        if (
-          !(effect instanceof AssignExpression) ||
-          !(effect.dst instanceof RegisterExpression) ||
-          !recovery.sameRegister(effect.dst.register.name, register)
-        ) {
-          continue;
-        }
-        if (
-          !recovery.registerWriteDefines(effect.dst.register.name, register) ||
-          !(effect.src instanceof RegisterExpression)
-        ) {
-          return undefined;
-        }
-        return { src: effect.src, idx };
-      }
-    }
-    return undefined;
+    const def = registerDefinitionBefore(
+      this.ctx.currentInsts,
+      beforeIdx,
+      register,
+      recovery.archModel(),
+      { preserved: true },
+    );
+    return def?.src instanceof RegisterExpression ? def : undefined;
   }
 
   private chooseInterfaceKind(
@@ -380,8 +307,8 @@ export class JNICallResolver {
         continue;
       }
       const scan = this.previousRegisterDefinition(outputRegister, idx);
-      const outputAddress = scan.definition
-        ? this.expressionAddressKey(scan.definition.src)
+      const outputAddress = scan
+        ? this.expressionAddressKey(scan.src)
         : undefined;
       if (
         outputAddress && this.sameAddress(loadedAddress, outputAddress) &&

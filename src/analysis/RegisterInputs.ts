@@ -11,7 +11,11 @@ import { isXtensa, xtensaCallStorage } from "../semantics/Xtensa.ts";
 import { xtensaLoop } from "../semantics/XtensaLoops.ts";
 import {
   AssignExpression,
+  ConditionalEffectExpression,
+  instructionExprs,
+  instructionHasStateBarrier,
   IRExpression,
+  type IRInstruction,
   IRMemoryRef,
   IROpcode,
   MemoryExpression,
@@ -176,4 +180,44 @@ export function inputRegisterPrefix(
 ): string[] {
   const count = registers.reduce((n, reg, i) => inputs.has(reg) ? i + 1 : n, 0);
   return registers.slice(0, count);
+}
+
+/** A missing definition reaches entry (undefined) or stops at a barrier
+ * (null). Only the former permits inferring a parameter. */
+export function registerDefinitionBefore(
+  insts: readonly IRInstruction[],
+  before: number,
+  name: string,
+  arch: ArchModel,
+  options: {
+    stopAtStackWrite?: boolean;
+    fallthrough?: boolean;
+    preserved?: boolean;
+  } = {},
+) {
+  const overlap = arch.overlappingRegisters(name);
+  for (let idx = before - 1; idx >= 0; idx--) {
+    const inst = insts[idx];
+    if (
+      instructionHasStateBarrier(inst) || inst.isReturn() ||
+      inst.isCall() &&
+        !(options.preserved && arch.isPreservedByCall(inst, name)) ||
+      inst.isJump() && !(options.fallthrough && inst.opcode === IROpcode.CJmp &&
+          inst.endAddr === insts[idx + 1]?.addr)
+    ) return null;
+    const effects = instructionExprs(inst);
+    for (let i = effects.length - 1; i >= 0; i--) {
+      const e = effects[i];
+      if (e instanceof ConditionalEffectExpression) return null;
+      if (
+        !(e instanceof AssignExpression) ||
+        !(e.dst instanceof RegisterExpression)
+      ) continue;
+      const dst = e.dst.register.name;
+      if (options.stopAtStackWrite && arch.isStackPointer(dst)) return null;
+      if (arch.registerWriteDefines(dst, name)) return { src: e.src, idx };
+      if (overlap.has(dst)) return null;
+    }
+  }
+  return undefined;
 }

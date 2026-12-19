@@ -1,0 +1,62 @@
+import { registerDefinitionBefore } from "../src/analysis/RegisterInputs.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  IRConstant,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+} from "../src/ir/IR.ts";
+
+const arch = ArchModel.fromRegisterProfile({
+  reg_info: [{ name: "wide", size: 64, offset: 0 }, {
+    name: "byte",
+    size: 8,
+    offset: 8,
+  }, { name: "top", size: 64, offset: 64 }],
+  alias_info: [{ role_str: "SP", reg: "top" }],
+});
+const write = (reg: string, value: number) =>
+  new AssignExpression(
+    new RegisterExpression(new IRRegister(reg, arch.registerBitWidth(reg))),
+    new ConstantExpression(new IRConstant(value, 64)),
+  );
+const first = new IRInstruction(4, 8, IROpcode.Assign, [], write("wide", 42));
+const second = new IRInstruction(8, 12, IROpcode.Assign, [], write("byte", 0));
+const use = new IRInstruction(12, 16, IROpcode.Ret);
+const scan = (options?: Parameters<typeof registerDefinitionBefore>[4]) =>
+  registerDefinitionBefore([first, second, use], 2, "wide", arch, options);
+if (scan() !== null) {
+  throw Error("partial writes must block the earlier constant");
+}
+second.expr = write("top", 7);
+if (scan()?.idx !== 0 || scan({ stopAtStackWrite: true }) !== null) {
+  throw Error("a changed stack pointer invalidates address copies");
+}
+second.exprs = [write("wide", 2), write("wide", 3), second.expr];
+if (scan()?.src !== (second.exprs[1] as AssignExpression).src) {
+  throw Error("use the final matching effect");
+}
+second.exprs = undefined;
+second.expr = undefined;
+second.opcode = IROpcode.CJmp;
+if (scan() !== null || scan({ fallthrough: true })?.idx !== 0) {
+  throw Error("conditional fallthrough must be explicit");
+}
+second.endAddr = 10;
+if (scan({ fallthrough: true }) !== null) {
+  throw Error("fallthrough cannot skip a gap");
+}
+second.opcode = IROpcode.Call;
+second.callStorage = { argumentRegisters: [], preservedRegisters: ["wide"] };
+if (scan() !== null || scan({ preserved: true })?.idx !== 0) {
+  throw Error("only verified preserved reads may cross a call");
+}
+if (registerDefinitionBefore([use], 0, "wide", arch) !== undefined) {
+  throw Error("entry is distinct from a blocked definition");
+}
+console.log(
+  "PASS register definitions obey aliases, effect order and boundaries",
+);

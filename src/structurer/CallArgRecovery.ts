@@ -1,3 +1,4 @@
+import { registerDefinitionBefore } from "../analysis/RegisterInputs.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -323,43 +324,32 @@ export class CallArgRecovery {
     regName: string,
     beforeIdx: number,
   ): ExprNode | undefined {
-    for (let k = beforeIdx - 1; k >= Math.max(0, beforeIdx - 100); k--) {
-      const inst = scan.insts[k];
-      if (
-        inst.opcode === IROpcode.Call || inst.isCall() ||
-        inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
-      ) {
-        break;
-      }
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
-      if (
-        !(dst instanceof RegisterExpression) ||
-        !this.sameRegister(dst.register.name, regName)
-      ) {
-        continue;
-      }
-
+    while (beforeIdx > 0) {
+      const def = registerDefinitionBefore(
+        scan.insts,
+        beforeIdx,
+        regName,
+        this.arch,
+      );
+      if (!def) return;
+      const { src, idx } = def;
+      const inst = scan.insts[idx];
       const address = addressOperand(inst);
-      if (address && !(inst.expr.src instanceof ConstantExpression)) {
+      if (address && !(src instanceof ConstantExpression)) {
         const mapped = scan.mapOperand(address);
-        if (mapped instanceof MemExpr) return mapped.expr;
-        return new UnaryExpr(
+        return mapped instanceof MemExpr ? mapped.expr : new UnaryExpr(
           [inst.addr, inst.endAddr],
           UnaryOperator.AddressOf,
           mapped,
         );
       }
-
-      if (inst.expr.src instanceof RegisterExpression) {
-        const next = inst.expr.src.register.name;
-        if (!this.sameRegister(next, regName)) {
-          return this.resolveRegisterStoreSource(scan, next, k);
-        }
-      }
-      return scan.mapExpr(inst.expr.src);
+      if (
+        !(src instanceof RegisterExpression) ||
+        this.sameRegister(src.register.name, regName)
+      ) return scan.mapExpr(src);
+      regName = src.register.name;
+      beforeIdx = idx;
     }
-    return undefined;
   }
 
   private mapConstantAddress(

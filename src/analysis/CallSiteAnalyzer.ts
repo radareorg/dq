@@ -1,3 +1,4 @@
+import { registerDefinitionBefore } from "./RegisterInputs.ts";
 import { recoverSolanaRustCall } from "../semantics/Solana.ts";
 // src/analysis/CallSiteAnalyzer.ts
 // Recovers typed callsite facts before high-level AST instruction mapping.
@@ -2285,38 +2286,14 @@ export class CallSiteAnalyzer {
     register: string,
     beforeIdx: number,
     stopAtStackWrite = false,
-  ): { src: IRExpression; idx: number } | undefined {
-    for (let idx = beforeIdx - 1; idx >= 0; idx--) {
-      const inst = this.ctx.currentInsts[idx];
-      if (instructionHasStateBarrier(inst)) return undefined;
-      if (
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-        inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Call ||
-        inst.isCall()
-      ) {
-        return undefined;
-      }
-      const effects = instructionExprs(inst);
-      for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
-        const effect = effects[effectIdx];
-        if (stopAtStackWrite && effect instanceof ConditionalEffectExpression) {
-          return;
-        }
-        if (!(effect instanceof AssignExpression)) continue;
-        const dst = effect.dst;
-        if (
-          stopAtStackWrite && dst instanceof RegisterExpression &&
-          this.ctx.callArgRecovery.isStackPointer(dst.register.name)
-        ) return;
-        if (
-          dst instanceof RegisterExpression &&
-          this.ctx.callArgRecovery.sameRegister(dst.register.name, register)
-        ) {
-          return { src: effect.src, idx };
-        }
-      }
-    }
-    return undefined;
+  ) {
+    return registerDefinitionBefore(
+      this.ctx.currentInsts,
+      beforeIdx,
+      register,
+      this.ctx.callArgRecovery.archModel(),
+      { stopAtStackWrite },
+    );
   }
 
   private previousStackStore(
