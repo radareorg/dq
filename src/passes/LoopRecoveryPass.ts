@@ -761,7 +761,7 @@ export class LoopRecoveryPass {
       for (let i = block.instructions.length - 1; i >= 0; i--) {
         const inst = block.instructions[i];
         if (typeof counter === "number") {
-          if (this.cilStoredLocal(inst) === counter) return inst;
+          if (inst.stackLocalWrite?.index === counter) return inst;
           continue;
         }
         if (
@@ -829,22 +829,8 @@ export class LoopRecoveryPass {
     blockInsts: IRInstruction[],
     idx: number,
   ): Counter | undefined {
-    const cilLocal = this.cilStoredLocal(inst);
-    if (cilLocal !== undefined) {
-      const prior = blockInsts.slice(Math.max(0, idx - 5), idx)
-        .filter((candidate) => !/^nop\b/i.test(this.disasm(candidate)));
-      const arithmetic = prior.some((candidate) =>
-        /^(?:add|sub)\b/i.test(this.disasm(candidate))
-      );
-      const readsSelf = prior.some((candidate) =>
-        this.cilLoadedLocal(candidate) === cilLocal
-      );
-      return arithmetic && readsSelf ? cilLocal : undefined;
-    }
-
-    // ESIL for CIL models evaluation-stack traffic through sp. Those updates
-    // are interpreter mechanics, never source induction variables.
-    if ((inst as any).cilInstruction === true) return undefined;
+    const local = inst.stackLocalWrite;
+    if (local !== undefined) return local?.selfUpdate ? local.index : undefined;
 
     const mnemonic = inst.mnemonic?.toLowerCase();
     const implicitStep = mnemonic === "inc" || mnemonic === "dec";
@@ -900,18 +886,6 @@ export class LoopRecoveryPass {
     return dst ?? storageOf(inst.operands[0]) ?? this.memoryTextLocation(inst);
   }
 
-  private disasm(inst: IRInstruction): string {
-    return inst.disasm?.trim() ?? "";
-  }
-
-  private cilStoredLocal(inst: IRInstruction): number | undefined {
-    return cilLocalOperand(this.disasm(inst), "stloc");
-  }
-
-  private cilLoadedLocal(inst: IRInstruction): number | undefined {
-    return cilLocalOperand(this.disasm(inst), "ldloc");
-  }
-
   private resolveAddressRegister(
     regName: string,
     blockInsts: IRInstruction[],
@@ -945,7 +919,7 @@ export class LoopRecoveryPass {
     destination?: string,
   ): IRMemoryRef | undefined {
     const display = inst.displayOperands;
-    let text = this.disasm(inst).toLowerCase();
+    let text = inst.disasm?.trim().toLowerCase() ?? "";
     if (destination !== undefined) {
       const parts = display && display.length >= 2
         ? display
@@ -1016,14 +990,4 @@ export class LoopRecoveryPass {
   private targetInLoop(target: number, loopBlocks: Set<number>): boolean {
     return loopBlocks.has(target);
   }
-}
-
-function cilLocalOperand(
-  disasm: string,
-  opcode: "ldloc" | "stloc",
-): number | undefined {
-  const match = disasm.match(
-    new RegExp(`^${opcode}(?:\\.(\\d+)|(?:\\.s)?\\s+(\\d+))$`, "i"),
-  );
-  return match ? Number(match[1] ?? match[2]) : undefined;
 }

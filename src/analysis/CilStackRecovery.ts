@@ -22,7 +22,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { containsCall } from "../ast/AstTraversal.ts";
+import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
 import {
@@ -34,6 +34,35 @@ interface FieldSignature {
   owner: string;
   name: string;
   type: string;
+}
+
+// The value and the address of a local have the same source spelling.
+// Only a value read can supply the counter or expand its definition.
+class LocalRef extends VarRefExpr {
+  constructor(
+    range: [number, number],
+    readonly index: number,
+    readonly byRef = false,
+  ) {
+    super(range, `l${index}`);
+  }
+}
+
+type LocalStore = { addr: number; value: ExprNode };
+
+function updatesLocal(value: ExprNode, index: number): boolean {
+  while (value instanceof CastExpr) value = value.expr;
+  if (!(value instanceof BinaryExpr)) return false;
+  if (value.op !== BinaryOperator.Add && value.op !== BinaryOperator.Sub) {
+    return false;
+  }
+  const readsLocal = (operand: ExprNode) => {
+    while (operand instanceof CastExpr) operand = operand.expr;
+    return operand instanceof LocalRef && !operand.byRef &&
+      operand.index === index;
+  };
+  return readsLocal(value.left) ||
+    value.op === BinaryOperator.Add && readsLocal(value.right);
 }
 
 export class CilStackRecovery {
@@ -52,7 +81,7 @@ export class CilStackRecovery {
 
     for (const block of blocks) {
       for (const inst of block.instructions) {
-        (inst as any).cilInstruction = true;
+        inst.stackLocalWrite = null;
         this.clearFacts(inst);
       }
     }
@@ -84,7 +113,7 @@ export class CilStackRecovery {
   }
 
   private processBlock(block: IRBasicBlock, stack: ExprNode[]): ExprNode[] {
-    const localValues = new Map<number, ExprNode>();
+    const localValues = new Map<number, LocalStore>();
     for (const inst of block.instructions) {
       this.processInstruction(inst, stack, localValues);
     }
@@ -94,63 +123,39 @@ export class CilStackRecovery {
   private processInstruction(
     inst: IRInstruction,
     stack: ExprNode[],
-    localValues: Map<number, ExprNode>,
+    localValues: Map<number, LocalStore>,
   ): void {
     const range: [number, number] = [inst.addr, inst.endAddr];
-    const disasm = String((inst as any).disasm || "").trim();
-    // DisassemblyParser's architecture-neutral mnemonic removes punctuation
-    // (`brfalse.s` -> `brfalses`, `conv.i4` -> `convi4`). CIL suffixes carry
-    // semantics, so always take the exact decoded opcode here.
-    const mnemonic = disasm.split(/\s+/)[0].toLowerCase();
+    const disasm = inst.disasm?.trim();
     if (!disasm) return;
-
-    const arg = indexOperand(disasm, "ldarg");
-    if (arg !== undefined) {
-      stack.push(new VarRefExpr(range, `a${arg}`));
-      (inst as any).cilSkip = true;
-      return;
-    }
-    const argAddress = indexOperand(disasm, "ldarga");
-    if (argAddress !== undefined) {
-      stack.push(new VarRefExpr(range, `a${argAddress}`));
-      (inst as any).cilSkip = true;
-      return;
-    }
-    const storeArg = indexOperand(disasm, "starg");
-    if (storeArg !== undefined) {
-      (inst as any).cilStatement = new AssignmentNode(
-        range,
-        new VarRefExpr(range, `a${storeArg}`),
-        popOrUnknown(stack, range),
-      );
-      return;
-    }
-
-    const local = indexOperand(disasm, "ldloc");
-    if (local !== undefined) {
-      stack.push(new VarRefExpr(range, `l${local}`));
-      (inst as any).cilSkip = true;
-      return;
-    }
-    const localAddress = indexOperand(disasm, "ldloca");
-    if (localAddress !== undefined) {
-      stack.push(new VarRefExpr(range, `l${localAddress}`));
-      (inst as any).cilSkip = true;
-      return;
-    }
-    const storeLocal = indexOperand(disasm, "stloc");
-    if (storeLocal !== undefined) {
+    // The normalized mnemonic loses punctuation in short forms like ldloc.0.
+    const slot = disasm.match(
+      /^(ldarga?|ldloca?|starg|stloc)(?:\.(\d+)|(?:\.s)?\s+(\d+))$/i,
+    );
+    if (slot) {
+      const op = slot[1].toLowerCase();
+      const index = Number(slot[2] ?? slot[3]);
+      const ref = op.includes("arg")
+        ? new VarRefExpr(range, "a" + index)
+        : new LocalRef(range, index, op === "ldloca");
+      if (op.startsWith("ld")) {
+        stack.push(ref);
+        (inst as any).cilSkip = true;
+        return;
+      }
       const value = popOrUnknown(stack, range);
-      (value as any).cilLocalDefinitionAddr = inst.addr;
-      localValues.set(storeLocal, value);
-      (inst as any).cilStatement = new AssignmentNode(
-        range,
-        new VarRefExpr(range, `l${storeLocal}`),
-        value,
-      );
+      if (op === "stloc") {
+        localValues.set(index, { addr: inst.addr, value });
+        inst.stackLocalWrite = {
+          index,
+          selfUpdate: updatesLocal(value, index),
+        };
+      }
+      (inst as any).cilStatement = new AssignmentNode(range, ref, value);
       return;
     }
 
+    const mnemonic = disasm.split(/\s+/)[0].toLowerCase();
     const constant = cilConstant(disasm, range);
     if (constant) {
       stack.push(constant);
@@ -341,7 +346,8 @@ export class CilStackRecovery {
       mnemonic === "brfalse" || mnemonic === "brfalse.s"
     ) {
       const rawValue = popOrUnknown(stack, range);
-      const expandedValue = expandedLocalValue(rawValue, localValues);
+      const store = expandableLocalStore(rawValue, localValues);
+      const expandedValue = store?.value ?? rawValue;
       const value = containsCall(expandedValue) ? rawValue : expandedValue;
       (inst as any).cilCondition = new BinaryExpr(
         range,
@@ -355,8 +361,7 @@ export class CilStackRecovery {
         expandedValue,
         new ConstExpr(range, 0),
       );
-      (inst as any).cilConditionProducerAddr = (expandedValue as any)
-        .cilLocalDefinitionAddr;
+      (inst as any).cilConditionProducerAddr = store?.addr;
       return;
     }
     const branch = branchOperator(mnemonic);
@@ -393,7 +398,7 @@ export class CilStackRecovery {
   private processCall(
     inst: IRInstruction,
     stack: ExprNode[],
-    localValues: Map<number, ExprNode>,
+    localValues: Map<number, LocalStore>,
     range: [number, number],
     disasm: string,
     mnemonic: string,
@@ -413,9 +418,7 @@ export class CilStackRecovery {
     method.parameters.forEach((parameter, index) => {
       if (!parameter.byRef) return;
       const argument = args[index + parameterOffset];
-      if (!(argument instanceof VarRefExpr)) return;
-      const local = argument.name.match(/^l(\d+)$/);
-      if (local) localValues.delete(Number(local[1]));
+      if (argument instanceof LocalRef) localValues.delete(argument.index);
     });
 
     const call = new CallExpr(range, method.raw, args);
@@ -433,7 +436,7 @@ export class CilStackRecovery {
     // initialization, not a discarded allocation expression.
     if (
       mnemonic !== "newobj" && method.isConstructor &&
-      args[0] instanceof VarRefExpr && /^l\d+$/.test(args[0].name)
+      args[0] instanceof LocalRef
     ) {
       const allocation = new CallExpr(range, method.raw, args.slice(1));
       allocation.callKind = "newobj";
@@ -511,7 +514,7 @@ export class CilStackRecovery {
   ): ExprNode[] {
     if (left.length !== right.length) return [];
     return left.map((value, index) =>
-      value.toString() === right[index].toString()
+      sameStackValue(value, right[index])
         ? value
         : new VarRefExpr([addr, addr], `stack${index}`)
     );
@@ -537,14 +540,8 @@ export class CilStackRecovery {
 }
 
 function isCilSpecificInstruction(inst: IRInstruction): boolean {
-  const disasm = String((inst as any).disasm || "");
+  const disasm = inst.disasm?.trim() ?? "";
   return /^(?:ldarga?|starg|ldloca?|stloc|ldc\.|ldnull|ldstr|callvirt|newobj|newarr|ldfld|ldflda|stfld|ldsfld|ldsflda|stsfld|ldlen|ldelema?|stelem|ldind|stind|brtrue|brfalse)\b/i
-    .test(disasm);
-}
-
-function isCilInstruction(inst: IRInstruction): boolean {
-  const disasm = String((inst as any).disasm || "");
-  return /^(?:ldarg|starg|ldloc|stloc|ldc\.|ldnull|ldstr|dup|pop|call(?:virt)?|newobj|newarr|ldfld|ldflda|stfld|ldsfld|ldsflda|stsfld|ldlen|ldelem|stelem|ldind|stind|brtrue|brfalse|beq|bne|bge|bgt|ble|blt|switch|ret|throw)\b/i
     .test(disasm);
 }
 
@@ -559,27 +556,36 @@ function unknown(range: [number, number]): VarRefExpr {
   return new VarRefExpr(range, "unknown");
 }
 
-function expandedLocalValue(
+function expandableLocalStore(
   value: ExprNode,
-  locals: Map<number, ExprNode>,
-): ExprNode {
-  if (!(value instanceof VarRefExpr)) return value;
-  const match = value.name.match(/^l(\d+)$/);
-  if (!match) return value;
-  return locals.get(Number(match[1])) ?? value;
+  locals: Map<number, LocalStore>,
+): LocalStore | undefined {
+  if (!(value instanceof LocalRef) || value.byRef) return;
+  const definition = locals.get(value.index);
+  // After l0 = l0 + 1 the condition reads the new value. Expanding its
+  // definition would apply the increment again or drop the assignment.
+  if (
+    !definition ||
+    someAst(
+      definition.value,
+      (node) => node instanceof LocalRef && node.index === value.index,
+    )
+  ) return;
+  return definition;
+}
+
+function sameStackValue(a: ExprNode, b: ExprNode): boolean {
+  if (a === b) return true;
+  if (a instanceof LocalRef || b instanceof LocalRef) {
+    return a instanceof LocalRef && b instanceof LocalRef &&
+      a.index === b.index && a.byRef === b.byRef;
+  }
+  return a.toString() === b.toString();
 }
 
 function sameStack(left: ExprNode[], right: ExprNode[]): boolean {
   return left.length === right.length &&
-    left.every((value, index) => value.toString() === right[index].toString());
-}
-
-function indexOperand(disasm: string, opcode: string): number | undefined {
-  const escaped = opcode.replace(".", "\\.");
-  const match = disasm.match(
-    new RegExp(`^${escaped}(?:\\.(\\d+)|(?:\\.s)?\\s+(\\d+))$`, "i"),
-  );
-  return match ? Number(match[1] ?? match[2]) : undefined;
+    left.every((value, index) => sameStackValue(value, right[index]));
 }
 
 function cilConstant(

@@ -455,6 +455,9 @@ export class IRInstruction {
   sourceStatement?: AstNode;
   sourceReturn?: ExprNode;
   sourceCondition?: ExprNode;
+  /** Evaluation-stack operations have no native counter. Null means the
+   * operation wrote no source local. An absent field leaves native IR in use. */
+  stackLocalWrite?: { index: number; selfUpdate: boolean } | null;
   readonly id: string;
   // optional original mnemonic string from disassembly (lowercased)
   public mnemonic?: string;

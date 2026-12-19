@@ -1,7 +1,13 @@
 import { decompileFunction } from "../src/engine/Decompiler.ts";
 import { createRenderer } from "../src/codegen/Renderers.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
-import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
+import {
+  type IRBasicBlock,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  TypeInfo,
+} from "../src/ir/IR.ts";
 import { Logger } from "../src/utils/Logger.ts";
 import { ScriptSession } from "../src/api/Script.ts";
 import { ConstExpr } from "../src/ast/HighLevelAST.ts";
@@ -51,6 +57,45 @@ if (
   createRenderer("constructor", client).constructor.name !== "CCodeGenerator"
 ) throw Error("inherited renderer factory accepted");
 console.log("PASS engine returns artifacts without printing or exporting");
+
+{
+  const fn = new IRFunction("countdown", 0x100);
+  const pre = fn.createBlock(0x100);
+  const body = fn.createBlock(0x102);
+  const exit = fn.createBlock(0x109);
+  pre.addSuccessor(body);
+  body.addSuccessor(body);
+  body.addSuccessor(exit);
+  function emit(block: IRBasicBlock, disasm: string, opcode = IROpcode.Assign) {
+    const addr = block.endAddr;
+    const inst = new IRInstruction(
+      addr,
+      addr + (opcode === IROpcode.CJmp ? 2 : 1),
+      opcode,
+    );
+    inst.disasm = disasm;
+    block.addInstruction(inst);
+    return inst;
+  }
+  emit(pre, "ldc.i4.2");
+  emit(pre, "stloc.0");
+  for (const op of ["ldloc.0", "ldc.i4.1", "sub", "stloc.0", "ldloc.0"]) {
+    emit(body, op);
+  }
+  const branch = emit(body, "brtrue.s 0x102", IROpcode.CJmp);
+  branch.jump = body.addr;
+  branch.fail = exit.addr;
+  emit(exit, "ret", IROpcode.Ret);
+  const result = decompileFunction(fn, client, "csharp");
+  const code = result.renderer.generateFunction(result.ast);
+  if (
+    result.loops[0]?.counter !== 0 || !code.includes("l0 != 0") ||
+    code.split("l0 - 1").length !== 2
+  ) throw Error(code);
+  console.log(
+    "PASS C# loop tests the updated local without a second decrement",
+  );
+}
 
 const script = new ScriptSession(
   "hooks.js",

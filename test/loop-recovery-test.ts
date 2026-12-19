@@ -5,6 +5,7 @@ import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
 import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
 import { simplifyRegionLoops } from "../src/structurer/LoopRegions.ts";
 import { buildFunctionFacts } from "../src/analysis/FunctionFacts.ts";
+import { CilStackRecovery } from "../src/analysis/CilStackRecovery.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -249,24 +250,68 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
       addressed.counter.offset === -8 && addressed.counter.size === 32,
   );
   tail.instructions.shift();
-  const load = new IRInstruction(0x128, 0x12c, IROpcode.Nop);
-  load.disasm = "ldloc.0";
-  const add = new IRInstruction(0x12c, 0x130, IROpcode.Add);
-  add.disasm = "add";
-  const store = assign(0x130, regExpr("sp"), numExpr(0));
-  store.disasm = "stloc.0";
-  pre.instructions[0] = assign(0x100, regExpr("sp"), numExpr(0));
-  pre.instructions[0].disasm = "stloc.0";
-  tail.instructions.splice(0, 1, load, add, store);
-  const [local] = new LoopRecoveryPass().analyze(fn);
-  assert(
-    "CIL local zero is a valid counter",
-    local.counter === 0 &&
-      local.initInst === pre.instructions[0] && local.iterInst === store,
-  );
-  tail.instructions.splice(0, 2);
   pre.instructions[0] = initInst;
   tail.instructions[0] = iterInst;
+}
+{
+  function localLoop(ops: string[], index = 0) {
+    const fn = new IRFunction("localLoop", 0x500);
+    const pre = fn.createBlock(0x500);
+    const loop = fn.createBlock(0x510);
+    const exit = fn.createBlock(0x560);
+    function emit(block: IRBasicBlock, disasm: string) {
+      // The interpreter stack pointer itself looks like a native counter.
+      const inst = assign(
+        block.endAddr,
+        regExpr("sp"),
+        new BinaryOpExpression("+", regExpr("sp"), numExpr(4)),
+      );
+      inst.disasm = disasm;
+      block.addInstruction(inst);
+      return inst;
+    }
+    emit(pre, "ldc.i4.0");
+    const init = emit(pre, "stloc " + index);
+    for (const op of ops) emit(loop, op);
+    const step = emit(loop, "stloc.s " + index);
+    emit(loop, "ldloc.s " + index);
+    const branch = cjmp(loop.endAddr, "ne", loop.addr, exit.addr);
+    branch.disasm = "brtrue.s 0x510";
+    loop.addInstruction(branch);
+    pre.addSuccessor(loop);
+    loop.addSuccessor(loop);
+    loop.addSuccessor(exit);
+    new CilStackRecovery().apply(fn);
+    const [fact] = new LoopRecoveryPass().analyze(fn);
+    return { fact, init, step };
+  }
+  const increment = ["ldloc.0", "ldc.i4.1", "add"];
+  for (const ops of [increment, [...increment, "nop", "nop", "nop", "nop"]]) {
+    const { fact, init, step } = localLoop(ops);
+    assert(
+      "CIL local zero survives " + ops.join(" "),
+      fact.counter === 0 && fact.initInst === init && fact.iterInst === step,
+    );
+  }
+  assert(
+    "a converted decrement keeps the numeric local index",
+    localLoop(["ldloc.s 12", "ldc.i4.1", "sub", "conv.i4"], 12).fact.counter ===
+      12,
+  );
+  for (
+    const ops of [
+      [...increment, "pop", "ldc.i4.7"],
+      ["ldc.i4.1", "ldloc.0", "sub"],
+      ["ldloc.1", "ldc.i4.1", "add"],
+      ["ldloca.s 0", "ldc.i4.1", "add"],
+    ]
+  ) {
+    const { fact } = localLoop(ops);
+    assert(
+      ops.join(" ") + " does not update local zero",
+      fact.counter === undefined && !fact.iterInst && !fact.initInst,
+    );
+  }
 }
 {
   const call = new IRInstruction(0x104, 0x108, IROpcode.Call);

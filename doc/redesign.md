@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-2c. Use the value consumed by a local store to
-identify a loop update. Test a discarded sum, a delayed store and
-reversed subtraction. Decode local indexes once in the CIL adapter.
+**Next up** — STORAGE-2d. Check which address definition reaches an
+indirect update. Test a copied pointer, an intervening register write
+and a call. Separate target operand decoding from loop recovery.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -344,8 +344,8 @@ Some simplification necessarily belongs at different representation levels, but 
 
 ## 8. Other smells worth addressing
 
-- **Duplicated analysis.** CIL stack recovery ran twice during ordinary C# decompilation, in [Decompiler.ts:198](../src/engine/Decompiler.ts#L198) and [Structurer.ts:472](../src/analysis/Structurer.ts#L472).
-- **Untyped metadata.** There are 605 occurrences of `as any` in `src/`. CIL recovery alone accounts for 59. Introduce typed instruction facts and function contexts.
+- **Duplicated analysis.** The [engine](../src/engine/Decompiler.ts) and the [structurer](../src/analysis/Structurer.ts) both run CIL stack recovery. LANG-1 covers the direct structuring entry point too.
+- **Untyped metadata.** The initial audit counted 605 uses of `as any` in `src/`. STORAGE-2c cut CIL recovery from 59 to 49. Reuse typed instruction fields before adding another metadata container.
 - **Two AST cloning implementations.** [Clone.ts](../src/ast/Clone.ts) and [HighLevelAST.ts](../src/ast/HighLevelAST.ts#L582) have different sharing semantics. Establish one explicit cloning contract.
 - **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
 - **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
@@ -421,7 +421,7 @@ Report production line changes separately from tests and documentation.
     keys and the duplicate initializer and iterator locations.
   - [x] **STORAGE-2b** Stop initializer lookup at intervening writes that
     may change the counter. Keep earlier assignments across disjoint writes.
-  - [ ] **STORAGE-2c** Replace the five-instruction CIL mnemonic search
+  - [x] **STORAGE-2c** Replace the five-instruction CIL mnemonic search
     with the actual value consumed by the local store. Keep decoding in
     `CilStackRecovery`.
   - [ ] **STORAGE-2d** Validate the reaching address definition before
@@ -501,7 +501,10 @@ Report production line changes separately from tests and documentation.
 ### P3 · Language recovery and rendering
 
 - [ ] **LANG-1** Run CIL stack recovery once. Test both direct structuring
-  and the full C# pipeline (§8).
+  and the full C# pipeline (§8). Reuse `sourceStatement` and
+  `sourceCondition` for equivalent facts. Check that the expanded loop
+  condition still consumes its producer exactly once. Keep fresh analysis
+  possible after edits to the same IR function.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
@@ -1242,3 +1245,39 @@ The build, 14 focused type checks, 249 unit files, runtime checks, 60 round
 trips (336 executions), 232 integration specs and 11 native parity checks
 passed. All 83 sampled outputs matched `eef4bd5`. This stage added 27 net
 production lines and 77 test lines.
+
+### STORAGE-2c · Use the value consumed by the local store
+
+[CIL recovery](../src/analysis/CilStackRecovery.ts) decodes short and long
+local and argument forms in one place. A private `LocalRef` retains the
+numeric index and distinguishes the address from the value even when
+both print as `l0`. Stack joins, by-reference calls, constructors and
+condition expansion use those facts. The store owns its instruction
+address. Two stores of a duplicated value can have different addresses.
+
+Loop recovery consumes `stackLocalWrite` in place of the untyped
+`cilInstruction` flag and a second disassembly parser. A null value
+marks stack traffic with no source local write. An absent field leaves
+native IR analysis in control. A store reports whether the value
+updates that local. Reversed subtraction and discarded arithmetic do
+not qualify. Converted decrements and delayed stores still qualify.
+
+An engine probe caught a second problem. After decrementing `l0`, the
+generated condition subtracted one again. Expanding a self-dependent
+definition also dropped updates from the body of a bare loop. Read
+the stored local in both cases. The [engine test](../test/decompiler-engine-test.ts)
+checks the generated countdown. The [if/else tests](../test/ifelse-synthesizer-test.ts)
+now throw on unexpected operand mapping. Their previous callbacks
+returned `undefined` and failed type checking on `390aed9`.
+
+The CIL checks use synthetic instructions. A separate matrix covered
+1,485 combinations of local indexes, operand forms, operations and
+delays. The stack merger still compares printed expressions for
+non-local values. LANG-1 tracks the second recovery run and duplicate
+statement and condition fields.
+
+The build, 19 focused type checks, 249 unit files, runtime checks, 60 round
+trips (336 executions), 232 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `eef4bd5`. The mixed-width and
+sign-extension probes passed again at `-O0` and `-O2`. This stage removed
+27 net production lines and added 109 test lines.

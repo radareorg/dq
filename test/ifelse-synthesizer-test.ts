@@ -26,6 +26,10 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
+function unexpectedOperand(): never {
+  throw new Error("this CFG has no machine operand to map");
+}
+
 {
   const first = new BlockNode([0x200, 0x204], [
     new GotoNode([0x200, 0x204], 0x110),
@@ -116,7 +120,7 @@ const synthesized = new IfElseSynthesizer().synthesizeFromCfgDiamonds(
   stmts,
   fn,
   [],
-  () => undefined,
+  unexpectedOperand,
 );
 
 assert(
@@ -187,7 +191,7 @@ assert(
     body,
     diamond,
     [precedingBranch, actualBranch],
-    () => undefined,
+    unexpectedOperand,
   );
   const result = body[0] as IfNode;
   assert(

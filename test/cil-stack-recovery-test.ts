@@ -111,6 +111,21 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
 
 {
   const insts = recover([
+    { disasm: "ldc.i4.1", type: "load" },
+    { disasm: "dup", type: "load" },
+    { disasm: "stloc.0", type: "store" },
+    { disasm: "stloc.1", type: "store" },
+    { disasm: "ldloc.0", type: "load" },
+    { disasm: "brtrue.s 0x1020", type: "cjmp", size: 2 },
+  ]);
+  assert(
+    "two stores of a duplicated value keep distinct producer addresses",
+    insts[5].cilConditionProducerAddr === insts[2].addr,
+  );
+}
+
+{
+  const insts = recover([
     { disasm: "ldc.i4.0", type: "load" },
     { disasm: "stloc.1", type: "store" },
     { disasm: "ldloca.s 1", type: "load" },
