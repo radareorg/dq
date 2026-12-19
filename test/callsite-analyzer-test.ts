@@ -349,6 +349,52 @@ function analyzer(
     "an indexed write through a stack pointer copy can overwrite a variadic spill",
     dynamic.args.length === 1 && !dynamic.consumedAddrs?.includes(indexed.addr),
   );
+  const throughCopy = (offset: number, bits: number) =>
+    new IRInstruction(
+      0x400c,
+      0x4010,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new MemoryExpression(new IRMemoryRef(copy, offset, undefined, 1, bits)),
+        numberConst(42),
+      ),
+    );
+  const adjacent = analyzer(
+    [instructions[0], copySp, instructions[2], throughCopy(8, 64), invoke],
+    undefined,
+    metadata,
+  ).recoverCallArgs(invoke);
+  assert(
+    "adjacent variadic words through the stack pointer and a copy survive",
+    adjacent.args.map((arg: any) => arg.value).join(",") === "1,7,42",
+  );
+  const partial = throughCopy(4, 32);
+  const overwritten = analyzer(
+    [instructions[0], copySp, instructions[2], partial, invoke],
+    undefined,
+    metadata,
+  ).recoverCallArgs(invoke);
+  assert(
+    "a partial write through a stack copy invalidates the variadic word",
+    overwritten.args.length === 1 &&
+      !overwritten.consumedAddrs?.includes(partial.addr),
+  );
+  const stale = analyzer(
+    [
+      instructions[0],
+      copySp,
+      assignReg(0x4008, "sp", numberConst(0x1000)),
+      throughCopy(0, 64),
+      invoke,
+    ],
+    undefined,
+    metadata,
+  ).recoverCallArgs(invoke);
+  assert(
+    "a pointer copied before a stack adjustment no longer names outgoing slots",
+    stale.args.length === 1,
+  );
   invoke.callSummary.variadicOnStack = false;
   const registers = analyzer(instructions, undefined, metadata).recoverCallArgs(
     invoke,
@@ -909,9 +955,11 @@ const stackStore = (addr: number, offset: number, value: any): IRInstruction =>
     addr,
     addr + 4,
     IROpcode.Assign,
-    [new IRMemoryRef(esp, offset, undefined, 1, 4)],
+    [new IRMemoryRef(esp, offset, undefined, 1, 4, undefined, "bytes")],
     new AssignExpression(
-      new MemoryExpression(new IRMemoryRef(esp, offset, undefined, 1, 4)),
+      new MemoryExpression(
+        new IRMemoryRef(esp, offset, undefined, 1, 4, undefined, "bytes"),
+      ),
       value,
     ),
   );
@@ -992,6 +1040,16 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
     }
   }
   example([store(0x1008, fixed, 7)], true, false);
+  const unsized = store(0x1008, new IRMemoryRef(sp), 7);
+  unsized.expr = undefined;
+  unsized.opType = undefined;
+  example([unsized], true, false);
+  unsized.opType = "store";
+  const unknown = [unsized, call(0x1010, "foo")];
+  assert(
+    "reading an operand-only copy never assigns a width to a decoded store",
+    !analyzer(unknown, undefined, r2).recoverCallArgs(unknown[1]).args.length,
+  );
   example([store(0x1000, indexed, 42)], false);
   example([store(0x1000, indexed, 42), store(0x1008, fixed, 7)], true);
   example([store(0x1008, fixed, 7), store(0x100c, indexed, 42)], false);
@@ -1010,6 +1068,36 @@ for (const [base, index] of [["esp", "ecx"], ["top", "cursor"]]) {
     [guarded.expr!],
   );
   example([store(0x1008, fixed, 7), guarded], false);
+
+  for (const offset of [2, 0]) {
+    const half = new IRMemoryRef(sp, offset, undefined, 1, 16);
+    const write = store(0x100c, half, 42);
+    const invoke = call(0x1010, "foo");
+    const insts = [
+      store(0x1008, fixed, 7),
+      write,
+      invoke,
+      new IRInstruction(0x1014, 0x1018, IROpcode.Ret),
+    ];
+    const fn = new IRFunction("partial", insts[0].addr);
+    for (const inst of insts) fn.addInstruction(inst, fn.addr);
+    const snapshots = new ReachingDefsPass(arch).analyze(fn);
+    for (const facts of [undefined, snapshots]) {
+      const fact = analyzer(insts, facts, r2).analyze().get(invoke.addr)!;
+      assert(
+        "a partial overwrite cannot supply or consume a full argument",
+        !fact.args.length && !fact.consumedAddrs?.length,
+      );
+    }
+    const code = new CCodeGenerator().generateFunction(
+      new Structurer(r2 as any).structure(fn, snapshots),
+    );
+    assert(
+      "keep both writes to the partial argument through " + base,
+      code.includes("foo();") && code.includes("= 42;") &&
+        code.includes("= 7;"),
+    );
+  }
 }
 
 {

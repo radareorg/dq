@@ -21,6 +21,7 @@ import {
   MemoryExpression,
   memoryReference,
   RegisterExpression,
+  storeReference,
   UnaryOpExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
@@ -52,6 +53,7 @@ import { ControlFlowSynthesizer } from "../structurer/ControlFlowSynthesizer.ts"
 import { ExprMapper } from "../structurer/ExprMapper.ts";
 import {
   hasDynamicStackStore,
+  OutgoingStackSlots,
   stackSlotFromMemoryRef,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
@@ -1898,6 +1900,11 @@ export class CallSiteAnalyzer {
     callIdx: number,
   ): Array<{ arg: ExprNode; consumedAddr?: number }> {
     const found = new Map<number, { arg: ExprNode; consumedAddr?: number }>();
+    const recovery = this.ctx.callArgRecovery;
+    const slots = new OutgoingStackSlots(
+      recovery.archModel(),
+      recovery.partialStackStores,
+    );
     const block = this.ctx.instructionBlocks?.get(
       this.ctx.currentInsts[callIdx]?.addr,
     );
@@ -1908,20 +1915,15 @@ export class CallSiteAnalyzer {
         this.ctx.instructionBlocks &&
         this.ctx.instructionBlocks.get(inst.addr) !== block
       ) break;
-      if (instructionHasStateBarrier(inst)) break;
-      if (
-        inst.opcode === IROpcode.Call || inst.isCall() ||
-        inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Jmp
-      ) {
-        break;
-      }
-      const isOutgoing = (base: string) =>
-        this.isStackPointerValue(base, j, new Set());
-      if (hasDynamicStackStore(inst, isOutgoing)) break;
-      for (const e of instructionExprs(inst)) {
+      const effects = slots.effects(inst);
+      if (!effects) break;
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const e = effects[i];
         if (!(e instanceof AssignExpression)) continue;
-        const mr = memoryReference(e.dst);
-        if (!mr?.base || mr.offset < 0 || !isOutgoing(mr.base.name)) continue;
+        const mr = storeReference(inst, e);
+        if (!mr?.base) continue;
+        const base = this.stackPointerSource(mr.base, j);
+        if (!base || !slots.accept(inst, mr, base)) continue;
         const offset = mr.offset;
         if (found.has(offset)) continue;
         // Frame registers are never arguments: a store of fp/lr/sp is a
@@ -1960,9 +1962,8 @@ export class CallSiteAnalyzer {
       }
     }
 
-    const slotSize = 8;
     const run: Array<{ arg: ExprNode; consumedAddr?: number }> = [];
-    for (let off = 0; found.has(off); off += slotSize) {
+    for (let off = 0; found.has(off); off += slots.stride) {
       run.push(found.get(off)!);
     }
     return run;
@@ -2047,22 +2048,25 @@ export class CallSiteAnalyzer {
     }
   }
 
-  private isStackPointerValue(
-    register: string,
+  private stackPointerSource(
+    register: IRRegister,
     beforeIdx: number,
-    visited: Set<string>,
-  ): boolean {
-    if (this.ctx.callArgRecovery.isStackPointer(register)) return true;
-    const key = register.toLowerCase();
-    if (visited.has(key)) return false;
-    visited.add(key);
-    const definition = this.previousRegisterDefinition(register, beforeIdx);
-    return definition?.src instanceof RegisterExpression &&
-      this.isStackPointerValue(
-        definition.src.register.name,
-        definition.idx,
-        visited,
+  ): IRRegister | undefined {
+    // Each copy moves strictly backwards, even when a register is reused.
+    while (!this.ctx.callArgRecovery.isStackPointer(register.name)) {
+      const def = this.previousRegisterDefinition(
+        register.name,
+        beforeIdx,
+        true,
       );
+      if (
+        !(def?.src instanceof RegisterExpression) ||
+        def.src.register.size !== register.size
+      ) return;
+      register = def.src.register;
+      beforeIdx = def.idx;
+    }
+    return register;
   }
 
   /**
@@ -2312,6 +2316,7 @@ export class CallSiteAnalyzer {
   private previousRegisterDefinition(
     register: string,
     beforeIdx: number,
+    stopAtStackWrite = false,
   ): { src: IRExpression; idx: number } | undefined {
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
       const inst = this.ctx.currentInsts[idx];
@@ -2326,8 +2331,15 @@ export class CallSiteAnalyzer {
       const effects = instructionExprs(inst);
       for (let effectIdx = effects.length - 1; effectIdx >= 0; effectIdx--) {
         const effect = effects[effectIdx];
+        if (stopAtStackWrite && effect instanceof ConditionalEffectExpression) {
+          return;
+        }
         if (!(effect instanceof AssignExpression)) continue;
         const dst = effect.dst;
+        if (
+          stopAtStackWrite && dst instanceof RegisterExpression &&
+          this.ctx.callArgRecovery.isStackPointer(dst.register.name)
+        ) return;
         if (
           dst instanceof RegisterExpression &&
           this.ctx.callArgRecovery.sameRegister(dst.register.name, register)
@@ -2850,11 +2862,14 @@ export class CallSiteAnalyzer {
   ): { arg: ExprNode; consumedAddr?: number } | undefined {
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const prev = this.ctx.currentInsts[j];
-      if (instructionHasStateBarrier(prev)) break;
+      if (
+        instructionHasStateBarrier(prev) ||
+        this.ctx.callArgRecovery.partialStackStores.has(prev.addr)
+      ) break;
       if (
         hasDynamicStackStore(
           prev,
-          (base) => this.isStackPointerValue(base, j, new Set()),
+          (base) => !!this.stackPointerSource(base, j),
         )
       ) break;
       if (!(prev.expr instanceof AssignExpression)) continue;

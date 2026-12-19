@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — STORAGE-1c. Reject incomplete stack arguments and preserve
-the writes in the rendered program (§6).
+**Next up** — NATIVE-1. Compare storage, memory lifting and reaching
+definitions in Deno and both CFabric compilation modes.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -390,17 +390,30 @@ behavior change justifies an update.
   ABI. Remove the four-byte and six-argument assumptions in `StackArguments` (§2).
 - [x] **ABI-5** Use profile aliases in `TypePropagator` and explicit or unknown
   result storage in `PrologueEpilogueFilter` (§2).
-- [ ] **STORAGE-1** Unify storage identity including space, base, index, scale,
+- [x] **STORAGE-1** Unify IR storage identity including space, base, index, scale,
   offset and width. Provide distinct exact, overlap and may-alias queries (§6).
   - [x] **STORAGE-1a** Define storage relations over IR operands and apply
     them to stack load forwarding.
   - [x] **STORAGE-1b** Key reaching definitions by location. Preserve editable
     snapshots and require matching store widths across paths.
-  - [ ] **STORAGE-1c** Use typed slots for outgoing arguments. Keep partial
+  - [x] **STORAGE-1c** Use typed slots for outgoing arguments. Keep partial
     and uncertain stores visible with and without snapshots.
+- [ ] **NATIVE-1** Restore CFabric parity for the storage passes and add
+  the storage relation tests to the native parity suite (§6).
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
+  - [ ] **LIFT-1a** Replace `InstructionMapper.zeroedRegister` with a typed
+    register write. Cover two- and three-operand forms, partial writes and
+    distinct source reads. Preserve other effects of the same instruction.
+- [ ] **STORAGE-2** Retire remaining text keys for memory (§6).
+  - [ ] Use signed displacements in `LoopRecoveryPass.sameMemoryLocation`.
+    Test opposite offsets from the same base before removing the absolute
+    value comparison.
+  - [ ] Replace `TypePropagator.memoryKey`'s printed AST with stable address
+    facts. Obtain frame roles from the register profile.
+  - [ ] Separate local names from access widths in `StackSlotNameMap`.
+    A narrow access can name part of a larger local.
 - [ ] **VALUE-1** Implement the shared value queries over existing reaching
   definitions and CFGs. Expose definitions, uses, constants, dominance, alias
   and effect queries (§5).
@@ -782,5 +795,46 @@ snapshot retains the original location.
 The first build passed 249 unit files, 232 integration specs, runtime
 checks and all 60 round trips. Eight native samples and 75 integration
 outputs matched `b88e320` byte for byte. The later snapshot isolation
-fix passed the focused type checks and six relevant unit files. Repeat
-the full run with STORAGE-1c. This stage added 142 net production lines.
+fix passed the focused type checks and six relevant unit files. The full
+STORAGE-1c run includes that fix. This stage added 142 net production lines.
+
+### STORAGE-1c · Partial outgoing stack writes
+
+On a 32-bit stack, store 7 at offset 0, then write the 16-bit value 42 at
+offset 2 or 0. The old scan produced `foo(7)` or `foo(42)` and both stores
+disappeared. Neither value accounts for all bytes reaching the call.
+
+[OutgoingStackSlots](../src/structurer/StackSlot.ts) checks writes from
+the call backwards. Fixed and variadic recovery require an aligned word
+of the ABI slot width with no later overlapping write. Both use the ABI
+stride. The per-function recovery records which instructions the prologue
+filter must keep. Leave the argument unresolved until an analysis can
+reconstruct the complete value.
+
+A proven copy of the stack pointer refers to the same outgoing area.
+Comparing the copy as an unrelated pointer lost the first of two adjacent
+arguments. Follow same-width register copies back to their source, stopping
+at a stack change. [IR store references](../src/ir/IR.ts) also supply the
+source width for bare register and constant copies. A decoded store can
+truncate its source and still needs an explicit width.
+
+[Call-site tests](../test/callsite-analyzer-test.ts) exercise both offsets
+with and without snapshots, check the rendered stores with `esp` and a
+renamed `top` register, and cover adjacent, overlapping and stale pointer
+copies. The cdecl fixture now declares its four-byte stores in bytes.
+The IR constructor defaults to bits. Existing assertions are unchanged.
+
+A separate check compared the three storage relations with explicit byte
+sets for all 1,048,576 pairs of starts and widths in an eight-bit address
+space using widths of 1, 2, 4 and 8 bytes. All agreed, including wraparound
+and equivalent negative displacements.
+
+The optional native tests uncovered two compiler limitations. At
+`b88e320` CFabric rejects `this` in default parameter values in
+`ArchModel`. The new replay maps also use unsupported generic class
+and type alias syntax. NATIVE-1 tracks both issues.
+
+The build, focused type checks, 249 unit files, 232 integration specs
+(zero skips), runtime checks and 60 round trips across 336 rebuilt program
+runs passed. Eight native samples and 75 integration outputs matched
+`b88e320` byte for byte. This stage added 82 net production lines.

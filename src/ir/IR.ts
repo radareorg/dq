@@ -730,6 +730,29 @@ export function storeFromOperands(
   if (value) return new AssignExpression(new MemoryExpression(dst), value);
 }
 
+/** Bare IR copies write the whole operand. Decoded stores can truncate it. */
+export function storeReference(
+  inst: IRInstruction,
+  effect: AssignExpression,
+): IRMemoryRef | undefined {
+  const ref = memoryReference(effect.dst);
+  if (
+    !ref || ref.size !== undefined || inst.opType ||
+    inst.opcode !== IROpcode.Assign
+  ) return ref;
+  const src = effect.src;
+  const size = src instanceof RegisterExpression
+    ? src.register.size
+    : src instanceof ConstantExpression
+    ? src.constant.size
+    : undefined;
+  if (!size) return ref;
+  return Object.assign(new IRMemoryRef(), ref, {
+    size,
+    sizeUnit: "bits" as const,
+  });
+}
+
 /** A device read is an observable operation even if its value is unused. */
 export function expressionHasHardwareRead(expr: IRExpression): boolean {
   if (expr instanceof MemoryExpression) return !!expr.memref.hardwareRegister;

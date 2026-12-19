@@ -5,6 +5,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   instructionHasStateBarrier,
   IRConstant,
@@ -14,9 +15,8 @@ import {
   IROpcode,
   type IROperand,
   MemoryExpression,
-  memoryReference,
   RegisterExpression,
-  storeFromOperands,
+  storeReference,
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import {
@@ -30,7 +30,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { hasDynamicStackStore } from "./StackSlot.ts";
+import { hasDynamicStackStore, OutgoingStackSlots } from "./StackSlot.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
 import { isLeaMnemonic } from "../arch/Instructions.ts";
@@ -58,6 +58,8 @@ export class CallArgRecovery {
   private r2?: Radare2Interface;
   private arch: ArchModel;
   private loggedArchDiagnostics = false;
+  /** Outgoing writes that cannot be represented by one complete argument. */
+  readonly partialStackStores = new Set<number>();
 
   constructor(r2?: Radare2Interface, arch = ArchModel.fromRadare2(r2)) {
     this.r2 = r2;
@@ -160,35 +162,25 @@ export class CallArgRecovery {
     mapOperandFn: (op: IROperand, suppressString?: boolean) => ExprNode,
   ): { args: ExprNode[]; consumedAddrs: number[] } {
     const stores = new Map<number, { mapped: ExprNode; addr: number }>();
-    let stackBase: string | undefined;
+    const slots = new OutgoingStackSlots(this.arch, this.partialStackStores);
     const paramTypes = this.calleeParamTypes(insts[callIdx]);
 
     for (let k = callIdx - 1; k >= Math.max(0, callIdx - 100); k--) {
       try {
         const pi = insts[k];
         if (!pi) break;
-        if (
-          pi.opcode === IROpcode.Call || pi.isCall() ||
-          pi.opcode === IROpcode.CJmp || pi.opcode === IROpcode.Jmp
-        ) {
-          break;
-        }
-
-        if (
-          hasDynamicStackStore(pi, (base) => this.arch.isStackPointer(base))
-        ) break;
-        const store = pi.expr ?? storeFromOperands(pi);
+        const effects = slots.effects(pi);
+        if (!effects || effects.length > 1) break;
+        const store = effects[0];
         if (!(store instanceof AssignExpression)) continue;
-        const mr = memoryReference(store.dst);
-        if (!mr?.base) continue;
-        const bname = mr.base.name;
-        if (!this.arch.isStackPointer(bname)) continue;
-        stackBase ??= bname;
+        const mr = storeReference(pi, store);
+        if (!mr) continue;
+        if (
+          !hasFixedBaseOffset(mr) || !this.arch.isStackPointer(mr.base.name)
+        ) break;
+        if (!slots.accept(pi, mr)) continue;
         const off = mr.offset;
-        if (off < 0 || stores.has(off)) continue;
-
-        const slot = this.pointerSizeForRegister(bname);
-        const argIdx = Math.floor(off / slot);
+        const argIdx = off / slots.stride;
         const mapped = this.mapStackStoreSource(
           store.src,
           insts,
@@ -208,8 +200,7 @@ export class CallArgRecovery {
 
     const args: ExprNode[] = [];
     const consumedAddrs: number[] = [];
-    const slotSize = this.pointerSizeForRegister(stackBase);
-    for (let off = 0; stores.has(off); off += slotSize) {
+    for (let off = 0; stores.has(off); off += slots.stride) {
       const store = stores.get(off)!;
       args.push(store.mapped);
       consumedAddrs.push(store.addr);
@@ -262,7 +253,9 @@ export class CallArgRecovery {
       ) {
         break;
       }
-      if (hasDynamicStackStore(pi, (base) => this.arch.isStackPointer(base))) {
+      if (
+        hasDynamicStackStore(pi, (base) => this.arch.isStackPointer(base.name))
+      ) {
         break;
       }
       if (String(pi.mnemonic || "").toLowerCase() !== "push") {

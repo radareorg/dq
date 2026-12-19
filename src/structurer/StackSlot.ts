@@ -6,12 +6,17 @@ import {
   ConditionalEffectExpression,
   hasFixedBaseOffset,
   instructionExprs,
+  instructionHasStateBarrier,
   IRExpression,
   IRInstruction,
   IRMemoryRef,
+  IROpcode,
+  IRRegister,
   memoryReference,
+  RegisterExpression,
   storeFromOperands,
 } from "../ir/IR.ts";
+import { mayAlias, sameStorage, storageBitWidth } from "../ir/Storage.ts";
 import {
   ArchModel,
   canonicalFrameBase,
@@ -37,6 +42,61 @@ export interface StackSlotFact {
   id: StackSlotId;
   sourceName?: string;
   provenance: StackSlotProvenance;
+}
+
+/** Walk outgoing writes from the call backwards. Each candidate must
+ * provide a complete word that no later write could have changed. */
+export class OutgoingStackSlots {
+  private later: IRMemoryRef[] = [];
+  readonly stride: number;
+
+  constructor(private arch: ArchModel, private retain: Set<number>) {
+    this.stride = arch.stackSlotSize();
+  }
+
+  /** Stop when control or the stack pointer could have changed. */
+  effects(inst: IRInstruction): IRExpression[] | undefined {
+    if (
+      inst.isCall() || inst.isJump() || inst.isReturn() ||
+      instructionHasStateBarrier(inst)
+    ) return;
+    const effects = instructionExprs(inst);
+    if (!effects.length) {
+      const store = storeFromOperands(inst);
+      return store ? [store] : [];
+    }
+    for (const e of effects) {
+      if (
+        e instanceof ConditionalEffectExpression ||
+        (e instanceof AssignExpression && e.dst instanceof RegisterExpression &&
+          this.arch.isStackPointer(e.dst.register.name))
+      ) return;
+    }
+    return effects;
+  }
+
+  accept(inst: IRInstruction, ref: IRMemoryRef, base = ref.base): boolean {
+    // Compare copies of the stack pointer in the same coordinate system.
+    if (base !== ref.base) {
+      ref = Object.assign(new IRMemoryRef(), ref, { base });
+    }
+    const overwrite = this.later.find((other) =>
+      mayAlias(other, ref, this.arch)
+    );
+    this.later.push(ref);
+    if (ref.offset < 0 || overwrite && sameStorage(overwrite, ref, this.arch)) {
+      return false;
+    }
+    if (
+      overwrite || !hasFixedBaseOffset(ref) || ref.base.temporary ||
+      ref.hardwareRegister || inst.opcode === IROpcode.Cmov ||
+      ref.offset % this.stride || storageBitWidth(ref) !== this.stride * 8
+    ) {
+      this.retain.add(inst.addr);
+      return false;
+    }
+    return true;
+  }
 }
 
 export class StackSlotNameMap extends Map<string, string> {
@@ -108,10 +168,10 @@ export function stackSlotFromMemoryRef(
  * Check every effect because consuming a store removes the whole instruction. */
 export function hasDynamicStackStore(
   inst: IRInstruction,
-  isStack: (base: string) => boolean,
+  isStack: (base: IRRegister) => boolean,
 ): boolean {
   const dynamic = (ref: IRMemoryRef | undefined) =>
-    !!ref?.base && !hasFixedBaseOffset(ref) && isStack(ref.base.name);
+    !!ref?.base && !hasFixedBaseOffset(ref) && isStack(ref.base);
   const writes = (effect: IRExpression): boolean => {
     if (effect instanceof ConditionalEffectExpression) {
       return effect.whenTrue.some(writes) || effect.whenFalse.some(writes);
@@ -131,7 +191,7 @@ export function stackStoreSlotFromInstruction(
   if (
     hasDynamicStackStore(
       inst,
-      (base) => arch ? arch.isStackBase(base) : isStackBase(base),
+      (base) => arch ? arch.isStackBase(base.name) : isStackBase(base.name),
     )
   ) return;
   if (inst.expr instanceof AssignExpression) {

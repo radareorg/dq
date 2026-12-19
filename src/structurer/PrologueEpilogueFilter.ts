@@ -71,7 +71,11 @@ export class PrologueEpilogueFilter {
   /**
    * Filter statements to remove prologue/epilogue code (stack/frame manipulations)
    */
-  filter(stmts: AstNode[], returnsVoid = false): AstNode[] {
+  filter(
+    stmts: AstNode[],
+    returnsVoid = false,
+    partialStackStores?: ReadonlySet<number>,
+  ): AstNode[] {
     const filtered: AstNode[] = [];
     this.returnsVoid = returnsVoid;
     if (this.preserveMachineState) return stmts.slice();
@@ -113,7 +117,10 @@ export class PrologueEpilogueFilter {
         // Remove stores to stack locals or lr/wzr saves
         const storeAddress = storeAddressExpression(a.target as ExprNode);
         if (storeAddress) {
-          if (containsObservableEffect(a.value)) {
+          if (
+            partialStackStores?.has(a.addrRange[0]) ||
+            containsObservableEffect(a.value)
+          ) {
             filtered.push(s);
             continue;
           }

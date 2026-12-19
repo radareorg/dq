@@ -27,6 +27,7 @@ import {
   RegisterExpression,
   SourceValueExpression,
   storeFromOperands,
+  storeReference,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -544,7 +545,7 @@ export class ReachingDefsPass {
         } else this.writeRegister(dst.register, src, regs);
         continue;
       }
-      this.recordStore(dst, src, mem);
+      this.recordStore(storeReference(inst, e), src, mem);
     }
   }
 
@@ -584,11 +585,10 @@ export class ReachingDefsPass {
   }
 
   private recordStore(
-    dst: IRExpression,
+    ref: IRMemoryRef | undefined,
     value: IRExpression | null,
     mem: Memory,
   ): void {
-    const ref = memoryReference(dst);
     if (!ref) return;
     const target = this.memorySlot(ref);
     for (const slot of mem.keys()) {
@@ -601,24 +601,7 @@ export class ReachingDefsPass {
   private assignmentEffects(inst: IRInstruction): IRExpression[] {
     if (inst.expr instanceof AssignExpression) return instructionExprs(inst);
     const store = storeFromOperands(inst);
-    if (store) {
-      // Bare IR assignments copy the full operand when there is no explicit
-      // memory width. A decoded store can truncate and needs its own size.
-      if (
-        !inst.opType && store.dst instanceof MemoryExpression &&
-        store.dst.memref.size === undefined &&
-        (store.src instanceof RegisterExpression ||
-          store.src instanceof ConstantExpression)
-      ) {
-        const size = store.src instanceof RegisterExpression
-          ? store.src.register.size
-          : store.src.constant.size;
-        store.dst = new MemoryExpression(
-          copyWith(store.dst.memref, { size, sizeUnit: "bits" }),
-        );
-      }
-      return [store];
-    }
+    if (store) return [store];
     if (inst.opcode !== IROpcode.Assign || inst.operands.length < 2) return [];
     const [dst, operand] = inst.operands;
     const name = dst && typeof dst === "object" && "name" in dst
@@ -819,7 +802,7 @@ export class ReachingDefsPass {
         this.invalidateRegister(dst.register.name, regs);
         continue;
       }
-      this.recordStore(dst, null, mem);
+      this.recordStore(memoryReference(dst), null, mem);
     }
   }
 
@@ -943,12 +926,12 @@ export class ReachingDefsPass {
     for (const effect of instructionExprs(inst)) {
       if (!(effect instanceof AssignExpression)) continue;
       if (effect.dst instanceof RegisterExpression) kill(effect.dst.register);
-      else this.recordStore(effect.dst, null, mem);
+      else this.recordStore(memoryReference(effect.dst), null, mem);
     }
     const dstOp = inst.operands?.[0];
     if (dstOp instanceof IRRegister) kill(dstOp);
     if (dstOp instanceof IRMemoryRef && !inst.expr) {
-      this.recordStore(new MemoryExpression(dstOp), null, mem);
+      this.recordStore(dstOp, null, mem);
     }
     return true;
   }
