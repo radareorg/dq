@@ -603,5 +603,7 @@ package with `pdql`. Run `make test-roundtrip ROUNDTRIP=go` for the
 - [doc/esil-examples.md](doc/esil-examples.md) - 1:1 asm:esil:C code
 - [doc/esil-parser.md](doc/esil-parser.md) - details about the ESIL parser
   implementation
+- [ESIL roadmap](doc/roadmap/esil.md) - AMD microcode examples, lifting gaps
+  and checks against radare2
 - [doc/esil-parser-improvements.md](doc/esil-parser-improvements.md) - summary
   of recent parser enhancements
