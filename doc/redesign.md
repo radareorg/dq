@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-2b. Apply the same transfer proof to the general thunk resolver.
+**Next up** — CONFIG-1. Keep options stable from recovery through rendering.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -732,6 +732,7 @@ Report production line changes separately from tests and documentation.
 - [ ] **LANG-2** Give language recovery explicit extension points. Extract
   Swift orchestration and runtime cleanup from generic stages and move
   Kotlin semantic recovery ahead of rendering (§§1, 7–8).
+  - [x] **LANG-2b** Reject a final transfer that changes data or contradicts the summary.
   - [x] **LANG-2a** Move the register and branch checks in `recoverSwiftEqualityThunk`
     out of IRBuilder. Preserve the [witness and alias checks](../test/swift-equality-thunk-test.ts)
     and require evidence of a transparent transfer before forwarding.
@@ -2827,3 +2828,11 @@ transfer without testing for the spelling of an ARM branch. Extra data
 writes and disagreeing targets fail the proof. The build, thunk and Swift
 equality tests pass. Inspection found the general resolver still trusts
 a direct target in the presence of contradictory lifted effects.
+
+### LANG-2b · Check final transfers in the shared thunk resolver
+
+Validate the final lifted effects as well as setup. A direct jump target
+cannot override a conflicting destination, store, clobber or unlifted
+effect. Keep the existing direct-edge fallback for hosts with no ESIL.
+Swift witnesses require positive proof and use the same PC-write check.
+Both thunk suites and the build pass.

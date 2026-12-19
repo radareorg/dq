@@ -42,6 +42,19 @@ assert(
   "direct thunks recover an external target",
   JSON.stringify(transparentThunkTarget(direct, arch)) === '{"address":8192}',
 );
+for (
+  const esil of [
+    "0,x0,=,0x2000,pc,=",
+    "0x3000,pc,=",
+    "1,0x8000,=[8],0x2000,pc,=",
+    "0x2000,pc,=,GOTO",
+  ]
+) {
+  assert(
+    "the final branch must agree and preserve arguments: " + esil,
+    !transparentThunkTarget(graph([op(0x1000, "jmp", esil, 0x2000)]), arch),
+  );
+}
 const indirect = graph([
   op(0x1000, "lea", "0x8000,x16,="),
   op(0x1004, "load", "0,x16,+,DUP,tmp,=,[8],x16,="),

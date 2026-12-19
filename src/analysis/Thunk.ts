@@ -19,6 +19,19 @@ export interface ThunkTarget {
 
 type Value = { address: number } | { slot: number };
 
+/** Only a sole program-counter write can finish a transparent transfer. */
+export function transparentTransfer(
+  effects: readonly IRExpression[],
+  arch: ArchModel,
+): IRExpression | undefined {
+  const write = effects[0];
+  return effects.length === 1 && write instanceof AssignExpression &&
+      write.dst instanceof RegisterExpression &&
+      arch.isProgramCounter(write.dst.register.name)
+    ? write.src
+    : undefined;
+}
+
 /** Prove target-only setup: argument, frame and preserved state must survive. */
 export function transparentThunkTarget(
   cfg: FunctionCFG,
@@ -99,16 +112,19 @@ export function transparentThunkTarget(
     }
   }
   let result: Value | undefined;
-  if (last.type === "jmp" && validAddress(last.jump)) {
+  if (last.esil) {
+    const source = transparentTransfer(
+      parser.parseAll(last.esil, last.addr),
+      arch,
+    );
+    if (!source || parser.unliftedTokens.length) return;
+    result = evaluate(source, last.addr + (last.size ?? 0));
+    if (
+      validAddress(last.jump) &&
+      (!result || !("address" in result) || result.address !== last.jump)
+    ) return;
+  } else if (last.type === "jmp" && validAddress(last.jump)) {
     result = { address: last.jump };
-  } else {
-    for (const effect of parser.parseAll(last.esil ?? "", last.addr)) {
-      if (
-        effect instanceof AssignExpression &&
-        effect.dst instanceof RegisterExpression &&
-        arch.isProgramCounter(effect.dst.register.name)
-      ) result = evaluate(effect.src, last.addr + (last.size ?? 0));
-    }
   }
   if (
     result && "address" in result &&

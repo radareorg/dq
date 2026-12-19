@@ -10,7 +10,6 @@ import {
   ExprNode,
 } from "../ast/HighLevelAST.ts";
 import {
-  AssignExpression,
   ConstantExpression,
   instructionExprs,
   IRConstant,
@@ -18,9 +17,9 @@ import {
   type IRInstruction,
   IROpcode,
   IRRegister,
-  RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
+import { transparentTransfer } from "../analysis/Thunk.ts";
 import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
 import { swiftNameFromMangled } from "./SwiftMangling.ts";
 import type {
@@ -596,14 +595,10 @@ export function recoverSwiftEqualityThunk(
     target?.address === undefined || target.address === fn.addr ||
     last.jump !== (target.chain[1] ?? target.address)
   ) return false;
-  const effects = instructionExprs(last);
-  const transfer = effects[0];
+  const destination = transparentTransfer(instructionExprs(last), arch);
   if (
-    effects.length !== 1 || !(transfer instanceof AssignExpression) ||
-    !(transfer.dst instanceof RegisterExpression) ||
-    !arch.isProgramCounter(transfer.dst.register.name) ||
-    !(transfer.src instanceof ConstantExpression) ||
-    Number(transfer.src.constant.value) !== last.jump
+    !(destination instanceof ConstantExpression) ||
+    Number(destination.constant.value) !== last.jump
   ) return false;
   const witnesses = r2.getSwiftWitnesses?.(fn.addr);
   if (
