@@ -7,6 +7,7 @@ import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
+import { opaquePacket } from "./InstructionPacket.ts";
 import { registerInputs } from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
@@ -652,7 +653,8 @@ export class IRBuilder {
         const sparcEffects = sparc
           ? liftSparcInstruction(insInfo, this.arch, inst)
           : undefined;
-        const xtensaEffects = xtensa
+        const packet = insInfo.opex?.packet;
+        const xtensaEffects = xtensa && !packet
           ? xtensaLoops?.liftSetup(insInfo, inst) ??
             liftXtensaInstruction(insInfo, inst, this.r2)
           : undefined;
@@ -715,7 +717,14 @@ export class IRBuilder {
         const amdEffect = this.isAmdUcode
           ? amdControl(insInfo, inst, this.esil)
           : undefined;
-        if (amdEffect) {
+        if (opaquePacket(insInfo)) {
+          inst.unlifted = ["<packet>"];
+          inst.expr = new UnknownEffectExpression(
+            "unmodeled instruction packet",
+            inst.unlifted,
+            insInfo.esil,
+          );
+        } else if (amdEffect) {
           inst.expr = amdEffect;
           if (
             amdEffect instanceof SystemEffectExpression &&
@@ -750,7 +759,7 @@ export class IRBuilder {
           // The ABI epilogue has no source-level value effects.
           inst.opcode = IROpcode.Ret;
         } else if (
-          !managedInstructions && inst.isReturn() && !delayLift &&
+          !managedInstructions && inst.isReturn() && !delayLift && !packet &&
           insInfo.esil && !insInfo.delay
         ) {
           // Preserve direct register-to-PC transfers even when r2 classifies
@@ -797,7 +806,7 @@ export class IRBuilder {
           if (sparcEffects.length > 1) inst.exprs = sparcEffects;
         } else if (
           (insInfo.esil || delayLift) &&
-          (inst.opcode !== IROpcode.Ret || delayLift ||
+          (packet || inst.opcode !== IROpcode.Ret || delayLift ||
             insInfo.esil?.includes("$ds"))
         ) {
           try {
@@ -1053,6 +1062,26 @@ export class IRBuilder {
                 );
               }
             }
+          }
+        }
+
+        // The structurer consumes the final transfer separately from data effects.
+        if (
+          packet && inst.exprs?.length &&
+          (inst.isJump() || inst.isCall() || inst.isReturn())
+        ) {
+          const before = inst.exprs.slice(0, -1);
+          if (before.length) {
+            const prepare = new IRInstruction(
+              inst.addr,
+              inst.addr,
+              IROpcode.Assign,
+              [],
+              before.at(-1),
+            );
+            if (before.length > 1) prepare.exprs = before;
+            bb.addInstruction(prepare);
+            inst.exprs = undefined;
           }
         }
 

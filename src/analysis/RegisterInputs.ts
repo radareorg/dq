@@ -1,5 +1,6 @@
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
+import { opaquePacket } from "./InstructionPacket.ts";
 import { EsilParser } from "../r2/esil.ts";
 import { isXtensa, xtensaCallStorage } from "../semantics/Xtensa.ts";
 import { xtensaLoop } from "../semantics/XtensaLoops.ts";
@@ -38,6 +39,24 @@ export function registerInputs(
       b.addr,
       b.ops.map((op) => {
         const reads = new Set<string>(), writes = new Set<string>();
+        if (opaquePacket(op)) {
+          const slots = op.opex?.packet?.slots;
+          const source = (name: unknown) => {
+            const reg = typeof name === "string" && canonical(name);
+            if (reg) reads.add(reg);
+          };
+          for (const slot of Array.isArray(slots) ? slots : []) {
+            if (!slot?.predicate?.new) source(slot?.predicate?.reg);
+            if (!Array.isArray(slot?.operands)) continue;
+            for (const arg of slot.operands) {
+              if (!arg || arg.forwarded) continue;
+              if (arg.type === "reg" && arg.rw !== 2) source(arg.value);
+              source(arg.base);
+              source(arg.index);
+            }
+          }
+          return { reads, writes };
+        }
         const read = (expr: IRExpression) => {
           const visit = (e: IRExpression): void => {
             if (e instanceof AssignExpression) {

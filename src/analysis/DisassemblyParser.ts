@@ -52,8 +52,13 @@ export class DisassemblyParser {
     const endAddr = addr + size;
 
     const disasm: string = opJson.disasm || opJson.opcode || "";
-    const fallbackParts = this.splitMnemonic(disasm);
-    const mnemonicRaw = String(opJson.mnemonic || fallbackParts.mnemonic || "");
+    const packet = opJson.opex?.packet;
+    const fallbackParts = packet
+      ? { mnemonic: "packet", operands: "" }
+      : this.splitMnemonic(disasm);
+    const mnemonicRaw = String(
+      packet ? "packet" : opJson.mnemonic || fallbackParts.mnemonic || "",
+    );
     const mnemonic = normalizeMnemonic(mnemonicRaw);
 
     // Prefer radare2's operation class where it carries more information than
