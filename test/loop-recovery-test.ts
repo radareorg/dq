@@ -40,6 +40,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -648,6 +649,57 @@ assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
     new IRInstruction(0x190, 0x194, IROpcode.Call),
   );
   assert("an exit after a call stays a break", extraTests() === undefined);
+
+  const pointer = reg("ptr");
+  const ref = new IRMemoryRef(pointer);
+  const store = new AssignExpression(new MemoryExpression(ref), regExpr("v"));
+  const copy = new AssignExpression(regExpr("dst"), regExpr("v"));
+  const device = new IRMemoryRef();
+  device.hardwareRegister = {
+    name: "status",
+    address: 16,
+    bits: 32,
+    fields: [],
+  };
+  const read = new AssignExpression(
+    regExpr("dst"),
+    new MemoryExpression(device),
+  );
+  for (
+    const [label, effects, combine] of [
+      ["register copy", [copy], true],
+      [
+        "guarded copy",
+        [new ConditionalEffectExpression(regExpr("ok"), [copy])],
+        true,
+      ],
+      ["store with writeback", [store, copy], false],
+      ["guarded store", [
+        new ConditionalEffectExpression(regExpr("ok"), [], [store]),
+      ], false],
+      ["unlifted effect", [new UnknownEffectExpression("unknown")], false],
+      ["device read", [read], false],
+    ] as const
+  ) {
+    const before = new IRInstruction(
+      0x190,
+      0x194,
+      IROpcode.Assign,
+      [],
+      effects.at(-1),
+    );
+    before.exprs = [...effects];
+    bodyBlock.instructions[0] = before;
+    assert(
+      `combine exit after ${label} only when safe`,
+      !!extraTests() === combine,
+    );
+  }
+  bodyBlock.instructions[0] = new IRInstruction(0x190, 0x194, IROpcode.Assign, [
+    ref,
+    reg("v"),
+  ]);
+  assert("operand-only store keeps the break", extraTests() === undefined);
 }
 
 const incompleteLoop = {

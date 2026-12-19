@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1b. Keep a side exit after a store in the loop
-body even when the last effect only updates a register. Reuse the
-write checks that protect counter initialization.
+**Next up** — REGION-1c. Reuse the predecessor walk to tell whether
+an effect can run before a side exit. Check the same graph with the
+header above and below the test in memory.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -495,9 +495,12 @@ Report production line changes separately from tests and documentation.
   - [x] **REGION-1a** Share typed branch targets and use numeric successor
     addresses for back edges. An immediate used by a test can equal a
     block address without being a branch destination.
-  - [ ] **REGION-1b** Inspect all effects before combining exit tests.
+  - [x] **REGION-1b** Inspect all effects before combining exit tests.
     Cover writeback, conditional stores, operand-only stores and unknown
     effects. Keep ordinary register copies eligible.
+  - [ ] **REGION-1c** Keep an exit after an observable effect in the
+    loop body even when the effect has a higher address. Stop at the
+    header to exclude the previous iteration.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
 - [ ] **AST-1** Define a single clone contract and test which fields can share
@@ -1381,3 +1384,24 @@ The build, 32 focused type checks, 249 unit files, runtime checks,
 60 round trips (336 executions), 232 integration specs and 11 native
 parity checks passed. All 83 sampled outputs matched `7d2a241`.
 This stage removed 147 net production lines and added 78 test lines.
+
+### REGION-1b · Check every effect before combining exits
+
+The last expression of a store with writeback updates the pointer.
+Looking at it alone hid the store. [Loop recovery](../src/passes/LoopRecoveryPass.ts)
+now uses the same destination walk for counter clobbers and possible
+stores. Check both arms of a conditional effect and fall back to
+operands when the lift is absent. A device read or an opaque effect
+also keeps the following exit separate. Ordinary and guarded register
+copies still permit a conjunction.
+
+Moving the header from address 8 to 16 and the exit test from 16 to
+8 then hid even a plain store. The code used the lowest effect address
+to approximate execution order. REGION-1c tracks the reproducer.
+
+The build, 32 focused type checks, 249 unit files, runtime checks,
+60 round trips (336 executions), 232 integration specs and 11 native
+parity checks passed. All 83 sampled outputs matched `7d2a241`.
+The 7,000 layouts with ordinary calls, stores or pure blocks still
+matched `2725c6e`. This stage added 8 net production lines and 52
+test lines.

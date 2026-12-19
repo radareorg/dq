@@ -9,6 +9,7 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConversionExpression,
+  expressionHasHardwareRead,
   hasFixedBaseOffset,
   instructionExprs,
   instructionHasStateBarrier,
@@ -323,10 +324,10 @@ export class LoopRecoveryPass {
     for (const block of members) {
       for (const inst of block.instructions) {
         if (
-          inst.opcode === IROpcode.Call ||
-          inst.opType === "store" ||
-          (inst.expr instanceof AssignExpression &&
-            inst.expr.dst instanceof MemoryExpression)
+          inst.isCall() || inst.opType === "store" || inst.unlifted?.length ||
+          instructionHasStateBarrier(inst) ||
+          this.writesTo(inst, (dst) => !(dst instanceof IRRegister)) ||
+          instructionExprs(inst).some(expressionHasHardwareRead)
         ) {
           firstEffect = Math.min(firstEffect, inst.addr);
           if (inst.addr >= tail) {
@@ -356,7 +357,7 @@ export class LoopRecoveryPass {
         if (test === condition || test.exit !== condition.exit) continue;
         const { inst, block, inverted } = test;
         // A preheader guard already covers the first latch test. Keep body
-        // exits as breaks. Otherwise only combine tests before a call/store
+        // exits as breaks. Only combine tests before an observable effect
         // in the loop (or within the latch for a rotated test).
         const inTail = block.addr === tail;
         if (entryGuarded && !inTail) continue;
@@ -658,13 +659,20 @@ export class LoopRecoveryPass {
       return target instanceof IRMemoryRef ||
         !this.arch.isPreservedByCall(inst, target.name);
     }
-    const changed = (dst?: Storage) => {
+    return this.writesTo(inst, (dst) => {
       if (!dst || mayAlias(dst, target, this.arch)) return true;
       return target instanceof IRMemoryRef && dst instanceof IRRegister &&
         [target.base, target.index].some((reg) =>
           reg && mayAlias(dst, reg, this.arch)
         );
-    };
+    });
+  }
+
+  /** Check every possible destination, including stores before writeback. */
+  private writesTo(
+    inst: IRInstruction,
+    changed: (dst?: Storage) => boolean,
+  ): boolean {
     const writes = (effect: IRExpression): boolean => {
       if (effect instanceof ConditionalEffectExpression) {
         return effect.whenTrue.some(writes) || effect.whenFalse.some(writes);
