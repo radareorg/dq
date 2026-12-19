@@ -758,28 +758,28 @@ export class EsilParser {
         continue;
       }
 
-      if (tk === "[16]" || tk === "=[16]") {
-        const order = this.byteOrder?.();
+      if (tk === "[16]") {
         const address = this.popValue(stack);
-        if (!order || !address) {
-          throw Error("Packed access requires an address and byte order");
+        if (!address) throw Error("Missing packed load address");
+        // esil_eq immediately consumes both words for a packed register.
+        // Keep this one memory access intact for vector and struct copies.
+        const name = tokens[i + 1];
+        if (tokens[i + 2] === "=" && this.registerSizes?.get(name) === 128) {
+          const dst = this.makeReg(name);
+          this.packedRegisters(dst);
+          const memory = this.createMemoryReference(address, 16, stack);
+          this.capturePendingValues(stack, name);
+          stack.push(new AssignExpression(dst, new MemoryExpression(memory)));
+          i += 3;
+          continue;
         }
+        // Otherwise esil_peek_n pushes the low word first in either order.
+        const order = this.byteOrder?.();
+        if (!order) throw Error("Packed word order is unknown");
         const access = this.consecutiveMemory(address, stack);
         const first = access(8), second = access(8);
-        const [low, high] = order === "little"
-          ? [first, second]
-          : [second, first];
-        if (tk === "[16]") {
-          // esil_peek_n pushes the low word first, regardless of byte order.
-          stack.push(low, high);
-        } else {
-          const [lo, hi] = this.packedRegisters(this.popValue(stack));
-          this.capturePendingValues(stack);
-          stack.push(
-            new AssignExpression(first, first === low ? lo : hi),
-            new AssignExpression(second, second === low ? lo : hi),
-          );
-        }
+        if (order === "little") stack.push(first, second);
+        else stack.push(second, first);
         i++;
         continue;
       }
@@ -796,7 +796,8 @@ export class EsilParser {
           );
         }
 
-        // Create a proper memory reference using the address expression
+        // esil_poke_n reads the two views of one packed source register.
+        if (size === 16) this.packedRegisters(val);
         const memref = this.createMemoryReference(addr, size, stack);
         this.capturePendingValues(stack);
         stack.push(new AssignExpression(new MemoryExpression(memref), val));

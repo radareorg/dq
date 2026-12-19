@@ -21,16 +21,11 @@ for (const order of ["little", "big"] as const) {
   const high = order === "little" ? "*(x0 + 0x8)" : "*(x0)";
   for (
     const [esil, expected] of [
-      ["x0,[16],v1,=", "v1l = " + low + "; v1h = " + high],
+      ["x0,[16],v1,=", "v1 = *(x0)"],
       ["x0,[16],SWAP,v1,=", "v1l = " + high + "; v1h = " + low],
       ["x0,[16],w2,=,w3,=", "w2 = " + high + "; w3 = " + low],
       ["x0,[16],POP,w2,=", "w2 = " + low],
-      [
-        "v1,x0,=[16]",
-        order === "little"
-          ? "*(x0) = v1l; *(x0 + 0x8) = v1h"
-          : "*(x0) = v1h; *(x0 + 0x8) = v1l",
-      ],
+      ["v1,x0,=[16]", "*(x0) = v1"],
       [
         "x0,[16],x0,=,w2,=",
         "esil_value_0_0 = " + low + "; x0 = " + high + "; w2 = esil_value_0_0",
@@ -82,7 +77,25 @@ for (const order of ["little", "big"] as const) {
     ) throw Error(esil);
   }
 }
-if (new EsilParser(sizes).liftAll("x0,[16],v1,=").complete) {
+const parser = new EsilParser(sizes);
+for (
+  const esil of ["0,x0,+,DUP,tmp,=,[16],v1,=", "v1,0,x0,+,DUP,tmp,=,=[16]"]
+) {
+  const { complete, effects } = parser.liftAll(esil);
+  const assignment = effects[0];
+  if (
+    !complete || effects.length !== 1 ||
+    !(assignment instanceof AssignExpression)
+  ) throw Error(esil);
+  const mem = assignment.src instanceof MemoryExpression
+    ? assignment.src
+    : assignment.dst;
+  if (
+    !(mem instanceof MemoryExpression) || mem.memref.size !== 16 ||
+    mem.memref.sizeUnit !== "bytes"
+  ) throw Error(esil);
+}
+if (parser.liftAll("x0,[16],POP,w2,=").complete) {
   throw Error("assumed byte order");
 }
 console.log("PASS mixed-width register lists and packed ESIL transfers");
