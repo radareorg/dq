@@ -367,7 +367,7 @@ export class InstructionMapper {
     }
 
     // Managed branches consume their condition from the operand stack.
-    const condition = inst.sourceCondition ?? (inst as any).cilCondition;
+    const condition = inst.sourceCondition;
     if (
       inst.opcode === IROpcode.CJmp && condition instanceof BinaryExpr &&
       typeof inst.jump === "number" && Number.isFinite(inst.jump)

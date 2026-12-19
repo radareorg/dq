@@ -1595,14 +1595,12 @@ assert(
     "Enumerator.MoveNext(this;):bool",
     [new VarRefExpr([0x610, 0x612], "l1")],
   );
-  const cilCondition = new BinaryExpr(
+  cilBranch.sourceCondition = new BinaryExpr(
     [0x617, 0x61b],
     BinaryOperator.Ne,
     moveNextCall,
     new ConstExpr([0x617, 0x61b], 0),
   );
-  (cilBranch as any).cilCondition = cilCondition;
-  (cilBranch as any).cilExpandedCondition = cilCondition;
   headerCil.addInstruction(loadEnumerator);
   headerCil.addInstruction(moveNext);
   headerCil.addInstruction(cilBranch);

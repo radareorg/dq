@@ -149,9 +149,9 @@ assert(
     fail: number,
   ): IRInstruction => {
     const inst = new IRInstruction(addr, addr + 2, IROpcode.CJmp, []);
-    (inst as any).jump = jump;
-    (inst as any).fail = fail;
-    (inst as any).cilCondition = new BinaryExpr(
+    inst.jump = jump;
+    inst.fail = fail;
+    inst.sourceCondition = new BinaryExpr(
       [addr, addr + 2],
       BinaryOperator.Ne,
       new VarRefExpr([addr, addr + 2], value),
@@ -171,7 +171,7 @@ assert(
 
   const rawBranch = new IfNode(
     [0x2030, 0x2032],
-    (actualBranch as any).cilCondition,
+    actualBranch.sourceCondition!,
     new BlockNode([0x2030, 0x2032], [
       new GotoNode([0x2030, 0x2032], 0x2040),
     ]),

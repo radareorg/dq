@@ -347,28 +347,27 @@ export class CilStackRecovery {
     ) {
       const rawValue = popOrUnknown(stack, range);
       const store = expandableLocalStore(rawValue, localValues);
-      const expandedValue = store?.value ?? rawValue;
-      const value = containsCall(expandedValue) ? rawValue : expandedValue;
-      (inst as any).cilCondition = new BinaryExpr(
-        range,
-        mnemonic.startsWith("brfalse") ? BinaryOperator.Eq : BinaryOperator.Ne,
-        value,
-        new ConstExpr(range, 0),
-      );
-      (inst as any).cilExpandedCondition = new BinaryExpr(
-        range,
-        mnemonic.startsWith("brfalse") ? BinaryOperator.Eq : BinaryOperator.Ne,
-        expandedValue,
-        new ConstExpr(range, 0),
-      );
-      (inst as any).cilConditionProducerAddr = store?.addr;
+      const op = mnemonic.startsWith("brfalse")
+        ? BinaryOperator.Eq
+        : BinaryOperator.Ne;
+      const test = (value: ExprNode) =>
+        new BinaryExpr(range, op, value, new ConstExpr(range, 0));
+      const predicate = test(store?.value ?? rawValue);
+      // Ordinary branches read the local when expanding it would repeat a
+      // call. A loop can fold that call if it also removes the assignment.
+      inst.sourceCondition = store && containsCall(store.value)
+        ? test(rawValue)
+        : predicate;
+      inst.expandedCondition = store
+        ? { predicate, producer: store.addr }
+        : undefined;
       return;
     }
     const branch = branchOperator(mnemonic);
     if (branch) {
       const right = popOrUnknown(stack, range);
       const left = popOrUnknown(stack, range);
-      (inst as any).cilCondition = new BinaryExpr(range, branch, left, right);
+      inst.sourceCondition = new BinaryExpr(range, branch, left, right);
       return;
     }
     if (mnemonic === "switch") {
@@ -403,6 +402,9 @@ export class CilStackRecovery {
     disasm: string,
     mnemonic: string,
   ): void {
+    // A later branch cannot move a stored expression across a call. The
+    // call can read the local, update it by reference or have other effects.
+    localValues.clear();
     const raw = disasm.slice(disasm.indexOf(" ") + 1).trim();
     const method = parseCSharpMethodSignature(raw);
     if (!method) return;
@@ -414,13 +416,6 @@ export class CilStackRecovery {
       args[index] = popOrUnknown(stack, range);
     }
 
-    const parameterOffset = method.isInstance && mnemonic !== "newobj" ? 1 : 0;
-    method.parameters.forEach((parameter, index) => {
-      if (!parameter.byRef) return;
-      const argument = args[index + parameterOffset];
-      if (argument instanceof LocalRef) localValues.delete(argument.index);
-    });
-
     const call = new CallExpr(range, method.raw, args);
     call.callKind = mnemonic;
     call.typeInfo = managedTypeInfo(
@@ -429,7 +424,7 @@ export class CilStackRecovery {
     if (mnemonic === "newobj") call.allocationType = method.owner;
     (inst as any).cilCallArgs = args;
     (inst as any).cilCallExpression = call;
-    (inst as any).callTarget = method.raw;
+    inst.callTarget = method.raw;
 
     // Value-type constructors are emitted as ordinary `call .ctor` with a
     // managed local address as their receiver. In source that is a local
@@ -499,9 +494,9 @@ export class CilStackRecovery {
         return disasm.slice(quote + 1, -1);
       }
     }
-    const ptr = (inst as any).ptr;
+    const ptr = inst.ptr;
     if (typeof ptr === "number") {
-      const result = (this.r2 as any)?.getStringAt?.(ptr);
+      const result = this.r2?.getStringAt?.(ptr);
       if (typeof result?.string === "string") return result.string;
     }
     return "";
@@ -521,13 +516,12 @@ export class CilStackRecovery {
   }
 
   private clearFacts(inst: IRInstruction): void {
+    delete inst.sourceCondition;
+    delete inst.expandedCondition;
     for (
       const key of [
         "cilSkip",
         "cilStatement",
-        "cilCondition",
-        "cilExpandedCondition",
-        "cilConditionProducerAddr",
         "cilSwitchExpression",
         "cilReturn",
         "cilReturnValue",

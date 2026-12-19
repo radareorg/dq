@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LANG-1a. Route managed branch predicates through the
-existing typed condition. Keep a substituted value together with the
-local store that produced it so a loop consumes both exactly once.
+**Next up** — LANG-1b. Use the existing source statement and return
+fields for managed instructions. Give consumed stack operations an
+explicit representation and remove the separate skip checks.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -17,6 +17,13 @@ Keep spellings for display, diagnostics and lookups when the input only
 provides a name. Never infer identity from rendered text. Choose the
 relation explicitly. Two register views can share storage yet differ in
 width, and a partial overlap does not make them interchangeable.
+
+Eliminate explicit `any` as each producer and its consumers move.
+Use existing IR and AST types, narrow unknown external values at the
+input boundary and type the corresponding test fixtures. Avoid moving
+the cast into a helper, double assertions and broad index signatures.
+Measure with `deno lint --no-config --rules-tags= --rules-include=no-explicit-any`
+on the affected files. Record source and test counts separately.
 
 Keep the ESIL → IR → analysis → structuring → AST → rendering pipeline.
 Move facts to the earliest stage that can establish them and remove the later
@@ -511,6 +518,12 @@ Report production line changes separately from tests and documentation.
     and an unmapped middle test.
 - [ ] **TYPES-1** Replace untyped instruction metadata and function contexts
   with typed facts. Consolidate type representations in `TypePropagator` (§§1, 8).
+  - [ ] **TYPES-1a** Remove explicit `any` from loop and condition recovery.
+    Test register, literal and wrapped operands. Keep one typed marker
+    for comparisons already consumed by a branch.
+  - [ ] **TYPES-1b** Retire the remaining CIL casts in recovery and
+    its fixtures. Share call arguments with their call expression.
+    Preserve null, type, token, throw, switch and indirect store facts.
 - [ ] **AST-1** Define a single clone contract and test which fields can share
   references between original and clone (§8).
 - [ ] **AST-2** Share traversal and serialization field definitions. Verify
@@ -525,7 +538,7 @@ Report production line changes separately from tests and documentation.
   `sourceCondition` for equivalent facts. Check that the expanded loop
   condition still consumes its producer exactly once. Keep fresh analysis
   possible after edits to the same IR function.
-  - [ ] **LANG-1a** Share the branch predicate and keep the expanded
+  - [x] **LANG-1a** Share the branch predicate and keep the expanded
     loop predicate paired with the producer it replaces.
   - [ ] **LANG-1b** Share statement mapping, including stack operations
     whose result is already part of a source expression.
@@ -1496,4 +1509,29 @@ The isolated build, 32 focused type checks, 249 unit files, runtime
 checks, 60 round trips (336 executions), 232 integration specs and
 11 native parity checks passed. All 83 sampled outputs matched
 `e7de38e`. This stage removed 4 net production lines and added 78
+test lines.
+
+### LANG-1a · Pair the expanded condition with the store it consumes
+
+[CIL recovery](../src/analysis/CilStackRecovery.ts) now produces the same
+`sourceCondition` as other lifters. Only a substitutable local store
+needs an `expandedCondition`. Keep its address beside the predicate.
+Reuse the ordinary predicate when both expressions are identical.
+Loop synthesis consumes producers for the clauses it actually folds.
+
+The sequence `l0 = Next(); Consume(l0); brtrue l0` previously read an
+unassigned local and delayed `Next()` until after `Consume`. Stop
+substitution across calls, including by-reference calls. The C# engine
+test checks the order and verifies that `Next()` runs once with or
+without an intervening use.
+
+Deno counted 736 explicit uses of `any` in `src/` at `e7de38e`.
+This includes declarations and annotations as well as casts, so the
+original count of `as any` alone is not comparable. This stage removed
+15 in source and 8 in tests. `LoopSynthesizer` now has zero.
+
+The isolated build, 32 focused type checks, 249 unit files, runtime
+checks, 60 round trips (336 executions), 232 integration specs and
+11 native parity checks passed. All 83 sampled outputs matched
+`e7de38e`. This stage removed 7 net production lines and added 39
 test lines.

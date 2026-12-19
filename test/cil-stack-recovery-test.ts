@@ -120,7 +120,8 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
   ]);
   assert(
     "two stores of a duplicated value keep distinct producer addresses",
-    insts[5].cilConditionProducerAddr === insts[2].addr,
+    insts[5].expandedCondition?.producer === insts[2].addr &&
+      insts[5].expandedCondition.predicate === insts[5].sourceCondition,
   );
 }
 
@@ -137,10 +138,11 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
     { disasm: "ldloc.1", type: "load" },
     { disasm: "brfalse.s 0x1020", type: "cjmp", size: 2 },
   ]);
-  const condition = insts[5].cilCondition as BinaryExpr;
+  const condition = insts[5].sourceCondition as BinaryExpr;
   assert(
     "by-ref calls invalidate expanded CIL local values",
-    condition?.left instanceof VarRefExpr && condition.left.name === "l1",
+    condition?.left instanceof VarRefExpr && condition.left.name === "l1" &&
+      insts[5].expandedCondition === undefined,
   );
 }
 

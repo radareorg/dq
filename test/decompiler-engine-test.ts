@@ -58,6 +58,18 @@ if (
 ) throw Error("inherited renderer factory accepted");
 console.log("PASS engine returns artifacts without printing or exporting");
 
+function emit(block: IRBasicBlock, disasm: string, opcode = IROpcode.Assign) {
+  const addr = block.endAddr;
+  const inst = new IRInstruction(
+    addr,
+    addr + (opcode === IROpcode.CJmp ? 2 : 1),
+    opcode,
+  );
+  inst.disasm = disasm;
+  block.addInstruction(inst);
+  return inst;
+}
+
 {
   const fn = new IRFunction("countdown", 0x100);
   const pre = fn.createBlock(0x100);
@@ -66,17 +78,6 @@ console.log("PASS engine returns artifacts without printing or exporting");
   pre.addSuccessor(body);
   body.addSuccessor(body);
   body.addSuccessor(exit);
-  function emit(block: IRBasicBlock, disasm: string, opcode = IROpcode.Assign) {
-    const addr = block.endAddr;
-    const inst = new IRInstruction(
-      addr,
-      addr + (opcode === IROpcode.CJmp ? 2 : 1),
-      opcode,
-    );
-    inst.disasm = disasm;
-    block.addInstruction(inst);
-    return inst;
-  }
   emit(pre, "ldc.i4.2");
   emit(pre, "stloc.0");
   for (const op of ["ldloc.0", "ldc.i4.1", "sub", "stloc.0", "ldloc.0"]) {
@@ -96,6 +97,44 @@ console.log("PASS engine returns artifacts without printing or exporting");
     "PASS C# loop tests the updated local without a second decrement",
   );
 }
+
+for (const readBeforeTest of [false, true]) {
+  const fn = new IRFunction("scan", 0x100);
+  const body = fn.createBlock(0x100);
+  const exit = fn.createBlock(0x110);
+  body.addSuccessor(body);
+  body.addSuccessor(exit);
+  emit(body, "call Example.Step():void", IROpcode.Call);
+  emit(body, "call Example.Next():bool", IROpcode.Call);
+  const store = emit(body, "stloc.0");
+  if (readBeforeTest) {
+    emit(body, "ldloc.0");
+    emit(body, "call Example.Consume(bool:done):void", IROpcode.Call);
+  }
+  emit(body, "ldloc.0");
+  const branch = emit(body, "brtrue.s 0x100", IROpcode.CJmp);
+  branch.jump = body.addr;
+  branch.fail = exit.addr;
+  emit(exit, "ret", IROpcode.Ret);
+  const result = decompileFunction(fn, client, "csharp");
+  const code = result.renderer.generateFunction(result.ast);
+  if (
+    branch.sourceCondition?.toString() !== "(l0 != 0)" ||
+    code.split("Example.Next()").length !== 2
+  ) throw Error(code);
+  if (readBeforeTest) {
+    if (
+      branch.expandedCondition ||
+      !/l0 = Example\.Next\(\);\s+Example\.Consume\(l0\);/.test(code)
+    ) throw Error(code);
+  } else if (
+    branch.expandedCondition?.producer !== store.addr ||
+    !code.includes("while (Example.Next())")
+  ) throw Error(code);
+}
+console.log(
+  "PASS C# loop consumes the condition producer once and respects earlier reads",
+);
 
 const script = new ScriptSession(
   "hooks.js",

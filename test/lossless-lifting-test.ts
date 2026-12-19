@@ -95,8 +95,8 @@ const cilBranch = new IRInstruction(
   [],
   parser.parse("8,sp,+="),
 );
-(cilBranch as any).jump = 0x1100;
-(cilBranch as any).cilCondition = new BinaryExpr(
+cilBranch.jump = 0x1100;
+cilBranch.sourceCondition = new BinaryExpr(
   [0x1004, 0x1006],
   BinaryOperator.Ne,
   new VarRefExpr([0x1004, 0x1006], "l0"),

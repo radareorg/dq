@@ -642,10 +642,7 @@ export class LoopSynthesizer {
     inverted: boolean,
     ctx: LoopSynthContext,
   ): ExprNode | undefined {
-    const expanded = (branch as any).cilExpandedCondition;
-    let condition: ExprNode | undefined = expanded instanceof BinaryExpr
-      ? expanded
-      : undefined;
+    let condition = branch.expandedCondition?.predicate;
     if (!condition) {
       const idx = ctx.currentInsts.indexOf(branch);
       if (idx >= 0) {
@@ -822,16 +819,20 @@ export class LoopSynthesizer {
       ) sideExits.set(inst.addr, inst);
     }
 
-    const extraCondAddrs = new Set(
-      (loop.source?.extraCondInsts ?? []).map((extra) => extra.inst.addr),
-    );
-    const conditionProducerAddr = (loop.condInst as any)
-      .cilConditionProducerAddr;
+    const consumed = new Set<number>();
+    if (!preserveCondition) {
+      const primary = loop.condInst.expandedCondition;
+      if (primary) consumed.add(primary.producer);
+      for (const { inst } of loop.source.extraCondInsts ?? []) {
+        consumed.add(inst.addr);
+        if (inst.expandedCondition) {
+          consumed.add(inst.expandedCondition.producer);
+        }
+      }
+    }
     for (const [position, si] of indices.entries()) {
       const s = stmts[si];
-      const sa = s && (s as any).addrRange
-        ? (s as any).addrRange[0]
-        : undefined;
+      const sa = s.addrRange[0];
 
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
@@ -842,9 +843,8 @@ export class LoopSynthesizer {
           s.kind === AstKind.Goto
         ) continue;
       }
-      if (sa === conditionProducerAddr) continue;
       if (loop.iterInst && sa === loop.iterInst.addr) continue;
-      if (extraCondAddrs.has(sa)) continue;
+      if (consumed.has(sa)) continue;
 
       const branch = sideExits.get(sa);
       const next = indices[position + 1];
@@ -1005,8 +1005,7 @@ export class LoopSynthesizer {
     loop: LoopFact,
     loopRange: [number, number],
   ): number | undefined {
-    const cond = loop.condInst as any;
-    if (!cond) return undefined;
+    const cond = loop.condInst;
     for (const target of [cond.jump, cond.fail]) {
       if (
         typeof target === "number" &&

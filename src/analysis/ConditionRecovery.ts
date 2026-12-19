@@ -200,8 +200,7 @@ export class ConditionRecovery {
       };
     }
 
-    const sourceCondition = branch.sourceCondition ??
-      (branch as any).cilCondition;
+    const sourceCondition = branch.sourceCondition;
     if (sourceCondition instanceof BinaryExpr) {
       return {
         branch,

@@ -455,6 +455,8 @@ export class IRInstruction {
   sourceStatement?: AstNode;
   sourceReturn?: ExprNode;
   sourceCondition?: ExprNode;
+  /** Use this predicate only when the corresponding store is also consumed. */
+  expandedCondition?: { predicate: ExprNode; producer: Addr };
   /** Evaluation-stack operations have no native counter. Null means the
    * operation wrote no source local. An absent field leaves native IR in use. */
   stackLocalWrite?: { index: number; selfUpdate: boolean } | null;

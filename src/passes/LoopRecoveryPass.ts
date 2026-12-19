@@ -511,7 +511,6 @@ export class LoopRecoveryPass {
     block: IRBasicBlock,
     condInst: IRInstruction,
   ): boolean {
-    const cilCondition = (condInst as any).cilCondition;
     for (const inst of block.instructions) {
       if (inst === condInst) continue;
       if (inst.opcode === IROpcode.Cmp || inst.opcode === IROpcode.Nop) {
@@ -522,7 +521,7 @@ export class LoopRecoveryPass {
       // marks those producers as consumed and attaches the complete source
       // expression to the branch, so they are condition-only work rather than
       // body side effects.
-      if (cilCondition && (inst as any).cilSkip === true) continue;
+      if (condInst.sourceCondition && (inst as any).cilSkip === true) continue;
       return false;
     }
     return true;
