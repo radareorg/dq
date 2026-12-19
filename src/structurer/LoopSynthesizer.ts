@@ -212,8 +212,8 @@ export class LoopSynthesizer {
       const { firstIdx, lastIdx, indices } = region;
       if (
         loop.source.headerHasEffects && !indices.some((index) => {
-          const address = stmts[index].addrRange[0];
-          return address >= loop.header && address < loop.condInst.addr;
+          const [start, end] = stmts[index].addrRange;
+          return start >= loop.header && end <= loop.condInst.addr;
         })
       ) return undefined;
       // The region must anchor on this loop's own control instructions;
@@ -567,9 +567,8 @@ export class LoopSynthesizer {
     if (!headerRange) return [];
     const condAddr = loop.condInst.addr;
     return bodyStmts.filter((stmt) => {
-      const addr = stmt.addrRange?.[0];
-      return typeof addr === "number" && addr >= headerRange.addr &&
-        addr < condAddr;
+      const [start, end] = stmt.addrRange;
+      return start >= headerRange.addr && end <= condAddr;
     });
   }
 
@@ -837,7 +836,11 @@ export class LoopSynthesizer {
 
       // Skip loop control instructions
       if (loop.initInst && sa === loop.initInst.addr) continue;
-      if (!preserveCondition && sa === loop.condInst.addr) {
+      // Preparation may end at the transfer's start, even at the same address.
+      if (
+        !preserveCondition && sa === loop.condInst.addr &&
+        s.addrRange[1] === loop.condInst.endAddr
+      ) {
         // Multi-effect latches perform body work before their conditional transfer.
         if (
           !loop.condInst.hardwareLoopLatch || s.kind === AstKind.If ||

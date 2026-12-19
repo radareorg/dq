@@ -2,8 +2,8 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — PACKET-2b. Check that a visible store survives when it
-shares an address with a conditional transfer.
+**Next up** — SIMT-2. Start with one predicated register write. Show that
+the inactive path retains the old value before extending this to memory.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -448,9 +448,12 @@ Report production line changes separately from tests and documentation.
   Verify the reaching definitions at the transfer include its preparation.
   - [x] **PACKET-2a** Distinguish reported purity from verified call
     effects. A packet can write memory even if its parent is a branch.
-  - [ ] **PACKET-2b** Audit address-keyed consumers of the zero-length
-    preparation instruction. Test a store and branch at the same address.
-    Preserve the old address, old predicate and exactly one store.
+  - [x] **PACKET-2b** Audit loop and ternary recovery for a store and
+    branch at the same address. Preserve the old address, old predicate
+    and exactly one store.
+  - [ ] **PACKET-2c** Check counted loops and combined exits when an
+    iterator or a second exit test shares its address with a store.
+    Require evidence that every consumed effect is represented.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
   against TI traces before enabling their execution. Preserve opaque packets.
 - [x] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
@@ -2291,3 +2294,31 @@ The [renderer test](../test/function-attribute-codegen-test.ts) uses typed
 parameters and a real client with an isolated context. The runtime test
 now uses `-NN` so an installed plugin cannot claim `pdq` before the test
 bundle. All 13 attribute checks passed.
+
+### PACKET-2b · Preserve work at a branch address
+
+The KVX branch, two copies and a store share an address. The IR already
+distinguishes preparation `[pc, pc)` from the transfer `[pc, next)`.
+The [loop synthesizer](../src/structurer/LoopSynthesizer.ts) compared
+only the start, producing an empty loop with an undefined condition.
+Compare the transfer range and let preparation ending at the test run
+before it. This covers both a header test and a backward branch.
+
+The [ternary synthesizer](../src/structurer/TernarySynthesizer.ts)
+also consumed a store when replacing a branch with a conditional value.
+Its caller removes entire addresses. Decline the fold if an address
+would remove adjacent instructions together. The
+[regression](../test/ternary-synthesizer-test.ts) covers both creation
+and updating of declarations. Neither fix needs a target check.
+
+The [address tests](../test/scripts/check-address-semantics.ts) load the
+workspace bundle with `-NN`. Three live KVX cases passed 576 checks with
+UBSan at `-O0`, `-O2` and `-O3`. Both loop variants emit one store in the
+body. They write the original location on entry and a different location
+on the second iteration only when the incoming predicate selects it.
+
+Across these stages, 259 unit files, 233 integration cases with Hermes
+enabled and 60 round trips (336 rebuilt program runs) passed. The CFabric
+plugin and parity checks passed. Native and JS output matched for both
+loops, the swap and the return. The 777 lines of `/bin/ls` output matched
+the baseline at `a766320`.

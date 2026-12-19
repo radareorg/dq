@@ -795,6 +795,18 @@ assert(
     context,
   ).length === 1,
 );
+const prepare = assign(
+  branch.addr,
+  new MemoryExpression(new IRMemoryRef(reg("x1"), 0)),
+  regExpr("x11"),
+);
+prepare.endAddr = branch.addr;
+assertRejected("the branch shares its address with a store", [
+  branchCmp,
+  prepare,
+  liftedBranch,
+  ...diamondStore.slice(2),
+]);
 liftedBranch.expr = new ConditionalEffectExpression(regExpr("zf"), [
   new AssignExpression(regExpr("x9"), numConst(7)),
 ], []);

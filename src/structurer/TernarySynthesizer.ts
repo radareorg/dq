@@ -220,6 +220,14 @@ export class TernarySynthesizer {
     ) return;
     const { addr, endAddr } = insts[index];
     initializer.consumedAddrs.add(addr);
+    // The caller removes whole addresses. Consuming a transfer would also
+    // erase any adjacent preparation still needed at the same address.
+    if (
+      insts.some((inst, i) =>
+        inst.addr === insts[i + 1]?.addr &&
+        initializer.consumedAddrs.has(inst.addr)
+      )
+    ) return;
     return { ...initializer, storeRange: [addr, endAddr] };
   }
 

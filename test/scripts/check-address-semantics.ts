@@ -67,6 +67,35 @@ const samples = [
       "masked_pointer(&buffer[i]) == ((uintptr_t)&buffer[i] & UINT32_C(0xfffffff0))",
   },
   {
+    // Both the branch predicate (r0) and the store base (r1) are
+    // overwritten in the packet. Only the fallthrough returns the new r0.
+    name: "packet_store",
+    arch: "kvx",
+    bits: "64",
+    cc: "reg",
+    bytes: "40010088020000ea030004ea010009260000d00f0300006a0000d00f",
+    signature:
+      "int64_t packet_store(int64_t flag, uint32_t *base, uint32_t value, int64_t other)",
+    check:
+      "packet_store(i & 1, &buffer[i], i + 17, 99) == ((i & 1) ? 99 : i + 17) && buffer[i] == i + 17",
+  },
+  // The test shares an address with the store and both register updates.
+  // With next = 0 only a nonzero entry flag reaches the second store.
+  ...[
+    ["packet_latch", "00000088020000ea030004ea010001260000d00f"],
+    ["packet_header", "40010088020000ea030004ea010001260000d00ffbffff17"],
+  ].map(([name, bytes]) => ({
+    name,
+    bytes,
+    arch: "kvx",
+    bits: "64",
+    cc: "reg",
+    signature:
+      `int64_t ${name}(uint32_t flag, uint32_t *base, uint32_t next, uint32_t *other)`,
+    check:
+      `${name}(i & 1, &buffer[i], 0, &other) == 0 && buffer[i] == (i & 1) && other == ((i & 1) ? 0 : 99)`,
+  })),
+  {
     name: "v850_byte_load",
     arch: "v850",
     bits: "32",
@@ -80,7 +109,7 @@ const samples = [
 try {
   for (const sample of samples) {
     const code = await run(Deno.env.get("R2") || "r2", [
-      "-N",
+      "-NN",
       "-w",
       "-n",
       "-a",
@@ -111,6 +140,7 @@ int main(void) {
   uint32_t buffer[64];
   for (unsigned i = 0; i < 64; i++) buffer[i] = 0x87654321u ^ (i * 0x1234567u);
   for (unsigned i = 0; i < 64; i++) {
+    uint32_t other = 99;
     if (!(${sample.check})) {
       fprintf(stderr, "${sample.name}: index=%u\\n", i);
       return 1;
