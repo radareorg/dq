@@ -1,3 +1,4 @@
+import { EsilParser } from "../src/r2/esil.ts";
 import { walkAst } from "../src/ast/AstTraversal.ts";
 import { CallSiteAnalyzer } from "../src/analysis/CallSiteAnalyzer.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -245,3 +246,67 @@ reject(
   (f) => f.invoke.callStorage = { argumentRegisters: ["x1"] },
 );
 reject("inverted test", (f) => f.test.op = BinaryOperator.Ne);
+
+// Compare and branch are separate instructions, with the original call
+// immediately before the flag producer.
+function flagSample(esil = "0,rax,rax,&,==,$z,zf,:=,0,cf,:=,0,of,:=") {
+  const f = sample("rax", "je");
+  f.producer.endAddr = 6;
+  const reg = new IRRegister("rax", 64);
+  const flags = new IRInstruction(
+    6,
+    8,
+    IROpcode.Cmp,
+    [reg, reg],
+    undefined,
+    undefined,
+    "test",
+  );
+  const lift = new EsilParser().liftAll(esil);
+  flags.flagResult = lift.flagResult;
+  flags.exprs = lift.effects;
+  f.a.instructions.splice(1, 0, flags);
+  f.branch.operands = [new IRConstant(24, 64)];
+  return { ...f, flags };
+}
+check(flagSample(), true, "separate self-test");
+const nested = flagSample();
+const guard = nested.list[1];
+if (!(guard instanceof IfNode)) throw Error("missing guard");
+guard.thenBlock.statements = nested.list.splice(2);
+nested.test.op = BinaryOperator.Ne;
+check(nested, true, "structured fallthrough");
+const explicit = flagSample("0,rax,==,$z,zf,:=");
+explicit.flags.mnemonic = "cmp";
+explicit.flags.operands[1] = new IRConstant(0, 64);
+check(explicit, true, "explicit comparison with zero");
+check(flagSample("0,1,rax,&,==,$z,zf,:="), false, "masked result");
+const changed = flagSample();
+changed.flags.exprs?.push(
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("rax", 64)),
+    new ConstantExpression(new IRConstant(1, 64)),
+  ),
+);
+recoverCheckedCallResults(changed.fn, changed.ir, changed.arch);
+const [replacement] = pointerArgs(changed);
+if (
+  changed.consumer.args.length || !(replacement instanceof ConstExpr) ||
+  replacement.value !== 1
+) {
+  throw Error("a write at the comparison replaces the result");
+}
+const clobber = flagSample();
+clobber.flags.endAddr = 7;
+const write = new IRInstruction(
+  7,
+  8,
+  IROpcode.Assign,
+  [],
+  new AssignExpression(
+    new RegisterExpression(new IRRegister("zf", 1)),
+    new ConstantExpression(new IRConstant(0, 1)),
+  ),
+);
+clobber.a.instructions.splice(2, 0, write);
+check(clobber, false, "unrelated flag write");

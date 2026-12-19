@@ -2,9 +2,9 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — RECOVER-1b. Trace the x86-64 example in §4 through the
-flag producer and the copy into argument storage. Verify both values
-reach their uses before forwarding the result.
+**Next up** — RECOVER-1b.2. Verify the copy into argument storage in
+the x86-64 example in §4. Check the actual argument left by structuring
+before replacing a register read with a local.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -496,6 +496,10 @@ Report production line changes separately from tests and documentation.
   - [ ] **RECOVER-1b** Cover a separate flag producer and the copy from
     result to argument storage in the x86-64 example. Reject unrelated
     flag writes and partial copies.
+    - [x] **RECOVER-1b.1** Share the comparison behind a branch. Check
+      masks, width, flag clobbers and the structured fallthrough.
+    - [ ] **RECOVER-1b.2** Trace a full register copy to the receiving
+      argument. Exercise the whole pipeline with a lifted PC write.
   - [ ] **RECOVER-1c** Check guarded loads in `VoidReturn` against the
     result and argument slots. Cover alternative exits, a live second
     result and a call that may return a value.
@@ -1950,3 +1954,28 @@ no new lint diagnostics. The 53 focused files, 250 unit files, runtime
 checks, 60 round trips (336 executions), 233 integration specs and 11
 native parity checks passed. The workspace and isolated builds matched.
 All 83 sampled outputs matched `32ebdb5`, including `/bin/ls`.
+
+### RECOVER-1b.1 · Compare the value that set the flags
+
+The [flag tests](../test/flag-result-test.ts) caught a lost mask. Matching
+names in the display operands could turn `(value & 1) == 0` into
+`value == 0`. The [instruction adapter](../src/arch/Instructions.ts)
+now reads the lifted comparison first. It simplifies a self-test only
+when both reads identify the same register view.
+
+Both call recovery paths now check the end of one basic block. The test
+can be part of the branch or a separate flag-only comparison between
+the call and the branch. A write to the result, another flag producer or
+a gap stops the match. The fallthrough can appear after a conditional
+jump or inside an inverted `if`. Check the branch address and the
+consumer in that arm before using the value.
+
+In the §4 example, the real pipeline already follows the move. It leaves
+`sink(rax)` inside the guard. RECOVER-1b.2 must verify that argument,
+since a rule restricted to an empty argument list misses the case.
+
+This added 65 net production lines and 82 test lines. All six TypeScript
+files passed lint with no explicit `any`. The workspace and isolated builds
+matched. All 53 focused files, 250 unit files, runtime checks, 60 round
+trips (336 executions), 233 integration specs and 11 native parity checks
+passed. All 83 sampled outputs matched `b345767`, including `/bin/ls`.

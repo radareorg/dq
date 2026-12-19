@@ -1,4 +1,8 @@
-import { zeroBranchOperator } from "../arch/Instructions.ts";
+import {
+  conditionCodeToOperator,
+  flagComparison,
+  zeroBranchOperator,
+} from "../arch/Instructions.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
@@ -18,10 +22,13 @@ import {
   AssignExpression,
   instructionExprs,
   instructionHasStateBarrier,
+  type IRBasicBlock,
+  IRConstant,
   type IRFunction,
   type IRInstruction,
   IROpcode,
   IRRegister,
+  isPlainValue,
   RegisterExpression,
 } from "../ir/IR.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
@@ -36,33 +43,61 @@ function coversView(
     arch.registerBitWidth(storage) >= view.size;
 }
 
-/** The immediately preceding call supplied the register tested by this
- * branch. A narrower test proves a fact about that view only. */
-export function checkedCallResult(
-  producer: IRInstruction,
-  branch: IRInstruction,
-  arch: ArchModel,
-) {
+/** Match a call followed by a direct register test or by a flag-only
+ * comparison and its branch. Do not search past another flag writer. */
+export function checkedCallResult(block: IRBasicBlock, arch: ArchModel) {
+  const branch = block.instructions.at(-1),
+    previous = block.instructions.at(-2);
   if (
-    !producer.isCall() || producer.conditionalCall ||
-    producer.unlifted?.length ||
-    producer.endAddr !== branch.addr || branch.opcode !== IROpcode.CJmp ||
+    !branch || !previous || branch.opcode !== IROpcode.CJmp ||
+    previous.endAddr !== branch.addr ||
     branch.fail !== branch.endAddr || branch.jump === branch.fail ||
     branch.unlifted?.length || branch.branchPredicate ||
     branch.sourceCondition ||
-    instructionHasStateBarrier(producer) || instructionHasStateBarrier(branch)
+    instructionHasStateBarrier(branch)
   ) return;
-  const op = zeroBranchOperator(branch.mnemonic);
-  const reg = branch.operands[0];
+  let producer = previous;
+  let op = zeroBranchOperator(branch.mnemonic);
+  let reg = branch.operands[0];
+  if (!op) {
+    const call = block.instructions.at(-3);
+    if (
+      !call || call.endAddr !== previous.addr ||
+      previous.unlifted?.length || previous.sourceStatement !== undefined ||
+      branch.operands.length > 1 || reg instanceof IRRegister
+    ) return;
+    op = conditionCodeToOperator(branch.mnemonic || branch.condCode || "");
+    if (op !== BinaryOperator.Eq && op !== BinaryOperator.Ne) return;
+    const pair = flagComparison(previous);
+    if (
+      !pair || !(pair[1] instanceof IRConstant) ||
+      Number(pair[1].value) !== 0 ||
+      !instructionExprs(previous).every((e) =>
+        e instanceof AssignExpression &&
+        e.dst instanceof RegisterExpression &&
+        arch.isFlagRegister(e.dst.register.name) &&
+        isPlainValue(e.src, false)
+      )
+    ) return;
+    producer = call;
+    reg = pair[0];
+  }
+  if (
+    !producer.isCall() || producer.conditionalCall ||
+    producer.unlifted?.length ||
+    producer.sourceStatement !== undefined ||
+    instructionHasStateBarrier(producer)
+  ) return;
   const result = producer.callStorage?.returnRegister ??
     producer.callStorage?.returnRegisters?.[0] ??
     arch.primaryReturnRegisterName();
   if (
-    !op || !(reg instanceof IRRegister) ||
+    !(reg instanceof IRRegister) || reg.entry || reg.temporary ||
+    reg.readAt !== undefined ||
     reg.size !== arch.registerBitWidth(reg.name) ||
     !coversView(arch, result, reg)
   ) return;
-  return { op, reg };
+  return { producer, branch, op, reg };
 }
 
 // A branch on a call result can separate it from a second call that
@@ -81,13 +116,10 @@ export function recoverCheckedCallResults(
     reg: IRRegister;
   }>();
   for (const block of ir.basicBlocks.values()) {
-    const branch = block.instructions.at(-1),
-      producer = block.instructions.at(-2);
-    if (!producer || !branch || branch.fail === undefined) continue;
-    const test = checkedCallResult(producer, branch, arch);
+    const test = checkedCallResult(block, arch);
     if (!test) continue;
     const overlaps = arch.overlappingRegisters(test.reg.name);
-    const next = ir.basicBlocks.get(branch.fail);
+    const next = ir.basicBlocks.get(test.branch.endAddr);
     if (
       !next || next.predecessors.size !== 1 || !next.predecessors.has(block)
     ) continue;
@@ -99,11 +131,7 @@ export function recoverCheckedCallResults(
           !inst.conditionalCall && (!inst.callStorage ||
             coversView(arch, arg, test.reg))
         ) {
-          uses.set(producer.addr, {
-            target: inst.addr,
-            branch,
-            ...test,
-          });
+          uses.set(test.producer.addr, { target: inst.addr, ...test });
         }
         break;
       }
@@ -156,12 +184,14 @@ export function recoverCheckedCallResults(
       }
       // The branch can be inverted by the structurer. Verify the actual
       // register view and the transfer before substituting the value.
-      if (stmt.elseBlock || test.op !== op) continue;
-      let j = i + 1;
+      if (stmt.elseBlock || test.addrRange[0] !== branch.addr) continue;
+      const fallthrough = test.op === op ? list : stmt.thenBlock.statements;
+      let j = fallthrough === list ? i + 1 : 0;
       while (
-        list[j] instanceof AssignmentNode && list[j].addrRange[0] < target
+        fallthrough[j] instanceof AssignmentNode &&
+        fallthrough[j].addrRange[0] < target
       ) j++;
-      const user = callOf(list[j]);
+      const user = callOf(fallthrough[j]);
       if (
         !user || user.addrRange[0] !== target || user.callee ||
         user.args.length || user.parameterTypes?.length !== 1 ||

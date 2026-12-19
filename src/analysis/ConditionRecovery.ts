@@ -38,6 +38,7 @@ import {
 export { overflowExpression };
 import {
   conditionCodeToOperator,
+  flagComparison,
   isCompareBranchMnemonic,
   normalizeMnemonic,
   selectConditionCode,
@@ -744,30 +745,7 @@ export class ConditionRecovery {
   private compareOperands(
     cmp: IRInstruction,
   ): [IROperand, IROperand] | undefined {
-    if (cmp.opcode === IROpcode.Cmp) {
-      if (!cmp.operands || cmp.operands.length < 2) return undefined;
-      const [left, right] = cmp.operands;
-      // x86 `test r, r` (and arm `tst r, r`) sets flags from `r & r`, i.e.
-      // it compares r against zero; other operand pairs have AND semantics
-      // this recovery cannot spell as a comparison.
-      if (/^(?:test|tst)$/.test(normalizeMnemonic(cmp.mnemonic || ""))) {
-        const name = operandName(left);
-        if (name !== undefined && name === operandName(right)) {
-          return [left, new IRConstant(0, 64)];
-        }
-        if (!(cmp.flagResult instanceof BinaryOpExpression)) return undefined;
-      }
-      if (
-        cmp.flagResult instanceof BinaryOpExpression &&
-        cmp.flagResult.op === BinaryOperator.Sub
-      ) {
-        return [
-          this.exprAsOperand(cmp.flagResult.left) ?? cmp.flagResult.left,
-          this.exprAsOperand(cmp.flagResult.right) ?? cmp.flagResult.right,
-        ];
-      }
-      return [left, right];
-    }
+    if (cmp.opcode === IROpcode.Cmp) return flagComparison(cmp);
     if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
       return undefined;
     }

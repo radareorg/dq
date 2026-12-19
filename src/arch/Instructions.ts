@@ -7,20 +7,24 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
   ConditionalExpression,
+  ConstantExpression,
   instructionExprs,
   IRConstant,
   type IRExpression,
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
+  type IROperand,
   IRRegister,
   isPlainValue,
   memoryReference,
   operandName,
   RegisterExpression,
 } from "../ir/IR.ts";
+import { sameRegisterRead, storageOf } from "../ir/Storage.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 // The text form puts the condition after this many data operands.
@@ -156,6 +160,56 @@ const ZERO_BRANCHES = new Map<string, BinaryOperator>([
 /** The taken edge compares the first operand directly with zero. */
 export function zeroBranchOperator(mnemonic?: string) {
   return mnemonic ? ZERO_BRANCHES.get(normalizeMnemonic(mnemonic)) : undefined;
+}
+
+/** Decode the operands actually compared by a flag-only instruction.
+ * ESIL often writes a bit test as (a & b) - 0. Only equal reads of
+ * the same register view allow replacing the AND with a single read. */
+export function flagComparison(
+  inst: IRInstruction,
+): [IROperand, IROperand] | undefined {
+  if (inst.opcode !== IROpcode.Cmp) return;
+  const result = inst.flagResult;
+  if (result) {
+    if (!(result instanceof BinaryOpExpression) || result.floating) return;
+    if (result.op === BinaryOperator.Sub) {
+      return [comparisonValue(result.left), comparisonValue(result.right)];
+    }
+    if (result.op === BinaryOperator.And) {
+      return [
+        comparisonValue(result),
+        new IRConstant(0, result.integer?.bits ?? 64),
+      ];
+    }
+    return;
+  }
+  const [left, right] = inst.operands;
+  if (!left || !right) return;
+  const mnemonic = normalizeMnemonic(inst.mnemonic ?? "");
+  if (mnemonic === "test" || mnemonic === "tst") {
+    const a = storageOf(left), b = storageOf(right);
+    if (
+      inst.operands.length !== 2 || inst.opex?.operands?.[1]?.shift ||
+      !(a instanceof IRRegister && b instanceof IRRegister) ||
+      !sameRegisterRead(a, b)
+    ) return;
+    return [a, new IRConstant(0, a.size)];
+  }
+  if (!mnemonic || mnemonic === "cmp") return [left, right];
+}
+
+function comparisonValue(value: IRExpression): IROperand {
+  if (value instanceof RegisterExpression) return value.register;
+  if (value instanceof ConstantExpression) return value.constant;
+  if (
+    value instanceof BinaryOpExpression && value.op === BinaryOperator.And &&
+    value.left instanceof RegisterExpression &&
+    value.right instanceof RegisterExpression &&
+    sameRegisterRead(value.left.register, value.right.register)
+  ) {
+    return value.left.register;
+  }
+  return value;
 }
 
 const COMPARE_BRANCHES = new Set([

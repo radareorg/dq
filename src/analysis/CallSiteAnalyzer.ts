@@ -1376,15 +1376,18 @@ export class CallSiteAnalyzer {
     if (!branch?.isJump() || branch.unlifted?.length || pred === block) {
       return false;
     }
+    const test = checkedCallResult(pred, arch);
+    if (test) {
+      return test.op === BinaryOperator.Eq && branch.fail === start &&
+        test.reg.size === bits && arch.sameRegister(test.reg.name, first);
+    }
     for (let k = pred.instructions.length - 2; k >= 0; k--) {
       const inst = pred.instructions[k];
-      if (inst.unlifted?.length || instructionHasStateBarrier(inst)) {
+      if (
+        inst.isCall() || inst.unlifted?.length ||
+        instructionHasStateBarrier(inst)
+      ) {
         return false;
-      }
-      if (inst.isCall()) {
-        const test = checkedCallResult(inst, branch, arch);
-        return test?.op === BinaryOperator.Eq && branch.fail === start &&
-          test.reg.size === bits && arch.sameRegister(test.reg.name, first);
       }
       const effects = instructionExprs(inst);
       if (!effects.length) return false;

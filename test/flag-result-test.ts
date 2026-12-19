@@ -6,6 +6,7 @@ import {
   IROpcode,
   IRRegister,
 } from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -58,12 +59,28 @@ if (
     "comparison must use ESIL operand order rather than display operand order",
   );
 }
+const value = new IRRegister("value", 32);
+const self = condition("test", "0,value,value,&,==", [value, value]);
+if (
+  !(self?.left instanceof VarRefExpr) || self.left.name !== value.name ||
+  !(self.right instanceof ConstExpr) || self.right.value !== 0
+) throw Error("equal register reads test the whole value");
+const masked = condition("test", "0,1,value,&,==", [value, value]);
+if (
+  !(masked?.left instanceof BinaryExpr) || masked.left.op !== BinaryOperator.And
+) {
+  throw Error("a lifted mask must survive identical display operands");
+}
+if (condition("test", "", [value, new IRRegister("value", 64)])) {
+  throw Error("different register widths cannot prove a self-test");
+}
 const bitTest = condition("test", "0,1,value,&,==", [
   new IRRegister("value", 32),
   new IRConstant(1, 32),
 ]);
 if (
-  !(bitTest?.left instanceof BinaryExpr) || bitTest.left.op !== "&" ||
+  !(bitTest?.left instanceof BinaryExpr) ||
+  bitTest.left.op !== BinaryOperator.And ||
   !(bitTest.right instanceof ConstExpr) || bitTest.right.value !== 0
 ) {
   throw Error("bit tests must compare the AND result with zero");
