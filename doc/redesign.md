@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1. Combine return cleanup and keep the two distinct region boundaries explicit.
+**Next up** — REGION-1. Finish declaration cleanup after the last region change.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -681,6 +681,7 @@ evidence required to retire it.
     guard polarity and an unrelated branch that spans the loop in memory.
     Preserve the distinction between a guarded and a bare post-test.
   - [x] **REGION-1f** Share Swift parameter layout, source labels and dispatch evidence between lifting and structuring.
+  - [x] **REGION-1g** Fold return registers and remove consumed calls together. Preserve uses in finally clauses.
   - [x] **REGION-1e** Check short-circuit order for multiple exits with an
     unconditional back edge. The first test by address can differ from the
     first test reached from the header. Check a null guard before a load
@@ -3067,3 +3068,7 @@ CFabric 2e664a9b fixes mutable captures in TypeScript object methods. The origin
 ### LIFT-1 · Keep decoder proofs separate from literal reads
 
 A PC-relative address alone does not prove a constant. The instruction adapter checks the profile and PC operand, then lifting matches the exact address and a 32-bit read. Xtensa retains its own L32R proof. Both use the same checked word reader and integer semantics. Short, malformed or unknown-endian reads remain memory. Register jumps use the register operation class or the decoder fallback. ARM32, Xtensa, address validation, mapper, packet and SIMT tests pass. IRBuilder still selects target-specific adapters. A dispatcher abstraction would only move those selections elsewhere.
+
+### REGION-1g · One return cleanup per changed region
+
+The same traversal now folds a returned value and removes the consumed standalone call. Reuse the call-range check for later expressions. Share the two return inlining sites and rerun cleanup only when inlining moves a return. Both sites are needed because dead code removal can expose a return tail. Skip try regions whose finally clauses can read registers after a return. Tests cover a nested single call, the finally continuation, joins, overwrites and opaque effects.

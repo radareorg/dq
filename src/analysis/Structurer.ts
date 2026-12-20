@@ -728,8 +728,6 @@ export class Structurer {
     this.trace("fixReturnExpression", filtered);
     this.prologueFilter.foldReturnRegisterUses(filtered);
     this.trace("foldReturnRegisterUses", filtered);
-    this.prologueFilter.removeCallsConsumedByReturn(filtered);
-    this.trace("removeCallsConsumedByReturn", filtered);
 
     // Drop epilogue restores of callee-saved registers (their prologue
     // saves were filtered, leaving loads from never-written slots).
@@ -858,18 +856,20 @@ export class Structurer {
     }
     const managedCode = irf.callsPreserveRegisters === true ||
       irf.javascriptVm === "hermes";
-    if (
-      this.ifElseSynthesizer.inlineReturnRegions(
-        reduced,
-        effectiveGotoInlineLimit,
-        !managedCode,
-      )
-    ) {
-      // Each duplicated `return rax` now sits behind its own producer.
+    // Each duplicated return now sits behind its own producer.
+    const inlineReturns = () => {
+      if (
+        !this.ifElseSynthesizer.inlineReturnRegions(
+          reduced,
+          effectiveGotoInlineLimit,
+          !managedCode,
+        )
+      ) return false;
       this.prologueFilter.foldReturnRegisterUses(reduced);
       this.trace("inlineReturnRegions", reduced);
-      this.prologueFilter.removeCallsConsumedByReturn(reduced);
-    }
+      return true;
+    };
+    inlineReturns();
     this.ifElseSynthesizer.relocateSingleEntryTails(reduced);
     this.trace("relocateSingleEntryTails", reduced);
     // Removing terminal jumps may expose an if-arm that jumps over its
@@ -930,15 +930,7 @@ export class Structurer {
         );
       }
       this.prologueFilter.eliminateDeadCode(reduced);
-      if (
-        this.ifElseSynthesizer.inlineReturnRegions(
-          reduced,
-          effectiveGotoInlineLimit,
-          !managedCode,
-        )
-      ) {
-        this.prologueFilter.foldReturnRegisterUses(reduced);
-        this.prologueFilter.removeCallsConsumedByReturn(reduced);
+      if (inlineReturns()) {
         // Resolved return tails expose counter uses that were hidden by gotos.
         this.prologueFilter.dropInstrumentationCounters(reduced);
       }

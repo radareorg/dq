@@ -460,3 +460,32 @@ for (const managed of [false, true]) {
     arm.statements[0] instanceof AssignmentNode,
   );
 }
+
+{
+  const call = producer();
+  const ret = new ReturnNode([0x1010, 0x1014], ref("x0"));
+  const body = new BlockNode(range, [new ExprStmtNode(range, call), ret]);
+  filter.foldReturnRegisterUses([body]);
+  assert(
+    "nested return consumes the standalone call exactly once",
+    body.statements.length === 1 && ret.expr === call,
+  );
+}
+{
+  const call = producer();
+  const ret = new ReturnNode([0x1010, 0x1014], ref("x0"));
+  const body = new BlockNode(range, [
+    new AssignmentNode(range, ref("x0"), call),
+    ret,
+  ]);
+  const cleanup = new BlockNode(range, [
+    new ExprStmtNode(range, new CallExpr(range, "consume", [ref("x0")])),
+  ]);
+  filter.foldReturnRegisterUses([
+    new TryNode(range, body, undefined, undefined, cleanup),
+  ]);
+  assert(
+    "a finally read keeps its call assignment after return cleanup",
+    body.statements.length === 2 && ret.expr instanceof VarRefExpr,
+  );
+}

@@ -330,7 +330,7 @@ export function forEachStatementList(
   walk(
     root,
     (node) => {
-      if (node.kind === AstKind.Block) visit((node as any).statements);
+      if (node instanceof BlockNode) visit(node.statements);
     },
     order,
     true,

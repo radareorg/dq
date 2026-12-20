@@ -579,17 +579,10 @@ export class PrologueEpilogueFilter {
     gotoTargets: number[] = [...collectBranchTargets(stmts)],
   ): void {
     for (const stmt of stmts) {
-      if (stmt instanceof IfNode) {
-        this.foldReturnRegisterUses(stmt.thenBlock.statements, gotoTargets);
-        if (stmt.elseBlock) {
-          this.foldReturnRegisterUses(stmt.elseBlock.statements, gotoTargets);
-        }
-      } else if (stmt instanceof LoopNode) {
-        this.foldReturnRegisterUses(stmt.body.statements, gotoTargets);
-      } else if (stmt instanceof SwitchNode) {
-        for (const switchCase of stmt.cases) {
-          this.foldReturnRegisterUses(switchCase.body.statements, gotoTargets);
-        }
+      // A finally clause may still read the register after a return.
+      if (stmt instanceof TryNode) continue;
+      for (const child of childStatementLists(stmt)) {
+        this.foldReturnRegisterUses(child, gotoTargets);
       }
     }
 
@@ -644,6 +637,7 @@ export class PrologueEpilogueFilter {
         );
       }
     }
+    this.removeConsumedCalls(stmts, true);
   }
 
   private managedCalls = false;
@@ -1410,41 +1404,6 @@ export class PrologueEpilogueFilter {
     return undefined;
   }
 
-  removeCallsConsumedByReturn(stmts: AstNode[]): void {
-    for (const stmt of stmts) {
-      if (stmt instanceof IfNode) {
-        this.removeCallsConsumedByReturn(stmt.thenBlock.statements);
-        if (stmt.elseBlock) {
-          this.removeCallsConsumedByReturn(stmt.elseBlock.statements);
-        }
-      } else if (stmt instanceof LoopNode) {
-        this.removeCallsConsumedByReturn(stmt.body.statements);
-      } else if (stmt instanceof SwitchNode) {
-        for (const switchCase of stmt.cases) {
-          this.removeCallsConsumedByReturn(switchCase.body.statements);
-        }
-      }
-    }
-
-    for (let i = stmts.length - 1; i >= 0; i--) {
-      const s = stmts[i];
-      if (s.kind !== AstKind.ExprStmt) continue;
-
-      const expr = (s as ExprStmtNode).expr;
-      if (!expr || expr.kind !== AstKind.Call) continue;
-
-      const call = expr as CallExpr;
-      if (
-        call.callKind === "opaque-effect" || call.callKind === "system-effect"
-      ) continue;
-      const consumed = stmts.some((candidate, idx) =>
-        idx > i && candidate.kind === AstKind.Return &&
-        this.exprContainsCallRange((candidate as ReturnNode).expr, call)
-      );
-      if (consumed) stmts.splice(i, 1);
-    }
-  }
-
   removeCallsConsumedByLaterExpressions(stmts: AstNode[]): void {
     // A branch test may already contain the call that produced its value.
     // Check the instruction range, not just the callee. Two calls with the
@@ -1529,21 +1488,27 @@ export class PrologueEpilogueFilter {
         }
       }
     });
+    this.removeConsumedCalls(stmts, false);
+  }
+
+  private removeConsumedCalls(stmts: AstNode[], returnsOnly: boolean): void {
     for (let i = stmts.length - 1; i >= 0; i--) {
-      const s = stmts[i];
-      if (s.kind !== AstKind.ExprStmt) continue;
-
-      const expr = (s as ExprStmtNode).expr;
-      if (!expr || expr.kind !== AstKind.Call) continue;
-
-      const call = expr as CallExpr;
+      const stmt = stmts[i];
+      if (!(stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr)) {
+        continue;
+      }
+      const call = stmt.expr;
       if (
         call.callKind === "opaque-effect" || call.callKind === "system-effect"
       ) continue;
-      const consumed = stmts.some((candidate, idx) =>
-        idx > i && this.exprContainsCallRange(candidate, call)
-      );
-      if (consumed) stmts.splice(i, 1);
+      for (let j = i + 1; j < stmts.length; j++) {
+        const next = stmts[j];
+        if (returnsOnly && !(next instanceof ReturnNode)) continue;
+        if (this.exprContainsCallRange(next, call)) {
+          stmts.splice(i, 1);
+          break;
+        }
+      }
     }
   }
 

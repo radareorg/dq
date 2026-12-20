@@ -1163,7 +1163,6 @@ assert(
   );
   const statements = [new ExprStmtNode([0x30, 0x34], call), returned];
   floatingFilter.foldReturnRegisterUses(statements);
-  floatingFilter.removeCallsConsumedByReturn(statements);
   assert(
     "folds an FP return-register use into return",
     statements.length === 1 && returned.expr === call,
@@ -1807,7 +1806,6 @@ assert(
     returned,
   ];
   resultFilter.foldReturnRegisterUses(statements);
-  resultFilter.removeCallsConsumedByReturn(statements);
   assert(
     "does not duplicate a call used twice by a return expression",
     statements.length === 2 && statements[0] instanceof AssignmentNode &&
@@ -1981,7 +1979,6 @@ assert(
     ),
   ];
   resultFilter.foldReturnRegisterUses(statements);
-  resultFilter.removeCallsConsumedByReturn(statements);
   assert(
     "folds and removes a call consumed by a return in a nested block",
     thenBlock.statements.length === 1 && thenBlock.statements[0] === returned &&

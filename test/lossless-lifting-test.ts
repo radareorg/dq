@@ -197,7 +197,6 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
   );
   const statements = [effect, returned];
   filter.foldReturnRegisterUses(statements);
-  filter.removeCallsConsumedByReturn(statements);
   assert(
     "unknown effects stay standalone instead of becoming memory addresses",
     statements[0] === effect && returned.expr instanceof MemExpr &&
@@ -262,7 +261,7 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
   const returned = new ReturnNode([0x1020, 0x1024], call);
   const statements = [effect, returned];
   const filter = new PrologueEpilogueFilter(arch);
-  filter.removeCallsConsumedByReturn(statements);
+  filter.foldReturnRegisterUses(statements);
   filter.removeCallsConsumedByLaterExpressions(statements);
   assert(
     "unknown effects cannot be removed by another call sharing its source range",
