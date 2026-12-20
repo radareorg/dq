@@ -1,5 +1,6 @@
 import { baseline, type Build, tuple } from "./baseline.ts";
-import { writes } from "./index.ts";
+import { registerWriteBefore } from "../../src/analysis/RegisterInputs.ts";
+import { arch } from "./pair.ts";
 
 // The join prefix must preserve the queried tuple. No partial answer.
 export const exits: Build = (fn) => {
@@ -10,8 +11,10 @@ export const exits: Build = (fn) => {
     const { block, before, names } = q;
     if (
       block.addr === fn.addr ||
-      writes(block).some((w) =>
-        w.at < before && (w.dst === "*" || names.includes(w.dst))
+      names.some((name) =>
+        registerWriteBefore(block.instructions, before, name, arch, {
+          preserved: true,
+        }) !== undefined
       )
     ) return [];
     const out = new Set<string>();

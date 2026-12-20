@@ -1,7 +1,7 @@
 import { Logger } from "../../src/utils/Logger.ts";
 import { baseline, type Build } from "./baseline.ts";
 import { capture, fixture, type Trial } from "./cases.ts";
-import { demand, lazy } from "./demand.ts";
+import { demand, lazy, scan } from "./demand.ts";
 import { exits } from "./exits.ts";
 import { ssa } from "./ssa.ts";
 Logger.setLevel("error");
@@ -22,9 +22,11 @@ const overlay = (build: Build): Build => (fn) => {
 const engines = {
   A: snapshot,
   exits,
+  S: scan,
   L: lazy,
   B: demand,
   C: ssa,
+  AS: overlay(scan),
   AL: overlay(lazy),
   AB: overlay(demand),
   AC: overlay(ssa),

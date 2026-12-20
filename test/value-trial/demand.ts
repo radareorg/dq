@@ -1,4 +1,13 @@
-import type { IRBasicBlock } from "../../src/ir/IR.ts";
+import { registerDefinitionBefore } from "../../src/analysis/RegisterInputs.ts";
+import { arch } from "./pair.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  instructionExprs,
+  type IRBasicBlock,
+  IROpcode,
+  RegisterExpression,
+} from "../../src/ir/IR.ts";
 import type { Build } from "./baseline.ts";
 import { type Atom, index, writes } from "./index.ts";
 
@@ -18,6 +27,42 @@ export const lazy: Build = (fn) => {
     return value;
   });
 };
+// Reuse the production local query on this scalar subset. A pure direct
+// branch at a known predecessor exit only changes the program counter.
+export const scan: Build = (fn) =>
+  solve(fn, (b, before, name) => {
+    const list = b.instructions;
+    let end = Math.min(before, list.length);
+    const tail = list[end - 1];
+    if (
+      before === Infinity && tail?.opcode === IROpcode.Jmp &&
+      !tail.unlifted?.length && instructionExprs(tail).length === 1 &&
+      instructionExprs(tail).every((e) =>
+        e instanceof AssignExpression && e.dst instanceof RegisterExpression &&
+        arch.isProgramCounter(e.dst.register.name) &&
+        e.src instanceof ConstantExpression
+      )
+    ) end--;
+    while (end) {
+      const def = registerDefinitionBefore(list, end, name, arch, {
+        preserved: true,
+      });
+      if (def === undefined) return name;
+      if (!def) return null;
+      if (def.src instanceof ConstantExpression) {
+        const n = Number(def.src.constant.value);
+        return Number.isSafeInteger(n) && n >= 0 && n <= 0x7fffffff ? n : null;
+      }
+      if (
+        !(def.src instanceof RegisterExpression) ||
+        !/^x[0-3]$/.test(def.src.register.name) ||
+        instructionExprs(list[def.idx]).length !== 1
+      ) return null;
+      name = def.src.register.name;
+      end = def.idx;
+    }
+    return name;
+  });
 function solve(
   fn: Parameters<Build>[0],
   local: ReturnType<typeof index>,
