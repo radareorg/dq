@@ -202,6 +202,11 @@ uses the functions and types already present in the session. Run `af`, `aaa` or
 any other desired radare2 analysis explicitly beforehand; decompilation does not
 run radare2 analysis or type inference automatically.
 
+Use `pdq* main` to print [analysis commands for replay](doc/analysis-export.md)
+without changing the session. Set `pdqe.export.analysis=true` to let ordinary
+export fill missing analysis metadata after rendering. This extra step is off
+by default.
+
 Decompiler settings live under `pdqe` and use dot syntax exclusively:
 
 ```bash
@@ -216,6 +221,8 @@ pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idi
 pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
 pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expressions
 pdqe.lang=?          # list valid output languages
+pdqe.export=false    # disable ordinary metadata writes
+pdqe.export.analysis=true # add missing analysis facts when export is enabled
 pdqe.color=false     # disable syntax highlighting (enabled by default)
 pdqe.includes=true   # show includes, imports and package declarations (default off)
 pdqe.recompile=true  # prepare C, C++, Swift or Go for recompilation (default off)

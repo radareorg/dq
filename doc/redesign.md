@@ -304,6 +304,30 @@ when moving this lookup earlier in the pipeline. In particular, folding
 `*(&total)` to `total` loses a narrow access if the declaration is wider
 than the instruction.
 
+### Analysis metadata and writeback
+
+Use the same field layouts for `tsj` and `tuj`. Union alternatives overlap
+at offset zero. Select a member only if exactly one member matches the
+access width. Keep an ambiguous access explicit through AST cleanup.
+
+Keep the `afvxj` read and write sets separate on the instruction. Use
+`axvj` when the first command is unavailable. A name must exist in
+`afvj` and agree with storage. An argument reference alone cannot prove
+that a register still holds an entry value. When replacing the current
+value recovery passes, preserve the original site for each memory effect.
+
+Match an `ahj` enum hint against the selected numeric operand, its machine
+width and one member of the named enum. Preserve the integer for analysis.
+Keep return and frame hints visible as annotations. They cannot prove an
+unconditional result or the stack delta along a particular path.
+
+[Analysis export](analysis-export.md) runs after rendering. Keep replay
+and live writes distinct. Replay can describe the original annotations.
+Live export compares with the destination and fills gaps. Derive new
+stack references from decoded operands at the original instruction, since
+a propagated expression may now appear at a different address. Exercise
+both modes in `test/scripts/check-analysis-export.ts`.
+
 ### Values from outside the binary
 
 [FACTS-1](#p2--dataflow-and-representation) uses the current instruction

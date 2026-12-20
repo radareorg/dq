@@ -205,7 +205,7 @@ for `objc`, `kt` for `kotlin`, `js` for `javascript` and `cs` for `csharp`.
 | Assembly comparison | `pdqa`, `pdqo`                                   | [Side-by-side assembly](../src/codegen/AssemblyView.ts) or [line offsets](../src/codegen/LineAddresses.ts) where available        |
 | GUI such as iaito   | `pdqj`                                           | JSON envelope with name, address, rendered code and optional diagnostics                                                          |
 | AST tools           | `pdqe.lang=json` or `pdqe.lang=sexp`, then `pdq` | [Structured AST](structured-output.md) with node address ranges, one document per function                                        |
-| radare2 session     | `pdqe.export=true`                               | [R2Exporter](../src/export/r2export.ts) writes recovered names, signatures, variable information and comments back to the session |
+| radare2 session     | `pdqe.export=true`                               | [R2Exporter](../src/export/r2export.ts) writes names, signatures, variable types and comments. [Analysis export](analysis-export.md) can also fill missing storage and instruction facts |
 
 For example, `pdqe.lang=json` followed by `pdqj main` puts the AST document
 inside the envelope's `code` string. Use `pdq main` to read that document

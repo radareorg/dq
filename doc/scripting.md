@@ -125,6 +125,10 @@ Set `pdq.exportMetadata = true` explicitly when that is desired. Ordinary `pdq`
 retains its `pdqe.export` behavior. Explicit host commands and console output
 issued by scripts take effect immediately; failing a hook cannot undo those.
 
+With `pdqe.export.analysis=true` and `pdq.exportMetadata = true`, the
+[analysis exporter](analysis-export.md) also considers instruction hints,
+variable references and typed memory supplied by the IR hook.
+
 Register hooks and the renderer during setup. Async/generator callbacks,
 returned promises and recursive `pdq` commands are rejected. Configure `pdqe`
 options before starting the script. A failed extension stops the current
