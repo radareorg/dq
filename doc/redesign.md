@@ -2995,3 +2995,7 @@ A separate eight-instruction scan replayed a load through an intervening store. 
 ### LIFT-1 · A register jump is control flow
 
 A typed indirect jump with no mnemonic became a call to its register. The mapper had one exception for a particular spelling of an ARM branch and register. Check the IR transfer kind after handling tail calls. Tests now exercise a normal register, a custom name and verified forwarding. Five focused suites pass.
+
+### TYPES-1 · Drop an unread annotation
+
+IRBuilder's last three explicit any casts hid an optional method already present on the host and a string annotation on memory references with no reader. Only IRConstant carries resolvedString. Use the same safe address check for folded and immediate values. Six focused suites pass. IRBuilder, Structurer and InstructionMapper now pass no-explicit-any together.

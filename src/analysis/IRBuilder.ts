@@ -1944,7 +1944,14 @@ export class IRBuilder {
   }
 
   private postProcessIR(fn: IRFunction): void {
-    // Recursively transform expressions, folding constants and resolving address->string when possible
+    const resolveString = (constant: IRConstant) => {
+      const address = Number(constant.value);
+      if (!Number.isSafeInteger(address) || address < 0) return;
+      const text = this.r2.getStringAt?.(address)?.string;
+      if (typeof text === "string") constant.resolvedString = text;
+    };
+    // Only constants carry string metadata. A memory read yields the
+    // contents of an address and cannot inherit the address's annotation.
     const transformExpr = (
       expr: IRExpression,
       allowArithmetic = true,
@@ -1984,32 +1991,7 @@ export class IRBuilder {
           if (folded) return transformExpr(new ConstantExpression(folded));
           return new BinaryOpExpression(expr.op, left, right, expr.integer);
         }
-        if (expr instanceof ConstantExpression) {
-          // maybe resolve to string if numeric
-          const val = Number(expr.constant.value);
-          if (Number.isSafeInteger(val) && val >= 0) {
-            const s = (this.r2 as any).getStringAt?.(val);
-            if (typeof s?.string === "string") {
-              expr.constant.resolvedString = s.string;
-            }
-          }
-          return expr;
-        }
-        if (expr instanceof MemoryExpression) {
-          // check for direct absolute address memory ref with offset only
-          const mr = expr.memref;
-          if (
-            !mr.base && !mr.index && Number.isSafeInteger(mr.offset) &&
-            mr.offset > 0
-          ) {
-            const s = (this.r2 as any).getStringAt?.(mr.offset);
-            if (s && s.string) {
-              // annotate memref for downstream handling
-              (mr as any).resolvedString = s.string;
-            }
-          }
-          return expr;
-        }
+        if (expr instanceof ConstantExpression) resolveString(expr.constant);
       } catch (e) {
         // ignore failures
       }
@@ -2083,17 +2065,15 @@ export class IRBuilder {
                   const bits = effect.src.integer?.bits ?? 64;
                   const value = this.foldedConstantValue(folded, bits);
                   const c = new IRConstant(value, bits);
-                  const s = typeof value === "number" && value >= 0
-                    ? this.r2.getStringAt?.(value)
-                    : undefined;
-                  if (typeof s?.string === "string") {
-                    c.resolvedString = s.string;
-                  } else if (this.arch.isFloatRegister(rname)) {
-                    const dbl = this.decodeDoubleBits(folded);
-                    if (dbl !== undefined) c.doubleValue = dbl;
-                  } else {
-                    const ascii = this.packedAsciiString(folded);
-                    if (ascii) c.asciiString = ascii;
+                  resolveString(c);
+                  if (c.resolvedString === undefined) {
+                    if (this.arch.isFloatRegister(rname)) {
+                      const dbl = this.decodeDoubleBits(folded);
+                      if (dbl !== undefined) c.doubleValue = dbl;
+                    } else {
+                      const ascii = this.packedAsciiString(folded);
+                      if (ascii) c.asciiString = ascii;
+                    }
                   }
                   effect.src = new ConstantExpression(c);
                 } else if (!trackingBarrier && !scalarFloat) {
