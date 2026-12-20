@@ -179,3 +179,16 @@ if (!conflict.includes("conflict") || conflict.includes("axC 0x40")) {
 console.log(
   "PASS analysis preview, conflicting targets and second decompilation",
 );
+const abi = await run(
+  frame,
+  "afia+ I;afvr- arg1",
+  "pdq*;pdqe.export.analysis=true;pdq;afvxj;?e DONE;pdq**",
+);
+if (
+  !abi.includes("afc amd64 @ 0x0") || !abi.includes("afia+ I @ 0x0") ||
+  !abi.includes("afvr rdi arg1") ||
+  !abi.includes('"name":"arg1","addrs":[4]') || abi.split("DONE")[1].trim()
+) throw Error(abi);
+const clobber = await run("31ff89f8c3", "afvr rdi original int", "pdq**");
+if (/afvrg \d+ 0x2 /.test(clobber)) throw Error(clobber);
+console.log("PASS ABI replay, argument creation and entry register lifetime");

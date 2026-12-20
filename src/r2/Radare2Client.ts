@@ -23,6 +23,7 @@ import {
 import {
   functionAttributes,
   isVariadicParameter,
+  writableAttributes,
 } from "../analysis/FunctionAttributes.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import { swiftCallableSignature } from "../semantics/SwiftABI.ts";
@@ -828,15 +829,15 @@ export class Radare2Client implements Radare2Interface {
         updatedPrototype,
       );
     }
-    const writable = (raw: string) =>
-      [...raw].filter((letter) => "NITLSCDKQ".includes(letter)).sort().join("");
     if (
       original?.attributes &&
-      writable(original.attributes.raw) !==
-        writable(updated?.attributes?.raw ?? "")
+      writableAttributes(original.attributes.raw) !==
+        writableAttributes(updated?.attributes?.raw ?? "")
     ) {
       this.updateMetadata(
-        `afia= ${writable(original.attributes.raw)} @ 0x${addr.toString(16)}`,
+        `afia= ${writableAttributes(original.attributes.raw)} @ 0x${
+          addr.toString(16)
+        }`,
         updatedPrototype,
       );
     }
@@ -4236,6 +4237,11 @@ export class Radare2Client implements Radare2Interface {
       this.log.debug(`tlj unavailable: ${e}`);
     }
     return types;
+  }
+
+  hasCallingConvention(name: string): boolean {
+    return /^[\w.-]+$/.test(name) &&
+      this.query("afcl").split(/\s+/).includes(name);
   }
 
   functionReferences(addr: number) {

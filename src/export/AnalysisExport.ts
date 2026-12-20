@@ -1,14 +1,15 @@
+import { writableAttributes } from "../analysis/FunctionAttributes.ts";
+import { visitEntryReads } from "../analysis/EntryRegisters.ts";
+import { localVarFactFromR2 } from "../analysis/FunctionFacts.ts";
 import type { Decompilation } from "../engine/Decompiler.ts";
 import { recordFields } from "../codegen/CStructDeclarations.ts";
 import {
   ConstantExpression,
   instructionExprs,
-  type IRFunction,
   memoryBitWidth,
   MemoryExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
-import type { Radare2Client } from "../r2/Radare2Client.ts";
 import { isAddress } from "../r2/AddressRange.ts";
 import { functionArchitecture } from "../analysis/FunctionArchitecture.ts";
 import { typeShape } from "../types/CTypeParser.ts";
@@ -19,9 +20,10 @@ const hex = (value: number) => "0x" + value.toString(16);
 
 /** Replay is for a fresh analysis. Live export emits only missing facts. */
 export function analysisCommands(
-  { r2: host, ir: fn, snapshots }: Decompilation,
+  result: Decompilation,
   mode: "replay" | "preview" | "apply",
 ): string[] {
+  const { r2: host, ir: fn, ast, snapshots } = result;
   const replay = mode === "replay";
   if (!isAddress(fn.addr)) return [];
   const definitions = new Set<string>();
@@ -45,7 +47,30 @@ export function analysisCommands(
   const visited = new Set<string>();
   const links = host.getTypeLinks();
   const hints = host.getAnalysisHints();
-  const locals = variableCommands(host, fn, replay, define);
+  const info = host.getFunctionAt(fn.addr);
+  const convention = ast.callingConvention?.name ?? fn.callingConvention?.name;
+  const abi: string[] = [];
+  if (info?.addr === fn.addr) {
+    if (
+      convention && convention !== "unknown" &&
+      (replay || convention !== info.callconv) &&
+      host.hasCallingConvention(convention)
+    ) {
+      if (!replay && info.callconv !== "unknown") {
+        conflict("different calling convention", fn.addr);
+      } else abi.push(`afc ${convention} @ ${hex(fn.addr)}`);
+    }
+    const flags = writableAttributes(
+      ast.attributes.raw + fn.attributes.raw +
+        (fn.summary?.doesNotReturn ? "N" : "") +
+        (fn.summary?.forwardTarget ? "T" : ""),
+    );
+    const missing = [...flags].filter((letter) =>
+      replay || !info.attributes?.raw.includes(letter)
+    ).join("");
+    if (missing) abi.push(`afia+ ${missing} @ ${hex(fn.addr)}`);
+  }
+  const locals = variableCommands(result, replay, define, conflict);
   interface Storage {
     sites: Set<number>;
     bits?: number;
@@ -262,24 +287,56 @@ export function analysisCommands(
         : `avg ${type} ${symbol} @ ${hex(base)}`,
     );
   }
-  return [...definitions, ...locals, ...commands];
+  return [...definitions, ...abi, ...locals, ...commands];
 }
 
 function variableCommands(
-  host: Radare2Client,
-  fn: IRFunction,
+  { r2: host, ir: fn, ast }: Decompilation,
   replay: boolean,
   define: (type: string) => void,
+  conflict: (reason: string, addr: number) => void,
 ): string[] {
-  if (!fn.localVarFacts.length) return [];
   const arch = functionArchitecture(fn, host);
-  const variables = host.getFunctionVars(fn.addr);
+  const variables = [...host.getFunctionVars(fn.addr)];
+  const facts = [...fn.localVarFacts];
+  const added = new Set<string>();
+  if (
+    !ast.receiver && !ast.signature.indirectResultStorage &&
+    !ast.hasCustomFrame && !fn.callsPreserveRegisters
+  ) {
+    for (const { name, type, storage: ref } of ast.signature.parameters) {
+      if (
+        !ref || !identifier.test(name) || !spelling.test(type.name) ||
+        typeof ref === "string" && !arch.isRegister(ref)
+      ) continue;
+      const same = variables.find((v) =>
+        typeof ref === "string"
+          ? typeof v.ref === "string" && arch.sameRegister(ref, v.ref)
+          : typeof v.ref === "object" &&
+            arch.sameRegister(ref.base, v.ref?.base) &&
+            ref.offset === v.ref?.offset
+      );
+      if (same) continue;
+      if (variables.some((v) => v.name === name)) {
+        conflict("argument storage differs for " + name, fn.addr);
+        continue;
+      }
+      const variable = { name, type: type.name, kind: "arg", ref };
+      const fact = localVarFactFromR2(variable, host.getNamedTypeSizes(), arch);
+      if (!fact || fact.storage.kind === "unknown") continue;
+      variables.push(variable);
+      facts.push(fact);
+      added.add(name);
+    }
+  }
+  if (!facts.length) return [];
   const existing = host.getVariableAccesses(fn.addr);
   const commands = new Set<string>();
   const at = " @ " + hex(fn.addr);
   let indices: ReadonlyMap<string, number> | undefined;
   const bindings = new Map<string, { kind: string; index: number }>();
-  for (const { name, storage } of fn.localVarFacts) {
+  const registers = new Map<string, string>();
+  for (const { name, storage } of facts) {
     const variable = variables.find((v) => v.name === name);
     if (!variable || !identifier.test(name)) continue;
     const { ref, type } = variable;
@@ -288,6 +345,7 @@ function variableCommands(
       storage.kind === "register" && typeof ref === "string" &&
       ref === storage.register && identifier.test(ref)
     ) {
+      registers.set(ref, name);
       kind = "r";
       location = ref;
       indices ??= host.registerIndices();
@@ -302,18 +360,24 @@ function variableCommands(
       location = String(storage.offset);
       index = storage.offset;
     } else continue;
-    if (replay) {
+    if (replay || added.has(name)) {
       if (!type || !spelling.test(type)) continue;
       define(type);
       commands.add(`afv${kind} ${location} ${name} ${type}${at}`);
     }
     if (index !== undefined) bindings.set(name, { kind, index });
   }
+  const liveAt = new Map<number, ReadonlySet<string>>();
+  if (registers.size) {
+    visitEntryReads(fn, arch, registers.keys(), (_effect, live, inst) => {
+      if (!liveAt.has(inst.addr)) {
+        liveAt.set(inst.addr, new Set(live));
+      }
+    });
+  }
   for (const block of fn.basicBlocks.values()) {
     for (const inst of block.instructions) {
-      if (!isAddress(inst.addr)) {
-        continue;
-      }
+      if (!isAddress(inst.addr)) continue;
       const prior = existing.get(inst.addr);
       const emit = (name: string, mode: "reads" | "writes") => {
         const binding = bindings.get(name);
@@ -332,14 +396,31 @@ function variableCommands(
       }
       // Only the decoded instruction proves a site. Optimized expressions may
       // have moved a read or removed a store.
-      if (inst.opType === "lea") continue;
       for (const operand of inst.opex?.operands ?? []) {
+        const live = liveAt.get(inst.addr);
+        if (live) {
+          for (const reg of live) {
+            const name = registers.get(reg)!;
+            if (
+              operand.type === "reg" && typeof operand.value === "string" &&
+              arch.sameRegister(reg, operand.value)
+            ) {
+              if ((operand.rw ?? 0) & 1) emit(name, "reads");
+              if (operand.rw === 3) emit(name, "writes");
+            } else if (
+              operand.type === "mem" && (arch.sameRegister(reg, operand.base) ||
+                typeof operand.index === "string" &&
+                  arch.sameRegister(reg, operand.index))
+            ) emit(name, "reads");
+          }
+        }
+        if (inst.opType === "lea") continue;
         if (
           operand.type !== "mem" || !operand.base ||
           operand.index !== undefined || operand.segment ||
           operand.writeback || !operand.rw || ![1, 2, 3].includes(operand.rw)
         ) continue;
-        const matches = fn.localVarFacts.filter(({ storage }) =>
+        const matches = facts.filter(({ storage }) =>
           storage.kind === "stack" &&
           arch.sameRegister(storage.base, operand.base) &&
           storage.offset === (operand.disp ?? 0) &&

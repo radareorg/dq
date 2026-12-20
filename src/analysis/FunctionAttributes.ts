@@ -38,6 +38,12 @@ export function functionAttributes(value: unknown = ""): FunctionAttributes {
   };
 }
 
+/** Letters accepted by afia+ and afia=. */
+export function writableAttributes(raw: string) {
+  return [...new Set(raw)].filter((letter) => "NITLSCDKQ".includes(letter))
+    .sort().join("");
+}
+
 export const NO_FUNCTION_ATTRIBUTES = functionAttributes();
 
 /** r2 uses both name and type spellings for the unnamed argument sentinel. */
