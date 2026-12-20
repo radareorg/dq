@@ -1,11 +1,27 @@
 import type { IRBasicBlock } from "../../src/ir/IR.ts";
 import type { Build } from "./baseline.ts";
-import { type Atom, index } from "./index.ts";
+import { type Atom, index, writes } from "./index.ts";
 
 // Follow one ordered tuple per edge. A seen state contributes no new
 // constants. Swaps revisit the block with a different permutation.
-export const demand: Build = (fn) => {
-  const local = index(fn);
+export const demand: Build = (fn) => solve(fn, index(fn));
+export const lazy: Build = (fn) => {
+  const logs = new Map<IRBasicBlock, ReturnType<typeof writes>>();
+  return solve(fn, (block, before, name) => {
+    if (!logs.has(block)) logs.set(block, writes(block).reverse());
+    let value: Atom = name;
+    for (const w of logs.get(block)!) {
+      if (w.at >= before || (w.dst !== value && w.dst !== "*")) continue;
+      if (typeof w.src !== "string") return w.src;
+      value = w.src;
+    }
+    return value;
+  });
+};
+function solve(
+  fn: Parameters<Build>[0],
+  local: ReturnType<typeof index>,
+): ReturnType<Build> {
   const cache = new Map<string, Atom | null>();
   function exit(b: IRBasicBlock, n: string) {
     const key = b.addr + ":" + n;
@@ -38,4 +54,4 @@ export const demand: Build = (fn) => {
     }
     return [...out].sort();
   };
-};
+}
