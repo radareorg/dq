@@ -1,4 +1,4 @@
-import { bv } from "./AArch64.ts";
+import { bv } from "./Machine.ts";
 
 export interface Bounds {
   cells: string[];

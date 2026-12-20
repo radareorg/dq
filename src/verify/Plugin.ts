@@ -1,5 +1,5 @@
 import type { R2Pipe } from "../r2pipe.ts";
-import { instructions } from "./AArch64.ts";
+import { instructions } from "./Machine.ts";
 import { queries, type Query } from "./Contract.ts";
 import { exportQuery, readModel, report } from "./Results.ts";
 

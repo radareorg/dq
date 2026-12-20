@@ -1,13 +1,6 @@
+import { bv, inputs as registers, type Snapshot, view } from "./Machine.ts";
 import { type Bounds, disjoin } from "./Memory.ts";
-import {
-  bv,
-  type CallChecks,
-  execute,
-  inputs as registers,
-  type LoopChecks,
-  type Snapshot,
-  view,
-} from "./AArch64.ts";
+import { type CallChecks, execute, type LoopChecks } from "./AArch64.ts";
 
 export interface Contract {
   bits: 32 | 64;

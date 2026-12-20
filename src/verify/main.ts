@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-run=r2,radius2
 import { exportQuery, readModel, report } from "./Results.ts";
 import { isAddress } from "../r2/AddressRange.ts";
-import { instructions } from "./AArch64.ts";
+import { instructions } from "./Machine.ts";
 import { queries, type Query } from "./Contract.ts";
 
 const decoder = new TextDecoder();

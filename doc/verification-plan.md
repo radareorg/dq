@@ -10,7 +10,8 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Stack and callee-saved registers
 - [x] Loop invariants and termination under proved finite visit bounds
 - [x] Interprocedural contracts for direct AArch64 calls
-- [ ] Shared integer semantics and a second architecture
+- [x] Shared integer IR for exact arithmetic
+- [ ] Second architecture
 - [ ] Automatic contract inference
 - [ ] Decompiler equivalence
 
@@ -76,3 +77,10 @@ must go back to the recorded continuation. The outer link is checked too.
 These are contextual proofs for the specified caller. The limits are 16
 declared targets, eight nested calls and no recursion or indirect calls.
 Register independence with calls is unsupported.
+
+## Shared arithmetic
+
+The verifier lifts exact arithmetic to the decompiler's RegisterExpression,
+ConstantExpression and BinaryOpExpression nodes with fixed integer widths.
+The SMT lowering rejects unknown operators, floating operations and width
+mismatches. Control flow and memory retain their instruction models.

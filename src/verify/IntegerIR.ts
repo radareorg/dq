@@ -1,0 +1,103 @@
+import {
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  type IRExpression,
+  IRRegister,
+  RegisterExpression,
+} from "../ir/IR.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { bv, view } from "./Machine.ts";
+
+export interface IntegerWrite {
+  destination: number | null;
+  value: IRExpression;
+}
+
+export const operations = new Map([
+  ["+", "bvadd"],
+  ["-", "bvsub"],
+  ["*", "bvmul"],
+  ["&", "bvand"],
+  ["|", "bvor"],
+  ["^", "bvxor"],
+]);
+
+export function literal(n: number | bigint, bits: number) {
+  return new ConstantExpression(new IRConstant(n, bits));
+}
+export function reg(i: number, bits: number) {
+  return new RegisterExpression(
+    new IRRegister(i === 31 ? "sp" : (bits === 32 ? "w" : "x") + i, bits),
+  );
+}
+export function binary(
+  op: string,
+  left: IRExpression,
+  right: IRExpression,
+  bits: number,
+) {
+  return new BinaryOpExpression(op, left, right, integerSemantics(bits));
+}
+
+// Restrict lowering to exact modular arithmetic. A missing width or
+// unrecognized operator cannot silently become an unconstrained symbol.
+export function integerTerm(expr: IRExpression, values: string[]): string {
+  const bits = expr.integer?.bits;
+  if (bits !== 32 && bits !== 64) throw Error("unknown integer width");
+  if (expr instanceof ConstantExpression) return bv(expr.constant.value, bits);
+  if (expr instanceof RegisterExpression) {
+    const name = expr.register.name;
+    const i = name === "sp" ? 31 : Number(name.slice(1));
+    if (
+      (name !== "sp" && !/^[wx]([0-9]|[12][0-9]|3[01])$/.test(name)) ||
+      !values[i]
+    ) throw Error("unknown integer input");
+    return view(values[i], bits);
+  }
+  if (expr instanceof BinaryOpExpression && !expr.floating) {
+    const op = operations.get(expr.op);
+    if (
+      op && expr.left.integer?.bits === bits &&
+      expr.right.integer?.bits === bits
+    ) {
+      return `(${op} ${integerTerm(expr.left, values)} ${
+        integerTerm(expr.right, values)
+      })`;
+    }
+  }
+  throw Error("unsupported integer IR");
+}
+
+export function armArithmetic(word: number): IntegerWrite | undefined {
+  const bits = word >>> 31 ? 64 : 32;
+  const rd = word & 31, rn = (word >>> 5) & 31, rm = (word >>> 16) & 31;
+  const read = (i: number) => i === 31 ? literal(0, bits) : reg(i, bits);
+  const destination = rd === 31 ? null : rd;
+  if ((word & 0x7f800000) === 0x52800000) {
+    const shift = ((word >>> 21) & 3) * 16;
+    if (shift >= bits) throw Error("invalid MOVZ");
+    return {
+      destination,
+      value: literal(BigInt((word >>> 5) & 65535) << BigInt(shift), bits),
+    };
+  }
+  if ((word & 0x3f800000) === 0x11000000) {
+    const n = ((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1);
+    return {
+      destination: rd,
+      value: binary(
+        word & 0x40000000 ? "-" : "+",
+        reg(rn, bits),
+        literal(n, bits),
+        bits,
+      ),
+    };
+  }
+  let op: string | undefined;
+  if ((word & 0x3fe0fc00) === 0x0b000000) op = word & 0x40000000 ? "-" : "+";
+  if ((word & 0x1fe0fc00) === 0x0a000000) {
+    op = ["&", "|", "^"][(word >>> 29) & 3];
+  }
+  if (op) return { destination, value: binary(op, read(rn), read(rm), bits) };
+}

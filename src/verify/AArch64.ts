@@ -1,39 +1,7 @@
 import { type Bounds, memoryAccess } from "./Memory.ts";
-import { hasInstructionBytes, isAddress } from "../r2/AddressRange.ts";
-import type { FunctionCFG } from "../r2/RadareInterface.ts";
-import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
-
-export function instructions(cfg: FunctionCFG): Map<number, number> {
-  const code = new Map<number, number>();
-  for (const { ops } of cfg.blocks) {
-    for (const op of ops) {
-      if (
-        !isAddress(op.addr) || op.addr % 4 || op.size !== 4 ||
-        !hasInstructionBytes(op) || code.has(op.addr)
-      ) {
-        throw Error("invalid or duplicate A64 instruction");
-      }
-      const bytes = op.bytes!.match(/../g)!.map((b) => parseInt(b, 16));
-      code.set(
-        op.addr,
-        Number(integerFromBytes(bytes, 0, integerSemantics(32), true)),
-      );
-    }
-  }
-  return code;
-}
-
-export const bv = (n: number | bigint, bits: number) =>
-  "(_ bv" + BigInt.asUintN(bits, BigInt(n)) + " " + bits + ")";
-export const view = (v: string, bits: number) =>
-  bits === 64 ? v : "((_ extract 31 0) " + v + ")";
-export const inputs = Array.from({ length: 31 }, (_, i) => "x" + i);
-
-export interface Snapshot {
-  guard: string;
-  before: string[];
-  after?: string[];
-}
+import { isAddress } from "../r2/AddressRange.ts";
+import { bv, type Snapshot, view } from "./Machine.ts";
+import { armArithmetic, integerTerm } from "./IntegerIR.ts";
 
 export interface LoopChecks {
   limits: Map<number, number>;
@@ -209,24 +177,15 @@ export function execute(
         }, new Set(seen));
         state.guard = `(and ${state.guard} (not ${take}))`;
       } else if (
-        matches(0x1f800000, 0x11000000) || matches(0x1fe0fc00, 0x0b000000)
+        (matches(0x7f800000, 0x71000000) || matches(0x7fe0fc00, 0x6b000000)) &&
+        rd === 31
       ) {
-        const immediate = !!(word & 0x10000000),
-          sub = !!(word & 0x40000000),
-          flags = !!(word & 0x20000000);
-        writesSP = immediate && !flags && rd === 31;
-        const lhs = immediate && rn === 31 ? view(state.regs[31], bits) : a;
+        const immediate = !!(word & 0x10000000);
+        const lhs = immediate ? view(state.regs[rn], bits) : a;
         const rhs = immediate
           ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), bits)
           : b;
-        if (flags) {
-          if (!sub || rd !== 31) throw Error("unsupported flags" + where);
-          state.cmp = [lhs, rhs];
-        } else result = `(${sub ? "bvsub" : "bvadd"} ${lhs} ${rhs})`;
-      } else if (matches(0x1fe0fc00, 0x0a000000)) {
-        const op = ["bvand", "bvor", "bvxor"][(word >>> 29) & 3];
-        if (!op) throw Error("unsupported flags" + where);
-        result = `(${op} ${a} ${b})`;
+        state.cmp = [lhs, rhs];
       } else if (matches(0xff800000, 0xf9000000) && bounds?.cells.length) {
         if (rn === 31) {
           bounds.violations.push(
@@ -249,14 +208,15 @@ export function execute(
         );
         if (load) result = value;
         else if (snapshot) snapshot.after = [...state.regs];
-      } else if (matches(0x7f800000, 0x52800000)) { // MOVZ
-        const shift = ((word >>> 21) & 3) * 16;
-        if (shift >= bits) throw Error("invalid MOVZ" + where);
-        result = bv(BigInt((word >>> 5) & 65535) << BigInt(shift), bits);
       } else if (matches(0x7fe00c00, 0x1a800000)) {
         result = `(ite ${condition((word >>> 12) & 15, state.cmp)} ${a} ${b})`;
       } else if (word !== 0xd503201f) {
-        throw Error("unsupported instruction" + where);
+        const assignment = armArithmetic(word);
+        if (!assignment) throw Error("unsupported instruction" + where);
+        writesSP = assignment.destination === 31;
+        if (assignment.destination !== null) {
+          result = integerTerm(assignment.value, state.regs);
+        }
       }
       if (result && (rd !== 31 || writesSP)) {
         const value = bits === 32 ? `((_ zero_extend 32) ${result})` : result;
