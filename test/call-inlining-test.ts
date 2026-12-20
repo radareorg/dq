@@ -22,7 +22,7 @@ import { CallInlining, type InlineBody } from "../src/analysis/CallInlining.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { JavaScriptCodeGenerator } from "../src/codegen/JavaScriptCodeGenerator.ts";
 import { generateLocatedFunction } from "../src/codegen/LineAddresses.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Config } from "../src/utils/Config.ts";
 
@@ -40,7 +40,6 @@ const add = (a: AstNode, b: AstNode) =>
 function fn(address: number, statements: AstNode[], parameters: string[] = []) {
   const r: [number, number] = [address, address + 0x10];
   return new FunctionNode(r, address === 0x1000 ? "caller" : "child", {
-    kind: TypeKind.Function,
     name: "function",
     returnType: int as any,
     parameters: parameters.map((name) => ({ name, type: int as any })),

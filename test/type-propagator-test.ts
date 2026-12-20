@@ -26,7 +26,6 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import {
   BinaryOperator,
   FunctionType,
-  TypeKind,
   UnaryOperator,
 } from "../src/ir/IRTypes.ts";
 import {
@@ -57,7 +56,6 @@ const int32 = TypeInfo.integer(32) as any;
     [0, 4],
     "managed_member",
     {
-      kind: TypeKind.Function,
       name: "managed_member",
       returnType: int32,
       parameters: [],
@@ -84,7 +82,6 @@ const int32 = TypeInfo.integer(32) as any;
     [0, 4],
     "nullable_pointer",
     {
-      kind: TypeKind.Function,
       name: "nullable_pointer",
       returnType: int32,
       parameters: [],
@@ -99,7 +96,6 @@ const int32 = TypeInfo.integer(32) as any;
 }
 
 const sig: FunctionType = {
-  kind: TypeKind.Function,
   name: "main",
   returnType: int32,
   parameters: [],
@@ -147,7 +143,6 @@ const fn2 = new FunctionNode(
   [0x200, 0x210],
   "keeper",
   {
-    kind: TypeKind.Function,
     name: "keeper",
     returnType: int32,
     parameters: [],
@@ -177,7 +172,6 @@ const fn3 = new FunctionNode(
   [0x300, 0x310],
   "is_equal",
   {
-    kind: TypeKind.Function,
     name: "is_equal",
     returnType: int32,
     parameters: [],
@@ -203,7 +197,7 @@ new TypePropagator({}).propagate(
   new FunctionNode(
     [0, 4],
     "t",
-    { kind: TypeKind.Function, name: "t", returnType: int32, parameters: [] },
+    { name: "t", returnType: int32, parameters: [] },
     new BlockNode([0, 4], [
       new AssignmentNode([0, 4], new VarRefExpr([0, 0], "z"), bitAnd),
       new AssignmentNode([0, 4], new VarRefExpr([0, 0], "n"), notExpr),
@@ -244,7 +238,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       [0, 4],
       "flags",
       {
-        kind: TypeKind.Function,
         name: "flags",
         returnType: int32,
         parameters: [],
@@ -286,7 +279,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
         [0, 4],
         "s",
         {
-          kind: TypeKind.Function,
           name: "s",
           returnType: int32,
           parameters: [],
@@ -321,7 +313,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "uses_cf_string",
     {
-      kind: TypeKind.Function,
       name: "uses_cf_string",
       returnType: int32,
       parameters: [weakParameter],
@@ -365,7 +356,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 4],
     "keeps_explicit_parameter",
     {
-      kind: TypeKind.Function,
       name: "keeps_explicit_parameter",
       returnType: int32,
       parameters: [strongParameter],
@@ -400,7 +390,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "keeps_explicit_integer_and_opaque_pointer",
     {
-      kind: TypeKind.Function,
       name: "keeps_explicit_integer_and_opaque_pointer",
       returnType: int32,
       parameters: [strongInteger, strongVoidPointer],
@@ -463,7 +452,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
         [0, 8],
         "uses_mutable_string",
         {
-          kind: TypeKind.Function,
           name: "uses_mutable_string",
           returnType: int32,
           parameters: [parameter],
@@ -492,7 +480,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "alias_clobber",
     {
-      kind: TypeKind.Function,
       name: "alias_clobber",
       returnType: int32,
       parameters: [aliasedArg],
@@ -546,7 +533,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 24],
     "goto_constraint_barrier",
     {
-      kind: TypeKind.Function,
       name: "goto_constraint_barrier",
       returnType: int32,
       parameters: [reachableArg, unreachableArg],
@@ -594,7 +580,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "return_alias_clobber",
     {
-      kind: TypeKind.Function,
       name: "return_alias_clobber",
       returnType: int32,
       parameters: [],
@@ -646,7 +631,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 16],
     "writes_flag",
     {
-      kind: TypeKind.Function,
       name: "writes_flag",
       returnType: int32,
       parameters: [arg2],
@@ -699,7 +683,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 16],
     "reuses_address_register",
     {
-      kind: TypeKind.Function,
       name: "reuses_address_register",
       returnType: int32,
       parameters: [],
@@ -736,7 +719,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "loads_latest_global_store",
     {
-      kind: TypeKind.Function,
       name: "loads_latest_global_store",
       returnType: int32,
       parameters: [],
@@ -766,7 +748,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "loads_joined_global_store",
     {
-      kind: TypeKind.Function,
       name: "loads_joined_global_store",
       returnType: int32,
       parameters: [],
@@ -811,7 +792,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       [0, 16],
       control instanceof BreakNode ? "break_flow" : "continue_flow",
       {
-        kind: TypeKind.Function,
         name: control instanceof BreakNode ? "break_flow" : "continue_flow",
         returnType: int32,
         parameters: [],
@@ -870,7 +850,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "loads_pointer",
     {
-      kind: TypeKind.Function,
       name: "loads_pointer",
       returnType: int32,
       parameters: [],
@@ -907,7 +886,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       [0, 12],
       "lookup",
       {
-        kind: TypeKind.Function,
         name: "lookup",
         returnType: int32,
         returnRegisterWriteWidth: width,
@@ -972,7 +950,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "pointer_join",
     {
-      kind: TypeKind.Function,
       name: "pointer_join",
       returnType: int32,
       parameters: [],
@@ -1001,7 +978,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "returns_concrete_value_from_opaque_storage",
     {
-      kind: TypeKind.Function,
       name: "returns_concrete_value_from_opaque_storage",
       returnType: int32,
       parameters: [],
@@ -1037,7 +1013,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "returns_last_opaque_value",
     {
-      kind: TypeKind.Function,
       name: "returns_last_opaque_value",
       returnType: int32,
       parameters: [],
@@ -1073,7 +1048,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "returns_last_allocated_value",
     {
-      kind: TypeKind.Function,
       name: "returns_last_allocated_value",
       returnType: int32,
       parameters: [],
@@ -1110,7 +1084,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 20],
     "returns_direct_or_allocated_string",
     {
-      kind: TypeKind.Function,
       name: "returns_direct_or_allocated_string",
       returnType: int32,
       parameters: [],
@@ -1154,7 +1127,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "returns_from_nested_block",
     {
-      kind: TypeKind.Function,
       name: "returns_from_nested_block",
       returnType: int32,
       parameters: [],
@@ -1194,7 +1166,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 12],
     "returns_copied_pointer_fact",
     {
-      kind: TypeKind.Function,
       name: "returns_copied_pointer_fact",
       returnType: int32,
       parameters: [],
@@ -1226,7 +1197,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "returns_initialized_pointer_fact",
     {
-      kind: TypeKind.Function,
       name: "returns_initialized_pointer_fact",
       returnType: int32,
       parameters: [],
@@ -1252,7 +1222,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 8],
     "returns_null_opaque_pointer",
     {
-      kind: TypeKind.Function,
       name: "returns_null_opaque_pointer",
       returnType: int32,
       parameters: [],
@@ -1286,7 +1255,6 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     [0, 4],
     "returns_text_zero",
     {
-      kind: TypeKind.Function,
       name: "returns_text_zero",
       returnType: int32,
       parameters: [],
@@ -1338,7 +1306,6 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
       r,
       "load",
       {
-        kind: TypeKind.Function,
         name: "load",
         returnType: int32,
         parameters: [],
@@ -1399,7 +1366,6 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
     "typed",
     {
       name: "typed",
-      kind: TypeKind.Function,
       returnType: TypeInfo.boolean(),
       parameters: [],
     },

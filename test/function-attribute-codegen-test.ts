@@ -1,5 +1,5 @@
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
-import { type FunctionParameter, TypeKind } from "../src/ir/IRTypes.ts";
+import { type FunctionParameter } from "../src/ir/IRTypes.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
@@ -19,7 +19,6 @@ function fn(attrs: string, ret = "int", parameters: FunctionParameter[] = []) {
     [0, 1],
     "sample",
     {
-      kind: TypeKind.Function,
       name: "sample",
       returnType: { name: ret },
       parameters,

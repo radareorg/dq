@@ -21,7 +21,7 @@ import {
   IRRegister,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator as Op, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator as Op } from "../src/ir/IRTypes.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { recoverSwiftCollections } from "../src/semantics/SwiftCollections.ts";
 import { foldSwiftByteEquality } from "../src/semantics/SwiftCollectionFlow.ts";
@@ -161,7 +161,6 @@ function recover(
   } as unknown as Radare2Interface;
   const fn = new FunctionNode(r, ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     parameters: [],
     returnType: { name: "Bool" },
   }, new BlockNode(r, [new ReturnNode(r, constant(0))]));

@@ -13,11 +13,19 @@ import {
   BinaryOperator,
   flipRelation,
   isCommutative,
-  MemWidth,
   parseBinary,
   parseUnary,
 } from "../../src/ir/IRTypes.ts";
 import { splitTopLevel } from "../../src/utils/DelimitedText.ts";
+
+// A numeric enum exercises reverse lookup in the compiled module.
+enum MemWidth {
+  Byte = 8,
+  HWord = 16,
+  Word = 32,
+  DWord = 64,
+  QWord = 128,
+}
 
 console.log(JSON.stringify(splitTopLevel(
   "Map<Key, List<Value>>, void (*)(int, int), Array[Tuple<A, B>]",

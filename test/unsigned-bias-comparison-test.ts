@@ -11,7 +11,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Logger } from "../src/utils/Logger.ts";
 Logger.setLevel("ERROR");
@@ -45,7 +45,6 @@ function build(
   };
   const comparison = new BinaryExpr(range, operator, bias(left), bias(right));
   const fn = new FunctionNode(range, "compare", {
-    kind: TypeKind.Function,
     name: "compare",
     returnType: TypeInfo.boolean(),
     parameters: [{ name: "left", type: leftType }, {

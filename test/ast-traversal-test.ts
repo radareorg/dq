@@ -52,7 +52,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -120,7 +120,6 @@ const body = new BlockNode(range, [
   protectedRegion,
 ]);
 const fn = new FunctionNode(range, "f", {
-  kind: TypeKind.Function,
   name: "f",
   returnType: { name: "void" },
   parameters: [],

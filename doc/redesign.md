@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Progress — 35 of 38 main items complete (92%).** Count top-level items
+**Progress — 35 of 39 main items complete (90%).** Count top-level items
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
@@ -272,6 +272,46 @@ prove safe statement removal separate. They consume multiple definitions
 and need evidence about intervening uses. Share storage and effect checks
 instead of adding a general value service. A migration should delete the
 old scan and exercise its previous acceptance and rejection cases.
+
+### Values from outside the binary
+
+radare2 can supply values that analysis cannot prove. `anal.gp`,
+`anal.gp2` and `anal.gpseed` give MIPS, V850 and Dart the global pointer
+base, and `anal.roregs` names registers that never change. A debugger
+session dumps registers and memory at a breakpoint. r2frida records the
+arguments and results of hooked functions. A trace records where an
+indirect branch went. These facts are needed to lift global accesses,
+indirect calls and string tables back to source.
+
+Today only the configuration values reach the decompiler.
+`Radare2Client.getFixedRegisterValues` reads them into a map from register
+name to constant, and `IRBuilder.resolveFixedRegisterReads` replaces every
+read of that register with the constant before analysis. Three problems
+follow:
+
+- The register loses its identity. A read after the function writes the
+  register still gets the constant. A MIPS PIC prologue computes `gp` from
+  `t9`, and its later reads should use that result, not `anal.gp`.
+- The output loses the source. A folded address looks like a literal in
+  the binary, and nothing says which setting produced it.
+- No runtime evidence fits. A sample from one execution is not a
+  constant for every path, and there is nowhere to record one.
+
+Keep these facts as one record with the storage, a scope (program,
+function, address range, before or after an instruction, function entry or
+return), a strength and a source. An **assumption** (`anal.gp`,
+`anal.roregs`, a user hint) holds on every path and may fold code. An
+**observation** (debugger, r2frida, trace, ESIL emulation) comes from some
+executions. It may name values and propose indirect targets, marked as
+observed, but it never removes a path. A fact refines what a value holds
+and never changes where the value comes from. The
+[SSA RFC](astrfc.md#facts-from-outside-the-binary) defines the states and
+the contents lattice that carry these records.
+
+Read the facts once at the radare2 boundary and pass them in the
+invocation options like other configuration. Rebase runtime pointers
+through their module before use. Report a conflict between a proven value
+and an assumption instead of choosing one.
 
 ## 6. The IR needs stronger guarantees
 
@@ -747,6 +787,33 @@ evidence required to retire it.
   settings to each analysis. Test consecutive runs with different options (§8).
   - [x] **CONFIG-1a** Freeze analysis and host options across hooks and selected functions.
   - [x] **CONFIG-1b** Keep renderer construction consistent with the invocation.
+- [ ] **FACTS-1** Represent values supplied from outside the binary as facts
+  with a storage, a scope, a strength and a source. Assumptions may fold
+  code. Observations annotate values and propose targets (§5).
+  - [ ] **FACTS-1a** Attach `anal.gp` and `anal.roregs` to the entry value
+    instead of every read. Start with a MIPS PIC prologue that recomputes
+    `gp` from `t9`: reads after the write must use the computed value.
+    Keep the V850, Dart pool and readonly alias cases in
+    [fixed-register-test](../test/fixed-register-test.ts) passing.
+  - [ ] **FACTS-1b** Keep the source of a folded assumption. Render the
+    symbol the address reaches and list the assumptions a function used
+    in its header. Report a proven value that disagrees with an
+    assumption and do not fold either.
+  - [ ] **FACTS-1c** Read one fact document at the boundary: configuration
+    values, user hints, and records imported from a debugger dump or an
+    r2frida session. Check malformed records, unknown registers, widths
+    larger than the register and samples from a different module.
+  - [ ] **FACTS-1d** Rebase runtime pointers by module and base address.
+    Strip arm64e pointer authentication bits in the architecture adapter
+    and keep the raw sample for display. Test a sample from an unmapped
+    module and one from the open file at a different base.
+  - [ ] **FACTS-1e** Use observed indirect targets in call and switch
+    recovery without removing unobserved paths. Test a call with two
+    observed targets, a jump table with one observed case and an
+    observation that contradicts a proven constant.
+  - [ ] **FACTS-1f** Treat memory dumps as observations of one moment.
+    Use them to name the object a pointer reaches, never to replace a
+    load. Bytes from non-writable sections stay proven.
 
 ### P3 · Language recovery and rendering
 
@@ -795,6 +862,7 @@ change starts with a failing example or redundant code that can be removed.
 | 5 · Done | Read walks, writable slots and statement lists share one structural child enumerator. | Keep [traversal tests](../test/ast-traversal-test.ts) for guards, composite fields, nested handlers, shared tuples and edits to pending slots. |
 | 6 · Done | An absent `conditionalCall` means unconditional execution. Guarded calls carry an IR expression, including `UnknownValueExpression` for a missing predicate. | Preserve explicit and unknown guards through direct and indirect transfers and argument recovery. |
 | 7 · Done | The renderer audit moved shared effects, JVM slots, managed call layouts, loop control, local facts, Vala names and Swift witness analysis into reusable components. | Recheck [stage dependencies](#renderer-audit--stage-dependencies) when a hook, target layout or recovery pass changes. |
+| 8 · In progress | `TypeKind` and its descriptor hierarchy are gone; `TypeInfo` is the only type value. AST nodes still declare fields as `TypeMetadata`, `VariableDeclNode` keeps both `typeDesc` and `typeInfo`, and analysis reparses C spellings with `parseCTypeShape`. | Type AST fields as `TypeInfo` and merge `typeDesc` into `typeInfo`. Then carry the parsed shape on `TypeInfo` so passes stop reparsing names. Compare every spec and the `/bin/ls` output in all languages byte for byte. |
 
 ## 10. Decision log
 
@@ -3359,3 +3427,36 @@ ARM comparisons require matching read provenance and both ordered operands.
 Swift tests the same relation for split values. C++ compares selector
 storage and Dalvik compares copied cleanup operations, including call targets.
 The focused integration run passed 44 Java, Kotlin, C++ and Swift cases.
+
+### TYPE-1 · One type value
+
+Types had two representations. `TypeInfo` carried every fact that
+analysis and rendering read. A tagged `TypeDescriptor` family
+(`PrimitiveType`, `PointerType`, `ArrayType`, `StructType`, `EnumType`,
+`ReferenceType`) existed beside it, but no producer built a struct, array,
+enum or reference. `TypePropagator` kept member, index and dereference
+branches for those kinds that could never run. Go recovery tagged copies
+of `TypeInfo` with `kind` so that two pointer predicates agreed.
+
+Remove `TypeKind`, the descriptor interfaces and the unused `Endianness`,
+`OperandKind`, `MemWidth`, `RegisterRole`, `RegisterInfo` and
+`CallingConvention` declarations. A pointer is `TypeInfo` with `isPointer`
+and `underlyingType`. An array sets `isArray` and `arraySize`. A struct is
+a named `TypeInfo` whose fields come from `StructLayouts`, read from `tsj`.
+`FunctionType` keeps its signature fields without a kind tag. Scripts no
+longer see `ir.TypeKind`.
+
+Structured output now writes `kind: "function"` for a signature and
+`kind: "type-info"` for everything else. Widening a pointer into a narrow
+register now records `uintptr_t` at the target pointer width.
+
+Type checking reported the same 101 existing test diagnostics before and
+after. 264 unit files passed. The CFabric build passed 228 integration
+specs with 5 skips, matching the baseline. C, Go, JavaScript, Python,
+Rust and Swift output for /bin/ls matched byte for byte. The JSON
+output changed only in its nine `uintptr_t` entries. Production code
+lost 212 lines.
+
+The integration harness accepts a CFabric build through `PLUGIN`. Loading
+the native plugin with `L` produced the same output as the bundle and ran
+about five times faster.

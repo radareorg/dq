@@ -20,7 +20,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { dropDeadWrites } from "../src/semantics/KotlinDataFlow.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { parseJavaMethodDescriptor } from "../src/semantics/JavaTypes.ts";
 import { recoverKotlinIdioms } from "../src/semantics/Kotlin.ts";
 import {
@@ -106,7 +106,6 @@ assert(
     "run",
     {
       name: "run",
-      kind: TypeKind.Function,
       returnType: { name: "void" },
       parameters: [{ name: "v3", type: { name: "char *" } }],
     },
@@ -131,7 +130,6 @@ assert(
     "same",
     {
       name: "same",
-      kind: TypeKind.Function,
       returnType: { name: "boolean" },
       parameters: [],
     },
@@ -183,7 +181,6 @@ assert(
     "nested",
     {
       name: "nested",
-      kind: TypeKind.Function,
       returnType: { name: "void" },
       parameters: [],
     },
@@ -228,7 +225,6 @@ assert(
     "nullable",
     {
       name: "nullable",
-      kind: TypeKind.Function,
       returnType: { name: "char *" },
       parameters: [],
     },
@@ -278,7 +274,6 @@ assert(
   );
   const fn = new FunctionNode(range, "caught", {
     name: "caught",
-    kind: TypeKind.Function,
     returnType: { name: "int" },
     parameters: [],
   }, new BlockNode(range, [live, write("v1"), attempt]));

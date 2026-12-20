@@ -430,10 +430,9 @@ export class JNICallResolver {
       const candidate = current as {
         name?: unknown;
         underlyingType?: unknown;
-        to?: unknown;
       };
       if (typeof candidate.name === "string") names.push(candidate.name);
-      current = candidate.underlyingType ?? candidate.to;
+      current = candidate.underlyingType;
     }
 
     const spelling = names.join(" ");

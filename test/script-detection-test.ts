@@ -31,10 +31,9 @@ function report(
   const result: Decompilation = {
     ir: fn,
     ast: new ast.FunctionNode(range, "subject", {
-      kind: ir.TypeKind.Function,
       name: "subject",
       parameters: [],
-      returnType: { kind: ir.TypeKind.Primitive, name: "void" },
+      returnType: { name: "void" },
     }, new ast.BlockNode(range, nodes)),
     r2: client,
     language: "c",

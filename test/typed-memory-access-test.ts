@@ -15,7 +15,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
@@ -200,7 +200,6 @@ function render(generator: CCodeGenerator, storage: string, value: ExprNode) {
     "read_value",
     {
       name: "read_value",
-      kind: TypeKind.Function,
       returnType: TypeInfo.integer(32),
       parameters: [],
     },

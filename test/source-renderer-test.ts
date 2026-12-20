@@ -13,7 +13,7 @@ import {
   GoCodeGenerator,
   GoSourceFile,
 } from "../src/codegen/GoCodeGenerator.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { createRenderer, SourceRenderer } from "../src/codegen/Renderers.ts";
 import type { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -26,7 +26,6 @@ function sample(name: string, call?: string) {
     name,
     {
       name,
-      kind: TypeKind.Function,
       parameters: [],
       returnType: { name: "void" },
     },

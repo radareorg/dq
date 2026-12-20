@@ -1,7 +1,6 @@
 import { swiftEnumValues } from "../src/semantics/SwiftEnumGetter.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { recoverSwiftWitnessGetter } from "../src/semantics/SwiftWitnessGetter.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
@@ -53,7 +52,6 @@ ir.createBlock(ir.addr);
 ir.callingConvention = { name: "swift", args: [], self: "x20", ret: "x0" };
 const fn = new FunctionNode([0x1000, 0x1028], ir.name, {
   name: ir.name,
-  kind: TypeKind.Function,
   parameters: [],
   returnType: { name: "int" },
 }, new BlockNode([0x1000, 0x1028]));
@@ -143,7 +141,6 @@ const wrapper = [
 function helperGetter(code: string[], offsets?: number[], frame = wrapper) {
   const prop = new FunctionNode([0x1000, 0x1028], ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     parameters: [],
     returnType: { name: "int" },
   }, new BlockNode([0x1000, 0x1028]));

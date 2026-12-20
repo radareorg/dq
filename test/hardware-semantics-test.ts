@@ -15,11 +15,7 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import {
-  BinaryOperator as B,
-  FunctionType,
-  TypeKind,
-} from "../src/ir/IRTypes.ts";
+import { BinaryOperator as B, FunctionType } from "../src/ir/IRTypes.ts";
 import {
   AssignExpression,
   IRFunction,
@@ -127,9 +123,8 @@ const body = new BlockNode(range, [
   ),
 ]);
 const signature: FunctionType = {
-  kind: TypeKind.Function,
   name: "configure",
-  returnType: { kind: TypeKind.Primitive, name: "void" },
+  returnType: { name: "void" },
   parameters: [],
 };
 const fn = new FunctionNode(range, "configure", signature, body);

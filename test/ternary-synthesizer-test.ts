@@ -32,7 +32,7 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -310,7 +310,7 @@ function assertRejected(name: string, insts: IRInstruction[]): void {
   const declaration = new VariableDeclNode(
     [0, 0],
     "arg",
-    { kind: TypeKind.Primitive, name: "int64_t" },
+    { name: "int64_t" },
     original,
   );
   const statements = [declaration];
@@ -735,7 +735,7 @@ const existingInitializer = new ConstExpr([0, 0], "keep");
 const existingDeclaration = new VariableDeclNode(
   [0, 0],
   "arg",
-  { kind: TypeKind.Primitive, name: "int64_t" },
+  { name: "int64_t" },
   existingInitializer,
 );
 accepted.updateDeclWithTernary(

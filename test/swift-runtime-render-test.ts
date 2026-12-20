@@ -16,11 +16,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import {
-  BinaryOperator,
-  type FunctionType,
-  TypeKind,
-} from "../src/ir/IRTypes.ts";
+import { BinaryOperator, type FunctionType } from "../src/ir/IRTypes.ts";
 import {
   swiftMetadataAccessorType,
   swiftMetadataCacheType,
@@ -84,7 +80,6 @@ const body = new BlockNode(r, [
   new ExprStmtNode(r, new MemExpr(r, add(accessor(), -8))),
 ]);
 const sig: FunctionType = {
-  kind: TypeKind.Function,
   name: "f",
   returnType: { name: "Void", size: 0 },
   parameters: [],

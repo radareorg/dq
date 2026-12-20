@@ -33,7 +33,6 @@ const pair = (
 function rewrite(expr: ast.ExprNode): ast.ExprNode {
   const returned = new ast.ReturnNode(range, expr);
   const fn = new ast.FunctionNode(range, "rotate", {
-    kind: ir.TypeKind.Function,
     name: "rotate",
     parameters: [],
     returnType: ir.TypeInfo.integer(64, false) as any,

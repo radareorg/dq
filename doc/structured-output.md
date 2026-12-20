@@ -23,9 +23,8 @@ its `code` string.
 Structural output is always uncolored and ignores `pdqe.includes`. The commands
 `pdqo`, `pdqa` and `pdqc` emit the document without offset prefixes, assembly
 columns or language headers. Node address ranges supply offsets. `pdql` emits
-consecutive documents, one per function. JSON
-consumers should use a streaming JSON decoder for that command, rather than
-expecting a single array.
+consecutive documents, one per function. JSON consumers should use a streaming
+JSON decoder for that command, rather than expecting a single array.
 
 ## Shared schema, version 1
 
@@ -71,11 +70,12 @@ Both formats encode the same data:
   metadata remain JSON numbers when finite and safe; unsafe integers and
   nonfinite values become strings.
 - `typeInfo`, `signature`, `typeDesc`, and `toType` reference entries in `types`
-  using `{"ref":"t0"}`. Entries have an `id`, a named `kind`, and public type
-  fields such as `name`, `size` (bits), `signed`, `parameters`, or `fields`.
-  Nested types use references too, so recursive structs are representable.
-  Legacy `TypeInfo` objects use `kind: "type-info"`. A type known only by name
-  can appear inline as `{"name":"SomeType"}`.
+  using `{"ref":"t0"}`. Entries have an `id`, a `kind` (`function` for a
+  signature, `type-info` otherwise), and public type fields such as `name`,
+  `size` (bits), `signed`, `isPointer`, `isArray`, `underlyingType`, or
+  `parameters`. Nested types use references too, so recursive types are
+  representable. A type known only by name can appear inline as
+  `{"name":"SomeType"}`.
 - Type IDs are local to each document, assigned in traversal order by object
   identity. Equivalent but separately allocated types can have different IDs.
   Variable references retain their AST names; the format does not invent binding

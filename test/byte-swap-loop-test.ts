@@ -22,7 +22,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverByteSwapLoops } from "../src/passes/ByteSwapLoop.ts";
 
 const registers = ["x9", "x10", "x11", "x8"];
@@ -70,7 +70,6 @@ function sample(live = "", offset = 1, width = 8, second = "x11") {
   );
   const fn = new FunctionNode(r, "swap", {
     name: "swap",
-    kind: TypeKind.Function,
     returnType: { name: "void" },
     parameters: [{ name: "bytes", type: { name: "int" } }],
   }, new BlockNode(r, [loop]));

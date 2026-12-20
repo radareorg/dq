@@ -31,7 +31,7 @@ import {
   TryNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Config } from "../src/utils/Config.ts";
 
@@ -75,7 +75,6 @@ const fn = (
     rawName,
     {
       name: rawName,
-      kind: TypeKind.Function,
       returnType: { name: ret },
       parameters: params.map((name) => ({ name, type: { name: "int32_t" } })),
     },

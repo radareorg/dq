@@ -9,7 +9,6 @@ import {
   type IROperand,
   IRRegister,
 } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
@@ -121,7 +120,6 @@ function test(change: string, relative = false) {
   const range: [number, number] = [ir.addr, ops.at(-1)!.endAddr];
   const ast = new FunctionNode(range, ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     returnType: { name: "int" },
     parameters: ["obj", "n"].map((name, i) => ({
       name,
@@ -261,7 +259,6 @@ function testSuper(change: string, relative = false) {
   const range: [number, number] = [ir.addr, 0x108];
   const ast = new FunctionNode(range, ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     returnType: { name: "int" },
     parameters: [{ name: "n", storage: "x0", type: { name: "Int" } }],
   }, new BlockNode(range));

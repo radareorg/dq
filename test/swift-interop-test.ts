@@ -9,7 +9,6 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import {
@@ -38,7 +37,6 @@ for (const variant of ["swift", "objc", "unproven", "argument", "failable"]) {
     info.resultNominal = { kind: "Class", name: "Cases.Counter?" };
   }
   const fn = new FunctionNode(range, "Cases.Counter.init", {
-    kind: TypeKind.Function,
     name: "init",
     parameters: [{ name: "arg1", type: { name: "int64_t" } }],
     returnType: { name: "void *" },

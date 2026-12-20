@@ -9,7 +9,6 @@ import {
   type IROperand,
   IRRegister,
 } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { recoverSwiftObjCForwarder } from "../src/semantics/SwiftObjCForwarder.ts";
 
 function verify(change = "") {
@@ -75,7 +74,6 @@ function verify(change = "") {
   add("ret", IROpcode.Ret);
   const range: [number, number] = [fn.addr, ops.at(-1)!.endAddr];
   const ast = new FunctionNode(range, fn.name, {
-    kind: TypeKind.Function,
     name: fn.name,
     parameters: [],
     returnType: { name: "void" },

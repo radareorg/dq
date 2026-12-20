@@ -1,7 +1,6 @@
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import { recoverSwiftWitnessGetter } from "../src/semantics/SwiftWitnessGetter.ts";
@@ -53,7 +52,6 @@ function recover({
   }));
   const fn = new FunctionNode([0x1000, 0x1024], ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     parameters: [],
     returnType: { name: "int" },
   }, new BlockNode([0x1000, 0x1024]));

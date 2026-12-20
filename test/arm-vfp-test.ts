@@ -21,7 +21,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -97,7 +97,6 @@ function sample(a: number, b: number, condition: () => ExprNode): FunctionNode {
     r,
     "compare",
     {
-      kind: TypeKind.Function,
       name: "compare",
       returnType: { name: "int32_t" },
       parameters: [],

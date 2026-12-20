@@ -62,7 +62,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { FunctionType, TypeKind } from "../ir/IRTypes.ts";
+import type { FunctionType } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import { swiftTypeNameFromMangled } from "../semantics/SwiftMangling.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
@@ -1053,7 +1053,6 @@ export class Structurer {
     swift: boolean,
   ): FunctionType {
     const sig: FunctionType = {
-      kind: TypeKind.Function,
       name: irf.name,
       // int32 here is only the display default for functions r2 has no
       // return type for; a real r2 type is never overwritten downstream.

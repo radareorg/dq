@@ -1,5 +1,4 @@
 import { testClient } from "./harness/client.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { decompileFunction, Decompiler } from "../src/engine/Decompiler.ts";
@@ -480,7 +479,6 @@ const never = new FunctionNode(
   "stop",
   {
     name: "stop",
-    kind: TypeKind.Function,
     returnType: { name: "int" },
     parameters: [],
   },

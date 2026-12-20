@@ -45,12 +45,8 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import {
-  ArrayType,
   BinaryOperator,
   FunctionType,
-  PointerType,
-  StructType,
-  TypeKind,
   TypeMetadata,
   UnaryOperator,
 } from "../ir/IRTypes.ts";
@@ -255,7 +251,7 @@ export class TypePropagator {
         this.isRegister(name) && this.weakVars.has(name) &&
         value && this.isPointerType(value.typeInfo)
       ) {
-        declaration.typeDesc = { kind: TypeKind.Primitive, name: "uintptr_t" };
+        declaration.typeDesc = new TypeInfo("uintptr_t", this.pointerBits());
       }
     });
   }
@@ -756,8 +752,7 @@ export class TypePropagator {
     right: TypeMetadata | undefined,
   ): boolean {
     return left?.name === right?.name &&
-      !!left?.isPointer === !!right?.isPointer &&
-      left?.kind === right?.kind;
+      !!left?.isPointer === !!right?.isPointer;
   }
 
   private isAbiWidthType(type: TypeMetadata | undefined): boolean {
@@ -1115,7 +1110,7 @@ export class TypePropagator {
           node.weakType && this.isPointerType(initType) &&
           !this.isPointerType(node.typeDesc)
         ) {
-          node.typeDesc = { kind: TypeKind.Primitive, name: "uintptr_t" };
+          node.typeDesc = new TypeInfo("uintptr_t", this.pointerBits());
           this.varTypes.set(node.name, node.typeDesc);
           this.recordValueFact(node.name, initType, constant === 0);
           return;
@@ -1177,26 +1172,6 @@ export class TypePropagator {
     }
     if (expr instanceof MemberAccessExpr) {
       const objT = this.inferExpr(expr.object);
-      if (objT?.kind === TypeKind.Struct) {
-        const st = objT as StructType;
-        const field = st.fields.find((f) => f.name === expr.member);
-        if (field) {
-          expr.typeInfo = field.type;
-          return field.type;
-        }
-      }
-      // fallback pointer to underlying
-      if (objT?.kind === TypeKind.Pointer) {
-        const pt = objT as PointerType;
-        if (pt.to.kind === TypeKind.Struct) {
-          const st = pt.to as StructType;
-          const fld = st.fields.find((f) => f.name === expr.member);
-          if (fld) {
-            expr.typeInfo = fld.type;
-            return fld.type;
-          }
-        }
-      }
       // Source-aware lifters (CIL/Dalvik) can attach an exact field/property
       // type even when the native struct database has no matching owner.
       // Preserve that fact; the receiver type is only a last-resort fallback.
@@ -1204,18 +1179,8 @@ export class TypePropagator {
     }
     if (expr instanceof ArrayAccessExpr) {
       const arrT = this.inferExpr(expr.array);
-      const idxT = this.inferExpr(expr.index);
-      if (arrT?.kind === TypeKind.Array) {
-        const at = arrT as ArrayType;
-        expr.typeInfo = at.elementType;
-        return at.elementType;
-      }
-      if (arrT?.kind === TypeKind.Pointer) {
-        const pt = arrT as PointerType;
-        expr.typeInfo = pt.to;
-        return pt.to;
-      }
-      if (this.isTypeInfoPointer(arrT) || arrT.isArray) {
+      this.inferExpr(expr.index);
+      if (this.isPointerType(arrT) || arrT.isArray) {
         expr.typeInfo = arrT.underlyingType || TypeInfo.integer(8);
         return expr.typeInfo;
       }
@@ -1231,10 +1196,8 @@ export class TypePropagator {
         ? undefined
         : fact) ||
         original ||
-        (this.isTypeInfoPointer(pointerType)
+        (this.isPointerType(pointerType)
           ? pointerType.underlyingType
-          : pointerType?.kind === TypeKind.Pointer
-          ? (pointerType as PointerType).to
           : undefined);
       return expr.typeInfo = pointee ?? TypeInfo.integer(32);
     }
@@ -1304,12 +1267,10 @@ export class TypePropagator {
         return expr.typeInfo = TypeInfo.boolean();
       }
       let res: TypeMetadata;
-      if (this.isPointerType(lt) && this.isPrimitiveLike(rt)) {
+      if (this.isPointerType(lt)) {
         res = lt;
-      } else if (this.isPointerType(rt) && this.isPrimitiveLike(lt)) {
+      } else if (this.isPointerType(rt)) {
         res = rt;
-      } else if (lt?.kind && lt.kind === rt?.kind) {
-        res = lt;
       } else if (lt?.name && lt.name === rt?.name) {
         res = lt;
       } else {
@@ -1384,7 +1345,6 @@ export class TypePropagator {
       !(expr instanceof ConstExpr) || !type ||
       (typeof expr.value !== "number" && typeof expr.value !== "bigint") ||
       type.isPointer || type.isArray ||
-      (type.kind && type.kind !== TypeKind.Primitive) ||
       expr.asciiComment || expr.doubleValue !== undefined
     ) return expr;
     const shape = parseCTypeShape(type.name);
@@ -1501,17 +1461,8 @@ export class TypePropagator {
       t?.name === "Boolean" || t?.name === "int1_t";
   }
 
-  private isPointerType(t: TypeMetadata | undefined): boolean {
-    return t?.kind === TypeKind.Pointer || this.isTypeInfoPointer(t);
-  }
-
-  private isTypeInfoPointer(t: TypeMetadata | undefined): t is TypeInfo {
+  private isPointerType(t: TypeMetadata | undefined): t is TypeInfo {
     return t instanceof TypeInfo && t.isPointer;
-  }
-
-  private isPrimitiveLike(t: TypeMetadata | undefined): boolean {
-    return t?.kind === TypeKind.Primitive || t instanceof TypeInfo ||
-      !t?.kind;
   }
 
   private typeSize(t: TypeMetadata | undefined): number {
@@ -1966,7 +1917,7 @@ export class TypePropagator {
         firstPointer ??= type;
         if (this.isVoidPointer(type)) continue;
         (concretePointers ??= new Map()).set(
-          `${type.name}|${type.kind ?? ""}|${!!type.isPointer}`,
+          `${type.name}|${!!type.isPointer}`,
           type,
         );
         continue;

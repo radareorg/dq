@@ -30,7 +30,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { walkAst } from "../src/ast/AstTraversal.ts";
-import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
@@ -538,7 +538,7 @@ const filter = new PrologueEpilogueFilter();
   declared[0] = new VariableDeclNode(
     r,
     "x8",
-    { kind: TypeKind.Primitive, name: "int64_t" },
+    { name: "int64_t" },
     (declared[0] as AssignmentNode).value,
   );
   cleanup.dropInstrumentationCounters(declared);
@@ -622,7 +622,7 @@ const filter = new PrologueEpilogueFilter();
     new VariableDeclNode(
       r,
       "x0",
-      { kind: TypeKind.Primitive, name: "int64_t" },
+      { name: "int64_t" },
       new UnaryExpr(r, UnaryOperator.AddressOf, ref("obj.___profc_main")),
     ),
     folded(),

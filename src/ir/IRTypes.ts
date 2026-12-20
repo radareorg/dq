@@ -2,36 +2,13 @@
 // -----------------------------------------------------------------------------
 //  SHARED TYPES AND CONSTANTS
 // -----------------------------------------------------------------------------
-//  Defines enums and type descriptors used across IR, AST, analysis, and codegen.
-//  Supports rich type system (primitives, pointers, arrays, structs, enums,
-//  function signatures, references) and common constants (endianness,
-//  operand kinds, operators, memory widths, register roles/infos,
-//  calling conventions, ESIL token mappings).
+//  Operators, ESIL operator tables, stack argument layouts, the type
+//  metadata contract and function signatures.
 // -----------------------------------------------------------------------------
 
 import type { VariableReference } from "../r2/RadareInterface.ts";
 import type { BitSize, TypeInfo } from "./IR.ts";
 
-// -----------------------------------------------------------------------------
-//  ENDIANNESS
-// -----------------------------------------------------------------------------
-export enum Endianness {
-  Little = "le",
-  Big = "be",
-}
-
-// -----------------------------------------------------------------------------
-//  OPERAND KINDS
-// -----------------------------------------------------------------------------
-export enum OperandKind {
-  Register = "reg",
-  Constant = "const",
-  Memory = "mem",
-}
-
-// -----------------------------------------------------------------------------
-//  UNARY / BINARY OPERATORS
-// -----------------------------------------------------------------------------
 export enum UnaryOperator {
   PopCount = "popcnt",
   Neg = "-", // arithmetic negation
@@ -168,39 +145,6 @@ export function parseBinary(token: string): BinaryOperator | undefined {
 }
 
 // -----------------------------------------------------------------------------
-//  MEMORY WIDTHS (bits)
-// -----------------------------------------------------------------------------
-export enum MemWidth {
-  Byte = 8,
-  HWord = 16,
-  Word = 32,
-  DWord = 64,
-  QWord = 128,
-}
-
-// -----------------------------------------------------------------------------
-//  REGISTER ROLES & INFO
-// -----------------------------------------------------------------------------
-export enum RegisterRole {
-  General = "general",
-  Argument = "arg",
-  ReturnValue = "ret",
-  StackPointer = "sp",
-  BasePointer = "bp",
-  LinkRegister = "lr",
-  Flags = "flags",
-}
-
-export interface RegisterInfo {
-  name: string; // canonical name, e.g. "rax"
-  size: BitSize; // bits
-  role: RegisterRole;
-  offset: number; // bit-offset in parent register
-  parent?: string; // super-register, e.g. "rax" for "eax"
-  aliases?: string[]; // overlapping registers, e.g. ["ax","al","ah"]
-}
-
-// -----------------------------------------------------------------------------
 //  CALLING CONVENTIONS
 // -----------------------------------------------------------------------------
 /** A vector of ABI words. Both offset and signed stride are in bytes. */
@@ -211,88 +155,18 @@ export interface StackArgumentLayout {
   count: number;
 }
 
-export interface CallingConvention {
-  name: string;
-  retRegs: string[]; // registers used for return values
-  argRegs: string[]; // registers for arguments
-  stackAlignment: number; // alignment in bytes
-  callerSaved: string[]; // volatile regs
-  calleeSaved: string[]; // preserved across calls
-}
-
 // -----------------------------------------------------------------------------
-//  HIGH-LEVEL TYPE DESCRIPTORS
+//  TYPES AND SIGNATURES
 // -----------------------------------------------------------------------------
-/** Kinds of high-level types in the decompiler */
-export enum TypeKind {
-  Primitive = "Primitive",
-  Pointer = "Pointer",
-  Array = "Array",
-  Struct = "Struct",
-  Enum = "Enum",
-  Function = "Function",
-  Reference = "Reference",
-}
-
 /** Type facts shared by lifted values and source-level descriptors. */
 export interface TypeMetadata {
   name: string;
-  kind?: TypeKind;
   size?: BitSize;
   signed?: boolean;
   isPointer?: boolean;
   isArray?: boolean;
   underlyingType?: TypeInfo;
   conflictingPointerTypes?: boolean;
-}
-
-/** Base interface for a source-level type descriptor. */
-export interface TypeDescriptor extends TypeMetadata {
-  kind: TypeKind;
-}
-
-/** Primitive type (intXX, floatXX, etc.) */
-export interface PrimitiveType extends TypeDescriptor {
-  kind: TypeKind.Primitive;
-  size: BitSize;
-  signed: boolean;
-}
-
-/** Pointer type */
-export interface PointerType extends TypeDescriptor {
-  kind: TypeKind.Pointer;
-  to: TypeDescriptor;
-}
-
-/** Array type */
-export interface ArrayType extends TypeDescriptor {
-  kind: TypeKind.Array;
-  elementType: TypeDescriptor;
-  length?: number; // undefined for dynamic/unknown length
-}
-
-/** Struct field descriptor */
-export interface StructField {
-  name: string;
-  type: TypeDescriptor;
-  offset: number; // byte offset in struct
-}
-/** Struct type */
-export interface StructType extends TypeDescriptor {
-  kind: TypeKind.Struct;
-  fields: StructField[];
-}
-
-/** Enum value descriptor */
-export interface EnumValue {
-  name: string;
-  value: number;
-}
-/** Enum type */
-export interface EnumType extends TypeDescriptor {
-  kind: TypeKind.Enum;
-  underlying: PrimitiveType;
-  values: EnumValue[];
 }
 
 /** Function signature type */
@@ -307,8 +181,7 @@ export interface FunctionParameter {
   label?: string;
 }
 
-export interface FunctionType extends TypeDescriptor {
-  kind: TypeKind.Function;
+export interface FunctionType extends TypeMetadata {
   returnType: TypeMetadata;
   returnTypeSource?: "default" | "r2" | "swift-mangled";
   returnRegisterWriteWidth?: number;
@@ -317,7 +190,6 @@ export interface FunctionType extends TypeDescriptor {
   /** Source results occupying independently assigned ABI values. */
   returnTypes?: TypeMetadata[];
   parameters: FunctionParameter[];
-  callConv?: CallingConvention;
   /** Type parameters of a recovered generic Swift function. */
   swiftTypeParameters?: readonly string[];
   swiftThrows?: true | string;
@@ -325,12 +197,6 @@ export interface FunctionType extends TypeDescriptor {
   isStaticMember?: boolean;
   /** Nominal type that declares the function (`Digues.NightRule`). */
   memberOf?: string;
-}
-
-/** Reference type (alias or &ref) */
-export interface ReferenceType extends TypeDescriptor {
-  kind: TypeKind.Reference;
-  to: TypeDescriptor;
 }
 
 // -----------------------------------------------------------------------------

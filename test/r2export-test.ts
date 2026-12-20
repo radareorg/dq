@@ -9,7 +9,6 @@ import {
   FunctionNode,
   VariableDeclNode,
 } from "../src/ast/HighLevelAST.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
@@ -36,7 +35,6 @@ const fn = new FunctionNode(
   [0x100001b34, 0x100001c94],
   "PasswordCheck.ContentView.body.closure00",
   {
-    kind: TypeKind.Function,
     name: "PasswordCheck.ContentView.body.closure00",
     returnType: { name: "Void" } as any,
     parameters: [
@@ -238,14 +236,12 @@ const exported = new FunctionNode(
   [0x1000, 0x1004],
   "updated",
   {
-    kind: TypeKind.Function,
     name: "updated",
     returnType: TypeInfo.integer(64),
     parameters: [{ name: "p", type: new TypeInfo("char *", 64, true) }],
   } as any,
   new BlockNode([0x1000, 0x1004], [
     new VariableDeclNode([0x1000, 0x1004], "value", {
-      kind: TypeKind.Primitive,
       name: "int64_t",
     }),
   ]),

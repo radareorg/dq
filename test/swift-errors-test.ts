@@ -14,7 +14,6 @@ import {
   IRRegister,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import { recoverSwiftErrors } from "../src/semantics/SwiftErrors.ts";
 import { swiftCallErrorResult } from "../src/semantics/SwiftABI.ts";
@@ -123,7 +122,6 @@ function recover(ops: IRInstruction[], {
   const body = new BlockNode([ir.addr, b.endAddr]);
   const ast = new FunctionNode(body.addrRange, ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     swiftThrows: ir.swiftThrows,
     parameters: inputs.map((storage, i) => ({
       name: i ? "y" : "x",

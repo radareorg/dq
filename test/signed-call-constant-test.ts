@@ -8,7 +8,6 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 
 function check(
   value: number | bigint,
@@ -18,7 +17,6 @@ function check(
   const literal = new ConstExpr([0, 4], value as any);
   const call = new CallExpr([0, 4], "consume", [literal]);
   const fn = new FunctionNode([0, 4], "example", {
-    kind: TypeKind.Function,
     name: "example",
     returnType: new TypeInfo("void", 0) as any,
     parameters: [],

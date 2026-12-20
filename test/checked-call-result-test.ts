@@ -35,7 +35,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverCheckedCallResults } from "../src/semantics/CheckedCallResult.ts";
 
 function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
@@ -110,7 +110,6 @@ function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
     new ExprStmtNode([16, 20], consumer),
   ];
   const fn = new FunctionNode([4, 24], "test", {
-    kind: TypeKind.Function,
     name: "test",
     parameters: [],
     returnType: TypeInfo.integer(32),

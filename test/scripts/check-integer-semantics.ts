@@ -10,7 +10,7 @@ import {
   FunctionNode,
   ReturnNode,
 } from "../../src/ast/HighLevelAST.ts";
-import { type PrimitiveType, TypeKind } from "../../src/ir/IRTypes.ts";
+import type { TypeMetadata } from "../../src/ir/IRTypes.ts";
 import { integerSemantics } from "../../src/ir/IntegerSemantics.ts";
 GlobalConfig.set("casts", true);
 
@@ -249,15 +249,13 @@ function esilCode(sample: Sample): string {
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => [],
   }).mapExpr(expression);
-  const type: PrimitiveType = {
-    kind: TypeKind.Primitive,
+  const type: TypeMetadata = {
     name: "uint64_t",
     size: 64,
     signed: false,
   };
   return new CCodeGenerator().generateFunction(
     new FunctionNode([0, 0], sample.name, {
-      kind: TypeKind.Function,
       name: sample.name,
       returnType: type,
       parameters: ["a", "b"].map((name) => ({ name, type })),

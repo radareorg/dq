@@ -12,7 +12,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { countAst } from "../src/ast/AstTraversal.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Logger } from "../src/utils/Logger.ts";
 Logger.setLevel("ERROR");
@@ -33,7 +33,6 @@ const extend = (value: any, width = 32) =>
 function simplify(expression: any) {
   const returned = new ReturnNode(range, expression);
   const fn = new FunctionNode(range, "word_value", {
-    kind: TypeKind.Function,
     name: "word_value",
     returnType: TypeInfo.integer(64) as any,
     parameters: [{ name: "value", type: TypeInfo.integer(64) as any }],

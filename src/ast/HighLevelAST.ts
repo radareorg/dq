@@ -15,15 +15,8 @@ import type {
   IntegerSemantics,
 } from "../ir/IntegerSemantics.ts";
 import {
-  ArrayType,
   BinaryOperator,
-  EnumType,
   FunctionType,
-  PointerType,
-  PrimitiveType,
-  ReferenceType,
-  StructType,
-  TypeDescriptor,
   TypeMetadata,
   UnaryOperator,
 } from "../ir/IRTypes.ts";

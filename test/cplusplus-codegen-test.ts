@@ -18,7 +18,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { recoverCPlusPlusRuntimeSemantics } from "../src/semantics/CPlusPlus.ts";
 import {
@@ -403,7 +403,6 @@ assert(
 {
   const cleanup = new CallExpr(range, "release", [], new TypeInfo("void", 0));
   const fn = new FunctionNode(range, "drop", {
-    kind: TypeKind.Function,
     name: "drop",
     returnType: { name: "void" },
     parameters: [],

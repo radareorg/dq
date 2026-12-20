@@ -16,7 +16,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
-import { BinaryOperator as Op, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator as Op } from "../src/ir/IRTypes.ts";
 import { simplifyIntegerLocals } from "../src/passes/IntegerCleanup.ts";
 
 const r: [number, number] = [4, 8];
@@ -37,7 +37,6 @@ function recover(...statements: AstNode[]) {
 function recoverAs(returnType: TypeInfo, ...statements: AstNode[]) {
   const fn = new FunctionNode(r, "fn", {
     name: "fn",
-    kind: TypeKind.Function,
     returnType,
     parameters: ["a", "b"].map((name) => ({ name, type: u32 })),
   }, new BlockNode(r, statements));

@@ -20,7 +20,6 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { someAst } from "../src/ast/AstTraversal.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { eliminateGotos } from "../src/structurer/GotoElimination.ts";
 import { createRenderer, gotoStrategy } from "../src/codegen/Renderers.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -41,7 +40,6 @@ const when = (name: string, ...body: AstNode[]) =>
 const fn = (...body: AstNode[]) =>
   new FunctionNode(range, "probe", {
     name: "probe",
-    kind: TypeKind.Function,
     returnType: { name: "void" },
     parameters: [],
   }, block(...body));

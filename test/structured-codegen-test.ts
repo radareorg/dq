@@ -4,7 +4,6 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import {
   BinaryOperator,
   FunctionType,
-  TypeKind,
   UnaryOperator,
 } from "../src/ir/IRTypes.ts";
 import {
@@ -94,7 +93,6 @@ function readDocument(text: string): any {
 
 const range: A.AddrRange = [0x1000, 0x1010];
 const int = {
-  kind: TypeKind.Primitive,
   name: "int32_t",
   size: 32,
   signed: true,
@@ -105,7 +103,6 @@ const constant = (value: number | string = 1) =>
 const block = (...statements: A.AstNode[]) =>
   new A.BlockNode(range, statements);
 const signature: FunctionType = {
-  kind: TypeKind.Function,
   name: "example",
   returnType: int,
   parameters: [{ name: "x", type: int, storage: "x0", weakType: false }],
@@ -292,21 +289,18 @@ assert(
   json.generateStatement(program) === JSON.stringify(document, null, 2),
 );
 
-const recursive: any = { kind: TypeKind.Struct, name: "Node", fields: [] };
-recursive.fields.push({
-  name: "next",
-  offset: 0,
-  type: { kind: TypeKind.Pointer, name: "Node*", to: recursive },
-});
+const recursive = new TypeInfo("Node", 64);
+recursive.underlyingType = TypeInfo.pointer(recursive, 64);
 const recursiveDoc = JSON.parse(
   json.generateExpression(new A.VarRefExpr(range, "node", recursive)),
 );
 assert(
   "recursive types terminate with references",
-  recursiveDoc.types.length === 2 && recursiveDoc.types[1].to.ref === "t0",
+  recursiveDoc.types.length === 2 &&
+    recursiveDoc.types[1].underlyingType.ref === "t0",
 );
 assert(
-  "TypeInfo metadata remains distinct from TypeDescriptor",
+  "pointer types keep their pointer flag",
   JSON.parse(
     json.generateExpression(
       new A.VarRefExpr(range, "p", TypeInfo.pointer(TypeInfo.integer(8))),

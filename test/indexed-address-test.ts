@@ -14,7 +14,6 @@ import {
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { indexedByteAddress } from "../src/semantics/MemoryAddress.ts";
 
 function assert(name: string, condition: boolean) {
@@ -34,7 +33,6 @@ const sum = new BinaryExpr(range, "+", table, scale);
 sum.integer = integerSemantics(64);
 const memory = new MemExpr(range, sum, TypeInfo.integer(32, false));
 const fn = new FunctionNode(range, "lookup", {
-  kind: TypeKind.Function,
   name: "lookup",
   returnType: TypeInfo.integer(32),
   parameters: [{ name: "index", type: TypeInfo.integer(32) }],

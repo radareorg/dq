@@ -12,7 +12,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { BinaryOperator, TypeKind } from "../ir/IRTypes.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
 import { goScalarType } from "./GoTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -231,7 +231,7 @@ export function goAggregate(
     return value && type.name !== "string"
       ? new CastExpr(
         range,
-        { ...goTypeInfo(type), kind: TypeKind.Primitive },
+        goTypeInfo(type),
         value,
       )
       : value;
@@ -251,10 +251,7 @@ export function goAggregate(
         : words[1];
       if (concrete && value.typeInfo?.name === concrete.name) return value;
       if (concrete?.kind === GoKind.Pointer) {
-        return new CastExpr(range, {
-          ...goTypeInfo(concrete),
-          kind: TypeKind.Pointer,
-        }, words[1]);
+        return new CastExpr(range, goTypeInfo(concrete), words[1]);
       }
       if (
         concrete && words[1] instanceof ConstExpr &&
@@ -289,10 +286,11 @@ export function goAggregate(
   if (type.kind === GoKind.Slice) {
     if (zero) return new ConstExpr(range, 0, goTypeInfo(type));
     const element = type.element?.name ?? "byte";
-    const pointer = new CastExpr(range, {
-      kind: TypeKind.Pointer,
-      name: "*" + element,
-    }, words[0]);
+    const pointer = new CastExpr(
+      range,
+      new TypeInfo("*" + element, 64, true),
+      words[0],
+    );
     const slice = new CallExpr(
       range,
       "unsafe.Slice",
@@ -373,15 +371,12 @@ export function goAggregate(
       );
       return goScalarType(type.name) ? literal : new CastExpr(
         range,
-        { ...goTypeInfo(type), kind: TypeKind.Primitive },
+        goTypeInfo(type),
         literal,
       );
     }
     return new ConstExpr(range, words[0].value, goTypeInfo(type));
   }
   if (words[0].typeInfo?.name === goTypeInfo(type).name) return words[0];
-  return new CastExpr(range, {
-    ...goTypeInfo(type),
-    kind: type.kind === GoKind.Pointer ? TypeKind.Pointer : TypeKind.Primitive,
-  }, words[0]);
+  return new CastExpr(range, goTypeInfo(type), words[0]);
 }

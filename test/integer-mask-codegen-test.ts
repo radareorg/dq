@@ -16,7 +16,7 @@ import {
 import { TypeInfo } from "../src/ir/IR.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 import { SourceRenderer } from "../src/codegen/Renderers.ts";
@@ -64,7 +64,6 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     "predicate",
     {
       name: "predicate",
-      kind: TypeKind.Function,
       returnType: TypeInfo.integer(32),
       parameters: [{ name: "value", type: TypeInfo.integer(32) }],
     },

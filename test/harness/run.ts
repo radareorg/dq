@@ -10,6 +10,9 @@
 //   deno run -A harness/run.ts loop        # run specs whose name contains "loop"
 //   deno run -A harness/run.ts --update    # regenerate golden files
 //   deno run -A harness/run.ts --show foo  # print decompiler output for foo
+//
+// PLUGIN selects the plugin under test: the r2dq.r2.js bundle (default) or
+// a CFabric build such as ../build/cfabric/core_r2dq_cfabric.dylib.
 
 import { describeCheck, evalCheck, loadSpec, TestSpec } from "./spec.ts";
 
@@ -135,8 +138,11 @@ async function decompile(
       "-e",
       `anal.jmp.tailcall=${spec.analyzeTailCalls}`,
     ]),
-    "-i",
-    pluginPath,
+    // A CFabric build (`make cfabric`) is a native core plugin: load it
+    // with `L`. It produces the same output as the bundle, faster.
+    ...(/\.(?:dylib|so)$/.test(pluginPath)
+      ? ["-c", `L ${pluginPath}`]
+      : ["-i", pluginPath]),
     "-q",
     ...langCmd,
     ...configCommands,

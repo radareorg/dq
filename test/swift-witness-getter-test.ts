@@ -1,7 +1,6 @@
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { IRFunction } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import {
@@ -37,7 +36,6 @@ function recover({
   ir.callingConvention = { name: "swift", args: [], self, ret: "x0" };
   const fn = new FunctionNode([0x1000, 0x1004], ir.name, {
     name: ir.name,
-    kind: TypeKind.Function,
     parameters: [],
     returnType: { name: "int" },
   }, new BlockNode([0x1000, 0x1004]));

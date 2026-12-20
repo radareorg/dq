@@ -81,7 +81,6 @@ function syscallInst(addr: number): IRInstruction {
 // A fake x86-64/linux r2: SN=rax, syscall args rdi/rsi/rdx/r10/r8/r9, and a
 // tiny syscall table (41 = socket/3 args, 60 = exit/1 arg).
 import { testClient } from "./harness/client.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 const fakeR2 = testClient({
   getSyscallNumberRegister: () => "rax",
   getSyscallConvention: () => ({
@@ -472,7 +471,6 @@ for (const text of ["int 0x81", "int3", "trap", "scvtf d0, x0"]) {
     "raw",
     {
       name: "raw",
-      kind: TypeKind.Function,
       returnType: TypeInfo.integer(64),
       parameters: [],
     },

@@ -14,7 +14,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { recoverArmVfpValues } from "../src/semantics/ArmVfp.ts";
 import { swiftSourceType } from "../src/semantics/SwiftTypes.ts";
@@ -86,7 +86,6 @@ const fn = new FunctionNode(
   r,
   "f",
   {
-    kind: TypeKind.Function,
     name: "f",
     returnType: { name: "void" },
     parameters: [
@@ -136,7 +135,6 @@ const constant = new FunctionNode(
   r,
   "threshold",
   {
-    kind: TypeKind.Function,
     name: "threshold",
     returnType: { name: "Double" },
     parameters: [],

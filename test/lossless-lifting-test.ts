@@ -32,7 +32,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -174,7 +174,7 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
   const declaration = new VariableDeclNode(
     [0x1010, 0x1014],
     "saved",
-    { kind: TypeKind.Primitive, name: "int64_t" },
+    { name: "int64_t" },
     new VarRefExpr([0x1010, 0x1014], "x0"),
   );
   const statements = [effect, declaration];

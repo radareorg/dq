@@ -22,7 +22,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function equal(name: string, actual: string, expected: string): void {
   if (actual !== expected) {
@@ -123,9 +123,8 @@ for (
     range,
     "static.reuse",
     {
-      kind: TypeKind.Function,
       name: "reuse",
-      returnType: { kind: TypeKind.Primitive, name: "void" },
+      returnType: { name: "void" },
       parameters: [],
     },
     new BlockNode(range, [
@@ -166,7 +165,7 @@ for (
   fn.name = "static.mix";
   fn.signature.parameters = ["p0", "p1", "p2", "p3", "p4"].map((
     name,
-  ) => ({ name, type: { kind: TypeKind.Primitive, name: "int32_t" } }));
+  ) => ({ name, type: { name: "int32_t" } }));
   fn.body = new BlockNode(range, [new ReturnNode(range, ref("p4"))]);
   equal(
     `${Generator.name} wide parameters and array types`,

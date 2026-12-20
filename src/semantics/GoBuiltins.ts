@@ -14,10 +14,10 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
-import { TypeKind } from "../ir/IRTypes.ts";
 import type { GoFunctionFact } from "./Go.ts";
 import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
 import { goIdentifier } from "./GoTypes.ts";
+import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
   | "len"
@@ -318,11 +318,9 @@ export function applyGoBuiltin(
     name: p.name,
     type: { name: p.type.name },
   }));
-  fn.signature.returnTypes = sig.results.map((t) => ({
-    kind: TypeKind.Primitive,
-    size: t.size * 8,
-    name: t.name,
-  }));
+  fn.signature.returnTypes = sig.results.map((t) =>
+    new TypeInfo(t.name, t.size * 8)
+  );
   if (sig.results.length) fn.signature.returnType = fn.signature.returnTypes[0];
   const call = new CallExpr(range, op, args, fn.signature.returnType);
   if (op === "send") call.callKind = "go-send";

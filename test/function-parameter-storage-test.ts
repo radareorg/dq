@@ -88,7 +88,7 @@ import {
   ConstExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
-import { type FunctionType, TypeKind } from "../src/ir/IRTypes.ts";
+import { type FunctionType } from "../src/ir/IRTypes.ts";
 
 for (const sharedPositions of [false, true]) {
   const fn = new IRFunction("wrapper", 8);
@@ -118,7 +118,6 @@ for (const sharedPositions of [false, true]) {
   ]);
   const sig: FunctionType = {
     name: "wrapper",
-    kind: TypeKind.Function,
     returnType: TypeInfo.integer(32),
     returnTypeSource: "default",
     parameters: [{

@@ -14,7 +14,6 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { TypeKind } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { goSymbolName } from "./GoTypes.ts";
 
@@ -76,7 +75,7 @@ export function goStringValue(
 function bytePointer(data: ExprNode): CastExpr {
   return new CastExpr(
     data.addrRange,
-    { ...TypeInfo.pointer(new TypeInfo("byte", 8)), kind: TypeKind.Pointer },
+    TypeInfo.pointer(new TypeInfo("byte", 8)),
     data,
   );
 }

@@ -1,5 +1,4 @@
 import { IRFunction } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import { finishGoValues } from "../src/semantics/GoRecovery.ts";
 import {
   goDebugSection,
@@ -258,7 +257,6 @@ for (const type of [iface, pairType, stringType]) {
       const finish = (args: typeof parts) => {
         const ret = new ReturnNode(r, new CallExpr(r, "unsafe.String", args));
         const fn = new FunctionNode(r, "f", {
-          kind: TypeKind.Function,
           name: "f",
           parameters: [],
           returnType: { name: "string" },

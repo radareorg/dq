@@ -62,25 +62,15 @@ const TYPE_FIELDS = [
   "isPointer",
   "isArray",
   "arraySize",
-  "length",
-  "to",
-  "elementType",
-  "underlying",
   "underlyingType",
   "returnType",
   "returnTypes",
   "parameters",
-  "fields",
-  "values",
-  "callConv",
   "returnTypeSource",
   "returnRegisterWriteWidth",
   "conflictingPointerTypes",
 ] as const;
 const TYPE_REFS = new Set([
-  "to",
-  "elementType",
-  "underlying",
   "underlyingType",
   "returnType",
   "type",
@@ -120,7 +110,7 @@ class ASTEncoder {
     this.typeIds.set(type, id);
     const out: ASTRecord = {
       id,
-      kind: typeof type.kind === "string" ? tag(type.kind) : "type-info",
+      kind: Array.isArray(type.parameters) ? "function" : "type-info",
     };
     // Register before walking members: struct/pointer graphs can be recursive.
     this.types.push(out);

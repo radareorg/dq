@@ -23,7 +23,6 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { TypeKind } from "../src/ir/IRTypes.ts";
 import {
   coreFoundationTypeInfo,
   resolveCoreFoundationTypeJoin,
@@ -59,7 +58,6 @@ function fn(name: string, statements: any[]): FunctionNode {
     range,
     name,
     {
-      kind: TypeKind.Function,
       name,
       returnType: int32,
       parameters: [],
