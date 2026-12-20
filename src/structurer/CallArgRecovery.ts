@@ -32,7 +32,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { hasDynamicStackStore, OutgoingStackSlots } from "./StackSlot.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import type { CRecompilePass } from "../analysis/CRecompilePass.ts";
-import { addressOperand, isLeaMnemonic } from "../arch/Instructions.ts";
+import { addressOperand, isAddressCalculation } from "../arch/Instructions.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 
@@ -530,7 +530,7 @@ export class CallArgRecovery {
               // Special-case x86-64 'lea rdi, str.X'. A rip-relative lea
               // already lifted to the absolute address; the raw operand
               // would only re-read the program counter.
-              isLeaMnemonic(prev.mnemonic ?? "") &&
+              isAddressCalculation(prev) &&
               !(src instanceof ConstantExpression) &&
               prev.operands &&
               prev.operands.length >= 2

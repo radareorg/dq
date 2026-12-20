@@ -389,6 +389,8 @@ export function opcodeFromOperationType(
     case "nop":
       // A disabled transfer can still display a branch mnemonic.
       return IROpcode.Nop;
+    case "lea":
+      return IROpcode.Assign;
     case "call":
     case "rcall":
     case "ucall":
@@ -537,8 +539,9 @@ export function isTerminatorMnemonic(mnemonic: string): boolean {
 }
 
 /** Address computation without memory access (x86 lea). */
-export function isLeaMnemonic(mnemonic: string): boolean {
-  return normalizeMnemonic(mnemonic) === "lea";
+export function isAddressCalculation(inst: IRInstruction): boolean {
+  return inst.opType === "lea" ||
+    normalizeMnemonic(inst.mnemonic ?? "") === "lea";
 }
 
 /** Straight-line assignments for decoders without ESIL. Accept only
@@ -623,7 +626,7 @@ export function implicitUnitStep(
 
 /** A decoded memory operand used as an address, without reading its contents. */
 export function addressOperand(inst: IRInstruction): IRMemoryRef | undefined {
-  if (inst.opType !== "lea" && !isLeaMnemonic(inst.mnemonic ?? "")) return;
+  if (!isAddressCalculation(inst)) return;
   const memory = inst.operands.find((op) => op instanceof IRMemoryRef);
   if (memory instanceof IRMemoryRef) return memory;
   if (inst.expr instanceof AssignExpression) {

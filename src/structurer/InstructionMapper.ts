@@ -84,12 +84,12 @@ import { type AnalysisOptions, GlobalConfig } from "../utils/Config.ts";
 import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
+  addressOperand,
   armFlagResult,
   ComparisonKind,
   conditionCodeToOperator,
-  isCallMnemonic,
+  isAddressCalculation,
   isConditionalCompare,
-  isLeaMnemonic,
   selectComparison,
   selectConditionCode,
   selectOperands,
@@ -1337,17 +1337,20 @@ export class InstructionMapper {
     const fact = recovery.branchFactAt(insts.length - 1);
     if (!fact) return;
     const { cmp, cmpIdx } = fact;
+    const pair = selectComparison(cmp);
+    if (!pair || pair.kind !== ComparisonKind.Integer) return;
+    const inputs = [pair.left, pair.right];
     if (
-      cmp.mnemonic !== "cmp" || cmp.sourceStatement || cmp.unlifted?.length ||
+      cmp.sourceStatement || cmp.unlifted?.length ||
       instructionHasStateBarrier(cmp) ||
-      !cmp.operands.every((op) =>
+      !inputs.every((op) =>
         op instanceof IRRegister || op instanceof IRConstant
       )
     ) return;
     const gap = insts.slice(cmpIdx + 1, -1);
     if (
       !gap.some((inst) =>
-        cmp.operands.some((op) =>
+        inputs.some((op) =>
           op instanceof IRRegister && this.writesRegisterView(inst, op.name)
         )
       ) ||
@@ -2067,11 +2070,9 @@ export class InstructionMapper {
           );
         }
       }
-      value = isLeaMnemonic(prev.mnemonic || "") && prev.operands.length >= 2
-        ? this.mapLeaSource(prev)
-        : this.ctx.exprMapper.mapExpr(
-          foldIntegerExpression(write.src, arch) ?? write.src,
-        );
+      value = this.mapLeaSource(prev) ?? this.ctx.exprMapper.mapExpr(
+        foldIntegerExpression(write.src, arch) ?? write.src,
+      );
     }
     return value && this.conditionValueStillAvailable(value, i, idx)
       ? value
@@ -2210,7 +2211,7 @@ export class InstructionMapper {
 
   /** Map LEA as an address computation instead of a memory load. */
   mapLeaSource(inst: IRInstruction): ExprNode | undefined {
-    if (!isLeaMnemonic(inst.mnemonic || "")) {
+    if (!isAddressCalculation(inst)) {
       return undefined;
     }
 
@@ -2219,8 +2220,8 @@ export class InstructionMapper {
       return new ConstExpr([inst.addr, inst.endAddr], str);
     }
 
-    const memory = inst.operands?.find((op) => op instanceof IRMemoryRef);
-    if (!(memory instanceof IRMemoryRef)) return undefined;
+    const memory = addressOperand(inst);
+    if (!memory) return;
     // `lea rdx, [rip + X]` names the absolute address end + X; keep the
     // flag/table name that address carries instead of `rip + X`.
     if (
@@ -2230,7 +2231,7 @@ export class InstructionMapper {
     ) {
       return this.ctx.exprMapper.mapExpr(
         new ConstantExpression(
-          new IRConstant(inst.endAddr + memory.offset, 64),
+          new IRConstant(inst.endAddr + memory.offset, memory.address.bits),
         ),
       );
     }
@@ -2354,7 +2355,7 @@ export class InstructionMapper {
         armFlagResult(fact.cmp);
       let producerStart = fact.cmpIdx;
       let compound = false;
-      if (fact.cmp.mnemonic?.toLowerCase() === "ccmp") {
+      if (isConditionalCompare(fact.cmp)) {
         const previous = recovery.nearestCompareBefore(fact.cmpIdx);
         if (
           previous?.inst.opcode === IROpcode.Cmp &&
@@ -2383,9 +2384,12 @@ export class InstructionMapper {
           readableResult(fact.cmp.expr.dst.register) &&
           fact.cmp.expr.src instanceof BinaryOpExpression &&
           (fact.cmp.expr.src.op === BinaryOperator.And ||
-            (fact.cmp.mnemonic === "subs" && fact.cmp.endAddr === branch.addr &&
-              fact.cmp.expr.src.op === BinaryOperator.Sub &&
+            (fact.cmp.endAddr === branch.addr &&
+              instructionExprs(fact.cmp).length === 1 &&
               fact.cmp.expr.src.left instanceof RegisterExpression &&
+              fact.cmp.expr.src.left.register.size ===
+                fact.cmp.expr.dst.register.size &&
+              fact.cmp.expr.src.op === BinaryOperator.Sub &&
               fact.cmp.expr.src.left.register.name ===
                 fact.cmp.expr.dst.register.name)) &&
           [BinaryOperator.Eq, BinaryOperator.Ne].includes(fact.condition.op) &&
@@ -2578,7 +2582,7 @@ export class InstructionMapper {
     // a branch, regardless of the register name or displayed mnemonic.
     if (inst.isJump()) return;
     if (
-      !inst.isCall() && !isCallMnemonic(inst.mnemonic ?? "") &&
+      !inst.isCall() &&
       !(srcExpr instanceof RegisterExpression ||
         srcExpr instanceof MemoryExpression)
     ) return;

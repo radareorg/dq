@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1 and REGION-1. Retire repeated predicate decoding and isolate cleanup from region construction.
+**Next up** — LIFT-1 and REGION-1. Isolate literal-pool decoding and clean up repeated return recovery.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -496,6 +496,7 @@ evidence required to retire it.
     - [x] **LIFT-1b.3** Remove the independent default register profile
       in initializer recovery. Share parameter mapping with argument
       recovery and test a register alias supplied only by the profile.
+  - [x] **LIFT-1e** Use decoded comparisons and address operands through mapping, including an unknown display mnemonic.
   - [x] **LIFT-1c** Retire the second copy of each call fact on the
     instruction. Check direct, copied and shared results, including a
     producer already handled by a source statement on a later pass.
@@ -3054,3 +3055,11 @@ The register form can arrive as rcall without a fallthrough edge. Capture the gu
 ### SIMT-3b · Recover skipped exits from the decoder
 
 A guarded SM110 EXIT at the function entry lost the entire function in af. Fixed this in radare2 e4d379d0b9 by applying the existing conditional operation modifier to traps and sharing the conditional return fallthrough path. All 24 SASS and PTX tests passed. r2dq accepts the old trap and the new ctrap class. Live pdq shows the guarded opaque effect followed by the assignment on the skipped path. Do not assume a scalar function return or synchronization without execution traces.
+
+### LIFT-1e · Use the decoded operation in the mapper
+
+InstructionMapper now uses comparison inputs, typed calls, address operands and the width of the address. It only forwards mnemonic text for display. An adjacent flag-setting subtraction can supply the stored result if the register read and write agree and there is no other effect. CCMN adds its operands and cannot be consumed as a subtraction. Tests contrast CCMP, CCMN and FCCMP and distinguish address computation from a load with the same unknown display text.
+
+### Upstream verification · Capture and skipped edges
+
+CFabric 2e664a9b fixes mutable captures in TypeScript object methods. The original reaching definitions test from 9c9a53b now matches Deno in both native modes. The full CFabric TypeScript suite passes. Keep the simpler direct search result in r2dq. Radare2 b58174780f reports conditional indirect calls and their skipped edge. All 25 SASS and PTX tests pass. Live pdq preserves the call through r2 and continues after it.

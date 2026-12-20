@@ -1,5 +1,8 @@
 // test/expr-mapper-global-address-test.ts
 // Fold global-address base registers into absolute memory references.
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
@@ -337,4 +340,39 @@ assert(
     "symbolic address expressions retain their absolute address",
     mapped.address?.absolute === 0x100000,
   );
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "PC", reg: "ip" }],
+    reg_info: [{ name: "ip", size: 32, offset: 0 }, {
+      name: "dst",
+      size: 32,
+      offset: 32,
+    }],
+  });
+  const parser = new DisassemblyParser(arch);
+  for (const type of ["lea", "load"]) {
+    const op = parser.parseOp({
+      type,
+      addr: 0x1000,
+      size: 4,
+      opcode: "opaque dst, [ip+12]",
+      opex: {
+        operands: [{ type: "reg", value: "dst" }, {
+          type: "mem",
+          base: "ip",
+          disp: 12,
+        }],
+      },
+    });
+    const address = mapperFor(arch, [op]).mapLeaSource(op);
+    assert(
+      type + " uses the operation class even with unknown display text",
+      type === "lea"
+        ? op.opcode === IROpcode.Assign && address instanceof ConstExpr &&
+          address.value === 0x1010
+        : address === undefined,
+    );
+  }
 }

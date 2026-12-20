@@ -21,8 +21,8 @@ import type {
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   implicitUnitStep,
+  isAddressCalculation,
   isCompareBranchMnemonic,
-  isLeaMnemonic,
   mnemonicToIROpcode,
   normalizeMnemonic,
   opcodeFromOperationType,
@@ -93,10 +93,11 @@ export class DisassemblyParser {
       undefined,
       mnemonic,
     );
+    inst.opType = this.operationType(opJson);
     if (
       !useStructured && (implicitUnitStep(inst) ||
         displayOperands.length === 2 &&
-          (isLeaMnemonic(mnemonic) || irOp === IROpcode.Cmov))
+          (isAddressCalculation(inst) || irOp === IROpcode.Cmov))
     ) {
       const last = displayOperands.at(-1);
       if (last instanceof IRRegister) {
@@ -161,8 +162,6 @@ export class DisassemblyParser {
     if (condCode) {
       inst.condCode = condCode;
     }
-    const opType = this.operationType(opJson);
-    if (opType) inst.opType = opType;
     if (typeof opJson.jump === "number") inst.jump = opJson.jump;
     if (typeof opJson.fail === "number") inst.fail = opJson.fail;
     if (typeof opJson.ptr === "number") {

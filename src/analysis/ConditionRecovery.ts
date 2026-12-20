@@ -291,9 +291,9 @@ export class ConditionRecovery {
     consumer: IRInstruction,
     cmp: IRInstruction,
   ): BinaryExpr | undefined {
-    // A guarded FP compare on its own does not describe the flags.
-    if (cmp.mnemonic === "fccmp" || cmp.mnemonic === "fccmpe") return;
     if (isConditionalCompare(cmp)) {
+      // Only CCMP compares by subtraction. CCMN adds and FP has unordered flags.
+      if (normalizeMnemonic(cmp.mnemonic ?? "") !== "ccmp") return;
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
     const code = this.conditionCode(consumer);

@@ -522,3 +522,25 @@ for (
     );
   }
 }
+
+{
+  const second = new IRInstruction(0x1004, 0x1008, IROpcode.Cmp, [
+    reg("x1"),
+    reg("x2"),
+    new IRConstant(0, 4),
+  ]);
+  second.condCode = "ge";
+  const consumer = new IRInstruction(0x1008, 0x100c, IROpcode.CJmp, []);
+  consumer.condCode = "lt";
+  const comparisons = new ConditionRecovery(
+    [cmp, second, consumer],
+    mapOperand,
+  );
+  for (const name of ["ccmp", "ccmn", "fccmp"]) {
+    second.mnemonic = name;
+    assert(
+      name + " uses subtraction only when established",
+      !!comparisons.branchFactAt(2) === (name === "ccmp"),
+    );
+  }
+}
