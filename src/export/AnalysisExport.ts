@@ -1,5 +1,5 @@
 import { writableAttributes } from "../analysis/FunctionAttributes.ts";
-import { visitEntryReads } from "../analysis/EntryRegisters.ts";
+import { recoverAnalysis } from "./RecoveredAnalysis.ts";
 import { localVarFactFromR2 } from "../analysis/FunctionFacts.ts";
 import type { Decompilation } from "../engine/Decompiler.ts";
 import { recordFields } from "../codegen/CStructDeclarations.ts";
@@ -70,7 +70,17 @@ export function analysisCommands(
     ).join("");
     if (missing) abi.push(`afia+ ${missing} @ ${hex(fn.addr)}`);
   }
-  const locals = variableCommands(result, replay, define, conflict);
+  const recovered = recoverAnalysis(result, arch, conflict);
+  for (const name of [...recovered.layouts.keys(), ...recovered.enums.keys()]) {
+    define(name);
+  }
+  const locals = variableCommands(
+    result,
+    replay,
+    define,
+    conflict,
+    recovered,
+  );
   interface Storage {
     sites: Set<number>;
     bits?: number;
@@ -83,11 +93,11 @@ export function analysisCommands(
     return entry;
   }
   function define(type: string) {
-    if (!replay) return;
     const name = typeShape(type)?.catalogBase.replace(/^enum /, "");
     if (!name || !identifier.test(name) || visited.has(name)) return;
     visited.add(name);
-    const fields = host.getStructLayouts().get(name);
+    const fields = recovered.layouts.get(name) ??
+      (replay ? host.getStructLayouts().get(name) : undefined);
     if (fields?.length) {
       const tag = fields[0].union ? "union" : "struct";
       const declarations = recordFields(
@@ -107,7 +117,8 @@ export function analysisCommands(
       }
       return;
     }
-    const members = host.getEnumsJson()?.[name];
+    const members = recovered.enums.get(name) ??
+      (replay ? host.getEnumsJson()?.[name] : undefined);
     if (!members || typeof members !== "object") return;
     const items = Object.entries(members);
     if (
@@ -145,19 +156,23 @@ export function analysisCommands(
         ) reference(inst.addr, target, true);
       }
       const current = hints.get(inst.addr);
-      const hint = inst.analysisHint ?? current;
+      const inferred = recovered.hints.get(inst.addr);
+      const hint = inferred
+        ? { ...inferred, ...inst.analysisHint }
+        : inst.analysisHint ?? current;
       if (hint) {
         for (const key of ["enum", "ret", "stackframe"] as const) {
           if (
             current?.[key] !== undefined && hint[key] !== undefined &&
-            current[key] !== hint[key]
+            (current[key] !== hint[key] ||
+              inferred?.[key] !== undefined && current[key] !== inferred[key])
           ) conflict("different " + key + " hint", inst.addr);
         }
         const at = " @ " + hex(inst.addr);
         if (
           (replay || !current?.enum) && typeof hint.enum === "string" &&
           identifier.test(hint.enum) && isAddress(hint.nword ?? 0) &&
-          (replay ||
+          (replay || recovered.enums.has(hint.enum) ||
             Object.prototype.hasOwnProperty.call(
               host.getEnumsJson() ?? {},
               hint.enum,
@@ -228,11 +243,10 @@ export function analysisCommands(
     const dataRefs = () => sites.forEach((at) => reference(at, addr, false));
     if (object || linked) {
       dataRefs();
-      const proposed = declared;
       if (
-        proposed &&
-        (proposed.type !== (global?.type ?? linked) ||
-          global && proposed.name && global.name !== proposed.name)
+        declared &&
+        (declared.type !== (global?.type ?? linked) ||
+          global && declared.name && global.name !== declared.name)
       ) conflict("existing global declaration", addr);
       if (
         replay && global && identifier.test(global.name) &&
@@ -260,7 +274,10 @@ export function analysisCommands(
     if (bits === undefined) continue;
     const overlap = addr < end;
     end = Math.max(end, addr + bits / 8);
-    if (!bits || overlap || (ordered[i + 1]?.[0] ?? Infinity) < end) {
+    if (
+      !bits || overlap || (ordered[i + 1]?.[0] ?? Infinity) < end ||
+      host.getGlobalContaining(addr + bits / 8 - 1)
+    ) {
       conflict("inconsistent storage", base);
       continue;
     }
@@ -295,8 +312,8 @@ function variableCommands(
   replay: boolean,
   define: (type: string) => void,
   conflict: (reason: string, addr: number) => void,
+  { arch, liveAt }: ReturnType<typeof recoverAnalysis>,
 ): string[] {
-  const arch = functionArchitecture(fn, host);
   const variables = [...host.getFunctionVars(fn.addr)];
   const facts = [...fn.localVarFacts];
   const added = new Set<string>();
@@ -367,14 +384,6 @@ function variableCommands(
     }
     if (index !== undefined) bindings.set(name, { kind, index });
   }
-  const liveAt = new Map<number, ReadonlySet<string>>();
-  if (registers.size) {
-    visitEntryReads(fn, arch, registers.keys(), (_effect, live, inst) => {
-      if (!liveAt.has(inst.addr)) {
-        liveAt.set(inst.addr, new Set(live));
-      }
-    });
-  }
   for (const block of fn.basicBlocks.values()) {
     for (const inst of block.instructions) {
       if (!isAddress(inst.addr)) continue;
@@ -400,7 +409,8 @@ function variableCommands(
         const live = liveAt.get(inst.addr);
         if (live) {
           for (const reg of live) {
-            const name = registers.get(reg)!;
+            const name = registers.get(reg);
+            if (!name) continue;
             if (
               operand.type === "reg" && typeof operand.value === "string" &&
               arch.sameRegister(reg, operand.value)

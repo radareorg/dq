@@ -192,3 +192,41 @@ if (
 const clobber = await run("31ff89f8c3", "afvr rdi original int", "pdq**");
 if (/afvrg \d+ 0x2 /.test(clobber)) throw Error(clobber);
 console.log("PASS ABI replay, argument creation and entry register lifetime");
+await twice(
+  "8b078b570801d0c3",
+  "afvt arg1 struct Pair *",
+  "unsigned char padding_4[4]",
+  "arg1->field_8",
+);
+await twice(
+  "0fb6078b1701d0c3",
+  "afvt arg1 union Word *",
+  "td union Word",
+  "arg1->u8",
+);
+await twice(
+  "83ff020f94c0c3",
+  "afvt arg1 enum Color",
+  "td enum Color",
+  "arg1 == Color_2",
+);
+const negative = await run(
+  "0fb6078b1701d0c3",
+  "afvt arg1 struct Word *",
+  "pdq**",
+);
+if (!negative.includes("inconsistent layout") || negative.includes("td ")) {
+  throw Error(negative);
+}
+const hints = await run(
+  "554889e54883ec20b8020000004883c4205dc3",
+  "pdqe.export.analysis=true",
+  "pdq;ahj;?e DONE;pdq**",
+);
+if (
+  !hints.includes('"stackframe":40') || !hints.includes('"ret":2') ||
+  hints.split("DONE")[1].trim()
+) throw Error(hints);
+console.log(
+  "PASS inferred records, enum comparisons, frame size and return hints",
+);

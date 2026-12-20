@@ -4239,6 +4239,10 @@ export class Radare2Client implements Radare2Interface {
     return types;
   }
 
+  frameSizeAt(addr: number) {
+    return this.functionInfoAt(addr).find((f) => f.addr === addr)?.stackframe;
+  }
+
   hasCallingConvention(name: string): boolean {
     return /^[\w.-]+$/.test(name) &&
       this.query("afcl").split(/\s+/).includes(name);

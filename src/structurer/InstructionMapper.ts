@@ -1588,7 +1588,9 @@ export class InstructionMapper {
         left = cmp.kind === ComparisonKind.Subtract
           ? this.preSubtractionOperand(cmp.left, prev)
           : this.cmpOperandExpr(cmp.left, prev);
-        right = rightValue !== undefined
+        right = cmp.right instanceof IRConstant && cmp.right.enumHint
+          ? this.ctx.exprMapper.mapExpr(new ConstantExpression(cmp.right))
+          : rightValue !== undefined
           ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
           : cmp.kind === ComparisonKind.Subtract
           ? this.preSubtractionOperand(cmp.right, prev)

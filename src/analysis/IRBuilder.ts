@@ -48,6 +48,7 @@ import {
 import { readLiteralWord } from "../r2/AddressRange.ts";
 import {
   branchRegister,
+  flagComparison,
   isBreakpointMnemonic,
   literalPoolAddress,
 } from "../arch/Instructions.ts";
@@ -1363,6 +1364,14 @@ export class IRBuilder {
         return undefined;
       }, () => {});
     }
+    // A comparison can be expanded into many flag effects. Its decoded
+    // operand remains the source used by condition recovery.
+    if (enumHint && op.type === "cmp" && numeric.length === 1) {
+      const right = flagComparison(inst)?.[1];
+      if (right instanceof IRConstant && exactInteger(right.value) === value) {
+        right.enumHint = enumHint;
+      }
+    }
     // A repeated literal can also be a shift count or another operand.
     if (enumHint && candidates.size === 1) {
       for (const constant of candidates) constant.enumHint = enumHint;
@@ -1516,7 +1525,17 @@ export class IRBuilder {
       };
       if (match >= 0) used.add(match);
       arg.name = sigArg.name;
-      arg.type = type ?? arg.type ?? TypeInfo.integer(32);
+      // An inferred afsj often reports the register width even when afvt
+      // supplies a tagged pointer or enum at exactly the same storage.
+      const tagged = /^(struct|union|enum) (\w+)/.exec(arg.type.name);
+      if (
+        !tagged || !cc || !this.arch.sameRegister(refRegister(arg), cc) ||
+        signature?.reflowExactSignature || signature?.ret != null ||
+        !/^u?int\d+_t$/.test(type?.name ?? "") ||
+        !this.typeSizes()?.has(tagged[2])
+      ) {
+        arg.type = type ?? arg.type;
+      }
       if (cc) arg.ref = cc;
       merged.push(arg);
     }
