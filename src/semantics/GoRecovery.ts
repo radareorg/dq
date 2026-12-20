@@ -569,10 +569,14 @@ export function finishGoValues(
         length instanceof AbiProjectionExpr &&
         data.representation === "string" &&
         length.representation === "string" && data.word === 0 &&
-        length.word === 1 && data.value.toString() === length.value.toString()
+        length.word === 1 && data.sourceType === length.sourceType &&
+        data.value === length.value
       ) return data.value;
     }
-    if (expr instanceof BinaryExpr && ["==", "!="].includes(expr.op)) {
+    if (
+      expr instanceof BinaryExpr &&
+      (expr.op === BinaryOperator.Eq || expr.op === BinaryOperator.Ne)
+    ) {
       const word = expr.left instanceof AbiProjectionExpr
         ? expr.left
         : expr.right instanceof AbiProjectionExpr

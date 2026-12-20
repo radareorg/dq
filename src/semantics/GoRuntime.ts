@@ -44,7 +44,7 @@ function prefix(text: string, length: number): string | undefined {
 export function goStringValue(
   data: ExprNode,
   length: ExprNode,
-  r2: Radare2Interface,
+  r2: Pick<Radare2Interface, "readBytes">,
 ): ExprNode | undefined {
   const type = new TypeInfo("string", 0);
   if (length instanceof ConstExpr && typeof length.value === "number") {

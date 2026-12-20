@@ -12,7 +12,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { TypeKind } from "../ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../ir/IRTypes.ts";
 import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
 import { goScalarType } from "./GoTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -25,6 +25,17 @@ export interface GoSlot {
   word?: number;
 }
 const uintptr: GoType = { name: "uintptr", size: 8, kind: GoKind.Uintptr };
+
+function representation(kind: GoKind) {
+  switch (kind) {
+    case GoKind.Interface:
+      return "interface";
+    case GoKind.Slice:
+      return "slice";
+    case GoKind.String:
+      return "string";
+  }
+}
 
 /** ABIInternal recursively assigns structs, strings, slices and interfaces to words. */
 export function goSlots(
@@ -43,7 +54,7 @@ export function goSlots(
   if (type.kind === GoKind.Chan || type.kind === GoKind.Map) {
     return type.size === 8 ? [{ type, path, offset }] : undefined;
   }
-  if ([GoKind.Interface, GoKind.Slice, GoKind.String].includes(type.kind)) {
+  if (representation(type.kind)) {
     const words = type.kind === GoKind.Slice ? 3 : 2;
     if (type.size !== words * 8) return undefined;
     return Array.from(
@@ -165,7 +176,8 @@ export function goValueWords(value: ExprNode, type: GoType): ExprNode[] {
       )
     );
   }
-  if ([GoKind.Interface, GoKind.Slice, GoKind.String].includes(type.kind)) {
+  const shape = representation(type.kind);
+  if (shape) {
     return Array.from(
       { length: type.kind === GoKind.Slice ? 3 : 2 },
       (_, word) =>
@@ -175,11 +187,7 @@ export function goValueWords(value: ExprNode, type: GoType): ExprNode[] {
           word,
           type.name,
           TypeInfo.integer(64, false),
-          type.kind === GoKind.Interface
-            ? "interface"
-            : type.kind === GoKind.Slice
-            ? "slice"
-            : "string",
+          shape,
         ),
     );
   }
@@ -194,12 +202,14 @@ function projections(
   if (!(first instanceof AbiProjectionExpr) || first.word !== 0) {
     return undefined;
   }
-  const spelling = type.name;
-  return words.every((word, i) =>
-      word instanceof AbiProjectionExpr && word.word === i &&
-      word.sourceType === spelling &&
-      word.value.toString() === first.value.toString()
-    )
+  // goValueWords shares one source node across the entire decomposition.
+  const shape = representation(type.kind);
+  return shape &&
+      words.every((word, i) =>
+        word instanceof AbiProjectionExpr && word.word === i &&
+        word.sourceType === type.name && word.representation === shape &&
+        word.value === first.value
+      )
     ? first.value
     : undefined;
 }
@@ -208,7 +218,7 @@ function projections(
 export function goAggregate(
   type: GoType,
   words: readonly ExprNode[],
-  r2: Radare2Interface,
+  r2: Pick<Radare2Interface, "getGoTypeAt" | "readBytes" | "readReadOnlyBytes">,
 ): ExprNode | undefined {
   const slots = goSlots(type);
   if (!slots || slots.length !== words.length) return undefined;
@@ -260,9 +270,7 @@ export function goAggregate(
             }
             return new ConstExpr(
               range,
-              Number.isSafeInteger(Number(value))
-                ? Number(value)
-                : value as any,
+              Number.isSafeInteger(Number(value)) ? Number(value) : value,
               goTypeInfo(slot.type),
             );
           });
@@ -320,7 +328,7 @@ export function goAggregate(
       first instanceof MemberAccessExpr &&
       fields.every((f) =>
         f.value instanceof MemberAccessExpr && f.value.member === f.name &&
-        f.value.object.toString() === first.object.toString()
+        f.value.object === first.object
       )
     ) return first.object;
     return new CompositeExpr(range, goTypeInfo(type), fields);
@@ -343,7 +351,7 @@ export function goAggregate(
     }
     return new BinaryExpr(
       range,
-      "!=" as any,
+      BinaryOperator.Ne,
       words[0],
       new ConstExpr(range, 0),
       TypeInfo.boolean(),
@@ -360,7 +368,7 @@ export function goAggregate(
         : BigInt.asUintN(type.size * 8, integer);
       const literal = new ConstExpr(
         range,
-        Number.isSafeInteger(Number(value)) ? Number(value) : value as any,
+        Number.isSafeInteger(Number(value)) ? Number(value) : value,
         goTypeInfo(type),
       );
       return goScalarType(type.name) ? literal : new CastExpr(

@@ -1,3 +1,6 @@
+import { IRFunction } from "../src/ir/IR.ts";
+import { TypeKind } from "../src/ir/IRTypes.ts";
+import { finishGoValues } from "../src/semantics/GoRecovery.ts";
 import {
   goDebugSection,
   GoKind,
@@ -14,7 +17,12 @@ import {
 } from "../src/semantics/GoABI.ts";
 import {
   AbiProjectionExpr,
+  BlockNode,
+  CallExpr,
+  CompositeExpr,
   ConstExpr,
+  FunctionNode,
+  ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { GoCodeGenerator } from "../src/codegen/GoCodeGenerator.ts";
@@ -196,7 +204,7 @@ const r: [number, number] = [1, 2],
   value = new VarRefExpr(r, "p", goTypeInfo(pairType));
 assert(
   "complete struct words recover their original source value",
-  goAggregate(pairType, goValueWords(value, pairType), {} as any)
+  goAggregate(pairType, goValueWords(value, pairType), {})
     ?.toString() === "p",
 );
 const iface = signature.results[1],
@@ -204,28 +212,78 @@ const iface = signature.results[1],
 const words = goValueWords(err, iface);
 assert(
   "complete error words recover one interface value",
-  goAggregate(iface, words, {} as any) === err,
+  goAggregate(iface, words, {}) === err,
 );
 assert(
   "incomplete aggregate words are rejected",
-  goAggregate(iface, words.slice(0, 1), {} as any) === undefined,
+  goAggregate(iface, words.slice(0, 1), {}) === undefined,
 );
 assert(
   "nil interfaces depend on the type word",
   new GoCodeGenerator().generateExpression(
-    goAggregate(iface, [new ConstExpr(r, 0), new ConstExpr(r, 17)], {} as any)!,
+    goAggregate(iface, [new ConstExpr(r, 0), new ConstExpr(r, 17)], {})!,
   ) === "nil",
 );
 const pointer = { name: "*main.Failure", size: 8, kind: GoKind.Pointer };
 const typedNil = goAggregate(iface, [
   new ConstExpr(r, 0x20000),
   new ConstExpr(r, 0),
-], { readBytes: () => uint(0x30000, 8), getGoTypeAt: () => pointer } as any)!;
+], { readBytes: () => uint(0x30000, 8), getGoTypeAt: () => pointer })!;
 assert(
   "typed-nil errors retain a non-nil interface type",
   new GoCodeGenerator().generateExpression(typedNil).includes(
     "(*main.Failure)(nil)",
   ),
+);
+const stringType = { name: "string", kind: GoKind.String, size: 16 };
+for (const type of [iface, pairType, stringType]) {
+  const sources = [
+    new VarRefExpr(r, "same", goTypeInfo(type)),
+    new VarRefExpr([3, 4], "same", goTypeInfo(type)),
+  ];
+  for (const source of sources) {
+    const other = sources.find((v) => v !== source)!;
+    const parts = goValueWords(source, type);
+    const mixed = [parts[0], goValueWords(other, type)[1]];
+    const result = goAggregate(type, mixed, {});
+    assert(
+      `same spelling cannot join ${type.name} from different definitions`,
+      result instanceof CompositeExpr || result instanceof CallExpr,
+    );
+    assert(
+      `the complete ${type.name} still recovers its source`,
+      goAggregate(type, parts, {}) === source,
+    );
+    if (type === stringType) {
+      const finish = (args: typeof parts) => {
+        const ret = new ReturnNode(r, new CallExpr(r, "unsafe.String", args));
+        const fn = new FunctionNode(r, "f", {
+          kind: TypeKind.Function,
+          name: "f",
+          parameters: [],
+          returnType: { name: "string" },
+        }, new BlockNode(r, [ret]));
+        finishGoValues(fn, new IRFunction("f", 1));
+        return ret.expr;
+      };
+      assert(
+        "final string recovery requires the same source",
+        finish(mixed) instanceof CallExpr && finish(parts) === source,
+      );
+    }
+  }
+}
+const wrongKind = new AbiProjectionExpr(
+  r,
+  err,
+  1,
+  iface.name,
+  undefined,
+  "string",
+);
+assert(
+  "a string length cannot replace interface data",
+  goAggregate(iface, [words[0], wrongKind], {}) !== err,
 );
 const mismatched = [
   words[0],
@@ -238,7 +296,7 @@ const mismatched = [
 ];
 assert(
   "error words from different calls are never joined",
-  goAggregate(iface, mismatched, {} as any) !== err,
+  goAggregate(iface, mismatched, {}) !== err,
 );
 rejects(
   "truncated DWARF cannot supply a signature",

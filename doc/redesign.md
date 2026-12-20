@@ -3227,3 +3227,13 @@ base table. Unresolved element widths keep the original memory expression.
 Tests cover fixed, scaled, stack and mismatched accesses for long, size_t
 and pointer vectors on ILP32, LP64 and LLP64. Eight focused suites and
 make pass.
+
+### Go identity · Match the source of projected words
+
+Two distinct definitions called same collapsed into one interface. The
+same comparison also joined struct fields and string halves. goValueWords
+already shares a source node across a decomposition. Require that node,
+the ordered word index, source type and representation. Preserve the
+individual expressions when the sources differ. Apply the same rule to
+the final unsafe.String fold. The tests exercise both word orders and
+a mismatched representation. All six focused Go suites and make pass.
