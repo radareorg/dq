@@ -6,8 +6,10 @@
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
-**Next up** — Compare TI timing and SM110 lane behavior with independent
-execution traces. Keep the existing unknown effects until those checks pass.
+**Next up** — Check target widths in typed memory recovery while waiting for
+independent TI and SM110 traces. Keep the existing unknown effects until
+the trace checks pass. See [follow-up work](#follow-up-work) for the risks
+found during the type audit.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -778,6 +780,21 @@ evidence required to retire it.
 The original 15–25% estimate for reducing core analysis and structuring code
 depends on how many duplicate implementations can be removed. Track deleted
 implementations and feature coverage together.
+
+### Follow-up work
+
+These are open findings from the type audit. Track them separately from
+the 38 original decisions. Each change should start with a failing example
+or a redundant implementation that can be deleted.
+
+| Priority | Where the assumption lives | Next check |
+| --- | --- | --- |
+| 1 | `TypedMemoryAccess` assumes eight bytes for pointers, `long` and `size_t`. `TypeInfo.pointer` copies the pointee width. | Test the same pointer field and array on 32-bit and 64-bit targets, including a 64-bit pointer with 32-bit `long`. Use the target layout and leave unknown widths unresolved. |
+| 2 | `GoABI`, `SwiftABI`, `Hermes`, `ArmVfp` and `DalvikExceptions` still compare printed expressions or statements. | Start with two Go words that print alike but come from different definitions. Require source identity before combining them. Test both input orders as for CIL. Use existing IR identities or compare just the shapes a rule consumes. |
+| 3 | `Radare2Interface`, `Radare2Client` and `MetadataContext` expose raw JSON through `any` and share untyped caches. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
+| 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
+| 5 | `AstTraversal` maintains separate child and writable slot walks. Handwritten walks have already missed catch clauses and mutated frozen metadata. | Compare visit order for read and rewrite walks on nested handlers, composite fields and switch guards. Reuse the child definitions and remove untyped parent access without allocating a new tree. |
+| 6 | `Simt.transferGuard` uses true for unconditional execution while `IRInstruction.conditionalCall` uses true for a missing predicate. | Test unconditional, guarded and unknown calls through lifting and argument recovery. Make the unknown case explicit at the boundary before extending lane semantics. |
 
 ## 10. Decision log
 
@@ -3149,3 +3166,24 @@ Declare the existing optional metadata only on the nodes that own it. No wrapper
 ### LANG-2 · Include all catch bodies in Kotlin liveness
 
 A pure assignment read only by a clause-specific handler was deleted. firstAccess now visits structural AST children, including individual catch bodies and switch guards. Keep evaluation order for assignments and require both if arms to overwrite a value. A write confined to one handler cannot kill it for the others. The regression keeps the handler input and drops an unrelated assignment. Kotlin semantics, rendering, AST traversal and Dalvik throw suites pass.
+
+### Type audit · 5031677 to 8a9f316
+
+Deno's `no-explicit-any` diagnostic count fell from 337 to 230 in src
+and from 561 to 543 in test. The analysis directory reached zero. The
+largest remaining file is Radare2Client with 40. Recheck each tree with
+`deno lint --no-config --rules-tags= --rules-include=no-explicit-any --json`.
+This measures explicit uses only. Replace casts where the data has a
+clear owner or a decoder can reject unsupported shapes.
+
+These stages added five net production lines and 251 net test lines.
+The original tracker remains at 35 of 38 main items and 97 of 102 nested
+items. The new follow-ups above have separate verification criteria.
+
+`make` and `make test` passed with Hermes enabled. The full run covered
+263 unit files, 233 integration cases without skips, 60 round trips,
+336 rebuilt program runs and the runtime checks. The JVM changes landed
+during that run. All 263 unit files, 20 Kotlin and four Java integration
+cases passed again on 8a9f316. CFabric plugin and parity checks passed.
+Loading the local bundle directly kept the installed plugin intact and
+produced identical output for /bin/ls against the previous series.
