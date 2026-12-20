@@ -1,7 +1,7 @@
 import { Logger } from "../../src/utils/Logger.ts";
 import { baseline, type Build } from "./baseline.ts";
 import { capture, fixture, kinds, type Trial } from "./cases.ts";
-import { demand, lazy, scan } from "./demand.ts";
+import { demand, lazy, scan, spans } from "./demand.ts";
 import { exits } from "./exits.ts";
 import { ssa } from "./ssa.ts";
 Logger.setLevel("error");
@@ -9,6 +9,7 @@ const builds: Record<string, Build> = {
   A: (fn) => baseline(fn, false).read,
   exits,
   S: scan,
+  I: spans,
   L: lazy,
   B: demand,
   C: ssa,
@@ -31,7 +32,8 @@ for (const kind of ["capture", ...kinds]) {
   const row = Object.values(builds).map((build) => {
     const result = check(kind === "capture" ? capture() : fixture(kind), build);
     if (
-      (build === scan || build === lazy || build === demand || build === ssa) &&
+      (build === spans || build === scan || build === lazy ||
+        build === demand || build === ssa) &&
       result.includes("?")
     ) {
       throw Error(kind + " missing answer");
@@ -41,7 +43,7 @@ for (const kind of ["capture", ...kinds]) {
     }
     return result;
   });
-  if (kind === "capture" && row.join("") !== "?YYYYY") {
+  if (kind === "capture" && row.join("") !== "?YYYYYY") {
     throw Error("unexpected capture trace");
   }
   console.log(

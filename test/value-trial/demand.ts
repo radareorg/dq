@@ -1,4 +1,7 @@
-import { registerDefinitionBefore } from "../../src/analysis/RegisterInputs.ts";
+import {
+  registerDefinitionBefore,
+  registerWriteIndex,
+} from "../../src/analysis/RegisterInputs.ts";
 import { arch } from "./pair.ts";
 import {
   AssignExpression,
@@ -29,8 +32,20 @@ export const lazy: Build = (fn) => {
 };
 // Reuse the production local query on this scalar subset. A pure direct
 // branch at a known predecessor exit only changes the program counter.
-export const scan: Build = (fn) =>
-  solve(fn, (b, before, name) => {
+export const scan: Build = (fn) => scanning(fn, false);
+export const spans: Build = (fn) => scanning(fn, true);
+function scanning(fn: Parameters<Build>[0], reuse: boolean) {
+  const readers = new Map<
+    IRBasicBlock,
+    ReturnType<typeof registerWriteIndex>
+  >();
+  return solve(fn, (b, before, name) => {
+    if (reuse && !readers.has(b)) {
+      readers.set(
+        b,
+        registerWriteIndex(b.instructions, arch, { preserved: true }),
+      );
+    }
     const list = b.instructions;
     let end = Math.min(before, list.length);
     const tail = list[end - 1];
@@ -44,9 +59,11 @@ export const scan: Build = (fn) =>
       )
     ) end--;
     while (end) {
-      const def = registerDefinitionBefore(list, end, name, arch, {
-        preserved: true,
-      });
+      const def = reuse
+        ? readers.get(b)!.definition(name, end)
+        : registerDefinitionBefore(list, end, name, arch, {
+          preserved: true,
+        });
       if (def === undefined) return name;
       if (!def) return null;
       if (def.src instanceof ConstantExpression) {
@@ -63,6 +80,7 @@ export const scan: Build = (fn) =>
     }
     return name;
   });
+}
 function solve(
   fn: Parameters<Build>[0],
   local: ReturnType<typeof index>,

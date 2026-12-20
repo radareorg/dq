@@ -4,7 +4,10 @@ import {
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
-import { registerDefinitionBefore } from "./RegisterInputs.ts";
+import {
+  registerDefinitionBefore,
+  registerWriteIndex,
+} from "./RegisterInputs.ts";
 import { recoverSolanaRustCall } from "../semantics/Solana.ts";
 // src/analysis/CallSiteAnalyzer.ts
 // Recovers typed callsite facts before high-level AST instruction mapping.
@@ -137,6 +140,7 @@ interface RecoveredArgs {
 
 export class CallSiteAnalyzer {
   private log = new Logger("CallSiteAnalyzer");
+  private writes?: ReturnType<typeof registerWriteIndex>;
   private indirectTargetProbes = new Set<IRInstruction>();
   private facts?: Map<number, CallSiteFact>;
 
@@ -144,6 +148,10 @@ export class CallSiteAnalyzer {
 
   analyze(): Map<number, CallSiteFact> {
     // Each run owns its result. An instruction may be skipped on a later pass.
+    this.writes = registerWriteIndex(
+      this.ctx.currentInsts,
+      this.ctx.callArgRecovery.archModel(),
+    );
     this.indirectTargetProbes.clear();
     this.facts = new Map<number, CallSiteFact>();
 
@@ -313,6 +321,7 @@ export class CallSiteAnalyzer {
       this.facts.set(inst.addr, fact);
     }
 
+    this.writes = undefined;
     return this.facts;
   }
 
@@ -2203,6 +2212,9 @@ export class CallSiteAnalyzer {
     beforeIdx: number,
     stopAtStackWrite = false,
   ) {
+    if (this.writes && !stopAtStackWrite) {
+      return this.writes.definition(register, beforeIdx);
+    }
     return registerDefinitionBefore(
       this.ctx.currentInsts,
       beforeIdx,

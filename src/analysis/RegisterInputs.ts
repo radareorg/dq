@@ -225,9 +225,50 @@ export function registerDefinitionBefore(
   arch: ArchModel,
   options?: RegisterQuery,
 ) {
-  const write = registerWriteBefore(insts, before, name, arch, options);
+  return definition(registerWriteBefore(insts, before, name, arch, options));
+}
+
+function definition(write: ReturnType<typeof registerWriteBefore>) {
   if (!write) return write;
   return write.src ? { src: write.src, idx: write.idx } : null;
+}
+
+/** One reader per immutable instruction list and query policy. Remember
+ * only the last long interval per spelling. A later use scans the new
+ * suffix first, so a clobber or a partial write still stops the query. */
+export function registerWriteIndex(
+  insts: readonly IRInstruction[],
+  arch: ArchModel,
+  options: RegisterQuery = {},
+) {
+  type Span = { end: number; write: ReturnType<typeof registerWriteBefore> };
+  let spans: Map<string, Span> | undefined;
+  function read(name: string, before: number) {
+    const span = spans?.get(name);
+    const reuse = span && before > (span.write?.idx ?? -1) ? span : undefined;
+    if (reuse && before <= reuse.end) return reuse.write;
+    const write = registerWriteBefore(
+      insts,
+      before,
+      name,
+      arch,
+      options,
+      reuse?.end,
+    );
+    if (write === undefined && reuse) {
+      reuse.end = before;
+      return reuse.write;
+    }
+    if (write !== null && before - (write?.idx ?? -1) >= 16) {
+      (spans ??= new Map()).set(name, { end: before, write });
+    }
+    return write;
+  }
+  return {
+    read,
+    definition: (name: string, before: number) =>
+      definition(read(name, before)),
+  };
 }
 
 export function registerWriteBefore(
@@ -236,10 +277,11 @@ export function registerWriteBefore(
   name: string,
   arch: ArchModel,
   options: RegisterQuery = {},
+  start = 0,
 ) {
   const block = options.blocks?.get(insts[before]?.addr);
   const overlap = arch.overlappingRegisters(name);
-  for (let idx = before - 1; idx >= 0; idx--) {
+  for (let idx = before - 1; idx >= start; idx--) {
     const inst = insts[idx];
     if (
       options.blocks?.get(inst.addr) !== block || inst.unlifted?.length ||

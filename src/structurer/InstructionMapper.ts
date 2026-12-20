@@ -1,7 +1,4 @@
-import {
-  registerDefinitionBefore,
-  registerWriteBefore,
-} from "../analysis/RegisterInputs.ts";
+import { registerWriteIndex } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
@@ -194,12 +191,24 @@ export class InstructionMapper {
   private log = new Logger("InstructionMapper");
   private inPlaceDepth = 0;
   private ctx: InstructionMapperContext;
+  private writes?: ReturnType<typeof registerWriteIndex>;
+
+  private registerWrites() {
+    const { currentInsts, callArgRecovery, instructionBlocks: blocks } =
+      this.ctx;
+    return this.writes ??= registerWriteIndex(
+      currentInsts,
+      callArgRecovery.archModel(),
+      { blocks },
+    );
+  }
 
   constructor(ctx: InstructionMapperContext) {
     this.ctx = ctx;
   }
 
   updateContext(ctx: Partial<InstructionMapperContext>): void {
+    this.writes = undefined;
     Object.assign(this.ctx, ctx);
   }
 
@@ -1836,13 +1845,7 @@ export class InstructionMapper {
     const idx = this.ctx.currentInsts.indexOf(subtraction);
     if (name && idx >= 0) {
       const insts = this.ctx.currentInsts;
-      const def = registerDefinitionBefore(
-        insts,
-        idx,
-        name,
-        this.ctx.callArgRecovery.archModel(),
-        { blocks: this.ctx.instructionBlocks },
-      );
+      const def = this.registerWrites().definition(name, idx);
       if (def?.src instanceof ConstantExpression) {
         return this.ctx.exprMapper.mapExpr(def.src);
       }
@@ -2039,9 +2042,7 @@ export class InstructionMapper {
 
     const arch = this.ctx.callArgRecovery.archModel();
     const insts = this.ctx.currentInsts;
-    const write = registerWriteBefore(insts, idx, regName, arch, {
-      blocks: this.ctx.instructionBlocks,
-    });
+    const write = this.registerWrites().read(regName, idx);
     if (!write) return;
     const i = write.idx;
     const prev = insts[i];

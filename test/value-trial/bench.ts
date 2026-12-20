@@ -1,7 +1,7 @@
 import { Logger } from "../../src/utils/Logger.ts";
 import { baseline, type Build } from "./baseline.ts";
 import { capture, fixture, type Trial } from "./cases.ts";
-import { demand, lazy, scan } from "./demand.ts";
+import { demand, lazy, scan, spans } from "./demand.ts";
 import { exits } from "./exits.ts";
 import { ssa } from "./ssa.ts";
 Logger.setLevel("error");
@@ -23,6 +23,7 @@ const engines = {
   A: snapshot,
   exits,
   S: scan,
+  I: spans,
   L: lazy,
   B: demand,
   C: ssa,
@@ -60,7 +61,7 @@ for (
   const n = make().queries.length;
   for (const limit of new Set([1, n])) {
     const rows = Object.entries(engines).filter(([name]) =>
-      kind !== "distant" || ["S", "L", "B", "C"].includes(name)
+      kind !== "distant" || ["S", "I", "L", "B", "C"].includes(name)
     ).map(([name, build]) => ({
       name,
       build,

@@ -1,6 +1,7 @@
 import {
   registerDefinitionBefore,
   registerWriteBefore,
+  registerWriteIndex,
 } from "../src/analysis/RegisterInputs.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
@@ -150,3 +151,75 @@ if (
   arm.registerValue(script, "x0") !== 0 ||
   arch.registerValue(new Map([["eax", 1]]), "rax") !== 1
 ) throw Error("noncanonical register maps");
+
+// Compare both query orders and policy boundaries with the uncached scan.
+const stream = Array.from(
+  { length: 96 },
+  (_, i) => new IRInstruction(i, i + 1, IROpcode.Nop),
+);
+stream[0].expr = write("wide", 11);
+stream[40].expr = write("byte", 0);
+stream[41].expr = write("wide", 22);
+stream[64] = new IRInstruction(64, 65, IROpcode.Call);
+stream[64].callStorage = {
+  argumentRegisters: [],
+  preservedRegisters: ["wide"],
+};
+stream[86].unlifted = ["unknown"];
+const blocks = new Map(stream.map((i) => [i.addr, i.addr < 63 ? 1 : 2]));
+for (const policy of [{}, { blocks }, { preserved: true }]) {
+  const reader = registerWriteIndex(stream, arch, policy);
+  for (
+    const before of [
+      25,
+      31,
+      20,
+      40,
+      41,
+      42,
+      62,
+      63,
+      64,
+      65,
+      84,
+      87,
+      0,
+      45,
+      95,
+      33,
+    ]
+  ) {
+    for (const name of ["wide", "byte", "top"]) {
+      const expected = registerDefinitionBefore(
+        stream,
+        before,
+        name,
+        arch,
+        policy,
+      );
+      const actual = reader.definition(name, before);
+      if (
+        expected
+          ? expected.idx !== actual?.idx || expected.src !== actual?.src
+          : actual !== expected
+      ) throw Error("indexed definition mismatch " + name + " " + before);
+    }
+  }
+}
+let visits = 0;
+const counted = new Proxy(stream, {
+  get(t, k) {
+    if (typeof k === "string" && /^\d+$/.test(k)) visits++;
+    return Reflect.get(t, k);
+  },
+});
+const reader = registerWriteIndex(counted, arch);
+reader.read("wide", 30);
+visits = 0;
+reader.read("wide", 31);
+reader.read("wide", 20);
+if (visits > 2) throw Error("distant prefix scanned again");
+stream[10].expr = write("wide", 99);
+if (registerWriteIndex(stream, arch).read("wide", 30)?.idx !== 10) {
+  throw Error("new run reused stale write");
+}
