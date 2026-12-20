@@ -3589,3 +3589,12 @@ A variable-shaped by-reference store consumes its address. Treat it as
 observable and exclude it from ordinary register writes, branch folding
 and substitution. Standalone device reads also survive reduction. Opaque
 and system calls remain observable regardless of a purity hint.
+
+### Count AST register reads once per function
+
+Unread assignment cleanup previously walked the whole function for
+every candidate. Count input occurrences once, then subtract the current
+assignment's reads and restore them only if retained. Use one read policy
+for prologue cleanup, return recovery and unread writes, including legacy
+register callees and shared tuple targets. Keep the separate backward
+overwrite check for writes that are dead only along a straight-line run.

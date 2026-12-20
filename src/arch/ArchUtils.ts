@@ -532,7 +532,10 @@ export class ArchModel {
   }
 
   /** A use of any overlapping bits keeps a definition live. */
-  isRead(name: string, reads: ReadonlySet<string>): boolean {
+  isRead(
+    name: string,
+    reads: Pick<ReadonlySet<string>, "has" | "size">,
+  ): boolean {
     if (reads.has(name)) return true;
     if (!reads.size || !this.isRegister(name)) return false;
     for (const view of this.overlappingRegisters(name)) {

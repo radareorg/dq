@@ -1,3 +1,4 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import {
   AssignmentNode,
@@ -448,35 +449,12 @@ export function variableWrite(node: AstNode): VariableWrite | undefined {
     : undefined;
 }
 
-export function variableReads(
+function collectReads(
   root: AstNode | readonly AstNode[] | undefined,
-  name?: string,
-): VarRefExpr[] {
-  const reads: VarRefExpr[] = [];
-  const tupleTargets = new Set<object>();
-  walkAst(root, (node) => {
-    if (node.kind === AstKind.TupleAssignment) {
-      tupleTargets.add((node as TupleAssignmentNode).targets);
-    }
-  });
-  walkAst(root, (node, parent, key) => {
-    if (
-      node instanceof VarRefExpr && (!name || node.name === name) &&
-      !(parent instanceof AssignmentNode && key === "target" &&
-        !parent.indirectStore) &&
-      !(parent && tupleTargets.has(parent))
-    ) {
-      reads.push(node);
-    }
-  });
-  return reads;
-}
-
-export function variableReadNames(
-  root: AstNode | readonly AstNode[] | undefined,
+  add: (node: VarRefExpr) => void,
+  reset: () => void,
   visitCall?: (call: CallExpr) => void,
-): Set<string> {
-  const names = new Set<string>();
+): void {
   let tupleTargets: Set<object> | undefined;
   const read = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
     if (
@@ -484,7 +462,7 @@ export function variableReadNames(
       !(parent instanceof AssignmentNode && key === "target" &&
         !parent.indirectStore) &&
       !(parent && tupleTargets?.has(parent))
-    ) names.add(node.name);
+    ) add(node);
   };
   walkAst(root, (node, parent, key) => {
     if (node instanceof TupleAssignmentNode) {
@@ -494,10 +472,63 @@ export function variableReadNames(
   });
   if (tupleTargets) {
     // A shared array can appear before the tuple that identifies it as targets.
-    names.clear();
+    reset();
     walkAst(root, read);
   }
+}
+
+export function variableReads(
+  root: AstNode | readonly AstNode[] | undefined,
+  name?: string,
+): VarRefExpr[] {
+  const reads: VarRefExpr[] = [];
+  collectReads(root, (node) => {
+    if (!name || node.name === name) reads.push(node);
+  }, () => {
+    reads.length = 0;
+  });
+  return reads;
+}
+
+export function variableReadNames(
+  root: AstNode | readonly AstNode[] | undefined,
+  visitCall?: (call: CallExpr) => void,
+): Set<string> {
+  const names = new Set<string>();
+  collectReads(
+    root,
+    (node) => names.add(node.name),
+    () => names.clear(),
+    visitCall,
+  );
   return names;
+}
+
+/** Preserve multiplicity for dead assignment removal. Legacy indirect
+ * calls can still name their input register in the callee text. */
+export function machineReads(
+  root: AstNode | readonly AstNode[] | undefined,
+  arch: ArchModel,
+): string[] {
+  const reads: string[] = [];
+  let implicit: string[] | undefined;
+  collectReads(root, (node) => reads.push(node.name), () => {
+    reads.length = 0;
+  }, (call) => {
+    if (call.callKind === "opaque-effect" || call.machineClobbers === "all") {
+      for (const name of arch.getRegisterSizes().keys()) {
+        (implicit ??= []).push(name);
+      }
+    }
+    if (!call.callee) {
+      for (const name of call.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
+        if (arch.isRegister(name)) {
+          (implicit ??= []).push(name);
+        }
+      }
+    }
+  });
+  return implicit ? reads.concat(implicit) : reads;
 }
 
 export function replaceVariableReads(

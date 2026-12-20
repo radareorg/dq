@@ -36,6 +36,7 @@ import {
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
+  machineReads,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -859,35 +860,33 @@ export class AstFixup {
     return new ConstExpr(offset.addrRange, offset.value / bytes);
   }
 
-  removeUnreadRegisterAssignments(
-    stmts: AstNode[],
-    arch: ArchModel,
-    scope?: AstNode[],
-  ): void {
-    // Liveness must consider the whole function: a branch may set a register
-    // that a shared labeled tail in the parent (or a sibling arm) reads.
-    const root = scope ?? stmts;
-    if (containsStateBarrier(root)) return;
-    for (const stmt of stmts) {
-      for (const child of childStatementLists(stmt)) {
-        this.removeUnreadRegisterAssignments(child, arch, root);
+  removeUnreadRegisterAssignments(stmts: AstNode[], arch: ArchModel): void {
+    if (containsStateBarrier(stmts)) return;
+    // A sibling branch or a shared tail can consume the write. Subtract
+    // this statement's own inputs before testing all overlapping views.
+    const counts = new Map<string, number>();
+    const adjust = (names: string[], delta: number) => {
+      for (const name of names) {
+        const n = (counts.get(name) ?? 0) + delta;
+        if (n) counts.set(name, n);
+        else counts.delete(name);
       }
-    }
-
-    for (let i = stmts.length - 1; i >= 0; i--) {
-      const stmt = stmts[i];
-      if (stmt.kind !== AstKind.Assignment) continue;
-      const assignment = stmt as AssignmentNode;
-      if (!(assignment.target instanceof VarRefExpr)) continue;
-      const name = assignment.target.name;
-      if (
-        !arch.isRegister(name) || containsObservableEffect(assignment)
-      ) {
-        continue;
+    };
+    adjust(machineReads(stmts, arch), 1);
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (
+          !(stmt instanceof AssignmentNode) ||
+          !(stmt.target instanceof VarRefExpr) ||
+          !arch.isRegister(stmt.target.name) || containsObservableEffect(stmt)
+        ) continue;
+        const inputs = machineReads(stmt, arch);
+        adjust(inputs, -1);
+        if (arch.isRead(stmt.target.name, counts)) adjust(inputs, 1);
+        else list.splice(i, 1);
       }
-      const reads = variableReadNames(root.filter((node) => node !== stmt));
-      if (!arch.isRead(name, reads)) stmts.splice(i, 1);
-    }
+    }, "post");
   }
 
   /**

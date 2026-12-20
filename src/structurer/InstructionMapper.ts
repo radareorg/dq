@@ -93,11 +93,11 @@ import {
 } from "../arch/Instructions.ts";
 import {
   containsCall,
+  machineReads,
   replaceVariableReads,
   someAst,
   variableReadNames,
   variableReads,
-  walkAst,
 } from "../ast/AstTraversal.ts";
 import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
@@ -1053,14 +1053,9 @@ export class InstructionMapper {
       )
     ) return true;
     const arch = this.ctx.callArgRecovery.archModel();
-    const names = variableReadNames(value);
-    walkAst(value, (node) => {
-      if (!(node instanceof CallExpr) || node.callee) return;
-      for (const token of node.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
-        if (arch.isRegister(token)) names.add(token);
-      }
-    });
-    const reads = [...names].filter((name) => arch.isRegister(name));
+    const reads = machineReads(value, arch).filter((name) =>
+      arch.isRegister(name)
+    );
     if (
       containsCall(value) &&
       insts.slice(from + 1, until).some((inst) =>

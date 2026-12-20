@@ -31,6 +31,7 @@ import {
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
+  machineReads,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -2702,22 +2703,6 @@ export class PrologueEpilogueFilter {
     node: AstNode | readonly AstNode[] | undefined,
     out: Set<string>,
   ): void {
-    if (!node) return;
-    let callReads: Set<string> | undefined;
-    const names = variableReadNames(node, (call) => {
-      if (call.callKind === "opaque-effect" || call.machineClobbers === "all") {
-        callReads ??= new Set();
-        for (const name of this.arch.getRegisterSizes().keys()) {
-          callReads.add(name);
-        }
-      }
-      if (call.callee) return;
-      // Legacy indirect calls may still spell their register callee as text.
-      for (const token of call.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
-        if (this.arch.isRegister(token)) (callReads ??= new Set()).add(token);
-      }
-    });
-    for (const name of names) out.add(name);
-    if (callReads) { for (const name of callReads) out.add(name); }
+    for (const name of machineReads(node, this.arch)) out.add(name);
   }
 }

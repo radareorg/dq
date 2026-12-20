@@ -58,6 +58,15 @@ function assert(name: string, ok: boolean): void {
   store.indirectStore = true;
   const indirect = [address, store];
   const fixup = new AstFixup();
+  const throughText = [
+    address,
+    new ExprStmtNode(range, new CallExpr(range, "(*r6)", [])),
+  ];
+  fixup.removeUnreadRegisterAssignments(throughText, arch);
+  assert(
+    "textual calls keep the callee register live",
+    throughText.length === 2,
+  );
   fixup.removeUnreadRegisterAssignments(indirect, arch);
   fixup.removeOverwrittenRegisterAssignments(indirect, arch);
   assert(
