@@ -7,6 +7,7 @@ import {
   ExprNode,
   FunctionNode,
   MemExpr,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
@@ -22,18 +23,18 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import type { IRExpression } from "../ir/IR.ts";
-import { VariableDeclNode } from "../ast/HighLevelAST.ts";
+import type { InstructionInfo } from "../r2/RadareInterface.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 
 /** BPF GPR arithmetic is 64-bit; ALU32 ESIL already carries truncation masks. */
 export function normalizeBpfIntegerWidths(fn: FunctionNode): void {
   const word = TypeInfo.integer(64, false);
   for (const parameter of fn.signature.parameters) {
-    if (parameter.type.name === "int64_t") parameter.type = word as any;
+    if (parameter.type.name === "int64_t") parameter.type = word;
   }
   walkAst(fn.body, (node) => {
     if (node instanceof VariableDeclNode && node.typeDesc?.name === "int64_t") {
-      node.typeDesc = word as any;
+      node.typeDesc = word;
     }
     if (node instanceof VarRefExpr && node.typeInfo?.name === "int64_t") {
       node.typeInfo = word;
@@ -151,13 +152,14 @@ export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
 
 /** Branch encodings carry signedness and word width that flag expressions lose. */
 export function liftBpfBranch(
-  op: any,
+  op: Pick<InstructionInfo, "type" | "bytes" | "jump">,
 ): ConditionalEffectExpression | undefined {
   if (
     op.type !== "cjmp" || typeof op.bytes !== "string" ||
-    !/^[0-9a-f]{16}$/i.test(op.bytes) || !Number.isSafeInteger(op.jump)
+    !/^[0-9a-f]{16}$/i.test(op.bytes) || op.jump === undefined ||
+    !Number.isSafeInteger(op.jump)
   ) return undefined;
-  const bytes = op.bytes.match(/../g)!.map((b: string) => parseInt(b, 16));
+  const bytes = op.bytes.match(/../g)!.map((b) => parseInt(b, 16));
   const code = bytes[0], instructionClass = code & 7;
   if (instructionClass !== 5 && instructionClass !== 6) return undefined;
   const operation = code & 0xf0;
