@@ -101,7 +101,7 @@ recoverArmVfpValues(fn, true);
 const literal = select.initializer as ConditionalExpr;
 assert(
   "a select of fmov bit patterns becomes double literals",
-  select.typeDesc?.name === "double" && literal instanceof ConditionalExpr &&
+  select.typeInfo?.name === "double" && literal instanceof ConditionalExpr &&
     (literal.whenTrue as ConstExpr).value === 1.5 &&
     (literal.whenFalse as ConstExpr).value === 0.03,
 );

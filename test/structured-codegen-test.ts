@@ -208,6 +208,9 @@ const dispatch = fn.body.statements.find((node) =>
 if (!dispatch) throw Error("missing switch");
 dispatch.exhaustive = true;
 dispatch.cases[0].whereCondition = new A.VarRefExpr(range, "guard");
+const local = fn.body.statements[0];
+if (!(local instanceof A.VariableDeclNode)) throw Error("missing local");
+local.typeInfo = TypeInfo.float(64);
 const program = new A.ProgramNode(range, [fn], []);
 const json = new JSONCodeGenerator();
 const sexp = new SExpressionCodeGenerator();
@@ -246,6 +249,11 @@ assert(
     JSON.stringify(document).includes('"synthetic-void-return"'),
 );
 const statements = document.root.functions[0].body.statements;
+assert(
+  "refined declarations expose one type through both schema v1 fields",
+  statements[0].typeDesc.ref === statements[0].typeInfo.ref &&
+    local.toString().startsWith("double x"),
+);
 const exported = statements.find((node: { kind: string }) =>
   node.kind === "switch"
 );

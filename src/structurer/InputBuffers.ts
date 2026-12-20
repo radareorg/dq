@@ -114,9 +114,9 @@ export function recoverInputBuffers(
     );
     if (
       !(decl instanceof VariableDeclNode) || decl.initializer ||
-      decl.typeDesc.isArray ||
-      !(decl.weakType || decl.typeDesc.name === "char" ||
-        decl.typeDesc.name === "char *")
+      decl.typeInfo.isArray ||
+      !(decl.weakType || decl.typeInfo.name === "char" ||
+        decl.typeInfo.name === "char *")
     ) continue;
     let valid = true;
     walkAst(stmts, (n, parent, key) => {
@@ -144,7 +144,7 @@ export function recoverInputBuffers(
       size,
       byte,
     );
-    decl.typeDesc = decl.typeInfo = type;
+    decl.typeInfo = type;
     decl.weakType = false;
     for (const stmt of stmts) {
       rewriteExpressions(stmt, (n, parent, key) => {

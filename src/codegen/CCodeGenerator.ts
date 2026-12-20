@@ -301,12 +301,12 @@ export class CCodeGenerator implements CodeGenerator {
         return pad + this.wrapBlockOrStmt(node, indentLevel);
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        this.storageTypes.set(n.name, n.typeDesc);
+        this.storageTypes.set(n.name, n.typeInfo);
         const init = n.initializer
-          ? ` = ${this.generateValue(n.initializer, n.typeDesc, indentLevel)}`
+          ? ` = ${this.generateValue(n.initializer, n.typeInfo, indentLevel)}`
           : "";
         return `${pad}${
-          this.parameterDeclaration(n.typeDesc.name, n.name)
+          this.parameterDeclaration(n.typeInfo.name, n.name)
         }${init};`;
       }
       case AstKind.Return: {

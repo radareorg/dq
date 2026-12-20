@@ -75,7 +75,7 @@ export class RustCodeGenerator implements CodeGenerator {
     this.returnsBool = ret === "bool";
     const { assigned, declarations } = localFacts(fn.body);
     for (const node of declarations.values()) {
-      this.variableTypes.set(node.name, rustSourceType(node.typeDesc.name));
+      this.variableTypes.set(node.name, rustSourceType(node.typeInfo.name));
     }
     const parameters = sig.parameters.map((p) =>
       `${assigned.has(p.name) ? "mut " : ""}${rustIdentifier(p.name)}: ${
@@ -120,12 +120,12 @@ export class RustCodeGenerator implements CodeGenerator {
           ? ` = ${
             this.coerce(
               n.initializer as ExprNode,
-              rustSourceType(n.typeDesc?.name),
+              rustSourceType(n.typeInfo?.name),
             )
           }`
           : "";
         return `${pad}let mut ${rustIdentifier(n.name)}: ${
-          rustSourceType(n.typeDesc?.name)
+          rustSourceType(n.typeInfo?.name)
         }${initial};`;
       }
       case AstKind.Assignment: {

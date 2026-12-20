@@ -247,11 +247,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   );
   assert(
     "weak int decl initialized with a comparison becomes bool",
-    weakDecl.typeDesc?.name === "bool",
+    weakDecl.typeInfo?.name === "bool",
   );
   assert(
     "authoritative int decl is not refined to bool",
-    strongDecl.typeDesc?.name === "int64_t",
+    strongDecl.typeInfo?.name === "int64_t",
   );
 }
 
@@ -291,11 +291,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 
   assert(
     "injected Swift semantics refine a string literal to String",
-    makeDecl(true).typeDesc?.name === "String",
+    makeDecl(true).typeInfo?.name === "String",
   );
   assert(
     "the language-neutral propagator does not assume Swift literal types",
-    makeDecl().typeDesc?.name !== "String",
+    makeDecl().typeInfo?.name !== "String",
   );
 }
 
@@ -603,7 +603,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   }).propagate(returnAliasFn);
   assert(
     "width-alias clobber blocks stale call-result typing",
-    resultDecl.typeDesc.name === "int64_t",
+    resultDecl.typeInfo.name === "int64_t",
   );
 }
 
@@ -662,11 +662,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   new TypePropagator({}).propagate(fn);
   assert(
     "byte dereference backpropagates through a saved parameter copy",
-    arg2.type.name === "uint8_t *" && saved.typeDesc.name === "uint8_t *",
+    arg2.type.name === "uint8_t *" && saved.typeInfo.name === "uint8_t *",
   );
   assert(
     "path-local pointer inference does not globally type a raw register",
-    temporary.typeDesc.name === "int64_t",
+    temporary.typeInfo.name === "int64_t",
   );
 }
 
@@ -995,7 +995,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   new TypePropagator({}).propagate(fn);
   assert(
     "opaque pointer declaration remains authoritative",
-    storage.typeDesc.name === "void *",
+    storage.typeInfo.name === "void *",
   );
   assert(
     "compatible concrete pointer values refine return use evidence",

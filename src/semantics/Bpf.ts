@@ -33,10 +33,10 @@ export function normalizeBpfIntegerWidths(fn: FunctionNode): void {
     if (parameter.type.name === "int64_t") parameter.type = word;
   }
   walkAst(fn.body, (node) => {
-    if (node instanceof VariableDeclNode && node.typeDesc?.name === "int64_t") {
-      node.typeDesc = word;
-    }
-    if (node instanceof VarRefExpr && node.typeInfo?.name === "int64_t") {
+    if (
+      (node instanceof VariableDeclNode || node instanceof VarRefExpr) &&
+      node.typeInfo?.name === "int64_t"
+    ) {
       node.typeInfo = word;
     }
     if (

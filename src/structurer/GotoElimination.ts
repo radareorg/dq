@@ -76,12 +76,12 @@ function liftDeclarations(list: AstNode[], outside?: AstNode[]): AstNode[] {
       outside &&
       !someAst(outside, (n) => n instanceof VarRefExpr && n.name === decl.name)
     ) continue;
-    const { addrRange, name, typeDesc, initializer } = decl;
-    declarations.push(new VariableDeclNode(addrRange, name, typeDesc));
+    const { addrRange, name, typeInfo, initializer } = decl;
+    declarations.push(new VariableDeclNode(addrRange, name, typeInfo));
     if (initializer) {
       list[i] = new AssignmentNode(
         addrRange,
-        new VarRefExpr(addrRange, name, typeDesc),
+        new VarRefExpr(addrRange, name, typeInfo),
         initializer,
       );
     } else list.splice(i--, 1);

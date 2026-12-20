@@ -153,7 +153,7 @@ export class MemoryInitializationPass {
         : undefined;
       if (name && (!source || this.pure(source))) {
         if (statement instanceof VariableDeclNode) {
-          types.set(name, parseCTypeShape(statement.typeDesc.name));
+          types.set(name, parseCTypeShape(statement.typeInfo.name));
         }
         if (writes.some((store) => store.base.name === name)) flush();
         for (const [alias, location] of aliases) {

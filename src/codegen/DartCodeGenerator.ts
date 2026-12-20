@@ -158,7 +158,7 @@ export class DartCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        const type = dartSourceType(n.typeDesc?.name);
+        const type = dartSourceType(n.typeInfo?.name);
         const decl = type === "dynamic" ? "var" : type;
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer as ExprNode)}`

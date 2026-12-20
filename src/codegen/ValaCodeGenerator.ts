@@ -132,9 +132,9 @@ export class ValaCodeGenerator extends CCodeGenerator {
   protected override renderStatement(node: AstNode, indent: number): string {
     const pad = " ".repeat(indent * 4);
     if (node instanceof VariableDeclNode) {
-      const type = this.sourceType(node.typeDesc);
+      const type = this.sourceType(node.typeInfo);
       const borrowed = this.bindings?.objectTypes.has(
-        valaCTypeIdentity(String(node.typeDesc?.name ?? "")),
+        valaCTypeIdentity(String(node.typeInfo?.name ?? "")),
       );
       if (type === "bool") this.boolVariables.add(node.name);
       else this.boolVariables.delete(node.name);

@@ -135,7 +135,7 @@ export class GoCodeGenerator implements CodeGenerator {
     const { declarations, referenced } = localFacts(fn.body);
     this.reserved = referenced;
     for (const n of declarations.values()) {
-      this.types.set(n.name, this.sourceType(n.typeDesc.name));
+      this.types.set(n.name, this.sourceType(n.typeInfo.name));
     }
     const parameters = fn.signature.parameters.map((p) =>
       `${goIdentifier(p.name)} ${this.sourceType(p.type.name)}`
@@ -145,7 +145,7 @@ export class GoCodeGenerator implements CodeGenerator {
       !fn.signature.parameters.some((p) => p.name === n.name) &&
       (this.reserved.has(n.name) || n.initializer)
     ).map((n) =>
-      `\tvar ${goIdentifier(n.name)} ${this.sourceType(n.typeDesc?.name)}\n${
+      `\tvar ${goIdentifier(n.name)} ${this.sourceType(n.typeInfo?.name)}\n${
         reads.has(n.name) ? "" : `\t_ = ${goIdentifier(n.name)}\n`
       }`
     ).join("");
@@ -184,7 +184,7 @@ export class GoCodeGenerator implements CodeGenerator {
           ? `${pad}${goIdentifier(n.name)} = ${
             this.coerce(
               n.initializer as ExprNode,
-              this.sourceType(n.typeDesc?.name),
+              this.sourceType(n.typeInfo?.name),
             )
           }`
           : "";

@@ -640,7 +640,7 @@ assert(
   "surviving register temporaries are declared",
   registerStmts[0].kind === AstKind.VariableDecl &&
     registerStmts[0].name === "x9" &&
-    registerStmts[0].typeDesc.name === "int64_t",
+    registerStmts[0].typeInfo.name === "int64_t",
 );
 
 {

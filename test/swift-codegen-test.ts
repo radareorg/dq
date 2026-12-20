@@ -343,7 +343,7 @@ assert(
       kind: AstKind.VariableDecl,
       addrRange: r,
       name: "ok",
-      typeDesc: { name: "bool" },
+      typeInfo: { name: "bool" },
       initializer: new BinaryExpr(
         r,
         BinaryOperator.Eq,

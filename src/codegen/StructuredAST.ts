@@ -146,7 +146,8 @@ class ASTEncoder {
         ...CHILD_KEYS[node.kind] ?? [],
       ]
     ) {
-      const value = source[field];
+      // Schema v1 exposes the declaration type under both names.
+      const value = field === "typeDesc" ? node.typeInfo : source[field];
       if (value === undefined) continue;
       if (["signature", "typeDesc", "toType"].includes(field)) {
         out[field] = this.typeRef(value);

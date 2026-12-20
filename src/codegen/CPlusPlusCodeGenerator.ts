@@ -204,20 +204,20 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       }
       this.variableTypes.set(
         this.aliases.get(declaration.name) || declaration.name,
-        this.sourceType(declaration.typeDesc?.name),
+        this.sourceType(declaration.typeInfo?.name),
       );
       const entry = !init && this.entryRegisters.get(declaration.name);
       if (entry) {
         let value = /&\s*$/.test(entry.type) ? `&${entry.name}` : entry.name;
         if (
           /[*&]/.test(entry.type) &&
-          !/\*/.test(declaration.typeDesc?.name || "")
+          !/\*/.test(declaration.typeInfo?.name || "")
         ) {
           value = `reinterpret_cast<uintptr_t>(${value})`;
         }
         return `${pad}${
           this.parameterDeclaration(
-            this.sourceType(declaration.typeDesc?.name),
+            this.sourceType(declaration.typeInfo?.name),
             declaration.name,
           )
         } = ${value};`;

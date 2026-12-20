@@ -254,8 +254,8 @@ export function simplifyIntegerLocals(
   if (
     someAst(fn.body, (node) => {
       if (node instanceof VariableDeclNode) {
-        if (!scalar(node.typeDesc) || types.has(node.name)) return true;
-        types.set(node.name, node.typeDesc);
+        if (!scalar(node.typeInfo) || types.has(node.name)) return true;
+        types.set(node.name, node.typeInfo);
         return false;
       }
       if (node instanceof AssignmentNode) {
@@ -374,7 +374,7 @@ function propagate(
           (uses.get(stmt.name) ?? 0) <= 1 || value instanceof VarRefExpr ||
           value instanceof ConstExpr
         ) {
-          values.set(stmt.name, stored(value, stmt.typeDesc));
+          values.set(stmt.name, stored(value, stmt.typeInfo));
         }
       }
       const prev = list[i - 1];

@@ -263,10 +263,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        const type = swiftSourceType(n.typeDesc?.name);
+        const type = swiftSourceType(n.typeInfo?.name);
         const init = n.initializer
           ? ` = ${
-            this.loadedValue(n.initializer as ExprNode, n.typeDesc?.name)
+            this.loadedValue(n.initializer as ExprNode, n.typeInfo?.name)
           }`
           : "";
         return `${pad}${n.immutable ? "let" : "var"} ${n.name}: ${type}${init}`;

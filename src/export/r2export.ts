@@ -111,7 +111,7 @@ export class R2Exporter {
         this.log.debug(`Skipping ${vd.name}: not an r2 function variable`);
         continue;
       }
-      const vtype = cType(vd.typeDesc?.name);
+      const vtype = cType(vd.typeInfo?.name);
       this.log.info(`Setting var type of ${vd.name}: ${vtype}`);
       if (this.r2.setFunctionVariableType) {
         this.r2.setFunctionVariableType(entry, vd.name, vtype);

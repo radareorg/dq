@@ -65,7 +65,7 @@ export function cStructDeclarations(
   use(fn.signature.returnType.name);
   for (const param of fn.signature.parameters) use(param.type.name);
   walkAst(fn.body, (node) => {
-    if (node instanceof VariableDeclNode) use(node.typeDesc.name);
+    if (node instanceof VariableDeclNode) use(node.typeInfo.name);
     if (node instanceof CastExpr) use(node.toType.name);
   });
   return definitions.join("\n\n");

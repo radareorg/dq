@@ -269,7 +269,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         }
         const known = this.variableTypes.get(declaration.name);
         const inferred = known || this.expressionType(initializer);
-        const explicit = csharpSourceType(declaration.typeDesc?.name);
+        const explicit = csharpSourceType(declaration.typeInfo?.name);
         const type = !known && !initializer && /^l\d+$/.test(declaration.name)
           ? "dynamic"
           : initializer && (!inferred || explicit === "object")

@@ -214,22 +214,23 @@ export class BlockNode extends AstNode {
 
 export class VariableDeclNode extends AstNode {
   readonly kind = AstKind.VariableDecl;
+  declare typeInfo: TypeMetadata;
   declare weakType?: boolean;
   /** Source binding is initialized once, possibly in disjoint branches. */
   declare immutable?: boolean;
   constructor(
     addrRange: AddrRange,
     public name: string,
-    public typeDesc: TypeMetadata,
+    typeInfo: TypeMetadata,
     public initializer?: AstNode,
     annotation?: string,
   ) {
-    super(addrRange, typeDesc, annotation);
+    super(addrRange, typeInfo, annotation);
   }
   toString(indent = 0): string {
     const pad = " ".repeat(indent);
     const init = this.initializer ? " = " + this.initializer.toString() : "";
-    return `${pad}${this.typeDesc.name} ${this.name}${init};`;
+    return `${pad}${this.typeInfo.name} ${this.name}${init};`;
   }
 }
 
@@ -606,7 +607,7 @@ export function cloneAst<T>(node: T): T {
     for (const [key, item] of Object.entries(value)) {
       result[key] =
         key === "typeInfo" || key === "addrRange" || key === "toType" ||
-          key === "typeDesc" || key === "integer" || key === "address"
+          key === "integer" || key === "address"
           ? item
           : copy(item);
     }

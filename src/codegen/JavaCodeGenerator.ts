@@ -152,7 +152,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
         const n = node as VariableDeclNode;
         const initializer = n.initializer as ExprNode | undefined;
         const type = this.valueType(initializer) ??
-          this.sourceType(n.typeDesc?.name);
+          this.sourceType(n.typeInfo?.name);
         const name = this.declareVariable(n.name, type);
         const init = initializer
           ? ` = ${this.assignmentValue(type, initializer)}`

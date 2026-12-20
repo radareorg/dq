@@ -90,9 +90,9 @@ export class StridedMemoryLoopPass {
       }
       if (
         node instanceof VariableDeclNode && top && node.initializer &&
-        !/\bconst\b/.test(node.typeDesc.name) &&
+        !/\bconst\b/.test(node.typeInfo.name) &&
         /^(?:u?int\d+_t|int|unsigned int|float|double|bool)$|\*\s*$/.test(
-          node.typeDesc.name,
+          node.typeInfo.name,
         )
       ) return `assign(var:${node.name},${key(node.initializer)})`;
       if (node instanceof IfNode && !node.elseBlock) {
@@ -206,11 +206,11 @@ export class StridedMemoryLoopPass {
       const statements = template.map((node) => {
         if (node instanceof VariableDeclNode && node.initializer) {
           hoisted.push(
-            new VariableDeclNode(node.addrRange, node.name, node.typeDesc),
+            new VariableDeclNode(node.addrRange, node.name, node.typeInfo),
           );
           node = new AssignmentNode(
             node.addrRange,
-            new VarRefExpr(node.addrRange, node.name, node.typeDesc),
+            new VarRefExpr(node.addrRange, node.name, node.typeInfo),
             node.initializer,
           );
         }

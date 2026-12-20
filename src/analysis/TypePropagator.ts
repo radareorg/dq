@@ -178,7 +178,7 @@ export class TypePropagator {
     // type is a display default, not a recovered fact, so it is seeded but
     // NOT marked authoritative — inference may refine it.
     this.collectVarDecls(fn.body).forEach((v) => {
-      this.varTypes.set(v.name, v.typeDesc);
+      this.varTypes.set(v.name, v.typeInfo);
       this.declarations.set(v.name, v);
       if (!this.isRegister(v.name)) this.stableVars.add(v.name);
       if (v.weakType) this.weakVars.add(v.name);
@@ -247,11 +247,11 @@ export class TypePropagator {
       const { name, value } = variableWrite(node) ?? {};
       const declaration = name && this.declarations.get(name);
       if (
-        declaration && this.typeSize(declaration.typeDesc) < 64 && name &&
+        declaration && this.typeSize(declaration.typeInfo) < 64 && name &&
         this.isRegister(name) && this.weakVars.has(name) &&
         value && this.isPointerType(value.typeInfo)
       ) {
-        declaration.typeDesc = new TypeInfo("uintptr_t", this.pointerBits());
+        declaration.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
       }
     });
   }
@@ -732,7 +732,7 @@ export class TypePropagator {
     const parameter = this.parameters.get(name);
     if (parameter) parameter.type = replacement;
     const declaration = this.declarations.get(name);
-    if (declaration) declaration.typeDesc = replacement;
+    if (declaration) declaration.typeInfo = replacement;
     this.declaredVars.add(name);
     this.stableVars.add(name);
     return true;
@@ -1108,10 +1108,10 @@ export class TypePropagator {
         // its target register width remains an independent machine fact.
         if (
           node.weakType && this.isPointerType(initType) &&
-          !this.isPointerType(node.typeDesc)
+          !this.isPointerType(node.typeInfo)
         ) {
-          node.typeDesc = new TypeInfo("uintptr_t", this.pointerBits());
-          this.varTypes.set(node.name, node.typeDesc);
+          node.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
+          this.varTypes.set(node.name, node.typeInfo);
           this.recordValueFact(node.name, initType, constant === 0);
           return;
         }
@@ -1122,7 +1122,7 @@ export class TypePropagator {
           initType && node.weakType &&
           (this.isBooleanType(initType) || initType?.name === "String")
         ) {
-          node.typeDesc = initType;
+          node.typeInfo = initType;
           this.varTypes.set(node.name, initType);
           this.declaredVars.add(node.name);
           this.recordValueFact(
@@ -1133,7 +1133,7 @@ export class TypePropagator {
           return;
         }
       }
-      this.varTypes.set(node.name, node.typeDesc);
+      this.varTypes.set(node.name, node.typeInfo);
       this.recordValueFact(
         node.name,
         initType,
@@ -1852,7 +1852,7 @@ export class TypePropagator {
           !(node.expr instanceof VarRefExpr) || !node.flowNull ||
           this.isRegister(node.expr.name)
         ) continue;
-        const type = this.declarations.get(node.expr.name)?.typeDesc;
+        const type = this.declarations.get(node.expr.name)?.typeInfo;
         if (
           type && this.isPointerType(type) && !this.isVoidPointer(type) &&
           !this.isConflictingPointer(type)

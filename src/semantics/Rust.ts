@@ -66,7 +66,7 @@ export function recoverRustLoopCopies(fn: FunctionNode, arch: ArchModel): void {
         copy.value.name !== temporary || spill.value.name !== temporary ||
         !(initializer?.initializer instanceof ConstExpr) ||
         initializer.initializer.value !== seed.value.value ||
-        update.value.typeInfo?.name !== initializer.typeDesc?.name ||
+        update.value.typeInfo?.name !== initializer.typeInfo?.name ||
         someAst(
           update.value,
           (n) => n instanceof VarRefExpr && n.name === temporary,
@@ -103,7 +103,7 @@ export function recoverRustLoopCopies(fn: FunctionNode, arch: ArchModel): void {
         ) return true;
         if (node && typeof node === "object") {
           return Object.entries(node).some(([key, value]) =>
-            !["typeInfo", "typeDesc", "addrRange", "signature"].includes(key) &&
+            !["typeInfo", "addrRange", "signature"].includes(key) &&
             (Array.isArray(value) ? value.some(outside) : outside(value))
           );
         }
@@ -133,7 +133,7 @@ export function recoverRustLoopCopies(fn: FunctionNode, arch: ArchModel): void {
       update.target = new VarRefExpr(
         update.target.addrRange,
         local,
-        initializer.typeDesc as any,
+        initializer.typeInfo,
       );
       for (const name of aliases) {
         replaceVariableReads(

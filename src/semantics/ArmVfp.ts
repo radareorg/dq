@@ -73,7 +73,7 @@ export function recoverArmVfpValues(
     if (node instanceof VarRefExpr) scalar(node.name);
     if (node instanceof VariableDeclNode) {
       scalar(node.name);
-      if (node.typeDesc.isArray) locals.add(node.name);
+      if (node.typeInfo.isArray) locals.add(node.name);
     }
     if (
       node instanceof UnaryExpr && node.op === "&" &&
@@ -217,7 +217,7 @@ export function recoverArmVfpValues(
     const bits = target && registers.get(target);
     if (!bits) return;
     if (node instanceof VariableDeclNode) {
-      node.typeDesc = floatType(bits);
+      node.typeInfo = floatType(bits);
       if (node.initializer) {
         node.initializer = fromBits(node.initializer as ExprNode, bits);
       }

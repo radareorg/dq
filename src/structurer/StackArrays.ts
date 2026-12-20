@@ -62,7 +62,7 @@ export function recoverStackArrays(stmts: AstNode[]): void {
     );
     if (
       !(decl instanceof VariableDeclNode) || !decl.weakType ||
-      decl.initializer || decl.typeDesc.isArray
+      decl.initializer || decl.typeInfo.isArray
     ) continue;
     const rows = bound(outer, row);
     const body = outer.body.statements;
@@ -122,7 +122,7 @@ export function recoverStackArrays(stmts: AstNode[]): void {
     }
     const element = TypeInfo.integer(width * 8, false),
       length = rows * stride / width;
-    decl.typeDesc = new TypeInfo(
+    decl.typeInfo = new TypeInfo(
       element.name + "[" + length + "]",
       rows * stride * 8,
       false,

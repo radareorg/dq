@@ -124,7 +124,7 @@ function buffer(size: number, extra: AstNode[] = []) {
   const body = [decl, ptr, read, index, store, ...extra];
   recoverInputBuffers(body, fn, [], arch);
   return {
-    array: decl.typeDesc.isArray,
+    array: decl.typeInfo.isArray,
     folded: store.target instanceof ArrayAccessExpr && !body.includes(index),
   };
 }

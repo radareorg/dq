@@ -140,7 +140,7 @@ export function recoverSwiftIndirectResult(
   fn.signature.indirectResultStorage = register;
   capture.name = "result";
   capture.initializer = undefined;
-  capture.typeDesc = resultType as any;
+  capture.typeInfo = resultType;
   for (const c of calls) {
     c.args[0] = new UnaryExpr(
       c.addrRange,

@@ -165,7 +165,7 @@ assert(
 );
 assert(
   "string alternatives use char pointers",
-  decls[0].typeDesc.name === "char *",
+  decls[0].typeInfo.name === "char *",
 );
 const init = decls[0].initializer;
 const [aliasDecl] = new TernarySynthesizer().synthesizeFromSlots(
