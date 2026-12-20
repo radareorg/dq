@@ -1,3 +1,4 @@
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { formatHintedInteger } from "../src/ir/IntegerFormat.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { PythonCodeGenerator } from "../src/codegen/PythonCodeGenerator.ts";
@@ -78,7 +79,7 @@ if (pythonIpv4 !== '(0x100007f, "127.0.0.1")[0]') {
 const { BinaryExpr, VarRefExpr } = await import("../src/ast/HighLevelAST.ts");
 const { integerSemantics } = await import("../src/ir/IntegerSemantics.ts");
 for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
-  for (const operator of ["&", "|"]) {
+  for (const operator of [BinaryOperator.And, BinaryOperator.Or]) {
     for (
       const [value, hex] of [[1073741823, "0x3fffffff"], [255, "0xff"], [
         -4,
@@ -107,7 +108,7 @@ for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
   }
   const arithmetic = new BinaryExpr(
     [0, 4],
-    "+",
+    BinaryOperator.Add,
     new VarRefExpr([0, 4], "value"),
     new ConstExpr([0, 4], 255),
   );
@@ -122,7 +123,7 @@ const explicitMask = new ConstExpr([0, 4], 0xffffffff);
 explicitMask.integerFormat = { base: 11, bits: 32 };
 const explicitBitwise = new BinaryExpr(
   [0, 4],
-  "&",
+  BinaryOperator.And,
   new VarRefExpr([0, 4], "value"),
   explicitMask,
 );
@@ -138,7 +139,7 @@ for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
   const wide = new ConstExpr([0, 4], ((1n << 100n) + 7n) as any);
   const expression = new BinaryExpr(
     [0, 4],
-    "|",
+    BinaryOperator.Or,
     new VarRefExpr([0, 4], "value"),
     wide,
   );
