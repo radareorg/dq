@@ -15,7 +15,11 @@ import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { liftSimtData, simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
-import { inputRegisterPrefix, registerInputs } from "./RegisterInputs.ts";
+import {
+  inputRegisterPrefix,
+  registerInputFacts,
+  registerInputs,
+} from "./RegisterInputs.ts";
 import { goReturnsVoid, recoverGoControlFlow } from "../semantics/Go.ts";
 import { goRegisterLayout, goSlots, goTypeInfo } from "../semantics/GoABI.ts";
 import {
@@ -1545,22 +1549,19 @@ export class IRBuilder {
       ) break;
       used++;
     }
-    // aeafj can report ecx as an input even when the first mov writes
-    // rcx and only a later instruction reads ecx. For fully lifted x86
-    // leaves, verify trailing guesses across overlapping register views.
-    // Never remove parameters from a signature or close a positional gap.
-    const block = cfg?.blocks[0];
+    // A read of a narrow alias after a full write can look like an input
+    // in aeafj. Never trim a declared argument or close a positional gap.
     if (
-      used > fn.args.length && this.sourceLanguage === "c" &&
-      this.arch.isRegister("rax") && cfg?.blocks.length === 1 &&
-      block?.addr === addr && block.ops.at(-1)?.type === "ret" &&
-      block.ops.every((op) => op.esil && !op.type?.includes("call"))
+      cfg?.blocks.length === 1 && used > fn.args.length &&
+      this.sourceLanguage === "c" && access.W?.length &&
+      !inputs.includes(argRegs[used - 1])
     ) {
-      const observed = registerInputs(cfg, addr, this.arch);
+      const observed = registerInputFacts(cfg, addr, this.arch);
       while (used > fn.args.length) {
         const reg = argRegs[used - 1];
         if (
-          observed.has(reg) || !access?.W?.includes(reg) || inputs.includes(reg)
+          !observed.leafWrites?.has(reg) || observed.inputs.has(reg) ||
+          !access.W.includes(reg) || inputs.includes(reg)
         ) break;
         used--;
       }

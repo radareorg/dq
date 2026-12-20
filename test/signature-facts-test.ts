@@ -203,7 +203,7 @@ assert(
 );
 
 {
-  const x86: any = new IRBuilder({
+  const leafBuilder: any = new IRBuilder({
     ...stubR2,
     getEsilFunctionAccess: () => ({
       I: ["edi", "esi", "edx", "ecx"],
@@ -212,33 +212,41 @@ assert(
     }),
   }, "c");
   const args = ["rdi", "rsi", "rdx", "rcx"];
-  x86.arch = ArchModel.fromRegisterProfile({
-    alias_info: args.map((reg, i) => ({ role_str: "A" + i, reg })),
-    reg_info: [...args, "rax"].flatMap((reg, i) => [
-      { name: reg, size: 64, offset: 64 * i, type_str: "gpr" },
-      {
-        name: "e" + reg.slice(1),
-        size: 32,
-        offset: 64 * i,
-        type_str: "gpr",
-        parent: reg,
-      },
-    ]),
-  });
-  const count = (first: string) => {
+  const profile = (scratch: string) =>
+    ArchModel.fromRegisterProfile({
+      alias_info: args.map((reg, i) => ({ role_str: "A" + i, reg })),
+      reg_info: [...args, scratch].flatMap((reg, i) => [
+        { name: reg, size: 64, offset: 64 * i, type_str: "gpr" },
+        {
+          name: "e" + reg.slice(1),
+          size: 32,
+          offset: 64 * i,
+          type_str: "gpr",
+          parent: reg,
+        },
+      ]),
+    });
+  leafBuilder.arch = profile("rax");
+  const count = (first: string, scratch = "rax") => {
     const leaf = new IRFunction("test", 0x4010);
     leaf.args = args.slice(0, 2).map((ref, i) => ({
       name: "arg" + (i + 1),
       ref,
       type: TypeInfo.integer(32),
     }));
-    const ops = [first, "edi,rdx,=", "esi,rcx,=", "ecx,edx,+,rax,=", "8,rsp,+="]
+    const ops = [
+      first,
+      "edi,rdx,=",
+      "esi,rcx,=",
+      `ecx,edx,+,${scratch},=`,
+      "8,rsp,+=",
+    ]
       .map((esil, i) => ({
         esil,
         addr: leaf.addr + i,
         type: i === 4 ? "ret" : "mov",
       }));
-    x86.extendArgsFromEsilInputs(leaf, leaf.addr, {
+    leafBuilder.extendArgsFromEsilInputs(leaf, leaf.addr, {
       blocks: [{ addr: leaf.addr, ops, succs: [] }],
     });
     return leaf.args.length;
@@ -252,6 +260,15 @@ assert(
     count("ecx,rax,=") === 4,
   );
   assert("missing ESIL keeps unverified arguments", count("") === 4);
+  assert(
+    "partial lifts cannot disprove a parameter",
+    count("1,rax,=,=[*]") === 4,
+  );
+  leafBuilder.arch = profile("temp");
+  assert(
+    "the proof does not depend on a particular scratch register",
+    count("0,temp,=", "temp") === 2,
+  );
 }
 
 const swiftBuilder: any = new IRBuilder(stubR2, "swift");

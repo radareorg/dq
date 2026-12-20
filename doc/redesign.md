@@ -3016,3 +3016,7 @@ Two forward searches walked every statement list separately and disagreed about 
 ### LIFT-1 · Decode comparisons at the instruction boundary
 
 InstructionMapper now receives a comparison kind and its inputs. Ordinary comparisons use the same flagComparison proof as branch and checked-call recovery. A new test supplies stale displayed operands alongside a lifted comparison. Sign tests use register read identity. Conditional comparisons and ARM result writes have one decoder each. Nine focused suites and the build pass.
+
+### LIFT-1 · Require a write before discarding an input
+
+A partial ESIL parse lost a parameter because a nonempty string counted as a complete lift. Keep reported inputs unless a fully lifted straight-line leaf demonstrates the full write and no previous read. Check the original case and a profile with a different scratch register. This replaces a hardcoded rax check. Seven focused suites and the build pass.

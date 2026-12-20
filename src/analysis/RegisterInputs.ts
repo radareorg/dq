@@ -13,6 +13,7 @@ import { xtensaLoop } from "../semantics/XtensaLoops.ts";
 import {
   AssignExpression,
   ConditionalEffectExpression,
+  expressionHasStateBarrier,
   instructionExprs,
   instructionHasStateBarrier,
   IRExpression,
@@ -34,6 +35,21 @@ export function registerInputs(
   arch: ArchModel,
   callInputs?: (op: InstructionInfo) => readonly string[],
 ): Set<string> {
+  return registerInputFacts(cfg, entry, arch, callInputs).inputs;
+}
+
+// Only an unconditional full write in a completely lifted leaf can
+// disprove a reported input. A partial lift can still prove a read.
+export function registerInputFacts(
+  cfg: FunctionCFG,
+  entry: number,
+  arch: ArchModel,
+  callInputs?: (op: InstructionInfo) => readonly string[],
+) {
+  const block = cfg.blocks[0];
+  const written = new Set<string>();
+  let leaf = cfg.blocks.length === 1 && block?.addr === entry &&
+    opcodeFromOperationType(block.ops.at(-1) ?? {}) === IROpcode.Ret;
   const candidates = arch.getArgumentRegisters();
   const xtensa = isXtensa(arch);
   const canonical = (name: string) =>
@@ -149,6 +165,17 @@ export function registerInputs(
             if (!storage?.preservedRegisters?.includes(r)) writes.add(r);
           }
         }
+        if (leaf) {
+          if (
+            !op.esil?.trim() || !lift?.complete || !lift.effects.length ||
+            lift.effects.some(expressionHasStateBarrier) || op.opex?.packet ||
+            call || storage ||
+            (opcode === IROpcode.Ret && op !== b.ops.at(-1)) ||
+            opcode === IROpcode.Jmp ||
+            opcode === IROpcode.CJmp
+          ) leaf = false;
+          else for (const reg of writes) written.add(reg);
+        }
         return { reads, writes };
       }),
     );
@@ -172,7 +199,7 @@ export function registerInputs(
       }
     }
   }
-  return inputs;
+  return { inputs, leafWrites: leaf ? written : undefined };
 }
 
 /** An entry read in a later ABI slot preserves the positions before it. */
