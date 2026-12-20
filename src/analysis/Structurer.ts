@@ -1073,8 +1073,9 @@ export class Structurer {
     applySwiftSignature(sig, irf, swift, this.arch, this.r2);
     // Canonical signature for main
     if (this.isMainName(irf.name) && !customFrame) {
-      const argc = typeInfoFromCType("int");
-      const argv = typeInfoFromCType("char **");
+      const sizes = this.r2?.getBaseTypeSizes?.();
+      const argc = typeInfoFromCType("int", sizes);
+      const argv = typeInfoFromCType("char **", sizes, this.pointerBitWidth());
       if (argc && argv) {
         sig.parameters = [
           { name: "argc", type: argc },

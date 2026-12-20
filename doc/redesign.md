@@ -3187,3 +3187,19 @@ during that run. All 263 unit files, 20 Kotlin and four Java integration
 cases passed again on 8a9f316. CFabric plugin and parity checks passed.
 Loading the local bundle directly kept the installed plugin intact and
 produced identical output for /bin/ls against the previous series.
+
+### Target widths · Read C types from the active data model
+
+The previous C parser made every pointer 64 bits and ignored the target's
+long width. The IR pointer factory instead copied its pointee's size.
+Use the cached base types for pointer depth and scalar widths. Explicit
+type widths win, including a size_t that differs from pointer width.
+A missing width in a supplied table stays unknown. Standalone C parsing
+without target metadata retains its historical default. The IR factory
+takes an explicit width or reports zero. The main signature and receiver
+use the available target width.
+
+The first new assertion failed on unsigned long int ** with 32-bit
+pointers. Tests now cover ILP32, LP64, LLP64, missing long and distinct
+size_t. The parser, signature, metadata, propagation, flow, callable,
+memory, ternary, reaching definitions and JNI checks pass.

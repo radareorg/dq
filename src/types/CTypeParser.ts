@@ -20,17 +20,22 @@ export interface CTypeShape {
   scalar?: { category: CScalarCategory; bits: number; unsigned?: boolean };
 }
 
-const SCALAR_WIDTHS: readonly [number, string][] = [
-  [0, "void"],
-  [8, "bool|_Bool|char|signed char|unsigned char|int8_t|uint8_t"],
-  [16, "short|short int|unsigned short|unsigned short int|int16_t|uint16_t"],
-  [32, "int|signed int|unsigned int|int32_t|uint32_t|float"],
-  [
-    64,
-    "long|long int|long long|long long int|unsigned long|unsigned long int|unsigned long long|unsigned long long int|int64_t|uint64_t|ssize_t|size_t|ptrdiff_t|uintptr_t|uintmax_t|double|floating_point",
-  ],
-  [128, "long double"],
-];
+const SCALAR_WIDTHS = new Map<string, number>();
+for (
+  const [bits, spellings] of [
+    [0, "void"],
+    [8, "bool|_Bool|char|signed char|unsigned char|int8_t|uint8_t"],
+    [16, "short|short int|unsigned short|unsigned short int|int16_t|uint16_t"],
+    [32, "int|signed int|unsigned int|int32_t|uint32_t|float"],
+    [
+      64,
+      "long|long int|long long|long long int|unsigned long|unsigned long int|unsigned long long|unsigned long long int|int64_t|uint64_t|ssize_t|size_t|ptrdiff_t|intptr_t|uintptr_t|uintmax_t|double|floating_point",
+    ],
+    [128, "long double"],
+  ] as const
+) {
+  for (const name of spellings.split("|")) SCALAR_WIDTHS.set(name, bits);
+}
 
 export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   if (typeof typeText !== "string") return undefined;
@@ -47,7 +52,7 @@ export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   const unqualifiedBase = rawBase
     .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")
     .replace(/\s+/g, " ").trim();
-  const bits = array ? undefined : wellKnownScalarSize(constFreeBase);
+  const bits = array ? undefined : cScalarBits(constFreeBase);
   const category = bits === undefined
     ? undefined
     : constFreeBase === "void"
@@ -114,38 +119,53 @@ export function namedTypeSizesFrom(
   return sizes;
 }
 
+/** Widths in the r2 type tables are in bits. Missing evidence stays unknown. */
+export function cPointerBits(
+  sizes: ReadonlyMap<string, number>,
+): number | undefined {
+  return sizes.get("void *") ?? sizes.get("char *");
+}
+
+export function cScalarBits(
+  name: string,
+  sizes?: ReadonlyMap<string, number>,
+  pointerBits?: number,
+): number | undefined {
+  const exact = sizes?.get(name);
+  if (exact !== undefined) return exact;
+  const base = name.replace(/^signed /, "").replace(
+    /^(short|(?:unsigned )?long(?: long)?) int$/,
+    "$1",
+  );
+  if (sizes && (base === "long" || base === "unsigned long")) {
+    return sizes.get(base) ?? sizes.get("long");
+  }
+  if (/^(?:s?size_t|ptrdiff_t|u?intptr_t)$/.test(base)) {
+    return pointerBits ??
+      (sizes ? cPointerBits(sizes) : SCALAR_WIDTHS.get(base));
+  }
+  return sizes?.get(base) ?? SCALAR_WIDTHS.get(base);
+}
+
 export function typeInfoFromCType(
   typeText: unknown,
   namedTypeSizes?: ReadonlyMap<string, number>,
+  fallbackPointerBits?: number,
 ): TypeInfo | undefined {
   const shape = parseCTypeShape(typeText);
   if (!shape) return undefined;
-  let type = scalarTypeInfo(shape.pointerless, namedTypeSizes);
-  for (let i = 0; i < shape.pointerDepth; i++) type = pointerType(type);
+  // Keep the standalone parser's historical default only without a target.
+  const pointerBits = (namedTypeSizes && cPointerBits(namedTypeSizes)) ??
+    fallbackPointerBits ?? (namedTypeSizes ? 0 : 64);
+  const name = shape.constFreeBase + (shape.arraySuffix ?? "");
+  let type = new TypeInfo(
+    name || "void",
+    cScalarBits(name, namedTypeSizes, pointerBits) ?? 0,
+  );
+  for (let i = 0; i < shape.pointerDepth; i++) {
+    // Preserve r2's spelling ("char *", "char **").
+    const spelling = type.name + (i ? "*" : " *");
+    type = new TypeInfo(spelling, pointerBits, true, false, undefined, type);
+  }
   return type;
-}
-
-function pointerType(to: TypeInfo): TypeInfo {
-  // Spell pointers the way r2 does ("char *", "char **").
-  const name = to.isPointer ? to.name + "*" : to.name + " *";
-  return new TypeInfo(name, 64, true, false, undefined, to);
-}
-
-/** Bit size for well-known C scalar spellings; undefined when not a scalar. */
-function wellKnownScalarSize(text: string): number | undefined {
-  return SCALAR_WIDTHS.find(([, names]) => names.split("|").includes(text))
-    ?.[0];
-}
-
-function scalarTypeInfo(
-  typeText: string,
-  namedTypeSizes?: ReadonlyMap<string, number>,
-): TypeInfo {
-  const text = typeText.replace(/\bconst\b/g, "").trim();
-  if (!text) return new TypeInfo("void", 0);
-
-  const size = wellKnownScalarSize(text) ?? namedTypeSizes?.get(text);
-  // Unknown name: keep it as a named opaque type with unknown size rather
-  // than silently inventing an int32.
-  return new TypeInfo(text, size ?? 0);
 }

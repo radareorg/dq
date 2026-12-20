@@ -43,7 +43,8 @@ export function catalogTypeInfo(
   } else {
     const bits = catalog.scalars.get(base);
     parsed = bits === undefined
-      ? typeInfoFromCType(base, namedTypeSizes) ?? new TypeInfo(base, 0)
+      ? typeInfoFromCType(base, namedTypeSizes, abiBits) ??
+        new TypeInfo(base, 0)
       : new TypeInfo(base, bits);
   }
   if (!shape.pointerDepth) return parsed;

@@ -607,11 +607,16 @@ export class IRBuilder {
           this.arch.sameRegister(arg.ref, cc.self)
         );
         if (receiver) receiver.name = "self";
-        else {fn.args.push({
+        else {
+          fn.args.push({
             name: "self",
             ref: cc.self,
-            type: TypeInfo.pointer(new TypeInfo(owner, 0)),
-          });}
+            type: TypeInfo.pointer(
+              new TypeInfo(owner, 0),
+              this.arch.stackSlotSize() * 8,
+            ),
+          });
+        }
       }
     }
 

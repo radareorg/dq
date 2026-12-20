@@ -16,9 +16,9 @@ export class TypeInfo {
     public underlyingType?: TypeInfo,
   ) {}
 
-  /** Create a pointer type pointing to `to` */
-  static pointer(to: TypeInfo): TypeInfo {
-    return new TypeInfo(to.name + "*", to.size, true, false, undefined, to);
+  /** Pointer width belongs to the target. Zero means no width evidence. */
+  static pointer(to: TypeInfo, bits: BitSize = 0): TypeInfo {
+    return new TypeInfo(to.name + "*", bits, true, false, undefined, to);
   }
 
   /** Create an integer type (signed/unsigned) */
