@@ -44,7 +44,7 @@ Ordered instructions + CFG + scoped facts
            Structured AST → renderers
 ```
 
-1. Land FACTS-1 against today's IR. A fact names a program point and
+1. FACTS-1 landed against today's IR. A fact names a program point and
    storage, so importing one never depends on a particular value numbering.
 2. Establish the baseline and record a lost argument pair in a real function.
 3. Try block summaries first, then pruned register SSA on the same fixtures.
@@ -636,10 +636,11 @@ casts and duplicated calls. Report gotos separately.
    them. AST rewrites can introduce new variables, so keep AST liveness
    until its remaining responsibilities have an equivalent replacement.
 
-[FACTS-1](redesign.md#p2--dataflow-and-representation) can proceed now.
-Scope assumptions to proven entry reads using current dataflow. Keep the
-fact record independent of the experiment so a later migration only changes
-how the originating definition is located.
+[FACTS-1](redesign.md#p2--dataflow-and-representation) now checks entry
+availability on the existing CFG. Keep the [version 1 format](facts.md)
+stable across trials. Use the same input to compare which reads retain an
+assumption, which conflicts are reported and whether every observed target
+remains advisory. The wider scopes and solver behavior above remain proposals.
 
 ## References
 

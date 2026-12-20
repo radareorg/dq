@@ -2,13 +2,13 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Progress — 35 of 39 main items complete (90%).** Count top-level items
+**Progress — 36 of 39 main items complete (92%).** Count top-level items
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
-**Next up** — Scope external facts to the values they describe (FACTS-1).
-The [follow-up work](#follow-up-work) is tracked separately. TI timing and SM110 lane behavior still need
-independent traces before changing their unknown effects.
+**Next up** — PACKET-3, SIMT-2 and SIMT-3 need independent traces of TI
+timing and SM110 lane behavior. The [follow-up work](#follow-up-work) is
+tracked separately.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -161,7 +161,7 @@ A had a custom calling convention. B had no explicit convention.
 The [value representation RFC](astrfc.md#migration) compares the current
 fixed-point pass, demand-driven block summaries and pruned register SSA.
 Keep the existing pass until a comparison on the same lifted functions
-shows which approach improves recovery. FACTS-1 can proceed independently.
+shows which approach improves recovery. FACTS-1 uses the existing CFG independently of this choice.
 
 Four independent concepts should exist.
 
@@ -277,45 +277,40 @@ and need evidence about intervening uses. Share storage and effect checks
 instead of adding a general value service. A migration should delete the
 old scan and exercise its previous acceptance and rejection cases.
 
+### Global variable declarations
+
+Read `avgj` once per analysis metadata snapshot. A rename or retype must
+refresh the declaration even when the loader symbols stay cached. Resolve
+the address first, including any proven global pointer base. At an exact
+match prefer the declared name over a flag or loader symbol. Keep address
+materialization (`&counter`) distinct from a load or store (`counter`).
+
+Carry the declaration through value recovery as storage metadata. Keep
+the memory operation and its machine width. Apply the target C type only
+when the access, object size in bytes and parsed type width agree. Partial
+accesses retain their own width, and interior addresses need separate
+offset or field evidence. A declaration gives no evidence about the
+contents or immutability of storage.
+
 ### Values from outside the binary
 
-radare2 can supply values that analysis cannot prove. `anal.gp`,
-`anal.gp2` and `anal.gpseed` give MIPS, V850 and Dart the global pointer
-base, and `anal.roregs` names registers that never change. A debugger
-session dumps registers and memory at a breakpoint. r2frida records the
-arguments and results of hooked functions. A trace records where an
-indirect branch went. These facts are needed to lift global accesses,
-indirect calls and string tables back to source.
+[FACTS-1](#p2--dataflow-and-representation) uses the current instruction
+order and CFG. The [fact document](facts.md) records storage, scope, strength,
+values and source independently of the [representation experiment](astrfc.md#facts-from-outside-the-binary).
 
-Today only the configuration values reach the decompiler.
-`Radare2Client.getFixedRegisterValues` reads them into a map from register
-name to constant, and `IRBuilder.resolveFixedRegisterReads` replaces every
-read of that register with the constant before analysis. Three problems
-follow:
-
-- The register loses its identity. A read after the function writes the
-  register still gets the constant. A MIPS PIC prologue computes `gp` from
-  `t9`, and its later reads should use that result, not `anal.gp`.
-- The output loses the source. A folded address looks like a literal in
-  the binary, and nothing says which setting produced it.
-- No runtime evidence fits. A sample from one execution is not a
-  constant for every path, and there is nowhere to record one.
-
-Keep these facts as one record with the storage, a scope (program,
-function, address range, before or after an instruction, function entry or
-return), a strength and a source. An **assumption** (`anal.gp`,
-`anal.roregs`, a user hint) holds on every path and may fold code. An
-**observation** (debugger, r2frida, trace, ESIL emulation) comes from some
-executions. It may name values and propose indirect targets, marked as
-observed, but it never removes a path. A fact refines what a value holds
-and never changes where the value comes from. The
-[value representation RFC](astrfc.md#facts-from-outside-the-binary) defines the
-states and the contents lattice that carry these records.
-
-Read the facts once at the radare2 boundary and pass them in the
-invocation options like other configuration. Rebase runtime pointers
-through their module before use. Report a conflict between a proven value
-and an assumption instead of choosing one.
+- The radare2 client reads configured registers and an optional capture
+  once per invocation. It validates records against the register profile
+  and open image. Runtime pointers retain their original bits and must map
+  into the image after rebasing.
+- [Entry availability](../src/analysis/EntryRegisters.ts) intersects the
+  surviving register views at joins before substituting any reads. A MIPS
+  PIC prologue that writes `gp` from `t9` ends the `anal.gp` assumption.
+  [External facts](../src/analysis/ExternalFacts.ts) reject conflicting
+  entry values and retain the source of each assumption used.
+- Register, ABI slot and memory observations annotate matching program
+  points. Observed targets remain separate from executable call targets
+  and switch edges. The renderer uses the shared function notes. No
+  representation trial needs to change the importer or the output contract.
 
 ## 6. The IR needs stronger guarantees
 
@@ -791,7 +786,7 @@ evidence required to retire it.
   settings to each analysis. Test consecutive runs with different options (§8).
   - [x] **CONFIG-1a** Freeze analysis and host options across hooks and selected functions.
   - [x] **CONFIG-1b** Keep renderer construction consistent with the invocation.
-- [ ] **FACTS-1** Represent values supplied from outside the binary as facts
+- [x] **FACTS-1** Represent values supplied from outside the binary as facts
   with a storage, a scope, a strength and a source. Assumptions may fold
   code. Observations annotate values and propose targets (§5).
   - [x] **FACTS-1a** Attach `anal.gp` and `anal.roregs` to the entry value

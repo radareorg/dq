@@ -245,7 +245,10 @@ final return. Exception regions are not expanded.
 
 Available keys include `debug`, `lang`, `color`, `includes`, `recompile`, `casts`, `passes`,
 `humanize`, `deadcode`, `elide.arc`, `inline`, `gotos`, `inline.gotos`, `lift.callables`,
-`analysis.reachingdefs`, `analysis.loops`, `export`, and `output.format`.
+`analysis.reachingdefs`, `analysis.loops`, `analysis.facts`, `export`, and `output.format`.
+
+Use [external facts](doc/facts.md) to supply entry register hints or annotate
+a function with debugger, r2frida and trace samples.
 
 `pdqe.gotos=auto` eliminates local jumps for Swift, Python, JavaScript, Java,
 Kotlin, Dart, Rust and Vala. Other renderers keep their usual output. Set
