@@ -1,7 +1,7 @@
 import type { R2Pipe } from "../r2pipe.ts";
 import type { ConventionDatabase } from "./ConventionDatabase.ts";
 import type { NativeAnalysis } from "./NativeAnalysis.ts";
-import type { DartPoolRef } from "./Radare2Client.ts";
+import type { DartPoolRef, LoaderSymbol } from "./Radare2Client.ts";
 import type {
   CPlusPlusClassFact,
   CPlusPlusFunctionFact,
@@ -44,7 +44,7 @@ class BinaryMetadataCache {
   rawSymbols?: { vaddr: number; size: number; name: string }[] | null;
   rawSymbolIndex?: { first: Map<number, number>; next: Int32Array };
   rawSymbolsSized?: boolean;
-  symbolAt?: Map<number, any>;
+  symbolAt?: Map<number, LoaderSymbol | undefined>;
   cPlusPlusFunctionAt?: Map<number, CPlusPlusFunctionFact | undefined>;
   cPlusPlusSymbolFunctions?: Map<number, CPlusPlusFunctionFact>;
   cPlusPlusSymbolFunctionsByName?: Map<string, CPlusPlusFunctionFact[]>;

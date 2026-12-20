@@ -222,6 +222,37 @@ export function stringSymbolFor(value: string): string {
   return "str." + escaped.replace(/[^A-Za-z0-9]/g, "_");
 }
 
+/** The fields used from isj and isj. Some plugin headers omit the address. */
+export interface LoaderSymbol {
+  vaddr?: number;
+  size?: number;
+  name?: string;
+  flagname?: string;
+  realname?: string;
+  rawname?: string;
+  demname?: string;
+  classname?: string;
+  flags?: unknown;
+  cc_arg_count?: unknown;
+  ret_count?: unknown;
+}
+
+function isLoaderSymbol(row: unknown): row is LoaderSymbol {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return false;
+  if (
+    "vaddr" in row && (typeof row.vaddr !== "number" || !isAddress(row.vaddr))
+  ) return false;
+  if ("size" in row && (typeof row.size !== "number" || !isAddress(row.size))) {
+    return false;
+  }
+  return (!("name" in row) || typeof row.name === "string") &&
+    (!("flagname" in row) || typeof row.flagname === "string") &&
+    (!("realname" in row) || typeof row.realname === "string") &&
+    (!("rawname" in row) || typeof row.rawname === "string") &&
+    (!("demname" in row) || typeof row.demname === "string") &&
+    (!("classname" in row) || typeof row.classname === "string");
+}
+
 /** Symbols that may name a C++ function: classed or with a C++ mangling. */
 function isCPlusPlusSymbol(symbol: any): boolean {
   const raw = String(symbol?.rawname || symbol?.name || "");
@@ -1233,12 +1264,8 @@ export class Radare2Client implements Radare2Interface {
 
     let result: string | undefined;
     try {
-      const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
-      const candidate = typeof symbol?.realname === "string"
-        ? symbol.realname
-        : typeof symbol?.name === "string"
-        ? symbol.name
-        : undefined;
+      const symbol = this.firstSymbolAt(addr);
+      const candidate = symbol?.realname ?? symbol?.name;
       const normalized = candidate?.replace(/^imp\./, "");
       if (normalized && /\.method\.[^.(]+\([^)]*\).+$/.test(normalized)) {
         result = normalized;
@@ -1263,7 +1290,7 @@ export class Radare2Client implements Radare2Interface {
     let result: string | undefined;
     if (isCil) {
       try {
-        const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+        const symbol = this.firstSymbolAt(addr);
         const candidates = [symbol?.realname, symbol?.rawname, symbol?.name];
         for (const candidate of candidates) {
           if (typeof candidate !== "string") continue;
@@ -1862,34 +1889,21 @@ export class Radare2Client implements Radare2Interface {
     }
     if (!this.cache.hermesBinary) return signature;
 
-    let symbol: any;
+    let symbol: LoaderSymbol | undefined;
     try {
-      const found = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
-      symbol = Array.isArray(found) ? found[0] : found;
+      const found = this.symbolAt(addr);
+      if (found?.vaddr === undefined || found.vaddr === addr) symbol = found;
     } catch (e) {
       this.log.debug(`isj. Hermes signature lookup failed: ${e}`);
     }
 
-    const rawName = typeof symbol?.realname === "string"
-      ? symbol.realname
-      : typeof symbol?.name === "string"
-      ? symbol.name
-      : typeof signature?.name === "string"
-      ? signature.name
-      : "";
+    const rawName = symbol?.realname ?? symbol?.name ?? signature?.name ?? "";
     const displayName = rawName
       .replace(/^sym\./, "")
       .replace(/_0x[0-9a-f]+$/i, "") || `function_${addr.toString(16)}`;
     const frameArgCount = Number(symbol?.cc_arg_count);
     const retCount = Number(symbol?.ret_count);
-    const symbolFlags = Array.isArray(symbol?.flags)
-      ? symbol.flags
-      : typeof symbol?.flags === "string"
-      ? symbol.flags.split(/[,\s]+/)
-      : [];
-    const flags = new Set(
-      symbolFlags.map((flag: unknown) => String(flag).toLowerCase()),
-    );
+    const flags = new Set(this.stringFlags(symbol?.flags));
     const hasArity = Number.isInteger(frameArgCount) && frameArgCount >= 0;
     const hasReturn = Number.isInteger(retCount) && retCount >= 0;
     const args = hasArity
@@ -2858,21 +2872,30 @@ export class Radare2Client implements Radare2Interface {
     return names;
   }
 
-  /** The first symbol starting at `addr` (`isj.`), cached with the binary. */
-  private firstSymbolAt(addr: number): any {
+  /** A point query may return a covering symbol. Keep it for object extents. */
+  private symbolAt(addr: number): LoaderSymbol | undefined {
+    if (!isAddress(addr)) return;
     const at = this.cache.binary.symbolAt ??= new Map();
     if (!at.has(addr)) {
-      const row = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
-      at.set(addr, row?.vaddr === addr ? row : undefined);
+      const result: unknown = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      const row = Array.isArray(result) && result.length === 1
+        ? result[0]
+        : result;
+      at.set(addr, isLoaderSymbol(row) ? row : undefined);
     }
     return at.get(addr);
+  }
+
+  private firstSymbolAt(addr: number) {
+    const row = this.symbolAt(addr);
+    return row?.vaddr === addr ? row : undefined;
   }
 
   /**
    * The symbol at exactly `addr` when no other symbol shares or covers the
    * address, null when none does, false when only the full table can tell.
    */
-  private onlySymbolAt(addr: number): any {
+  private onlySymbolAt(addr: number): LoaderSymbol | null | false {
     const names = this.rawSymbolNamesAt(addr);
     if (!names) return false;
     if (names.length === 0) return null;
@@ -4051,9 +4074,9 @@ export class Radare2Client implements Radare2Interface {
       return fallbackFlag;
     }
     try {
-      const sym = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+      const sym = this.firstSymbolAt(addr);
       const name = sym?.flagname || sym?.name;
-      if (sym?.vaddr === addr && typeof name === "string" && name.length > 0) {
+      if (name) {
         cache.set(addr, name);
         return name;
       }
@@ -4114,9 +4137,9 @@ export class Radare2Client implements Radare2Interface {
         typeof flag?.addr === "number" && flag.addr < addr &&
         typeof flag.size !== "number"
       ) {
-        const symbol = this.cmdJson(`isj. @ 0x${addr.toString(16)}`);
+        const symbol = this.symbolAt(addr);
         if (
-          symbol?.vaddr === flag.addr && Number.isSafeInteger(symbol.size) &&
+          symbol && symbol.vaddr === flag.addr && symbol.size !== undefined &&
           symbol.size > addr - flag.addr
         ) flag = { ...flag, size: symbol.size };
       }
