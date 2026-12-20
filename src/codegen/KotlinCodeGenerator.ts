@@ -9,7 +9,11 @@
 // The body is rendered twice: the first pass learns which locals are read,
 // the second drops pure writes to locals nobody reads.
 
-import { jvmRanges, withoutCasts } from "../semantics/JvmLoops.ts";
+import {
+  kotlinDefaultCall,
+  monitorRegion,
+} from "../semantics/KotlinRuntime.ts";
+import { jvmRanges } from "../semantics/JvmLoops.ts";
 import { renderCallCallee } from "./codegen.ts";
 import {
   JvmCodeGenerator,
@@ -56,7 +60,6 @@ import { hasLoopContinue, statementSequence } from "../ast/AstTraversal.ts";
 import { deadAfter, isPureValue } from "../semantics/KotlinDataFlow.ts";
 import {
   hasMethodFlag,
-  isStaticCall,
   type JavaMethodDescriptor,
   JvmAllocations,
   logicalArgs,
@@ -466,19 +469,14 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
 
       const next = statements[index + 1];
 
-      const monitor = this.monitorCall(stmt, "__monitor_enter");
+      const monitor = monitorRegion(statements, index);
       if (monitor) {
-        const rendered = this.generateSynchronized(
-          statements,
-          index,
-          monitor,
-          indentLevel,
-        );
-        if (rendered) {
-          out += rendered.text + "\n";
-          index = rendered.end;
-          continue;
-        }
+        const pad = this.pad(indentLevel);
+        out += `${pad}synchronized(${
+          this.generateExpression(monitor.lock)
+        }) {\n${this.generateBlock(monitor.body, indentLevel + 1)}${pad}}\n`;
+        index = monitor.end;
+        continue;
       }
 
       const guards = returnGuardChain(statements, index);
@@ -1343,86 +1341,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     return out;
   }
 
-  private monitorCall(stmt: AstNode, name: string): ExprNode | undefined {
-    if (stmt.kind !== AstKind.ExprStmt) return undefined;
-    const call = (stmt as ExprStmtNode).expr;
-    if (call.kind !== AstKind.Call || (call as CallExpr).func !== name) {
-      return undefined;
-    }
-    return (call as CallExpr).args[0];
-  }
-
-  /**
-   * `monitor-enter x; try { body; monitor-exit x } catch (t) { monitor-exit
-   * x; throw t }` and the plain `monitor-enter x; ...; monitor-exit x` both
-   * spell `synchronized(x) { body }`.
-   */
-  private generateSynchronized(
-    statements: AstNode[],
-    start: number,
-    lock: ExprNode,
-    indentLevel: number,
-  ): { text: string; end: number } | undefined {
-    const pad = this.pad(indentLevel);
-    const lockText = this.generateExpression(lock);
-    const next = statements[start + 1];
-    if (next?.kind === AstKind.Try) {
-      const region = next as TryNode;
-      const releases = (stmt: AstNode): boolean => {
-        const exit = this.monitorCall(stmt, "__monitor_exit");
-        return !!exit && this.generateExpression(exit) === lockText;
-      };
-      const body = region.tryBlock.statements.filter((stmt) => !releases(stmt));
-      const trailing = body[body.length - 1];
-      if (
-        trailing?.kind === AstKind.Return && !(trailing as ReturnNode).expr &&
-        statements.length === start + 2
-      ) {
-        body.pop();
-      }
-      const finallyRest = (region.finallyBlock?.statements ?? []).filter((
-        stmt,
-      ) => !releases(stmt));
-      const block = new BlockNode(region.tryBlock.addrRange, body);
-      let text = `${pad}synchronized(${lockText}) {\n${
-        this.generateBlock(block, indentLevel + 1)
-      }${pad}}`;
-      if (region.catchClauses.length > 0 || finallyRest.length > 0) {
-        // Other handlers stay as a try around the synchronized body.
-        const inner = new TryNode(
-          region.addrRange,
-          block,
-          region.catchVariable,
-          region.catchBlock,
-          finallyRest.length > 0
-            ? new BlockNode(region.addrRange, finallyRest)
-            : undefined,
-          region.catchClauses,
-        );
-        text = `${pad}synchronized(${lockText}) {\n${
-          this.generateTry(inner, indentLevel + 1)
-        }\n${pad}}`;
-      }
-      return { text, end: start + 1 };
-    }
-    for (let index = start + 1; index < statements.length; index++) {
-      const exit = this.monitorCall(statements[index], "__monitor_exit");
-      if (exit && this.generateExpression(exit) === lockText) {
-        const block = new BlockNode(
-          statements[start].addrRange,
-          statements.slice(start + 1, index),
-        );
-        return {
-          text: `${pad}synchronized(${lockText}) {\n${
-            this.generateBlock(block, indentLevel + 1)
-          }${pad}}`,
-          end: index,
-        };
-      }
-    }
-    return undefined;
-  }
-
   // ---------------------------------------------------------------------------
   //  Expressions
   // ---------------------------------------------------------------------------
@@ -2033,45 +1951,18 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   ): string {
     const kind = String(call.callKind || "").toLowerCase();
     const isConstructor = method.name === "<init>";
-    const isStatic = isStaticCall(call, method);
-    const { receiver, args: logical } = logicalArgs(
-      call,
-      method,
-      isStatic,
-    );
+    const defaults = kotlinDefaultCall(call, method);
+    const { receiver, args: logical } = defaults ?? logicalArgs(call, method);
     const safe = call.safeCall ? "?." : ".";
-    let argTexts = logical.map((arg, index) =>
+    const argTexts = logical.map((arg, index) =>
       this.generateTyped(
         arg,
-        this.sourceType(method.parameterDescriptors[index]),
+        this.sourceType(
+          method.parameterDescriptors[index + (defaults?.offset ?? 0)],
+        ),
       )
     );
-    let name = kotlinIdentifier(method.name);
-
-    // `f$default(receiver, args..., mask, marker)`: the mask bit i set means
-    // parameter i (receiver excluded) took its declared default. The result
-    // is an ordinary call on the receiver with the explicit arguments.
-    const defaulted = method.name.match(/^(.*)\$default$/);
-    if (defaulted && logical.length >= 3 && isStatic) {
-      const mask = logical[logical.length - 2];
-      const bits = mask.kind === AstKind.Const
-        ? Number((mask as ConstExpr).value)
-        : NaN;
-      if (Number.isFinite(bits)) {
-        const real = argTexts.slice(1, -2);
-        const kept: string[] = [];
-        real.forEach((text, index) => {
-          if ((bits & (1 << index)) === 0) kept.push(text);
-        });
-        const receiverText = this.generateExpression(
-          withoutCasts(logical[0]),
-        );
-        const target = receiverText === "this"
-          ? ""
-          : `${this.parenthesize(receiverText)}.`;
-        return `${target}${kotlinIdentifier(defaulted[1])}(${kept.join(", ")})`;
-      }
-    }
+    const name = kotlinIdentifier(defaults?.name ?? method.name);
     const args = argTexts.join(", ");
 
     if (isConstructor) {

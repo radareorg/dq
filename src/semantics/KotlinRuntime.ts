@@ -6,6 +6,7 @@ import {
   AstKind,
   AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprNode,
@@ -14,10 +15,13 @@ import {
   MemberAccessExpr,
   ReturnNode,
   ThrowNode,
+  TryNode,
   VariableDeclNode,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   rewriteExpressions,
+  someAst,
   statementLists,
   variableWrite,
 } from "../ast/AstTraversal.ts";
@@ -29,7 +33,12 @@ import {
   logicalArgs,
   parseJavaMethodDescriptor,
 } from "./JavaTypes.ts";
-import { countNameReferences, varName } from "./KotlinDataFlow.ts";
+import { sameAstValue } from "../ast/ValueEquality.ts";
+import {
+  countNameReferences,
+  varName,
+  writesRegister,
+} from "./KotlinDataFlow.ts";
 import { kotlinIntrinsic } from "./KotlinTypes.ts";
 
 export { annotateType, isStaticCall, logicalArgs };
@@ -466,4 +475,103 @@ export function foldPropertyAccess(fn: FunctionNode): void {
     access.propertyAccess = true;
     return access;
   });
+}
+
+/** A release must match the acquired local on every exit. Keep any other
+ * cleanup inside the critical section, before the final release. */
+export function monitorRegion(list: AstNode[], start: number) {
+  const monitor = (node: AstNode | undefined, name: string) => {
+    if (
+      node instanceof ExprStmtNode && node.expr instanceof CallExpr &&
+      node.expr.func === name
+    ) return node.expr.args[0];
+  };
+  const lock = monitor(list[start], "__monitor_enter");
+  if (!(lock instanceof VarRefExpr)) return;
+  const releases = (node: AstNode | undefined) => {
+    const exit = monitor(node, "__monitor_exit");
+    return !!exit && sameAstValue(lock, exit, "storage");
+  };
+  const hasMonitor = (node: AstNode) =>
+    someAst(
+      node,
+      (n) =>
+        n instanceof CallExpr &&
+        (n.func === "__monitor_enter" || n.func === "__monitor_exit"),
+    );
+  const region = list[start + 1];
+  if (region instanceof TryNode && region.finallyBlock) {
+    const cleanup = region.finallyBlock.statements;
+    if (!releases(cleanup.at(-1)) || writesRegister(region, lock.name)) return;
+    const rest = cleanup.slice(0, -1);
+    const inner = new TryNode(
+      region.addrRange,
+      region.tryBlock,
+      region.catchVariable,
+      region.catchBlock,
+      rest.length
+        ? new BlockNode(region.finallyBlock.addrRange, rest)
+        : undefined,
+      region.catchClauses,
+    );
+    if (hasMonitor(inner)) return;
+    const body =
+      inner.catchBlock || inner.catchClauses.length || inner.finallyBlock
+        ? new BlockNode(region.addrRange, [inner])
+        : region.tryBlock;
+    return { lock, body, end: start + 1 };
+  }
+  for (let end = start + 1; end < list.length; end++) {
+    const stmt = list[end];
+    if (releases(stmt)) {
+      return {
+        lock,
+        body: new BlockNode(list[start].addrRange, list.slice(start + 1, end)),
+        end,
+      };
+    }
+    if (
+      !(stmt instanceof AssignmentNode || stmt instanceof VariableDeclNode ||
+        stmt instanceof ExprStmtNode) ||
+      hasMonitor(stmt) || writesRegister(stmt, lock.name)
+    ) return;
+  }
+}
+
+/** Only trailing defaults can be dropped without knowing source argument names.
+ * Keep ambiguous receivers, multiple masks and effectful placeholders explicit. */
+export function kotlinDefaultCall(
+  call: CallExpr,
+  method: JavaMethodDescriptor,
+) {
+  const name = method.name.match(/^(.+)\$default$/)?.[1];
+  if (!name || !isStaticCall(call, method)) return;
+  const args = call.args, types = method.parameterDescriptors;
+  const mask = args.at(-2);
+  if (
+    args.length !== types.length || types.at(-1) !== "Ljava/lang/Object;" ||
+    types.at(-2) !== "I" ||
+    !isNullConstant(args.at(-1)) || !(mask instanceof ConstExpr) ||
+    typeof mask.value !== "number" || !Number.isInteger(mask.value)
+  ) return;
+  const facade = method.owner.endsWith("Kt");
+  if (!facade && method.parameterTypes[0] !== method.owner) return;
+  const offset = facade ? 0 : 1, count = args.length - offset - 2;
+  if (
+    count < 1 || count > 32 || mask.value < -2147483648 ||
+    mask.value > 4294967295
+  ) return;
+  const bits = mask.value >>> 0;
+  let kept = count;
+  while (kept > 0 && (bits & (1 << (kept - 1)))) kept--;
+  if (
+    bits !== 2 ** count - 2 ** kept ||
+    !args.slice(offset + kept, -2).every((arg) => arg instanceof ConstExpr)
+  ) return;
+  return {
+    name,
+    receiver: facade ? undefined : args[0],
+    args: args.slice(offset, offset + kept),
+    offset,
+  };
 }

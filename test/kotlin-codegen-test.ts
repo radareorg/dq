@@ -28,6 +28,7 @@ import {
   ReturnNode,
   SwitchCase,
   SwitchNode,
+  TryNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
@@ -607,5 +608,55 @@ assert(
   assert(
     "effectful bounds stay in the loop test",
     generator.generateFunction(ast).includes("while (i < bound())"),
+  );
+}
+
+{
+  const monitor = (action: string, name: string) =>
+    new ExprStmtNode(
+      range,
+      call("__monitor_" + action, [new VarRefExpr(range, name)], "static"),
+    );
+  for (const name of ["x", "y"]) {
+    const text = new KotlinCodeGenerator().generateFunction(
+      fn("static.run", ["x", "y"], [
+        monitor("enter", "x"),
+        new TryNode(
+          range,
+          new BlockNode(range, [
+            new ExprStmtNode(range, call("run", [], "static")),
+          ]),
+          undefined,
+          undefined,
+          new BlockNode(range, [monitor("exit", name)]),
+        ),
+      ], "void"),
+    );
+    assert(
+      "synchronization requires matching release " + name,
+      text.includes("synchronized(x)") === (name === "x"),
+      text,
+    );
+  }
+  const render = (args: ExprNode[]) =>
+    new KotlinCodeGenerator().generateExpression(
+      call(
+        "Lexample/ExampleKt.method.sum$default(IIILjava/lang/Object;)I",
+        args,
+        "invoke-static",
+      ),
+    );
+  const n = (v: number) => new ConstExpr(range, v);
+  assert(
+    "facade default has no dispatch receiver",
+    render([n(7), n(0), n(2), n(0)]) === "sum(7)",
+  );
+  assert(
+    "nontrailing defaults stay explicit",
+    render([n(0), n(7), n(1), n(0)]).includes("$default"),
+  );
+  assert(
+    "default placeholder effects survive",
+    render([n(7), call("side", [], "static"), n(2), n(0)]).includes("side()"),
   );
 }
