@@ -451,6 +451,7 @@ export class OpaqueValueExpression extends IRExpression {
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
 export class IRInstruction {
+  variableAccess?: import("../r2/RadareInterface.ts").VariableAccess;
   /** The architecture's implicit counted latch; body updates are not its iterator. */
   hardwareLoopLatch?: boolean;
   sourceResultNames?: readonly string[];

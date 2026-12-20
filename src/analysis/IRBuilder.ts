@@ -487,6 +487,9 @@ export class IRBuilder {
 
     // 3) Fetch function variables early so we can resolve operand memory refs
     const rawVars = this.r2.getFunctionVars(addr) || [];
+    const accesses = rawVars.length
+      ? this.r2.getVariableAccesses?.(addr)
+      : undefined;
     const vars = xtensa
       ? recoverXtensaStackObjects(
         cfg.blocks.flatMap((block) => block.ops).sort((a, b) =>
@@ -673,6 +676,8 @@ export class IRBuilder {
         }
         // Disassemble into IRInstruction
         const inst = disasm.parseOp(insInfo);
+        const site = accesses?.get(inst.addr);
+        if (site) inst.variableAccess = site;
         if (
           inst.opcode === IROpcode.CJmp &&
           (this.isAmdUcode || inst.opex?.simt || inst.opex?.packet)

@@ -141,6 +141,7 @@ import {
   type SignatureArgument,
   type SyscallConvention,
   type SyscallInfo,
+  type VariableAccess,
 } from "./RadareInterface.ts";
 
 /** A resolved Dart AOT ObjectPool slot (see resolveDartPoolRef). */
@@ -3496,6 +3497,44 @@ export class Radare2Client implements Radare2Interface {
       this.getExternalFacts().entries,
     );
     return new Map([...views].map(([name, view]) => [name, view.value]));
+  }
+
+  getVariableAccesses(addr: number): ReadonlyMap<number, VariableAccess> {
+    if (!isAddress(addr)) return new Map();
+    const cached = this.cache.variableAccesses.get(addr);
+    if (cached) return cached;
+    const sites = new Map<number, VariableAccess>();
+    this.cache.variableAccesses.set(addr, sites);
+    const names = new Set(this.getFunctionVars(addr).map((v) => v?.name));
+    if (!names.size) return sites;
+    for (const source of ["afvxj", "axvj"] as const) {
+      let table;
+      try {
+        table = this.cmdJson(`${source} @ 0x${addr.toString(16)}`);
+      } catch (e) {
+        this.log.debug(`${source} unavailable: ${e}`);
+      }
+      if (!Array.isArray(table?.reads) || !Array.isArray(table?.writes)) {
+        continue;
+      }
+      for (const mode of ["reads", "writes"] as const) {
+        for (const row of table[mode]) {
+          if (
+            typeof row?.name !== "string" || !names.has(row.name) ||
+            !Array.isArray(row.addrs)
+          ) continue;
+          for (const at of row.addrs) {
+            if (!isAddress(at)) continue;
+            const site: VariableAccess = sites.get(at) ??
+              { source, reads: [], writes: [] };
+            if (!site[mode].includes(row.name)) site[mode].push(row.name);
+            sites.set(at, site);
+          }
+        }
+      }
+      break;
+    }
+    return sites;
   }
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */

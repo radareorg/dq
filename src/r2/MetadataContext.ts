@@ -22,6 +22,7 @@ import type {
   LoaderString,
   SyscallConvention,
   SyscallInfo,
+  VariableAccess,
 } from "./RadareInterface.ts";
 import type { StructLayouts } from "../types/StructLayout.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
@@ -171,6 +172,7 @@ class MetadataCache {
   dartPoolBase: number | undefined = undefined;
   dartSigs: Map<number, string> | null = null;
   json = new Map<string, any>();
+  variableAccesses = new Map<number, Map<number, VariableAccess>>();
   functionVars = new Map<number, FunctionVariableInfo[]>();
   stringByName = new Map<string, string | undefined>();
   commentsByAddress?: Map<number, string>;

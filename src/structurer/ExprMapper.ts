@@ -141,8 +141,8 @@ export class ExprMapper {
   }
 
   /** Map IRExpression to AST ExprNode. */
-  mapExpr(expr: IRExpression): ExprNode {
-    const mapped = this.mapValue(expr);
+  mapExpr(expr: IRExpression, write = false): ExprNode {
+    const mapped = this.mapValue(expr, write);
     if (mapped instanceof ExprNode) {
       mapped.integer = expr.integer;
       mapped.address = expr.address
@@ -152,7 +152,7 @@ export class ExprMapper {
     return mapped;
   }
 
-  private mapValue(expr: IRExpression): ExprNode {
+  private mapValue(expr: IRExpression, write: boolean): ExprNode {
     const range: AddrRange = [0, 0];
     if (expr instanceof SourceValueExpression) return expr.value;
     // Be defensive around IR produced by older/custom lifters: memory
@@ -496,6 +496,25 @@ export class ExprMapper {
           : this.ctx.localVarMap;
         if (mr.base && typeof mr.offset === "number" && localVarMap) {
           const cached = localVarMap.getMemoryRef(mr);
+          const sites = this.ctx.currentInstruction?.variableAccess;
+          if (sites && hasFixedBaseOffset(mr)) {
+            const names = write ? sites.writes : sites.reads;
+            const matches = this.ctx.localVarFacts?.filter((
+              { name, storage },
+            ) =>
+              names.includes(name) && storage.kind === "stack" &&
+              this.archModel().sameRegister(storage.base, mr.base.name) &&
+              storage.offset === mr.offset && storage.width &&
+              storage.width ===
+                (mr.sizeUnit === "bytes" ? (mr.size ?? 0) * 8 : mr.size)
+            );
+            if (
+              matches?.length === 1 && (!cached || cached === matches[0].name ||
+                this.ctx.localVarFacts?.some((f) => f.name === cached))
+            ) {
+              return new VarRefExpr(range, matches[0].name, matches[0].type);
+            }
+          }
           if (cached) {
             const param = this.ctx.currentFunctionParams?.find((candidate) =>
               candidate.name === cached
@@ -937,7 +956,7 @@ export class ExprMapper {
         expr.register.typeInfo ?? this.registerWidthType(expr.register),
       );
     }
-    return this.mapExpr(expr);
+    return this.mapExpr(expr, true);
   }
 
   private globalMemory(
@@ -1056,6 +1075,17 @@ export class ExprMapper {
     // A read frozen before any definition of the register is the value the
     // function was entered with: name the parameter living there.
     if (reg.entry) {
+      // A site may disambiguate aliased parameters only on a proven entry read.
+      const reads = this.ctx.currentInstruction?.variableAccess?.reads;
+      if (reads?.length) {
+        const candidates = this.ctx.currentFunctionParams?.filter((p) =>
+          reads.includes(p.name) && typeof p.storage === "string" &&
+          this.archModel().sameRegister(p.storage, reg.name)
+        );
+        if (candidates?.length === 1) {
+          return new VarRefExpr(range, candidates[0].name, candidates[0].type);
+        }
+      }
       const parameter = functionParameterForRegister(
         this.ctx.currentFunctionParams,
         reg.name,

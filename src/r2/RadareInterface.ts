@@ -235,6 +235,12 @@ export interface DecodedOperandDetails {
 
 export type VariableReference = string | { base?: string; offset?: number };
 
+export interface VariableAccess {
+  source: "afvxj" | "axvj";
+  reads: string[];
+  writes: string[];
+}
+
 export interface FunctionVariableInfo {
   name: string;
   type?: string;
@@ -631,6 +637,8 @@ export interface Radare2Interface {
    * @param addr Function start address.
    */
   getFunctionVars(addr: number): FunctionVariableInfo[];
+  /** Variable reads and writes by instruction address (afvxj or axvj). */
+  getVariableAccesses?(addr: number): ReadonlyMap<number, VariableAccess>;
 
   /** Register carrying the syscall number (profile role `SN`), if any. */
   getSyscallNumberRegister?(): string | undefined;

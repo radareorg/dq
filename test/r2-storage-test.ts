@@ -2,7 +2,13 @@ import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
-import { IRMemoryRef, MemoryExpression } from "../src/ir/IR.ts";
+import {
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  MemoryExpression,
+} from "../src/ir/IR.ts";
 import { ArrayAccessExpr, MemberAccessExpr } from "../src/ast/HighLevelAST.ts";
 
 function assert(ok: boolean, message: string) {
@@ -83,3 +89,52 @@ assert(
   !(load(1024) instanceof MemberAccessExpr),
   "equal-width union alternatives remain ambiguous",
 );
+
+for (const source of ["afvxj", "axvj"]) {
+  const fn = source === "afvxj" ? "0x400" : "0x500";
+  rows["afvj @ " + fn] = [{ name: "old" }, { name: "next" }];
+  rows[source + " @ " + fn] = {
+    reads: [{ name: "old", addrs: [7, 7, -1] }, {
+      name: "missing",
+      addrs: [7],
+    }],
+    writes: [{ name: "next", addrs: [7] }],
+  };
+  const sites = client.getVariableAccesses(Number(fn));
+  const inst = new IRInstruction(7, 8, IROpcode.Assign, []);
+  inst.variableAccess = sites.get(7);
+  assert(
+    sites.size === 1 && inst.variableAccess?.source === source &&
+      inst.variableAccess.reads.join() === "old",
+    "valid unique site names from " + source,
+  );
+  mapper.updateContext({
+    currentInstruction: inst,
+    localVarFacts: ["old", "next"].map((name) => ({
+      name,
+      kind: "local",
+      source: "afvj",
+      confidence: "high",
+      storage: {
+        kind: "stack",
+        base: "rbp",
+        baseRole: "frame",
+        offset: -4,
+        width: 32,
+      },
+    })),
+  });
+  const mem = new MemoryExpression(
+    new IRMemoryRef(new IRRegister("rbp", 64), -4, undefined, 1, 32),
+  );
+  assert(
+    mapper.mapExpr(mem).toString() === "old" &&
+      mapper.mapAssignmentTarget(mem).toString() === "next",
+    "separate read/write names for a reused slot",
+  );
+  mem.memref.offset = -8;
+  assert(
+    mapper.mapExpr(mem).toString() !== "old",
+    "site cannot override storage",
+  );
+}
