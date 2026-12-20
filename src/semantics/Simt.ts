@@ -73,19 +73,26 @@ export function liftSimtData(
     simt.target_predicate !== undefined
   ) return;
   const bytes = op.bytes!.match(/../g)!.map((hex) => parseInt(hex, 16));
-  // MOV immediate with all four byte enables. Scheduling starts at bit 105.
-  const move = op.type === "mov" && simt.uniform === undefined &&
-    simt.space === undefined &&
-    (bytes[0] | (bytes[1] & 15) << 8) === 0x802 && bytes[3] === 0 &&
-    integerFromBytes(bytes, 8, word, true) === 0xf00n &&
+  // Scheduling starts at bit 105. The decoder prints the same ISETP
+  // modifiers for other encodings. Require NE.U32.AND P0, PT, Rn, imm, PT
+  // with no extended input, secondary output or nontrivial combining guard.
+  const scalar = simt.uniform === undefined && simt.space === undefined &&
     bytes[12] === 0 && !(bytes[13] & 1);
+  const opcode = bytes[0] | (bytes[1] & 15) << 8;
+  const control = integerFromBytes(bytes, 8, word, true);
+  const move = scalar && op.type === "mov" && opcode === 0x802 &&
+    bytes[3] === 0 && control === 0xf00n;
+  const compare = scalar && op.type === "cmp" && opcode === 0x20c &&
+    bytes[2] === 0 && bytes[3] !== 255 && control === 0x03f05070n;
   // LDG, LDC, STG and STL. Uniform destinations have different participation.
   const memory =
     bytes[0] === 0x81 && op.type === "load" && simt.space === "global" ||
     bytes[0] === 0x82 && op.type === "load" && simt.space === "constant" ||
     bytes[0] === 0x86 && op.type === "store" && simt.space === "global" ||
     bytes[0] === 0x87 && op.type === "store" && simt.space === "local";
-  if ((!move && !memory) || (simt.uniform && simt.uniform.rw !== 1)) return;
+  if (
+    (!move && !compare && !memory) || (simt.uniform && simt.uniform.rw !== 1)
+  ) return;
   const code = bytes[1] >> 4;
   const reg = (code & 7) === 7 ? "pt" : "p" + (code & 7);
   if (simt.predicate !== (code & 8 ? "!" + reg : reg)) return;
@@ -101,24 +108,39 @@ export function liftSimtData(
     inst.markUnimplemented(guard === true ? undefined : guard);
     return;
   }
-  const dst = "r" + bytes[2];
-  // An ambiguous profile must never turn a data move into a jump.
+  const name = "r" + bytes[compare ? 3 : 2];
   if (
-    !arch.isRegister(dst) || arch.registerBitWidth(dst) !== 32 ||
-    arch.isProgramCounter(dst)
+    !arch.isRegister(name) || arch.registerBitWidth(name) !== 32 ||
+    arch.isProgramCounter(name)
   ) return;
-  const register = new IRRegister(dst, 32);
-  const value = new IRConstant(
+  const register = new IRRegister(name, 32);
+  const immediate = new IRConstant(
     Number(integerFromBytes(bytes, 4, word, true)),
     32,
   );
-  const write = new AssignExpression(
-    new RegisterExpression(register),
-    new ConstantExpression(value),
-  );
+  const literal = new ConstantExpression(immediate);
+  const dst = compare
+    ? predicate("p0", arch)
+    : new RegisterExpression(register);
+  if (
+    !(dst instanceof RegisterExpression) ||
+    arch.isProgramCounter(dst.register.name)
+  ) return;
+  const value = compare
+    ? new BinaryOpExpression(
+      BinaryOperator.Ne,
+      new RegisterExpression(register),
+      literal,
+      word,
+    )
+    : literal;
+  const write = new AssignExpression(dst, value);
   inst.opcode = IROpcode.Assign;
+  inst.setsFlags = false;
   // Operand-only consumers cannot represent a conditional definition.
-  inst.operands = guard === true ? [register, value] : [];
+  inst.operands = guard === true
+    ? [dst.register, compare ? value : immediate]
+    : [];
   inst.operandSource = undefined;
   inst.expr = guard === true
     ? write

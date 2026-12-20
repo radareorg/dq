@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1. Compare repeated cleanup passes and their ordering constraints.
+**Next up** — SIMT-2e. Make folded predicate values independent of address metadata.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -459,11 +459,12 @@ evidence required to retire it.
   modeling barriers, votes or shuffles.
   - [x] **SIMT-2a** Lift a full-width SM110 immediate move. Test both
     polarities, disabled writes, discarded results and conflicting roles.
+  - [ ] **SIMT-2e** Check the type of a folded predicate when a low address also resolves as text.
   - [x] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
     the address space and uniform input without inventing a pointer.
   - [ ] **SIMT-2c** Verify width, address calculation and fault behavior
     against a trace before emitting concrete memory accesses.
-  - [ ] **SIMT-2d** Recover a predicate producer. Check its source widths,
+  - [x] **SIMT-2d** Recover a predicate producer. Check its source widths,
     comparison and any combined predicate before substituting it into
     a branch or data operation. Check a predicate overwritten after use.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
@@ -2999,3 +3000,7 @@ A typed indirect jump with no mnemonic became a call to its register. The mapper
 ### TYPES-1 · Drop an unread annotation
 
 IRBuilder's last three explicit any casts hid an optional method already present on the host and a string annotation on memory references with no reader. Only IRConstant carries resolvedString. Use the same safe address check for folded and immediate values. Six focused suites pass. IRBuilder, Structurer and InstructionMapper now pass no-explicit-any together.
+
+### SIMT-2d · Recover a per-thread predicate
+
+Verified the sm_110 ptxas backward-branch sample with aoj and drpj. ISETP.NE.U32.AND with P0, discarded second result and PT combining input compares a 32-bit register against an immediate. Match the control bits because r2 prints the same modifiers for other forms. Bind the comparison to a one-bit register, with the same guard as MOV. Keep changed compare modes, other combiners and ambiguous profiles opaque. Tested both branch snapshots around a predicate overwrite, a disabled path and conflicting facts. SIMT, packet and reaching definitions pass. A separate generated-C probe exposed a folded true becoming a string at address 1, now tracked in SIMT-2e.

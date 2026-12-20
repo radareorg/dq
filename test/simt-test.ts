@@ -1,3 +1,5 @@
+import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -5,6 +7,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   instructionHasStateBarrier,
+  IRFunction,
   IROpcode,
   RegisterExpression,
   UnaryOpExpression,
@@ -143,17 +146,93 @@ check(
     .opcode === IROpcode.Nop,
   "disabled branch remains a nop",
 );
-const compare = lift({ predicate: "pt" }, {
-  type: "cmp",
-  opcode: "isetp.ne.u32.and p0, pt, r5, 0xff, pt",
-  bytes: "0c720005ff0000007050f00300da0f00",
-  jump: undefined,
-  fail: undefined,
-});
+// ptxas 13.3 sm_110 backward branch sample. Only the producer carries
+// the comparison. A later write must not change the earlier guard.
+function compare(bytes = "0c720005ff0000007050f00300da0f00", predicate = "pt") {
+  return lift({ predicate }, {
+    type: "cmp",
+    opcode: "isetp.ne.u32.and p0, pt, r5, 0xff, pt",
+    bytes,
+    jump: undefined,
+    fail: undefined,
+  });
+}
+const producer = compare();
+const assignment = producer.expr;
 check(
-  instructionHasStateBarrier(compare),
-  "missing predicate producer semantics block propagation",
+  producer.opcode === IROpcode.Assign && !producer.setsFlags &&
+    assignment instanceof AssignExpression &&
+    assignment.dst instanceof RegisterExpression &&
+    assignment.dst.register.name === "p0" &&
+    assignment.dst.register.size === 1 &&
+    assignment.src instanceof BinaryOpExpression &&
+    assignment.src.op === BinaryOperator.Ne &&
+    assignment.src.left instanceof RegisterExpression &&
+    assignment.src.left.register.name === "r5" &&
+    assignment.src.left.register.size === 32 &&
+    assignment.src.right instanceof ConstantExpression &&
+    assignment.src.right.constant.value === 255 &&
+    assignment.src.right.constant.size === 32,
+  "ISETP compares a full word and writes a single predicate",
 );
+const guarded = compare("0c120005ff0000007050f00300da0f00", "p1");
+check(
+  guarded.expr instanceof ConditionalEffectExpression &&
+    guarded.expr.whenTrue[0] instanceof AssignExpression &&
+    !guarded.expr.whenFalse.length &&
+    !guarded.operands.length,
+  "inactive comparisons preserve the old predicate",
+);
+for (
+  const bad of [
+    compare("0c720005ff0000007050700300da0f00"),
+    compare("0c720005ff0000007020f00300da0f00"),
+    compare("0c720005ff0000007050f20300da0f00"),
+    compare("0c720000ff0000007050f00300da0f00"),
+    compare("0c120005ff0000007050f00300da0f00"),
+  ]
+) check(instructionHasStateBarrier(bad), "unverified comparison stays opaque");
+{
+  const fn = new IRFunction("test", 0x40);
+  producer.addr = 0x40;
+  producer.endAddr = 0x50;
+  const later = compare("0c720005010000007050f00300da0f00");
+  later.addr = 0x60;
+  later.endAddr = 0x70;
+  const next = lift(direct);
+  next.addr = 0x70;
+  next.endAddr = 0x80;
+  const first = fn.createBlock(0x40);
+  const second = fn.createBlock(0x60);
+  first.instructions.push(producer, sample);
+  second.instructions.push(later, next);
+  first.successors.add(second);
+  second.predecessors.add(first);
+  const snapshots = new ReachingDefsPass(ArchModel.fromRegisterProfile({
+    reg_info: [{ name: "p0", size: 1, offset: 64 }, {
+      name: "r5",
+      size: 32,
+      offset: 0,
+    }],
+  })).analyze(fn);
+  function threshold(at: number) {
+    const saved = snapshots.get(at)?.regs.get("p0");
+    const test =
+      saved instanceof BinaryOpExpression && saved.op === BinaryOperator.And &&
+        saved.right instanceof ConstantExpression &&
+        saved.right.constant.value === 1
+        ? saved.left
+        : saved;
+    if (
+      test instanceof BinaryOpExpression && test.op === BinaryOperator.Ne &&
+      test.right instanceof ConstantExpression
+    ) return test.right.constant.value;
+  }
+  check(
+    threshold(sample.addr) === 255 && threshold(next.addr) === 1,
+    "a branch sees its own reaching predicate before and after overwrite",
+  );
+}
 
 // SM110 MOV immediate from the ptxas call sample, with varying guard,
 // destination and value. The printed opcode does not carry the guard.
