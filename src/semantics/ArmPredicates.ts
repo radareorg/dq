@@ -24,23 +24,6 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import { conditionCodeToOperator } from "../arch/Instructions.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 
-// CMN sets the flags for a sum. For a small positive immediate, signed
-// ordering and equality are the same as comparing against its negation.
-export function cmnThreshold(
-  inst: IRInstruction,
-  code: string,
-): IRConstant | undefined {
-  const [lhs, rhs] = inst.operands;
-  if (
-    inst.mnemonic !== "cmn" || !inst.setsFlags || inst.operands.length !== 2 ||
-    !(lhs instanceof IRRegister) || !(rhs instanceof IRConstant) ||
-    !/^(?:eq|ne|lt|ge|gt|le)$/.test(code)
-  ) return;
-  const n = Number(rhs.value);
-  if (!Number.isSafeInteger(n) || n < 0 || n >= 2 ** (lhs.size - 1)) return;
-  return new IRConstant(-n, lhs.size);
-}
-
 // This models the CPU's V bit. A binary may also call a real function
 // named __overflow, so identify the synthetic operation at its producer.
 export function overflowExpression(

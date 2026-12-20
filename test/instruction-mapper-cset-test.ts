@@ -217,6 +217,31 @@ for (const [name, signed] of [["setl", true], ["setb", false]] as const) {
   );
 }
 
+{
+  const set = new IRInstruction(
+    4,
+    8,
+    IROpcode.Cmov,
+    [reg("w8")],
+    undefined,
+    undefined,
+    "setl",
+  );
+  compare.flagResult = new BinaryOpExpression(
+    "-",
+    new RegisterExpression(reg("x9")),
+    new ConstantExpression(new IRConstant(12, 64)),
+  );
+  const test = selectValue(set, [compare])?.condition;
+  assert(
+    "the lifted comparison takes priority over stale display operands",
+    test instanceof BinaryExpr && test.left instanceof VarRefExpr &&
+      test.left.name === "x9" &&
+      test.right instanceof ConstExpr && test.right.value === 12,
+  );
+  compare.flagResult = undefined;
+}
+
 // A comparison cannot replay a load from before an intervening clobber.
 {
   const left = load(0xff0, "w8", 12), right = load(0x1004, "w9", 20);

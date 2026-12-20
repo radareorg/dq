@@ -76,7 +76,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { cmnThreshold } from "../semantics/ArmPredicates.ts";
+
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
@@ -84,9 +84,13 @@ import { type AnalysisOptions, GlobalConfig } from "../utils/Config.ts";
 import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
+  armFlagResult,
+  ComparisonKind,
   conditionCodeToOperator,
   isCallMnemonic,
+  isConditionalCompare,
   isLeaMnemonic,
+  selectComparison,
   selectConditionCode,
   selectOperands,
   stackLiteral,
@@ -1465,27 +1469,6 @@ export class InstructionMapper {
     );
   }
 
-  // AArch64 Z and N test the stored result. Replaying a load through its
-  // overwritten base or looking past a call can compare a stale value.
-  private armFlagResult(prev: IRInstruction): IRRegister | undefined {
-    if (!prev.setsFlags || prev.sourceStatement) return;
-    const dst = prev.operands[0];
-    if (
-      prev.unlifted?.length || instructionHasStateBarrier(prev) ||
-      !(prev.expr instanceof AssignExpression) ||
-      !(prev.expr.dst instanceof RegisterExpression) ||
-      !(prev.expr.src instanceof BinaryOpExpression) ||
-      !(dst instanceof IRRegister) || !/^[wx]\d+$/.test(dst.name) ||
-      dst.size !== (dst.name[0] === "w" ? 32 : 64) ||
-      prev.expr.dst.register.name !== dst.name ||
-      instructionExprs(prev).length !== 1 ||
-      !(prev.mnemonic === "subs" && prev.expr.src.op === BinaryOperator.Sub ||
-        prev.mnemonic === "adds" && prev.expr.src.op === BinaryOperator.Add ||
-        prev.mnemonic === "ands" && prev.expr.src.op === BinaryOperator.And)
-    ) return;
-    return dst;
-  }
-
   private storedResult(
     result: IRRegister,
     range: AddrRange,
@@ -1525,7 +1508,7 @@ export class InstructionMapper {
         instructionHasStateBarrier(prev) || prev.unlifted?.length ||
         prev.isCall() || prev.isJump() || prev.isReturn()
       ) return undefined;
-      if (/^(?:ccm[pn]|fccmp)$/.test(prev.mnemonic?.toLowerCase() ?? "")) {
+      if (isConditionalCompare(prev)) {
         const recovery = new ConditionRecovery(
           this.ctx.currentInsts,
           (op) => this.mapConditionOperand(inst, op),
@@ -1561,7 +1544,7 @@ export class InstructionMapper {
       // ordering of the operands (which also depends on overflow).
       const sign = code === "mi" || code === "pl";
       const result = (sign || code === "eq" || code === "ne") &&
-        this.armFlagResult(prev);
+        armFlagResult(prev);
       if (result) {
         const range: AddrRange = [prev.addr, inst.endAddr];
         const value = this.storedResult(result, range, true);
@@ -1585,22 +1568,24 @@ export class InstructionMapper {
           new ConstExpr(range, 0),
         );
       }
-      const cmp = this.parseCmp(prev, code);
+      const cmp = selectComparison(prev, code);
       if (!cmp) {
         if (!this.preservesConditionFlags(prev)) return undefined;
         continue;
       }
       let left: ExprNode;
       let right: ExprNode;
-      const rightValue = cmp.floating ? undefined : operandLiteral(cmp.right);
+      const rightValue = cmp.kind === ComparisonKind.Floating
+        ? undefined
+        : operandLiteral(cmp.right);
       this.ctx.exprMapper.updateContext({ currentInstruction: prev });
       try {
-        left = cmp.writesResult
+        left = cmp.kind === ComparisonKind.Subtract
           ? this.preSubtractionOperand(cmp.left, prev)
           : this.cmpOperandExpr(cmp.left, prev);
         right = rightValue !== undefined
           ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
-          : cmp.writesResult
+          : cmp.kind === ComparisonKind.Subtract
           ? this.preSubtractionOperand(cmp.right, prev)
           : this.cmpOperandExpr(cmp.right, prev);
       } finally {
@@ -1611,7 +1596,7 @@ export class InstructionMapper {
         !this.conditionValueStillAvailable(right, i, idx) ||
         this.memoryRewrittenBetween([left, right], i + 1, idx)
       ) return undefined;
-      if (cmp.floating) {
+      if (cmp.kind === ComparisonKind.Floating) {
         return floatComparison(
           [prev.addr, prev.endAddr],
           code,
@@ -1622,13 +1607,16 @@ export class InstructionMapper {
             : undefined,
         );
       }
-      if (cmp.bitTest) {
+      if (
+        cmp.kind === ComparisonKind.BitTest ||
+        cmp.kind === ComparisonKind.SignedZeroTest
+      ) {
         // TEST r,r clears OF and tests the sign and zero bits of r.
         // Therefore a signed cmovcc compares r against zero at its width.
         if (
-          prev.mnemonic === "test" && cmp.left instanceof IRRegister &&
-          cmp.right instanceof IRRegister && cmp.left.name === cmp.right.name &&
-          cmp.left.size === cmp.right.size && /^(?:g|ge|l|le)$/.test(code)
+          cmp.kind === ComparisonKind.SignedZeroTest &&
+          cmp.left instanceof IRRegister &&
+          /^(?:g|ge|l|le)$/.test(code)
         ) {
           const range: AddrRange = [prev.addr, prev.endAddr];
           const test = new BinaryExpr(
@@ -1677,7 +1665,8 @@ export class InstructionMapper {
       if (
         cmp.left instanceof IRRegister &&
         [8, 16, 32, 64].includes(cmp.left.size) &&
-        (this.ctx.callArgRecovery.recompile || prev.mnemonic === "cmn")
+        (this.ctx.callArgRecovery.recompile ||
+          cmp.kind === ComparisonKind.SignedThreshold)
       ) {
         const relation = conditionCodeToOperator(code);
         if (relation) {
@@ -1833,62 +1822,6 @@ export class InstructionMapper {
           );
       }
       return undefined;
-    }
-    return undefined;
-  }
-
-  /**
-   * The two values a flag setter compares: `cmp a, b`, or a subtraction that
-   * keeps its result (`subs Rd,Rn,Rm`, x86 `sub a, b`), which sets the flags
-   * exactly like the compare of its operands while also overwriting the
-   * destination.
-   */
-  private parseCmp(
-    inst: IRInstruction,
-    code = "eq",
-  ):
-    | {
-      left: IROperand;
-      right: IROperand;
-      writesResult?: boolean;
-      bitTest?: boolean;
-      floating?: boolean;
-    }
-    | undefined {
-    const operands = inst.operands ?? [];
-    if (inst.opcode === IROpcode.Cmp) {
-      const mnemonic = inst.mnemonic?.toLowerCase();
-      if (
-        (mnemonic === "fcmp" || mnemonic === "fcmpe") && operands.length >= 2
-      ) {
-        return { left: operands[0], right: operands[1], floating: true };
-      }
-      if (mnemonic === "cmn") {
-        const right = cmnThreshold(inst, code);
-        return right ? { left: operands[0], right } : undefined;
-      }
-      if (mnemonic && !["cmp", "tst", "test"].includes(mnemonic)) {
-        return undefined;
-      }
-      return operands.length >= 2
-        ? {
-          left: operands[0],
-          right: operands[1],
-          bitTest: mnemonic === "tst" || mnemonic === "test",
-        }
-        : undefined;
-    }
-    if (
-      inst.setsFlags && inst.expr instanceof AssignExpression &&
-      inst.expr.src instanceof BinaryOpExpression &&
-      inst.expr.src.op === BinaryOperator.Sub && operands.length >= 2
-    ) {
-      const three = operands.length >= 3;
-      return {
-        left: three ? operands[1] : operands[0],
-        right: three ? operands[2] : operands[1],
-        writesResult: true,
-      };
     }
     return undefined;
   }
@@ -2421,14 +2354,14 @@ export class InstructionMapper {
       const code = recovery.conditionCode(branch);
       const armResult = fact.cmpIdx < index &&
         (code === "eq" || code === "ne") &&
-        this.armFlagResult(fact.cmp);
+        armFlagResult(fact.cmp);
       let producerStart = fact.cmpIdx;
       let compound = false;
       if (fact.cmp.mnemonic?.toLowerCase() === "ccmp") {
         const previous = recovery.nearestCompareBefore(fact.cmpIdx);
         if (
           previous?.inst.opcode === IROpcode.Cmp &&
-          this.parseCmp(previous.inst) &&
+          selectComparison(previous.inst) &&
           !instructionHasStateBarrier(fact.cmp) && !fact.cmp.unlifted?.length
         ) {
           producerStart = previous.idx;
@@ -2527,7 +2460,7 @@ export class InstructionMapper {
           )
         ) &&
         (fact.cmpIdx === index || compound || storedZeroTest ||
-          this.parseCmp(fact.cmp) !== undefined ||
+          selectComparison(fact.cmp) !== undefined ||
           /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&
         !(memoryRead &&
           between.some((inst) => instructionExprs(inst).some(writesMemory))) &&

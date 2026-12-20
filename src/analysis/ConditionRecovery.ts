@@ -32,15 +32,16 @@ import {
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import {
-  cmnThreshold,
   overflowExpression,
   signedArmWord,
 } from "../semantics/ArmPredicates.ts";
 export { overflowExpression };
 import {
+  cmnThreshold,
   conditionCodeToOperator,
   flagComparison,
   isCompareBranchMnemonic,
+  isConditionalCompare,
   normalizeMnemonic,
   selectConditionCode,
   zeroBranchOperator,
@@ -292,7 +293,7 @@ export class ConditionRecovery {
   ): BinaryExpr | undefined {
     // A guarded FP compare on its own does not describe the flags.
     if (cmp.mnemonic === "fccmp" || cmp.mnemonic === "fccmpe") return;
-    if (this.isConditionalCompare(cmp)) {
+    if (isConditionalCompare(cmp)) {
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
     const code = this.conditionCode(consumer);
@@ -635,12 +636,6 @@ export class ConditionRecovery {
     }
   }
 
-  /** arm64 ccmp/ccmn: how clang encodes short-circuit && and ||. */
-  private isConditionalCompare(inst: IRInstruction): boolean {
-    const m = normalizeMnemonic(inst.mnemonic || "");
-    return m === "ccmp" || m === "ccmn" || m === "fccmp" || m === "fccmpe";
-  }
-
   /**
    * `cmp A; ccmp B, C, #nzcv, cc1; <consumer cc2>` evaluates to
    * `(A cc1) ? (B cc2 C) : (nzcv satisfies cc2)`, i.e. a short-circuit
@@ -663,7 +658,7 @@ export class ConditionRecovery {
     if (ccmpIdx < 0) return undefined;
     const prev = this.nearestCompareBefore(ccmpIdx);
     if (!prev) return undefined;
-    const prevOps = this.isConditionalCompare(prev.inst)
+    const prevOps = isConditionalCompare(prev.inst)
       ? undefined
       : this.compareOperands(prev.inst);
     if (!prevOps) return undefined;
@@ -787,7 +782,7 @@ export class ConditionRecovery {
       if (!inst) continue;
       if (
         inst.opcode === IROpcode.Cmp ||
-        this.isConditionalCompare(inst) ||
+        isConditionalCompare(inst) ||
         this.compareOperands(inst) !== undefined
       ) {
         return { inst, idx: i };

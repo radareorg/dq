@@ -14,6 +14,7 @@ import {
   ConstantExpression,
   hasFixedBaseOffset,
   instructionExprs,
+  instructionHasStateBarrier,
   IRConstant,
   type IRExpression,
   type IRInstruction,
@@ -171,6 +172,120 @@ const ZERO_BRANCHES = new Map<string, BinaryOperator>([
 /** The taken edge compares the first operand directly with zero. */
 export function zeroBranchOperator(mnemonic?: string) {
   return mnemonic ? ZERO_BRANCHES.get(normalizeMnemonic(mnemonic)) : undefined;
+}
+
+/** arm64 ccmp/ccmn: how clang encodes short-circuit && and ||. */
+export function isConditionalCompare(inst: IRInstruction): boolean {
+  const m = normalizeMnemonic(inst.mnemonic || "");
+  return m === "ccmp" || m === "ccmn" || m === "fccmp" || m === "fccmpe";
+}
+
+// AArch64 Z and N test the stored result. Replaying a load through its
+// overwritten base or looking past a call can compare a stale value.
+export function armFlagResult(prev: IRInstruction): IRRegister | undefined {
+  if (!prev.setsFlags || prev.sourceStatement) return;
+  const dst = prev.operands[0];
+  if (
+    prev.unlifted?.length || instructionHasStateBarrier(prev) ||
+    !(prev.expr instanceof AssignExpression) ||
+    !(prev.expr.dst instanceof RegisterExpression) ||
+    !(prev.expr.src instanceof BinaryOpExpression) ||
+    !(dst instanceof IRRegister) || !/^[wx]\d+$/.test(dst.name) ||
+    dst.size !== (dst.name[0] === "w" ? 32 : 64) ||
+    prev.expr.dst.register.name !== dst.name ||
+    instructionExprs(prev).length !== 1 ||
+    !(prev.mnemonic === "subs" && prev.expr.src.op === BinaryOperator.Sub ||
+      prev.mnemonic === "adds" && prev.expr.src.op === BinaryOperator.Add ||
+      prev.mnemonic === "ands" && prev.expr.src.op === BinaryOperator.And)
+  ) return;
+  return dst;
+}
+
+// CMN sets the flags for a sum. For a small positive immediate, signed
+// ordering and equality are the same as comparing against its negation.
+export function cmnThreshold(
+  inst: IRInstruction,
+  code: string,
+): IRConstant | undefined {
+  const [lhs, rhs] = inst.operands;
+  if (
+    inst.mnemonic !== "cmn" || !inst.setsFlags || inst.operands.length !== 2 ||
+    !(lhs instanceof IRRegister) || !(rhs instanceof IRConstant) ||
+    !/^(?:eq|ne|lt|ge|gt|le)$/.test(code)
+  ) return;
+  const n = Number(rhs.value);
+  if (!Number.isSafeInteger(n) || n < 0 || n >= 2 ** (lhs.size - 1)) return;
+  return new IRConstant(-n, lhs.size);
+}
+
+export enum ComparisonKind {
+  Integer,
+  Floating,
+  SignedThreshold,
+  BitTest,
+  SignedZeroTest,
+  Subtract,
+}
+
+/**
+ * The two values a flag setter compares: `cmp a, b`, or a subtraction that
+ * keeps its result (`subs Rd,Rn,Rm`, x86 `sub a, b`), which sets the flags
+ * exactly like the compare of its operands while also overwriting the
+ * destination.
+ */
+export function selectComparison(
+  inst: IRInstruction,
+  code = "eq",
+): { left: IROperand; right: IROperand; kind: ComparisonKind } | undefined {
+  const operands = inst.operands ?? [];
+  if (inst.opcode === IROpcode.Cmp) {
+    const mnemonic = inst.mnemonic?.toLowerCase();
+    if (
+      (mnemonic === "fcmp" || mnemonic === "fcmpe") && operands.length >= 2
+    ) {
+      return {
+        left: operands[0],
+        right: operands[1],
+        kind: ComparisonKind.Floating,
+      };
+    }
+    if (mnemonic === "cmn") {
+      const right = cmnThreshold(inst, code);
+      return right
+        ? { left: operands[0], right, kind: ComparisonKind.SignedThreshold }
+        : undefined;
+    }
+    if (mnemonic === "tst" || mnemonic === "test") {
+      const [left, right] = operands;
+      if (!left || !right) return;
+      return {
+        left,
+        right,
+        kind: mnemonic === "test" &&
+            left instanceof IRRegister && right instanceof IRRegister &&
+            sameRegisterRead(left, right)
+          ? ComparisonKind.SignedZeroTest
+          : ComparisonKind.BitTest,
+      };
+    }
+    if (mnemonic && mnemonic !== "cmp") return;
+    const pair = flagComparison(inst);
+    return pair &&
+      { left: pair[0], right: pair[1], kind: ComparisonKind.Integer };
+  }
+  if (
+    inst.setsFlags && inst.expr instanceof AssignExpression &&
+    inst.expr.src instanceof BinaryOpExpression &&
+    inst.expr.src.op === BinaryOperator.Sub && operands.length >= 2
+  ) {
+    const three = operands.length >= 3;
+    return {
+      left: three ? operands[1] : operands[0],
+      right: three ? operands[2] : operands[1],
+      kind: ComparisonKind.Subtract,
+    };
+  }
+  return undefined;
 }
 
 /** Decode the operands actually compared by a flag-only instruction.
