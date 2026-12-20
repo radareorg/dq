@@ -1,3 +1,4 @@
+import { variableWrite } from "../ast/AstTraversal.ts";
 import { isBooleanOperator } from "../ast/Condition.ts";
 import { type FixedAddress, FixedAddresses } from "../ir/Storage.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
@@ -247,17 +248,7 @@ export class TypePropagator {
     // A reused machine register may carry a pointer after an integer
     // initializer. Its C storage must hold both without narrowing host pointers.
     walkAst(fn.body, (node) => {
-      const name =
-        node instanceof AssignmentNode && node.target instanceof VarRefExpr
-          ? node.target.name
-          : node instanceof VariableDeclNode
-          ? node.name
-          : undefined;
-      const value = node instanceof AssignmentNode
-        ? node.value
-        : node instanceof VariableDeclNode
-        ? node.initializer
-        : undefined;
+      const { name, value } = variableWrite(node) ?? {};
       const declaration = name && this.declarations.get(name);
       if (
         declaration && this.typeSize(declaration.typeDesc) < 64 && name &&

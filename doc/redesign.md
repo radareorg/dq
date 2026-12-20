@@ -6,8 +6,8 @@
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
-**Next up** — Check the remaining comparisons of printed values, starting
-with ARM floating-point conditions. The [follow-up work](#follow-up-work)
+**Next up** — Finish the renderer audit and verify remaining raw metadata
+boundaries. The [follow-up work](#follow-up-work)
 is tracked separately. TI timing and SM110 lane behavior still need
 independent traces before changing their unknown effects.
 
@@ -789,7 +789,7 @@ change starts with a failing example or redundant code that can be removed.
 | Priority | Finding and progress | Next check |
 | --- | --- | --- |
 | 1 · Done | C pointer and scalar widths now come from the target tables for typed memory. Stack arrays, ordinary arrays and reconstructed fields share the stride calculation. | Keep the [target layout tests](../test/target-layout-test.ts) for ILP32, LP64, LLP64 and missing widths. See the [limits below](#width-and-identity-review). |
-| 2 · In progress | Go aggregate recovery and Hermes iteration no longer compare printed expressions. `ArmVfp`, `SwiftABI`, `DalvikExceptions` and C++ exception selectors still do. | Test two floating-point reads with the same spelling and different provenance. Check unordered comparisons and NaNs before folding a condition. For handler tails compare the effects that would be removed. |
+| 2 · Done | Go, Hermes, ARM VFP, Swift ABI, Dalvik cleanup and C++ selectors use typed operands. | Keep reads, storage and copied effects distinct. Test matching text with conflicting provenance, widths and targets. |
 | 3 · In progress | Struct rows now have one decoded layout per metadata snapshot. `Radare2Interface`, `Radare2Client` and `MetadataContext` still expose raw register and symbol metadata through `any`. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
 | 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
 | 5 | `AstTraversal` maintains separate child and writable slot walks. Handwritten walks have already missed catch clauses and mutated frozen metadata. | Compare visit order for read and rewrite walks on nested handlers, composite fields and switch guards. Reuse the child definitions and remove untyped parent access without allocating a new tree. |
@@ -3283,3 +3283,19 @@ skips, 60 round trips, 336 rebuilt program runs and the runtime checks.
 Go runtime and aggregate tests passed on Darwin ARM64 and Linux AMD64.
 CFabric plugin loading and native parity passed. All 773 lines of the
 local bundle's /bin/ls output matched the previous series byte for byte.
+
+### Renderer audit · Effects, arguments and identity
+
+An unread Kotlin array lost an effectful element. Use the same effect walk
+for both Kotlin stages and IL2CPP, with explicit policies for loads and
+intrinsics. Decode Dalvik register lists once and project high words only
+on the register path. JVM stack arguments already represent whole values.
+
+Share continue detection across Rust, Swift and Kotlin. In a lowered Kotlin
+loop a one-shot body lets continue reach the update after cleanup. Compute
+counted ranges after mutable hooks so a replaced bound is visible.
+
+ARM comparisons require matching read provenance and both ordered operands.
+Swift tests the same relation for split values. C++ compares selector
+storage and Dalvik compares copied cleanup operations, including call targets.
+The focused integration run passed 44 Java, Kotlin, C++ and Swift cases.

@@ -8,10 +8,12 @@ import {
 } from "../src/ast/Condition.ts";
 import {
   BinaryExpr,
+  CallExpr,
   ConstExpr,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { sameAstValue } from "../src/ast/ValueEquality.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -81,4 +83,27 @@ assert(
   "negating a floating relation preserves the unordered NaN case",
   invertCondition(ordered) === undefined &&
     negated instanceof UnaryExpr && negated.operand === ordered,
+);
+
+const later = new VarRefExpr([2, 3], "value");
+assert(
+  "separate reads share storage but not provenance",
+  !sameAstValue(variable, later) && sameAstValue(variable, later, "storage"),
+);
+const first = new CallExpr(range, "cleanup", [variable]),
+  second = new CallExpr(range, "cleanup", [later]);
+first.targetAddr = 1;
+second.targetAddr = 2;
+assert(
+  "same displayed handler name with a different target is not a copy",
+  !sameAstValue(first, second, "copy"),
+);
+second.targetAddr = 1;
+assert(
+  "matched cleanup calls are copies but not interchangeable values",
+  sameAstValue(first, second, "copy") && !sameAstValue(first, second),
+);
+assert(
+  "negative zero retains its sign",
+  !sameAstValue(new ConstExpr(range, -0), new ConstExpr(range, 0)),
 );

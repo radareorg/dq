@@ -7,6 +7,7 @@ import {
   CastExpr,
   ConditionalExpr,
   ConstExpr,
+  ExprNode,
   FunctionNode,
   IfNode,
   ReturnNode,
@@ -20,7 +21,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -63,9 +64,12 @@ function effects(esil: string): AstNode[] {
   });
 }
 const ref = (name: string) => new VarRefExpr(r, name);
-const not = (value: any) => new UnaryExpr(r, UnaryOperator.LogicalNot, value);
-const and = (a: any, b: any) => new BinaryExpr(r, BinaryOperator.And, a, b);
-const or = (a: any, b: any) => new BinaryExpr(r, BinaryOperator.Or, a, b);
+const not = (value: ExprNode) =>
+  new UnaryExpr(r, UnaryOperator.LogicalNot, value);
+const and = (a: ExprNode, b: ExprNode) =>
+  new BinaryExpr(r, BinaryOperator.And, a, b);
+const or = (a: ExprNode, b: ExprNode) =>
+  new BinaryExpr(r, BinaryOperator.Or, a, b);
 const xor = () => new BinaryExpr(r, BinaryOperator.Xor, ref("nf"), ref("vf"));
 const conditions = {
   eq: () => ref("zf"),
@@ -88,22 +92,27 @@ function bits(value: number): number {
   view.setFloat32(0, value, true);
   return view.getUint32(0, true);
 }
-function sample(a: number, b: number, condition: () => any): FunctionNode {
+function sample(a: number, b: number, condition: () => ExprNode): FunctionNode {
   return new FunctionNode(
     r,
     "compare",
-    { name: "compare", returnType: { name: "int32_t" }, parameters: [] } as any,
+    {
+      kind: TypeKind.Function,
+      name: "compare",
+      returnType: { name: "int32_t" },
+      parameters: [],
+    },
     new BlockNode(r, [
       new VariableDeclNode(
         r,
         "s0",
-        TypeInfo.integer(32) as any,
+        TypeInfo.integer(32),
         new ConstExpr(r, bits(a)),
       ),
       new VariableDeclNode(
         r,
         "s1",
-        TypeInfo.integer(32) as any,
+        TypeInfo.integer(32),
         new ConstExpr(r, bits(b)),
       ),
       ...effects(cmp),
@@ -119,7 +128,7 @@ function sample(a: number, b: number, condition: () => any): FunctionNode {
 }
 function evaluate(fn: FunctionNode): number {
   const variables = new Map<string, number>([["fpscr", 0x12345]]);
-  const value = (node: any): number => {
+  const value = (node: AstNode | undefined): number => {
     if (node instanceof ConstExpr) return Number(node.value);
     if (node instanceof VarRefExpr) return variables.get(node.name)!;
     if (node instanceof CastExpr) {
@@ -229,4 +238,26 @@ for (const [condition, make] of Object.entries(conditions)) {
   console.log(
     "PASS explicit FPSCR reads keep the original status-register representation",
   );
+}
+
+{
+  const fn = sample(1, 2, conditions.gt);
+  const fpscr = fn.body.statements[2];
+  if (
+    !(fpscr instanceof AssignmentNode && fpscr.value instanceof BinaryExpr &&
+      fpscr.value.right instanceof ConditionalExpr &&
+      fpscr.value.right.whenTrue instanceof ConditionalExpr &&
+      fpscr.value.right.whenTrue.condition instanceof BinaryExpr)
+  ) throw Error("missing comparison");
+  const read = fpscr.value.right.whenTrue.condition.left;
+  if (!(read instanceof CallExpr)) throw Error("missing f2d");
+  read.args[0].addrRange = [0x9000, 0x9004];
+  recoverArmVfpValues(fn);
+  if (
+    !countAst(
+      fn.body,
+      (node) => node instanceof VarRefExpr && node.name === "fpscr",
+    )
+  ) throw Error("merged unrelated floating reads");
+  console.log("PASS mismatched floating operand provenance");
 }

@@ -1,3 +1,4 @@
+import { sameAstValue } from "../ast/ValueEquality.ts";
 // Swift ABI value semantics shared by IR/AST recovery. This module describes
 // how Swift values occupy machine words; it does not decide when the Swift
 // language backend is active or how recovered expressions are rendered.
@@ -157,8 +158,7 @@ export function decodeSwiftSmallString(
 export function lowerSwiftSmallStringValue(
   data: ExprNode,
   discriminator: ExprNode,
-  sameCondition: (left: ExprNode, right: ExprNode) => boolean =
-    equivalentCondition,
+  sameCondition: (left: ExprNode, right: ExprNode) => boolean = sameAstValue,
 ): ExprNode | undefined {
   if (
     data.kind === AstKind.Conditional &&
@@ -340,14 +340,6 @@ function unsignedWord(value: number | bigint): bigint | undefined {
   const integer = BigInt(value);
   if (integer < -(1n << 63n) || integer > WORD_MASK) return undefined;
   return integer & WORD_MASK;
-}
-
-function equivalentCondition(left: ExprNode, right: ExprNode): boolean {
-  if (left === right) return true;
-  return left.kind === right.kind &&
-    left.addrRange[0] === right.addrRange[0] &&
-    left.addrRange[1] === right.addrRange[1] &&
-    left.toString() === right.toString();
 }
 
 function span(left: ExprNode, right: ExprNode): [number, number] {

@@ -1,3 +1,4 @@
+import { sameAstValue } from "../ast/ValueEquality.ts";
 // Dalvik try/catch/finally structuring.
 //
 // A DEX method carries a try table: protected ranges with typed handlers and
@@ -15,6 +16,7 @@ import {
   AstNode,
   BlockNode,
   cloneAst,
+  ExprStmtNode,
   GotoNode,
   ThrowNode,
   TryNode,
@@ -190,7 +192,16 @@ function rethrowsOwn(body: AstNode[], variable: string | undefined): boolean {
 
 function sameStatements(a: AstNode[], b: AstNode[]): boolean {
   return a.length === b.length &&
-    a.every((stmt, index) => stmt.toString() === b[index].toString());
+    a.every((stmt, index) => {
+      const other = b[index];
+      if (stmt instanceof ExprStmtNode && other instanceof ExprStmtNode) {
+        return sameAstValue(stmt.expr, other.expr, "copy");
+      }
+      return stmt instanceof AssignmentNode &&
+        other instanceof AssignmentNode &&
+        sameAstValue(stmt.target, other.target, "storage") &&
+        sameAstValue(stmt.value, other.value, "copy");
+    });
 }
 
 function isPureAssignment(stmt: AstNode | undefined): boolean {

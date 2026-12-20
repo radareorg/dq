@@ -1,3 +1,4 @@
+import { sameAstValue } from "../ast/ValueEquality.ts";
 import {
   AssignmentNode,
   AstNode,
@@ -23,6 +24,7 @@ import {
   countAst,
   rewriteExpressions,
   variableReadNames,
+  variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -86,17 +88,7 @@ export function recoverArmVfpValues(
         Number((node.args[1] as ConstExpr).value),
       );
     }
-    const target =
-      node instanceof AssignmentNode && node.target instanceof VarRefExpr
-        ? node.target.name
-        : node instanceof VariableDeclNode
-        ? node.name
-        : undefined;
-    const source = node instanceof AssignmentNode
-      ? node.value
-      : node instanceof VariableDeclNode
-      ? node.initializer
-      : undefined;
+    const { name: target, value: source } = variableWrite(node) ?? {};
     if (
       target && /^[sd]\d+$/.test(target) && source instanceof CallExpr &&
       conversion(source, "d2f")
@@ -164,7 +156,7 @@ export function recoverArmVfpValues(
       ) return node.args[0];
       return new CastExpr(
         node.addrRange,
-        floatType(Number((node.args[1] as ConstExpr).value)) as any,
+        floatType(Number((node.args[1] as ConstExpr).value)),
         node.args[0],
       );
     }
@@ -221,16 +213,11 @@ export function recoverArmVfpValues(
     return node;
   });
   walkAst(fn.body, (node) => {
-    const target =
-      node instanceof AssignmentNode && node.target instanceof VarRefExpr
-        ? node.target.name
-        : node instanceof VariableDeclNode
-        ? node.name
-        : undefined;
+    const target = variableWrite(node)?.name;
     const bits = target && registers.get(target);
     if (!bits) return;
     if (node instanceof VariableDeclNode) {
-      node.typeDesc = floatType(bits) as any;
+      node.typeDesc = floatType(bits);
       if (node.initializer) {
         node.initializer = fromBits(node.initializer as ExprNode, bits);
       }
@@ -239,7 +226,7 @@ export function recoverArmVfpValues(
     }
   });
   if (
-    (fn.signature as any).returnTypeSource === "r2" &&
+    fn.signature.returnTypeSource === "r2" &&
     /^u?int\d*_t$|^int$|^unsigned int$/.test(fn.signature.returnType.name)
   ) {
     walkAst(fn.body, (node) => {
@@ -306,24 +293,22 @@ function comparison(
   const a = less.condition.left, b = less.condition.right;
   if (containsObservableEffect(a) || containsObservableEffect(b)) return;
   if (
-    equal.condition.left.toString() !== a.toString() ||
-    equal.condition.right.toString() !== b.toString()
+    !sameAstValue(equal.condition.left, a) ||
+    !sameAstValue(equal.condition.right, b)
   ) return;
   const ordered = flags.condition;
-  const selfEqual = (node: ExprNode) =>
+  const selfEqual = (node: ExprNode): node is BinaryExpr =>
     node instanceof BinaryExpr && node.op === "==" &&
-    node.left.toString() === node.right.toString();
+    sameAstValue(node.left, node.right);
   if (
     !(ordered instanceof BinaryExpr) || ordered.op !== "&" ||
     !selfEqual(ordered.left) || !selfEqual(ordered.right)
   ) return;
-  const operands = [
-    (ordered.left as BinaryExpr).left.toString(),
-    (ordered.right as BinaryExpr).left.toString(),
-  ];
-  if (!operands.includes(a.toString()) || !operands.includes(b.toString())) {
-    return;
-  }
+  const x = ordered.left.left, y = ordered.right.left;
+  if (
+    !(sameAstValue(x, a) && sameAstValue(y, b) ||
+      sameAstValue(x, b) && sameAstValue(y, a))
+  ) return;
   return { left: a, right: b };
 }
 function flagMask(node: ExprNode): number | undefined {
@@ -435,7 +420,7 @@ function recoverVfpConditions(fn: FunctionNode): void {
       names.add(name);
       state.predicates.set(mask, name);
       state.definitions.push(
-        new VariableDeclNode(range, name, TypeInfo.boolean() as any, value!),
+        new VariableDeclNode(range, name, TypeInfo.boolean(), value!),
       );
     }
     return new VarRefExpr(range, name, TypeInfo.boolean());
@@ -590,17 +575,7 @@ function recoverVfpConditions(fn: FunctionNode): void {
     const reads = variableReadNames(body);
     const prune = (block: BlockNode) => {
       block.statements = block.statements.filter((node) => {
-        const name =
-          node instanceof AssignmentNode && node.target instanceof VarRefExpr
-            ? node.target.name
-            : node instanceof VariableDeclNode
-            ? node.name
-            : undefined;
-        const value = node instanceof AssignmentNode
-          ? node.value
-          : node instanceof VariableDeclNode
-          ? node.initializer
-          : undefined;
+        const { name, value } = variableWrite(node) ?? {};
         if (
           name && /^(?:fpscr|[nzcv]f|vfp_condition_\d+)$/.test(name) &&
           !reads.has(name) && (!value || !containsObservableEffect(value))

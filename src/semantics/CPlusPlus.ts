@@ -1,3 +1,4 @@
+import { sameAstValue } from "../ast/ValueEquality.ts";
 // Source-level cleanup for Itanium/MSVC C++ runtime calls.
 
 import {
@@ -19,6 +20,7 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -688,7 +690,7 @@ type DispatchSplit = {
   /** Addresses jumped to by sibling pads that share this dispatch. */
   entryAddresses: Set<number>;
   /** Rendered name of the spilled selector slot, e.g. `*(fp - 28)`. */
-  selectorSlot: string | undefined;
+  selectorSlot: MemExpr | undefined;
 };
 
 function splitDispatchPad(
@@ -704,7 +706,7 @@ function splitDispatchPad(
   // The selector value feeding the first comparison identifies the spilled
   // selector slot; assignments touching it are routing, not source code.
   const selectorSlot = selectorSlotBeforeDispatch(statements, dispatchIndex);
-  const taint = new Set<string>();
+  const taint = new Set<AstNode>();
   if (selectorSlot) taint.add(selectorSlot);
 
   const entryAddresses = new Set<number>();
@@ -756,7 +758,7 @@ function splitDispatchPad(
 function matchDispatchChain(
   node: IfNode,
   clauses: TryNode["catchClauses"],
-  taint: Set<string>,
+  taint: Set<AstNode>,
   branches: Map<string, AstNode[]>,
 ): boolean {
   const compare = dispatchComparison(node.condition);
@@ -836,78 +838,58 @@ function dispatchComparison(
 function selectorSlotBeforeDispatch(
   statements: AstNode[],
   dispatchIndex: number,
-): string | undefined {
+): MemExpr | undefined {
   for (let index = dispatchIndex - 1; index >= 0; index--) {
-    const statement = statements[index];
-    if (statement.kind !== AstKind.Assignment) continue;
-    const assignment = statement as AssignmentNode;
+    const stmt = statements[index];
     if (
-      assignment.target.kind === AstKind.VarRef &&
-      assignment.value.kind === AstKind.Deref
-    ) {
-      return assignment.value.toString();
-    }
+      stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
+      stmt.value instanceof MemExpr
+    ) return stmt.value;
   }
-  return undefined;
 }
 
-/**
- * Whether the statement only routes the selector value: an assignment whose
- * source is tainted by the selector slot or whose target already is. Tainted
- * target names propagate so copy chains (`x8 = *(slot); v = x8; x8 = v - 2`)
- * disappear entirely.
- */
-function isSelectorPlumbing(statement: AstNode, taint: Set<string>): boolean {
-  if (statement.kind !== AstKind.Assignment) return false;
-  const assignment = statement as AssignmentNode;
-  const reads = expressionIdentifiers(assignment.value);
-  const tainted = reads.some((name) => taint.has(name)) ||
-    taint.has(assignment.value.toString());
-  const targetName = assignment.target.kind === AstKind.VarRef
-    ? (assignment.target as VarRefExpr).name
-    : assignment.target.toString();
-  if (tainted) {
-    taint.add(targetName);
+function sameSlot(a: AstNode, b: AstNode): boolean {
+  if (a instanceof MemExpr && b instanceof MemExpr) {
+    return !a.hardwareRegister && !b.hardwareRegister &&
+      a.typeInfo?.size === b.typeInfo?.size &&
+      sameAstValue(a.expr, b.expr, "storage");
+  }
+  return a instanceof VarRefExpr && b instanceof VarRefExpr &&
+    a.name === b.name;
+}
+
+function isSelectorPlumbing(statement: AstNode, taint: Set<AstNode>): boolean {
+  if (!(statement instanceof AssignmentNode)) return false;
+  const { target, value } = statement;
+  const find = (node: AstNode) =>
+    [...taint].find((slot) => sameSlot(node, slot));
+  const reads = (node: AstNode): boolean => {
+    if (node instanceof BinaryExpr) {
+      return reads(node.left) || reads(node.right);
+    }
+    if (node instanceof UnaryExpr) return reads(node.operand);
+    if (node instanceof CastExpr) return reads(node.expr);
+    return !!find(node);
+  };
+  const existing = find(target);
+  if (reads(value)) {
+    if (!existing) taint.add(target);
     return true;
   }
-  if (taint.has(targetName)) {
-    if (assignment.target.kind === AstKind.Deref) {
-      // A spill INTO the selector slot is routing; the slot still carries
-      // the selector afterwards.
-      return true;
-    }
-    // A fresh write into a tainted register ends its selector role.
-    taint.delete(targetName);
-  }
+  if (existing instanceof MemExpr) return true;
+  if (existing) taint.delete(existing);
   return false;
 }
 
 function stripSelectorPlumbing(
   statements: AstNode[],
-  taint: Set<string>,
+  taint: Set<AstNode>,
 ): AstNode[] {
   const kept: AstNode[] = [];
   for (const statement of statements) {
     if (!isSelectorPlumbing(statement, taint)) kept.push(statement);
   }
   return kept;
-}
-
-/** Identifier-ish leaves of an expression, e.g. `x8`, `*(fp - 28)`. */
-function expressionIdentifiers(node: AstNode | undefined): string[] {
-  if (!node) return [];
-  if (node.kind === AstKind.VarRef) return [(node as VarRefExpr).name];
-  if (node.kind === AstKind.Deref) return [node.toString()];
-  if (node.kind === AstKind.Binary) {
-    return [
-      ...expressionIdentifiers((node as BinaryExpr).left),
-      ...expressionIdentifiers((node as BinaryExpr).right),
-    ];
-  }
-  if (node.kind === AstKind.Unary || node.kind === AstKind.Cast) {
-    return expressionIdentifiers((node as any).operand ?? (node as any).expr);
-  }
-  return [];
 }
 
 function endsInTerminator(statements: AstNode[]): boolean {
@@ -925,10 +907,8 @@ function endsInTerminator(statements: AstNode[]): boolean {
 function padPreambleBeforeJump(
   pad: BlockNode,
   entryAddresses: Set<number>,
-  selectorSlot: string | undefined,
+  selectorSlot: MemExpr | undefined,
 ): AstNode[] | undefined {
-  const taint = new Set<string>();
-  if (selectorSlot) taint.add(selectorSlot);
   const kept: AstNode[] = [];
   let jumped = false;
   for (const statement of pad.statements) {
@@ -957,12 +937,11 @@ function padPreambleBeforeJump(
 /** A write into the shared dispatch's spilled selector slot, or its feeder. */
 function isSelectorSpill(
   statement: AstNode,
-  selectorSlot: string | undefined,
+  selectorSlot: MemExpr | undefined,
 ): boolean {
   if (!selectorSlot || statement.kind !== AstKind.Assignment) return false;
   const assignment = statement as AssignmentNode;
-  return assignment.target.kind === AstKind.Deref &&
-    assignment.target.toString() === selectorSlot;
+  return sameSlot(assignment.target, selectorSlot);
 }
 
 function isCallStatement(statement: AstNode): boolean {
