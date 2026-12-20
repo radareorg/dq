@@ -1,3 +1,4 @@
+import { Decompiler } from "../src/engine/Decompiler.ts";
 import { testClient } from "./harness/client.ts";
 import { visitEntryReads } from "../src/analysis/EntryRegisters.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
@@ -63,7 +64,7 @@ assert(
   queries.filter((q) => q.startsWith("ar ")).join(",") === "ar tp,ar gp",
 );
 const configured = client.getExternalFacts();
-const evidence = new IRBuilder(testClient({
+const evidenceHost = testClient({
   getRegisterProfile: () => profile,
   getExternalFacts: () => ({
     ...configured,
@@ -89,7 +90,15 @@ const evidence = new IRBuilder(testClient({
       succs: [],
     }],
   }),
-})).buildIRForFunctionAt(0x1000)!;
+});
+const result = new Decompiler(evidenceHost, "c").decompileAt(0x1000);
+const evidence = result.ir;
+assert(
+  "assumption and symbol reach the function header",
+  result.renderer.generateFunction(result.ast).split("\n").some((line) =>
+    line.includes("{ /* assume gp=0x1800000 (anal.gp) -> sym.pool")
+  ),
+);
 assert(
   "only used assumptions retain their source and exact symbol",
   evidence.factNotes.join() === "assume gp=0x1800000 (anal.gp) -> sym.pool",
