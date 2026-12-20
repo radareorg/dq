@@ -11,8 +11,8 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  someIRExpression,
   TypeInfo,
-  walkIRExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { sameRegisterRead } from "../ir/Storage.ts";
@@ -138,20 +138,15 @@ export function recoverVoidReturn(
       ) {
         return;
       }
-      let writesResult = false;
-      for (const effect of effects) {
-        walkIRExpression(effect, {
-          visitExpression(expr) {
-            if (!(expr instanceof AssignExpression)) return;
-            const dst = expr.dst instanceof RegisterExpression
-              ? expr.dst.register
-              : expr.dst;
-            if (dst instanceof IRRegister && resultRegisters.has(dst.name)) {
-              writesResult = true;
-            }
-          },
-        });
-      }
+      const writesResult = effects.some((effect) =>
+        someIRExpression(effect, (expr) => {
+          if (!(expr instanceof AssignExpression)) return false;
+          const dst = expr.dst instanceof RegisterExpression
+            ? expr.dst.register
+            : expr.dst;
+          return dst instanceof IRRegister && resultRegisters.has(dst.name);
+        })
+      );
       if (
         writesResult && !guardedPointerLoad(block, inst, result, arch, r2)
       ) return;

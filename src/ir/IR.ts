@@ -940,41 +940,54 @@ export function temporaryRegisters(fn: IRFunction): Map<string, number> {
 }
 
 export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
-  v.visitExpression?.(expr);
+  someIRExpression(expr, (node) => {
+    v.visitExpression?.(node);
+    return false;
+  });
+}
+
+/** Preorder search. Return the match directly through the recursion so
+ * callers need neither a mutable visitor flag nor a second tree walk. */
+export function someIRExpression(
+  expr: IRExpression,
+  test: (value: IRExpression) => boolean,
+): boolean {
+  if (test(expr)) return true;
   if (expr instanceof UnaryOpExpression) {
-    walkIRExpression(expr.operand, v);
-  } else if (expr instanceof BinaryOpExpression) {
-    walkIRExpression(expr.left, v);
-    walkIRExpression(expr.right, v);
-  } else if (expr instanceof AssignExpression) {
-    // dst may be operand or expression
-    if (expr.dst instanceof IRExpression) walkIRExpression(expr.dst, v);
-    walkIRExpression(expr.src, v);
-  } else if (expr instanceof ConditionalExpression) {
-    walkIRExpression(expr.condition, v);
-    walkIRExpression(expr.whenTrue, v);
-    walkIRExpression(expr.whenFalse, v);
-  } else if (expr instanceof ConditionalEffectExpression) {
-    walkIRExpression(expr.condition, v);
-    for (const effect of expr.whenTrue) walkIRExpression(effect, v);
-    for (const effect of expr.whenFalse) walkIRExpression(effect, v);
+    return someIRExpression(expr.operand, test);
+  }
+  if (expr instanceof BinaryOpExpression) {
+    return someIRExpression(expr.left, test) ||
+      someIRExpression(expr.right, test);
+  }
+  if (expr instanceof AssignExpression) {
+    return expr.dst instanceof IRExpression &&
+        someIRExpression(expr.dst, test) ||
+      someIRExpression(expr.src, test);
+  }
+  if (expr instanceof ConditionalExpression) {
+    return someIRExpression(expr.condition, test) ||
+      someIRExpression(expr.whenTrue, test) ||
+      someIRExpression(expr.whenFalse, test);
+  }
+  if (expr instanceof ConditionalEffectExpression) {
+    if (someIRExpression(expr.condition, test)) return true;
+    for (const effect of expr.whenTrue) {
+      if (someIRExpression(effect, test)) return true;
+    }
+    for (const effect of expr.whenFalse) {
+      if (someIRExpression(effect, test)) return true;
+    }
   } else if (expr instanceof ConversionExpression) {
-    walkIRExpression(expr.value, v);
-    if (expr.size) walkIRExpression(expr.size, v);
+    return someIRExpression(expr.value, test) ||
+      !!expr.size && someIRExpression(expr.size, test);
   } else if (
     expr instanceof OpaqueValueExpression ||
     expr instanceof SystemEffectExpression
   ) {
-    for (const operand of expr.operands) walkIRExpression(operand, v);
-  } else if (expr instanceof MemoryExpression) {
-    // nothing further
-  } else if (
-    expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
-    expr instanceof UnknownEffectExpression ||
-    expr instanceof UnknownValueExpression
-  ) {
-    // leaf nodes
+    for (const op of expr.operands) if (someIRExpression(op, test)) return true;
   }
+  return false;
 }
 
 // -----------------------------------------------------------------------------

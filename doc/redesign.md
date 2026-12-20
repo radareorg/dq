@@ -3040,3 +3040,7 @@ Replacing the untyped object walk in parameter renaming exposed two missing read
 ### LIFT-1 · Read frame roles from typed operands
 
 Restored tail branches belong with ARM64 frame decoding. Replace formatted comparisons against sp, fp and lr with full-width typed operands and profile roles. Reject an indexed restore, a narrow stack update and a transfer through the restored link. Tests use custom register names and a misleading display operand. Five focused suites pass.
+
+### FLOW-1 · Return traversal results directly
+
+The saved-load diamond passed under Deno but failed under CFabric with and without optimization. In an isolated build mayAlias returned true for the overlapping store while a boolean set in a visitor method remained false outside the callback. Return a match directly via someIRExpression, sharing traversal with walkIRExpression. Applied the same rule to saved source values, released stack reads, byte-swap liveness and result writes. Six focused suites pass and test-cfabric-defs now matches Deno in both native modes. Include this native target whenever changing saved-load validity.

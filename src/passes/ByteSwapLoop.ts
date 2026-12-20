@@ -22,8 +22,8 @@ import {
   type IRFunction,
   MemoryExpression,
   RegisterExpression,
+  someIRExpression,
   TypeInfo,
-  walkIRExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
@@ -54,18 +54,13 @@ function deadOnExit(
         ) return false;
         const reads = (reg?: string) =>
           !!reg && names.some((n) => arch.sameRegister(n, reg));
-        let used = false;
-        walkIRExpression(effect.src, {
-          visitExpression(expr) {
-            if (expr instanceof RegisterExpression) {
-              used ||= reads(expr.register.name);
-            }
-            if (expr instanceof MemoryExpression) {
-              used ||= reads(expr.memref.base?.name) ||
-                reads(expr.memref.index?.name);
-            }
-          },
-        });
+        const used = someIRExpression(
+          effect.src,
+          (expr) =>
+            expr instanceof RegisterExpression && reads(expr.register.name) ||
+            expr instanceof MemoryExpression &&
+              (reads(expr.memref.base?.name) || reads(expr.memref.index?.name)),
+        );
         if (used) return false;
         const dst = effect.dst.register.name;
         names = names.filter((name) => !arch.registerWriteDefines(dst, name));

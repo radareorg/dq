@@ -24,13 +24,13 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  someIRExpression,
   SourceValueExpression,
   storeFromOperands,
   storeReference,
   SystemEffectExpression,
   UnaryOpExpression,
   UnknownEffectExpression,
-  walkIRExpression,
 } from "../ir/IR.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
@@ -635,22 +635,15 @@ export class ReachingDefsPass {
         !expr || expr instanceof ConstantExpression ||
         expr instanceof RegisterExpression
       ) return false;
-      let changed = false;
-      const arch = this.arch;
-      walkIRExpression(expr, {
-        visitExpression(node) {
-          if (!(node instanceof MemoryExpression)) return;
-          const read = node.memref;
-          // A shared base with a dynamic index is also a possible overwrite.
-          // Reads through other pointers still need an alias check at use.
-          if (
-            (read.base === ref.base ||
-              arch.sameRegister(read.base?.name, ref.base?.name)) &&
-            mayAlias(read, ref, arch)
-          ) changed = true;
-        },
+      return someIRExpression(expr, (node) => {
+        if (!(node instanceof MemoryExpression)) return false;
+        const read = node.memref;
+        // A dynamic index can overlap. Aliasing through other pointers
+        // still needs to be checked at the point of use.
+        return (read.base === ref.base ||
+          this.arch.sameRegister(read.base?.name, ref.base?.name)) &&
+          mayAlias(read, ref, this.arch);
       });
-      return changed;
     };
     invalidateIf(regs, stale);
     invalidateIf(mem, stale);
@@ -720,18 +713,13 @@ export class ReachingDefsPass {
     }
     if (inst.sourceResultNames?.length) {
       const writes = new Set(inst.sourceResultNames);
-      const stale = (expr: IRExpression | null): boolean => {
-        if (!expr) return false;
-        let found = false;
-        walkIRExpression(expr, {
-          visitExpression(value) {
-            if (value instanceof SourceValueExpression) {
-              found ||= value.sourceNames.some((name) => writes.has(name));
-            }
-          },
-        });
-        return found;
-      };
+      const stale = (expr: Definition) =>
+        !!expr &&
+        someIRExpression(expr, (value) =>
+          value instanceof SourceValueExpression &&
+          value.sourceNames.some((name) =>
+            writes.has(name)
+          ));
       // Reentering a call in a loop replaces its result locals. Copies in
       // preserved registers/frame slots must keep their previous machine value.
       invalidateIf(regs, stale);

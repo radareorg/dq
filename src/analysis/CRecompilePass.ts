@@ -18,8 +18,8 @@ import {
   IRMemoryRef,
   MemoryExpression,
   RegisterExpression,
+  someIRExpression,
   TypeInfo,
-  walkIRExpression,
 } from "../ir/IR.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { stackLiteral } from "../arch/Instructions.ts";
@@ -95,16 +95,13 @@ export class CRecompilePass {
       if (inst.isCall()) break;
       for (const effect of instructionExprs(inst)) {
         const assign = effect instanceof AssignExpression ? effect : undefined;
-        let read = false;
-        walkIRExpression(assign?.src ?? effect, {
-          visitExpression(expr) {
-            if (
-              expr instanceof MemoryExpression &&
-              arch.isStackPointer(expr.memref.base?.name) &&
-              mayAlias(slot, expr.memref, arch)
-            ) read = true;
-          },
-        });
+        const read = someIRExpression(
+          assign?.src ?? effect,
+          (expr) =>
+            expr instanceof MemoryExpression &&
+            arch.isStackPointer(expr.memref.base?.name) &&
+            mayAlias(slot, expr.memref, arch),
+        );
         if (read) return true;
         const dst = assign?.dst;
         if (
