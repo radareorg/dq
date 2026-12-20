@@ -1,3 +1,4 @@
+import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
 import { RustCodeGenerator } from "../src/codegen/RustCodeGenerator.ts";
 import {
   rustIdentifier,
@@ -56,6 +57,16 @@ assert(
 assert(
   "Rust strings preserve Unicode and use scalar control escapes",
   rustStringLiteral("a\x0b\nλ") === '"a\\u{b}\\nλ"',
+);
+const cString = typeInfoFromCType("const char *")!;
+const getenv = new CallExpr(r, "getenv", [
+  new ConstExpr(r, "COLUMNS", cString),
+]);
+getenv.parameterTypes = [cString];
+assert(
+  "Rust passes a terminated string pointer to a C parameter",
+  generator.generateExpression(getenv) ===
+    String.raw`getenv("COLUMNS\u{0}".as_ptr() as *const i8)`,
 );
 const signature = {
   name: "samples::main",

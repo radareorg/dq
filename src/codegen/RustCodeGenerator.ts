@@ -288,15 +288,22 @@ export class RustCodeGenerator implements CodeGenerator {
   }
 
   private expressionType(node: ExprNode): string | undefined {
-    return node instanceof VarRefExpr
-      ? this.variableTypes.get(node.name) ??
-        (node.typeInfo ? rustSourceType(node.typeInfo) : undefined)
-      : node.typeInfo
-      ? rustSourceType(node.typeInfo)
+    const declared = node instanceof VarRefExpr
+      ? this.variableTypes.get(node.name)
       : undefined;
+    return declared ?? (node.typeInfo && rustSourceType(node.typeInfo));
   }
 
   private coerce(node: ExprNode, expected?: string): string {
+    if (
+      node instanceof ConstExpr && typeof node.value === "string" &&
+      (expected === "*const i8" || expected === "*const u8")
+    ) {
+      const literal = rustStringLiteral(
+        node.value.endsWith("\0") ? node.value : node.value + "\0",
+      );
+      return `${literal}.as_ptr() as ${expected}`;
+    }
     const text = this.generateExpression(node);
     const actual = this.expressionType(node);
     if (
