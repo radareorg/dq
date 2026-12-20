@@ -17,6 +17,7 @@ import type {
   ExceptionHandlerInfo,
   FunctionVariableInfo,
   JNINativeMethodFact,
+  LoaderString,
   SyscallConvention,
   SyscallInfo,
 } from "./RadareInterface.ts";
@@ -53,13 +54,13 @@ class BinaryMetadataCache {
   cPlusPlusFunctionAt?: Map<number, CPlusPlusFunctionFact | undefined>;
   cPlusPlusSymbolFunctions?: Map<number, CPlusPlusFunctionFact>;
   cPlusPlusSymbolFunctionsByName?: Map<string, CPlusPlusFunctionFact[]>;
-  stringsByAddress?: Map<number, any[]>;
+  strings?: LoaderString[];
   stringIndexAt?: Map<number, number[]>;
   stringSymbols?: Map<string, number>;
 }
 
 /** Loader output: fixed while the same bin objects stay loaded at the same addresses. */
-const LOADER_JSON = ["ij", "iSj", "irj", "iwj", "icj", "izj"];
+const LOADER_JSON = ["ij", "iSj", "irj", "iwj", "icj"];
 
 /** The tables of `from` that come from the loader alone, never register profiles or plugins. */
 function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
@@ -84,7 +85,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   kept.cPlusPlusFunctionAt = from.cPlusPlusFunctionAt;
   kept.cPlusPlusSymbolFunctions = from.cPlusPlusSymbolFunctions;
   kept.cPlusPlusSymbolFunctionsByName = from.cPlusPlusSymbolFunctionsByName;
-  kept.stringsByAddress = from.stringsByAddress;
+  kept.strings = from.strings;
   kept.stringIndexAt = from.stringIndexAt;
   kept.stringSymbols = from.stringSymbols;
   return kept;
@@ -127,7 +128,6 @@ class MetadataCache {
   esilAccessCache = new Map<number, EsilFunctionAccess | null>();
   callableSigCache = new Map<string, AnalyzedSignature | null>();
   baseTypeSizes?: Map<string, number>;
-  strings?: { vaddr: number; string: string }[];
   stringCache = new Map<
     string,
     { string: string; offset?: number } | null

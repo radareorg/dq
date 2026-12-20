@@ -242,6 +242,13 @@ export interface FunctionVariableInfo {
   ref?: VariableReference;
 }
 
+export interface LoaderString {
+  vaddr: number;
+  string: string;
+  size?: number;
+  length?: number;
+}
+
 export interface InstructionReference {
   type?: string;
   addr?: number;
@@ -618,7 +625,7 @@ export interface Radare2Interface {
   /**
    * List all strings found in the binary (`izj`).
    */
-  getStrings(): { vaddr: number; string: string }[];
+  getStrings(): LoaderString[];
   getStringByName?(sym: string): string | undefined;
   isDartSnapshot?(): boolean;
 

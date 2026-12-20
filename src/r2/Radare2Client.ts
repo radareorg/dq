@@ -131,6 +131,7 @@ import {
   FunctionVariableInfo,
   InstructionInfo,
   JNINativeMethodFact,
+  type LoaderString,
   type ObjectiveCMethod,
   Radare2Interface,
   type SignatureArgument,
@@ -159,7 +160,6 @@ const METADATA_JSON = new Set([
   "CCj",
   "icj",
   "aclj",
-  "izj",
 ]);
 // icj lists the classes of the loaded binary (analysis-made ones come from
 // aclj): parsing it for every function cost seconds on a large dex
@@ -169,7 +169,6 @@ const BINARY_METADATA_JSON = new Set([
   "irj",
   "iwj",
   "icj",
-  "izj",
 ]);
 
 let session: MetadataContext | undefined;
@@ -3465,11 +3464,17 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch all strings (`izj` JSON). */
-  getStrings(): { vaddr: number; string: string }[] {
-    if (this.cache.strings) return this.cache.strings;
-    this.log.info("Fetching strings: izj");
-    const strings = this.cmdJson("izj") || [];
-    return this.cache.strings = Array.isArray(strings) ? strings : [];
+  getStrings(): LoaderString[] {
+    const cache = this.cache.binary;
+    if (cache.strings) return cache.strings;
+    const rows: unknown = this.cmdJson("izj");
+    return cache.strings = Array.isArray(rows)
+      ? rows.filter((row) =>
+        isAddress(row?.vaddr) && typeof row.string === "string" &&
+        (row.size === undefined || isAddress(row.size)) &&
+        (row.length === undefined || isAddress(row.length))
+      )
+      : [];
   }
 
   /**
@@ -3482,24 +3487,19 @@ export class Radare2Client implements Radare2Interface {
     const cache = this.cache.stringByName;
     if (cache.has(sym)) return cache.get(sym);
     const strings = this.getStrings();
-    const symbols = this.cache.binary.stringSymbols ??= (() => {
-      const last = new Map<string, number>();
-      strings.forEach((entry, index) => {
-        if (typeof entry?.string === "string") {
-          last.set(stringSymbolFor(entry.string), index);
-        }
-      });
-      return last;
-    })();
+    const binary = this.cache.binary;
+    const symbols = binary.stringSymbols ??= new Map();
+    if (!symbols.size && strings.length) {
+      strings.forEach((entry, index) =>
+        symbols.set(stringSymbolFor(entry.string), index)
+      );
+    }
     let best = symbols.get(sym) ?? -1;
     // ?v evaluates the name; the getNameAt check rejects any other reading
     if (/^[^\s;|~@<>`"'!#]+$/.test(sym)) {
       const addr = Number(this.query(`?v ${sym}`).trim());
       if (isAddress(addr) && addr > 0 && this.getNameAt(addr) === sym) {
-        this.stringsByAddress();
-        for (const index of this.cache.binary.stringIndexAt?.get(addr) ?? []) {
-          if (index > best) best = index;
-        }
+        best = Math.max(best, this.stringIndexes(addr).at(-1) ?? -1);
       }
     } else {
       // names that cannot reach ?v whole: ask for each name like before
@@ -3512,30 +3512,18 @@ export class Radare2Client implements Radare2Interface {
     return result;
   }
 
-  private stringsByAddress(): void {
-    if (this.cache.binary.stringsByAddress) return;
-    const byAddress = new Map<number, any[]>();
-    const indexes = new Map<number, number[]>();
-    this.getStrings().forEach((entry, index) => {
-      const entries = byAddress.get(entry.vaddr) ?? [];
-      entries.push(entry);
-      byAddress.set(entry.vaddr, entries);
-      const at = indexes.get(entry.vaddr) ?? [];
-      at.push(index);
-      indexes.set(entry.vaddr, at);
-    });
-    this.cache.binary.stringsByAddress = byAddress;
-    this.cache.binary.stringIndexAt = indexes;
-  }
-
-  private stringsAt(addr: number): Array<{
-    vaddr: number;
-    string: string;
-    size?: number;
-    length?: number;
-  }> {
-    this.stringsByAddress();
-    return this.cache.binary.stringsByAddress!.get(addr) ?? [];
+  private stringIndexes(addr: number): readonly number[] {
+    const binary = this.cache.binary;
+    if (!binary.stringIndexAt) {
+      const indexes = new Map<number, number[]>();
+      this.getStrings().forEach(({ vaddr }, index) => {
+        const at = indexes.get(vaddr);
+        if (at) at.push(index);
+        else indexes.set(vaddr, [index]);
+      });
+      binary.stringIndexAt = indexes;
+    }
+    return binary.stringIndexAt.get(addr) ?? [];
   }
 
   /** Get the string at a specific address (psj @ addr) or from cached strings. */
@@ -3552,24 +3540,23 @@ export class Radare2Client implements Radare2Interface {
     const cacheKey = `${addr}:${byteLength ?? "*"}`;
     if (cache.has(cacheKey)) return cache.get(cacheKey)!;
 
-    // A zero byte length is complete metadata, not an absent ptrsize. Hermes
-    // omits empty strings from izj because there is no text payload to list.
-    if (byteLength === 0) {
-      cache.set(cacheKey, { string: "" });
-      return cache.get(cacheKey)!;
-    }
-
-    // Hermes strings share packed storage and may start at the same address
-    // with different lengths. When the architecture supplies ptrsize, select
-    // the exact bin-parser entry before asking psj to read until a terminator.
-    if (typeof byteLength === "number" && byteLength >= 0) {
-      const exact = this.stringsAt(addr).find((entry) =>
-        Number(entry?.size ?? entry?.length) === byteLength
-      );
-      if (exact && typeof exact.string === "string") {
-        cache.set(cacheKey, { string: exact.string });
-        return cache.get(cacheKey)!;
+    const save = (value: { string: string; offset?: number } | null) => {
+      cache.set(cacheKey, value);
+      return value;
+    };
+    // Packed strings can share a start address. A different length names
+    // another operand, even when a terminator follows it.
+    if (byteLength === 0) return save({ string: "" });
+    if (byteLength !== undefined) {
+      const strings = this.getStrings();
+      const indexes = this.stringIndexes(addr);
+      for (const index of indexes) {
+        const entry = strings[index];
+        if ((entry.size ?? entry.length) === byteLength) {
+          return save({ string: entry.string });
+        }
       }
+      if (indexes.length) return save(null);
     }
 
     this.log.info(`Querying string at 0x${addr.toString(16)}: psj`);
@@ -3581,8 +3568,7 @@ export class Radare2Client implements Radare2Interface {
       // section (a function pointer, a branch target) comes back as a
       // garbage "string" of instruction bytes. Never treat code as text.
       if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
-        cache.set(cacheKey, null);
-        return null;
+        return save(null);
       }
       // IL2CPP metadata slots hold an encoded token until first use; its
       // bytes are not text even when they happen to be printable.
@@ -3590,12 +3576,10 @@ export class Radare2Client implements Radare2Interface {
         /data/i.test(section) &&
         isIl2CppMetadataSlotName(this.getNameAt(addr) ?? undefined)
       ) {
-        cache.set(cacheKey, null);
-        return null;
+        return save(null);
       }
       if (out && out.string && Radare2Client.looksLikeText(out.string)) {
-        cache.set(cacheKey, { string: out.string, offset: out.offset });
-        return cache.get(cacheKey)!;
+        return save({ string: out.string, offset: out.offset });
       }
       // psj's type autodetection misreads short strings (< 4 chars) as
       // wide and returns "". pszj reads a plain zero-terminated string;
@@ -3610,30 +3594,23 @@ export class Radare2Client implements Radare2Interface {
           out.string === "" && out.length === 0 &&
           z?.offset === addr && z.string === "" && z.length === 0
         ) {
-          cache.set(cacheKey, { string: "", offset: addr });
-          return cache.get(cacheKey)!;
+          return save({ string: "", offset: addr });
         }
         if (
           z && z.string && z.type === "ascii" &&
           Radare2Client.looksLikeText(z.string)
         ) {
-          cache.set(cacheKey, { string: z.string, offset: z.offset });
-          return cache.get(cacheKey)!;
+          return save({ string: z.string, offset: z.offset });
         }
       }
     } catch (e) {
       this.log.debug(`psj failed: ${e}`);
     }
 
-    // Fallback: search iz strings
-    const entry = this.stringsAt(addr)[0];
-    if (entry) {
-      cache.set(cacheKey, { string: entry.string });
-      return cache.get(cacheKey)!;
-    }
-
-    cache.set(cacheKey, null);
-    return null;
+    const first = this.stringIndexes(addr)[0];
+    return save(
+      first === undefined ? null : { string: this.getStrings()[first].string },
+    );
   }
 
   /** Resolve one __DATA.__cfstring record to its backing string. */

@@ -6,9 +6,11 @@
 export {};
 
 const responses = new Map<string, string>();
-(globalThis as any).r2 = {
-  cmd: (c: string) => responses.get(c.trim()) ?? "",
-};
+Object.assign(globalThis, {
+  r2: {
+    cmd: (c: string) => responses.get(c.trim()) ?? "",
+  },
+});
 
 const { Radare2Client } = await import("../src/r2/Radare2Client.ts");
 
@@ -147,12 +149,22 @@ assert(
   packedStrings.getStringAt(0x1001e7d0, 0)?.string === "",
 );
 
+assert(
+  "a missing packed length does not resolve to a different overlapping string",
+  packedStrings.getStringAt(0x1001f2e2, 4) === null &&
+    packedStrings.getStringAt(0x1001f2e2)?.string === "__removeChild",
+);
+
 // -- getStringByName ---------------------------------------------------------
 
 responses.set(
   "izj",
   JSON.stringify([
     { vaddr: 0x2000, string: "hello world" },
+    null,
+    { vaddr: -1, string: "invalid" },
+    { vaddr: 0x3000, string: 3 },
+    { vaddr: 0x3000, string: "earlier" },
     { vaddr: 0x3000, string: "flagged" },
   ]),
 );
@@ -174,4 +186,8 @@ assert(
 assert(
   "an unknown str name resolves to nothing",
   named.getStringByName("str.missing") === undefined,
+);
+assert(
+  "only valid string rows contribute to the index",
+  named.getStrings().length === 3,
 );
