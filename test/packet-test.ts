@@ -152,6 +152,32 @@ for (
     "incomplete packet cannot lift partial ESIL",
   );
 }
+// Synthetic contradictions exercise the fallback, not TI timing.
+for (
+  const timing of [
+    { delay_cycles: 5 },
+    { nop_cycles: 3 },
+    {
+      operands: [{
+        ...slots[0].operands![0],
+        cycles: [1, 2] as [number, number],
+      }],
+    },
+    {
+      operands: [{
+        ...slots[0].operands![0],
+        high_cycles: [2, 2] as [number, number],
+      }],
+    },
+  ]
+) {
+  const timed = { ...packet, slots: [{ ...slots[0], ...timing }, slots[1]] };
+  const [inst] = lift({ ...op, opex: { packet: timed } });
+  check(
+    inst.expr instanceof UnknownEffectExpression && !inst.exprs,
+    "cycle-dependent packets cannot replay same-cycle ESIL",
+  );
+}
 const cfg = new CFGNormalizer({
   getOpsAt: () => {
     throw Error("decoded interior");

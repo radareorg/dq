@@ -3598,3 +3598,11 @@ assignment's reads and restore them only if retained. Use one read policy
 for prologue cleanup, return recovery and unread writes, including legacy
 register callees and shared tuple targets. Keep the separate backward
 overwrite check for writes that are dead only along a straight-line run.
+
+### PACKET-3 · Reject conflicting timing evidence
+
+A modeled flag and parsable ESIL cannot schedule effects across issue
+groups. Keep delayed transfers, multi-cycle NOPs and operand accesses
+outside E1 opaque, including the high half of a pair. The packet suite
+checks contradictory metadata. PACKET-3a and 3b still need observed
+visibility cycles and next PCs for both branch outcomes.
