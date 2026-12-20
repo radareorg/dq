@@ -13,6 +13,16 @@ const client = new Radare2Client(
           addr: 0x1000,
         });
       }
+      if (command === "fdj @ 0x2000") {
+        return JSON.stringify({ name: "sym.wrong", addr: "0x1000" });
+      }
+      if (command === "fdj @ 0x5000") {
+        return JSON.stringify([
+          { name: "sym.imp.earlier", addr: 0x4ff0 },
+          { name: "sym.first", addr: 0x5000 },
+          { name: "sym.imp.exact", addr: 0x5000 },
+        ]);
+      }
       if (command === "fdj @ 0x3004") {
         return JSON.stringify({ name: "obj.table", addr: 0x3000 });
       }
@@ -50,8 +60,14 @@ if (client.getNameAt(0x3004) !== null) {
 if (client.getNameAt(0x4000) !== "sym.imp.library" || lookups !== 1) {
   throw new Error("the shared exact-symbol index lost import precedence");
 }
+if (
+  client.getFlagAt(0x5000)?.name !== "sym.imp.exact" ||
+  client.getNameAt(0x5000) !== "sym.imp.exact"
+) {
+  throw Error("flag and symbol lookups disagree on the exact import");
+}
 const covering = client.getFlagAt(0x3004);
-if (covering.addr !== 0x3000 || covering.size !== 16) {
+if (covering?.addr !== 0x3000 || covering.size !== 16) {
   throw new Error("covering symbol extent was lost from flag metadata");
 }
 for (

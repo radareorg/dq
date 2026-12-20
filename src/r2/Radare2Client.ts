@@ -125,6 +125,7 @@ import {
   type EsilFunctionAccess,
   ExceptionHandlerInfo,
   type ExportedFunctionSignature,
+  type FlagInfo,
   FunctionCFG,
   type FunctionConvention,
   FunctionInfo,
@@ -217,6 +218,36 @@ export function stringSymbolFor(value: string): string {
     .replace(/\r/g, "_r")
     .replace(/\t/g, "_t");
   return "str." + escaped.replace(/[^A-Za-z0-9]/g, "_");
+}
+
+/** Preserve the selector separator lost when r2 sanitizes flag names. */
+function objcSelectorFlag(flag: FlagInfo) {
+  return /^sym\._?objc_msgSend_/.test(flag.name) &&
+      /^_?objc_msgSend\$/.test(flag.realname ?? "")
+    ? "sym." + flag.realname
+    : undefined;
+}
+
+/** Some adapters return several flags. An exact import takes precedence. */
+function selectFlag(raw: unknown, addr: number): FlagInfo | null {
+  let exact: FlagInfo | undefined, nearest: FlagInfo | undefined;
+  for (const flag of Array.isArray(raw) ? raw : [raw]) {
+    if (
+      typeof flag?.name !== "string" || !flag.name ||
+      flag.addr !== undefined && !isAddress(flag.addr) ||
+      flag.size !== undefined && !isAddress(flag.size) ||
+      flag.realname !== undefined && typeof flag.realname !== "string"
+    ) continue;
+    if (flag.addr !== undefined && flag.addr !== addr) {
+      if (flag.addr < addr && (!nearest || flag.addr > nearest.addr!)) {
+        nearest = flag;
+      }
+      continue;
+    }
+    if (flag.name.startsWith("sym.imp.") || objcSelectorFlag(flag)) return flag;
+    exact ??= flag;
+  }
+  return exact ?? nearest ?? null;
 }
 
 /** The fields used from isj and isj. Some plugin headers omit the address. */
@@ -2885,18 +2916,6 @@ export class Radare2Client implements Radare2Interface {
     return row?.vaddr === addr ? row : undefined;
   }
 
-  /**
-   * The symbol at exactly `addr` when no other symbol shares or covers the
-   * address, null when none does, false when only the full table can tell.
-   */
-  private onlySymbolAt(addr: number): LoaderSymbol | null | false {
-    const names = this.rawSymbolNamesAt(addr);
-    if (!names) return false;
-    if (names.length === 0) return null;
-    if (names.length > 1) return false;
-    return this.firstSymbolAt(addr) ?? false;
-  }
-
   private stringFlags(value: unknown): string[] {
     // Both icj and isj can pack several attributes into one array element.
     const raw = Array.isArray(value) ? value : [value];
@@ -3969,111 +3988,50 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private flagNameAt(addr: number): string | null {
-    // Validate address: must be a finite positive number within 64-bit range
-    // Skip invalid addresses like NaN, Infinity, negative, or > 2^48 (typical max user address)
-    if (
-      !isAddress(addr) ||
-      addr > 0xFFFFFFFFFFFF // 48-bit max reasonable address
-    ) {
-      this.log.debug(
-        `getNameAt: skipping invalid address ${String(addr)}`,
-      );
-      return null;
-    }
-    // cache
+    if (!isAddress(addr) || addr > 0xFFFFFFFFFFFF) return null;
     const cache = this.cache.nameCache;
-    if (cache.has(addr)) return cache.get(addr) || null;
-
-    this.log.info(`Querying name at 0x${addr.toString(16)}: fdj/isj/isq.`);
-    // `fdj @ addr` is an exact-address query.  Prefer it over `isj @ addr`:
-    // some r2 backends return the entire symbol table for the latter, which
-    // makes the first section symbol look like the callee of a register call.
-    let fallbackFlag: string | null = null;
+    if (cache.has(addr)) return cache.get(addr)!;
+    let name: string | null = null;
     try {
-      const rawFlags = this.getFlagAt(addr);
-      const flags = Array.isArray(rawFlags) ? rawFlags : [rawFlags];
-      let pick: string | null = null;
-      for (const f of flags) {
-        if (!f || typeof f.name !== "string") continue;
-        // fdj answers with the NEAREST flag and carries its address when it
-        // does not sit exactly at the queried offset. A nearby name is not
-        // this address's name.
-        if (typeof f.addr === "number" && f.addr !== addr) continue;
-        // The flag replaces '$' with '_', making e.g. the selector
-        // "noarg" indistinguishable from the objc_msgSend_noarg runtime.
-        if (
-          /^sym\._?objc_msgSend_/.test(f.name) &&
-          typeof f.realname === "string" && /^_?objc_msgSend\$/.test(f.realname)
-        ) {
-          pick = "sym." + f.realname;
-          break;
-        }
-        if (f.name.startsWith("sym.imp.")) {
-          pick = f.name;
-          break;
-        }
-        if (!pick && f.name.startsWith("sym.")) pick = f.name;
-        if (!pick) pick = f.name;
-      }
-      if (pick) {
-        if (!/^(?:section|segment|global)\./.test(pick)) {
-          cache.set(addr, pick);
-          return pick;
-        }
-        fallbackFlag = pick;
+      const flag = this.getFlagAt(addr);
+      if (flag && (flag.addr === undefined || flag.addr === addr)) {
+        name = objcSelectorFlag(flag) ?? flag.name;
       }
     } catch (e) {
       this.log.debug(`fdj failed: ${e}`);
     }
-
-    // The full symbol table can supply exact names even when flags cannot.
-    try {
-      const pick = this.getSymbolNameAt(addr);
-      if (pick) {
-        cache.set(addr, pick);
-        return pick;
+    if (!name || /^(?:section|segment|global)\./.test(name)) {
+      try {
+        name = this.getSymbolNameAt(addr) ?? name;
+      } catch (e) {
+        this.log.debug(`isj failed: ${e}`);
       }
-    } catch (e) {
-      this.log.debug(`isj failed: ${e}`);
     }
-
-    // isj. can return a covering object; only its entry names this address.
-    // The full symbol index already holds every entry, and no symbol
-    // starts at an address the raw listing does not name: isj. costs
-    // milliseconds per address on a large binary.
-    if (this.cache.binary.symbolNames || this.onlySymbolAt(addr) === null) {
-      cache.set(addr, fallbackFlag);
-      return fallbackFlag;
-    }
-    try {
-      const sym = this.firstSymbolAt(addr);
-      const name = sym?.flagname || sym?.name;
-      if (name) {
-        cache.set(addr, name);
-        return name;
-      }
-    } catch (e) {
-      this.log.debug(`isj. failed: ${e}`);
-    }
-
-    cache.set(addr, fallbackFlag);
-    return fallbackFlag;
+    cache.set(addr, name);
+    return name;
   }
 
   private getSymbolNameAt(addr: number): string | undefined {
     const cache = this.cache.binary;
     if (cache.symbolNames === undefined) {
-      const only = this.onlySymbolAt(addr);
-      if (only === null) return undefined;
-      if (only) return only.name ? only.flagname || only.name : undefined;
+      // Unsized symbols can only name their exact entry. Avoid demangling
+      // the full table when the raw names prove there is at most one.
+      const names = this.rawSymbolNamesAt(addr);
+      if (names?.length === 0) return;
+      if (names?.length === 1) {
+        const only = this.firstSymbolAt(addr);
+        if (only) return only.flagname || only.name;
+      }
       const rows = this.symbolTable();
       cache.symbolNames = rows && this.indexSymbolNames(rows);
     }
     if (cache.symbolNames) return cache.symbolNames.get(addr);
-
     // Adapters without a symbol table may still answer address queries.
     const rows = symbolRows(this.cmdJson(`isj @ 0x${addr.toString(16)}`));
-    return rows ? this.indexSymbolNames(rows, addr).get(addr) : undefined;
+    const name = rows && this.indexSymbolNames(rows, addr).get(addr);
+    if (name) return name;
+    const symbol = this.firstSymbolAt(addr);
+    return symbol?.flagname || symbol?.name;
   }
 
   private indexSymbolNames(
@@ -4094,11 +4052,11 @@ export class Radare2Client implements Radare2Interface {
     return names;
   }
 
-  getFlagAt(addr: number): any {
+  getFlagAt(addr: number): FlagInfo | null {
     if (!isAddress(addr)) return null;
     const cache = this.cache.flagCache;
     if (!cache.has(addr)) {
-      let flag = this.cmdJson(`fdj @ 0x${addr.toString(16)}`);
+      let flag = selectFlag(this.cmdJson(`fdj @ 0x${addr.toString(16)}`), addr);
       // fdj omits the size. A covering ELF object's extent lets memory
       // rendering retain its byte displacement without naming unrelated data.
       if (
@@ -4113,7 +4071,7 @@ export class Radare2Client implements Radare2Interface {
       }
       cache.set(addr, flag);
     }
-    return cache.get(addr);
+    return cache.get(addr)!;
   }
 
   /** Fetch comments (`CCj` JSON). */

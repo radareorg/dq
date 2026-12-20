@@ -15,6 +15,7 @@ import type {
   AnalyzedSignature,
   EsilFunctionAccess,
   ExceptionHandlerInfo,
+  FlagInfo,
   FunctionVariableInfo,
   JNINativeMethodFact,
   LoaderString,
@@ -148,7 +149,7 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   nameCache = new Map<number, string | null>();
-  flagCache = new Map<number, any>();
+  flagCache = new Map<number, FlagInfo | null>();
   swiftSelfRegister?: string;
   comments?: { addr: number; comment: string }[];
   functionTypes: unknown;

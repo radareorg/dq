@@ -242,6 +242,13 @@ export interface FunctionVariableInfo {
   ref?: VariableReference;
 }
 
+export interface FlagInfo {
+  name: string;
+  realname?: string;
+  addr?: number;
+  size?: number;
+}
+
 export interface LoaderString {
   vaddr: number;
   string: string;
@@ -491,8 +498,8 @@ export interface Radare2Interface {
     count: number,
   ): Array<{ value: number }>;
 
-  /** Raw nearest-flag metadata (`fdj`), including its actual address. */
-  getFlagAt?(addr: number): any;
+  /** Selected nearest-flag metadata (`fdj`), including its actual address. */
+  getFlagAt?(addr: number): FlagInfo | null | undefined;
   getHardwareRegisterAt?(
     addr: number,
     bits: number,
