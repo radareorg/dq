@@ -150,6 +150,7 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   nameCache = new Map<number, string | null>();
+  globalRanges?: GlobalVariableInfo[];
   globals?: Map<number, GlobalVariableInfo>;
   flagCache = new Map<number, FlagInfo | null>();
   swiftSelfRegister?: string;

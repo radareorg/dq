@@ -4127,6 +4127,54 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.globals.get(addr);
   }
 
+  getGlobalContaining(addr: number): GlobalVariableInfo | undefined {
+    if (!isAddress(addr)) return;
+    const exact = this.getGlobalAt(addr);
+    if (exact) return exact;
+    if (!this.cache.globalRanges) {
+      const ranges = new Map(this.cache.globals);
+      // tlj links storage to a type even when there is no avg declaration.
+      try {
+        const links = this.cmdJson("tlj")?.types;
+        for (const link of Array.isArray(links) ? links : []) {
+          if (!link || typeof link !== "object") continue;
+          for (const [key, type] of Object.entries(link)) {
+            if (!/^0x[0-9a-f]+$/i.test(key) || typeof type !== "string") {
+              continue;
+            }
+            const base = Number(key);
+            if (!isAddress(base) || ranges.has(base)) continue;
+            const size = (this.parseCType(type)?.size ?? 0) / 8;
+            if (!isReadRange(base, size)) continue;
+            ranges.set(base, { addr: base, type, size, name: "" });
+          }
+        }
+      } catch (e) {
+        this.log.debug(`tlj unavailable: ${e}`);
+      }
+      this.cache.globalRanges = [...ranges.values()].sort((a, b) =>
+        a.addr - b.addr
+      );
+    }
+    const ranges = this.cache.globalRanges;
+    let lo = 0, hi = ranges.length;
+    while (lo < hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      if (ranges[mid].addr <= addr) lo = mid + 1;
+      else hi = mid;
+    }
+    const object = ranges[lo - 1];
+    if (!object || addr - object.addr >= object.size) return;
+    if (!object.name) {
+      const flag = this.getFlagAt(object.addr);
+      object.name = flag && (flag.addr ?? object.addr) === object.addr &&
+          /^[A-Za-z_]\w*$/.test(flag.name)
+        ? flag.name
+        : "global_" + object.addr.toString(16);
+    }
+    return object;
+  }
+
   getFlagAt(addr: number): FlagInfo | null {
     if (!isAddress(addr)) return null;
     const cache = this.cache.flagCache;

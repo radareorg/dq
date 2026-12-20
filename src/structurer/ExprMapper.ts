@@ -67,7 +67,7 @@ import {
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
 import { structAccess } from "./TypedMemoryAccess.ts";
-import { scalarBytes } from "../types/CTypeParser.ts";
+import { scalarBytes, typeShape } from "../types/CTypeParser.ts";
 import {
   type StructLayouts,
   structLayoutsFrom,
@@ -944,12 +944,44 @@ export class ExprMapper {
     mr: IRMemoryRef,
     addr: number,
     range: AddrRange,
-  ): MemExpr | undefined {
-    const global = this.ctx.r2?.getGlobalAt?.(addr);
+  ): ExprNode | undefined {
+    const global = this.ctx.r2?.getGlobalContaining?.(addr) ??
+      this.ctx.r2?.getGlobalAt?.(addr);
     // MemExpr.symbol is printed verbatim as an lvalue.
     if (!global || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(global.name)) return;
     const bits = mr.sizeUnit === "bytes" ? (mr.size ?? 0) * 8 : mr.size;
     const type = this.ctx.r2?.parseCType?.(global.type);
+    const delta = addr - global.addr;
+    if (
+      bits && bits % 8 === 0 && delta >= 0 && delta + bits / 8 <= global.size
+    ) {
+      const base = new VarRefExpr(range, global.name, type);
+      const element = type?.isArray && type.underlyingType;
+      if (
+        element && type.size === global.size * 8 && element.size === bits &&
+        delta * 8 % bits === 0
+      ) {
+        return new ArrayAccessExpr(
+          range,
+          base,
+          new ConstExpr(range, delta * 8 / bits),
+          element,
+        );
+      }
+      const shape = typeShape(global.type);
+      if (shape && !shape.pointerDepth && !shape.arraySuffix && !shape.scalar) {
+        const field = structAccess(
+          base,
+          shape.catalogBase,
+          delta,
+          this.structLayouts(),
+          false,
+          bits / 8,
+        );
+        if (field) return field;
+      }
+    }
+    if (delta !== 0) return;
     if (bits !== global.size * 8) {
       const address = new UnaryExpr(
         range,

@@ -509,6 +509,9 @@ export interface Radare2Interface {
   /** Exact global declaration from avgj. */
   getGlobalAt?(addr: number): GlobalVariableInfo | undefined;
 
+  /** Global or linked storage containing a byte address. */
+  getGlobalContaining?(addr: number): GlobalVariableInfo | undefined;
+
   /** Selected nearest-flag metadata (`fdj`), including its actual address. */
   getFlagAt?(addr: number): FlagInfo | null | undefined;
   getHardwareRegisterAt?(

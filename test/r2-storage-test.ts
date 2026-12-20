@@ -1,0 +1,64 @@
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { IRMemoryRef, MemoryExpression } from "../src/ir/IR.ts";
+import { ArrayAccessExpr, MemberAccessExpr } from "../src/ast/HighLevelAST.ts";
+
+function assert(ok: boolean, message: string) {
+  if (!ok) throw Error(message);
+}
+const rows: Record<string, unknown> = {
+  avgj: [{ addr: 256, name: "point", type: "Point", size: 8 }, {
+    addr: 512,
+    name: "values",
+    type: "int[4]",
+    size: 16,
+  }],
+  tlj: {
+    types: [{ "0x100": "int" }, { "0x300": "Point" }, { "bad": "Point" }],
+  },
+  "fdj @ 0x300": { name: "linked" },
+  tj: { types: [{ type: "int", size: 32 }, { type: "char", size: 8 }] },
+  tsj: [{
+    name: "Point",
+    fields: [{ name: "x", type: "int", offset: 0, size: 4 }, {
+      name: "y",
+      type: "int",
+      offset: 4,
+      size: 4,
+    }],
+  }],
+};
+const client = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd: (cmd: string) => JSON.stringify(rows[cmd] ?? null),
+  }),
+);
+const mapper = new ExprMapper({
+  r2: client,
+  currentInsts: [],
+  localVarMap: new StackSlotNameMap(),
+  getArgRegisters: () => [],
+});
+function load(addr: number, bits = 32) {
+  return mapper.mapExpr(
+    new MemoryExpression(new IRMemoryRef(undefined, addr, undefined, 1, bits)),
+  );
+}
+assert(
+  load(256).toString() === "point.x" && load(260).toString() === "point.y",
+  "avg overrides tl, including first field",
+);
+assert(load(772).toString() === "linked.y", "type link without avg");
+assert(
+  !(load(261) instanceof MemberAccessExpr) &&
+    !(load(260, 16) instanceof MemberAccessExpr),
+  "no crossing or partial field",
+);
+assert(
+  load(524).toString() === "values[3]" &&
+    !(load(513) instanceof ArrayAccessExpr) && !client.getGlobalContaining(528),
+  "bounded aligned array access",
+);

@@ -289,7 +289,10 @@ Carry the declaration through value recovery as storage metadata. Keep
 the memory operation and its machine width. Apply the target C type only
 when the access, object size in bytes and parsed type width agree. Partial
 accesses retain their own width, and interior addresses need separate
-offset or field evidence. A declaration gives no evidence about the
+offset or field evidence. Index `tlj` links alongside `avgj` ranges and prefer
+an explicit declaration at the same base. Resolve a field only at its
+known offset and width, or an array element at an aligned index within
+the declared bound. A declaration gives no evidence about the
 contents or immutability of storage.
 
 Keep the load and store cases in `test/expr-mapper-global-address-test.ts`
