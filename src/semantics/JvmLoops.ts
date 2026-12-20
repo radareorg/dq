@@ -1,5 +1,6 @@
 // Optional recovery of JVM iterator loops before source rendering.
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   AstNode,
   BinaryExpr,
@@ -11,12 +12,14 @@ import {
   FunctionNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   countAst,
   rewriteExpressions,
+  someAst,
   statementLists,
   variableWrite,
   walkAst,
@@ -53,18 +56,179 @@ function eagerNext(expr: ExprNode, iterator: string): CallExpr | undefined {
   }
 }
 
-/** Replace the iterator setup and consuming while loop together. The caller
- * supplies its liveness check and any names introduced outside the AST. */
-export function recoverJvmIteratorLoops(
+/** Match only a single induction variable updated by a constant stride. */
+function countedLoop(loop: LoopNode) {
+  const { init, iter, condition } = loop;
+  if (
+    loop.loopType !== LoopType.For || !(init instanceof AssignmentNode) ||
+    !(init.target instanceof VarRefExpr) || !(iter instanceof AssignmentNode) ||
+    !(iter.target instanceof VarRefExpr) ||
+    !(condition instanceof BinaryExpr) ||
+    !(condition.left instanceof VarRefExpr)
+  ) return;
+  const variable = init.target.name;
+  const update = iter.value;
+  if (
+    iter.target.name !== variable || condition.left.name !== variable ||
+    !(update instanceof BinaryExpr) || !(update.left instanceof VarRefExpr) ||
+    update.left.name !== variable || !(update.right instanceof ConstExpr) ||
+    typeof update.right.value !== "number"
+  ) return;
+  const step = update.op === BinaryOperator.Add
+    ? update.right.value
+    : update.op === BinaryOperator.Sub
+    ? -update.right.value
+    : 0;
+  if (!Number.isSafeInteger(step) || !step) return;
+  if (someAst(loop.body, (node) => variableWrite(node)?.name === variable)) {
+    return;
+  }
+  return {
+    variable,
+    start: init.value as ExprNode,
+    bound: condition.right as ExprNode,
+    op: condition.op,
+    step,
+  };
+}
+
+type CountedLoop = NonNullable<ReturnType<typeof countedLoop>>;
+
+type DeadAfter = (
   fn: FunctionNode,
-  deadAfter: (
-    fn: FunctionNode,
-    list: AstNode[],
-    index: number,
-    name: string,
-  ) => boolean,
+  list: AstNode[],
+  index: number,
+  name: string,
+) => boolean;
+
+// Only follow a saved length within the same straight-line sequence.
+function arraySource(bound: ExprNode, list: AstNode[], index: number) {
+  let length: AstNode | undefined = bound;
+  if (bound instanceof VarRefExpr) {
+    const changed = new Set<string>();
+    for (let i = index - 1; i >= 0; i--) {
+      const write = variableWrite(list[i]);
+      if (!write) return;
+      if (write.name === bound.name) {
+        length = write.value;
+        if (
+          length instanceof MemberAccessExpr &&
+          length.object instanceof VarRefExpr &&
+          changed.has(length.object.name)
+        ) return;
+        break;
+      }
+      changed.add(write.name);
+    }
+  }
+  if (
+    length instanceof MemberAccessExpr && length.member === "length" &&
+    length.object instanceof VarRefExpr
+  ) return length.object;
+}
+
+function liftElement(
+  loop: LoopNode,
+  source: ExprNode,
+  value: ExprNode,
+  names: Set<string>,
+  dead: (name: string) => boolean,
+) {
+  const first = loop.body.statements[0];
+  let element: VarRefExpr;
+  if (
+    first instanceof AssignmentNode && first.target instanceof VarRefExpr &&
+    withoutCasts(first.value as ExprNode) === value
+  ) {
+    const name = first.target.name;
+    if (
+      !dead(name) ||
+      someAst(
+        loop.body.statements.slice(1),
+        (node) => variableWrite(node)?.name === name,
+      )
+    ) return false;
+    element = first.target;
+    element.javaType = first.value.javaType ??
+      (first.value instanceof CastExpr
+        ? first.value.toType.name
+        : value.javaType);
+    loop.body.statements.shift();
+  } else {
+    let name = "item";
+    for (let n = 2; names.has(name); n++) name = `item${n}`;
+    names.add(name);
+    element = new VarRefExpr(value.addrRange, name, value.typeInfo);
+    element.javaType = value.javaType;
+    rewriteExpressions(
+      loop.body,
+      (expr) =>
+        expr === value
+          ? new VarRefExpr(expr.addrRange, name, expr.typeInfo)
+          : expr,
+    );
+  }
+  loop.loopType = LoopType.ForIn;
+  loop.init = loop.condition = loop.iter = undefined;
+  loop.iterationVariable = element;
+  loop.iterable = source;
+  return true;
+}
+
+function recoverArrayLoop(
+  loop: LoopNode,
+  range: CountedLoop,
+  list: AstNode[],
+  index: number,
+  names: Set<string>,
+  dead: (name: string) => boolean,
+) {
+  if (
+    range.step !== 1 || !(range.start instanceof ConstExpr) ||
+    range.start.value !== 0 ||
+    (range.op !== BinaryOperator.Lt && range.op !== BinaryOperator.Ne)
+  ) return;
+  const { bound, variable } = range;
+  const array = arraySource(bound, list, index);
+  if (!array || array.name === variable) return;
+  // A store to a[i] must stay indexed. Only lift a single read, before
+  // any other statement can modify the array or its cached length.
+  const first = loop.body.statements[0];
+  if (
+    !first ||
+    countAst(
+        loop.body,
+        (node) => node instanceof VarRefExpr && node.name === variable,
+      ) !== 1
+  ) return;
+  if (
+    someAst(loop.body, (node) => {
+      const write = variableWrite(node);
+      return !!write &&
+        (write.name === array.name ||
+          (bound instanceof VarRefExpr && write.name === bound.name));
+    })
+  ) return;
+  let access: ArrayAccessExpr | undefined;
+  walkAst(first, (node, parent, key) => {
+    if (
+      node instanceof ArrayAccessExpr && node.array instanceof VarRefExpr &&
+      node.array.name === array.name &&
+      node.index instanceof VarRefExpr && node.index.name === variable &&
+      !(parent instanceof AssignmentNode && key === "target")
+    ) access = node;
+  });
+  if (access) liftElement(loop, array, access, names, dead);
+}
+
+/** Recover for-in nodes and return the remaining counted ranges. The caller supplies its liveness check and
+ * any names introduced outside the AST. */
+export function recoverJvmLoops(
+  fn: FunctionNode,
+  deadAfter: DeadAfter,
   reserved: Iterable<string> = [],
-): void {
+) {
+  const ranges = new Map<LoopNode, CountedLoop>();
   const names = new Set(reserved);
   walkAst(fn, (node) => {
     if (node instanceof VarRefExpr || node instanceof VariableDeclNode) {
@@ -72,9 +236,26 @@ export function recoverJvmIteratorLoops(
     }
   });
   for (const list of statementLists(fn)) {
-    for (let i = 1; i < list.length; i++) {
+    for (let i = 0; i < list.length; i++) {
       const loop = list[i];
-      if (!(loop instanceof LoopNode) || loop.loopType !== LoopType.While) {
+      if (!(loop instanceof LoopNode)) continue;
+      const dead = (name: string) => deadAfter(fn, list, i, name);
+      if (loop.loopType === LoopType.For) {
+        const range = countedLoop(loop);
+        if (!range || !dead(range.variable)) continue;
+        const { bound } = range;
+        if (
+          bound instanceof VarRefExpr && (bound.name === range.variable ||
+            someAst(
+              loop.body,
+              (node) => variableWrite(node)?.name === bound.name,
+            ))
+        ) continue;
+        recoverArrayLoop(loop, range, list, i, names, dead);
+        if (loop.loopType === LoopType.For) ranges.set(loop, range);
+        continue;
+      }
+      if (i === 0 || loop.loopType !== LoopType.While) {
         continue;
       }
       const setup = variableWrite(list[i - 1]);
@@ -88,7 +269,7 @@ export function recoverJvmIteratorLoops(
       const iterator = receiver(condition, "hasNext");
       if (
         !(iterator instanceof VarRefExpr) || iterator.name !== setup.name ||
-        !deadAfter(fn, list, i, setup.name)
+        !dead(setup.name)
       ) continue;
       const body = loop.body;
       const first = body.statements[0];
@@ -105,39 +286,10 @@ export function recoverJvmIteratorLoops(
         ? eagerNext(first.expr as ExprNode, setup.name)
         : undefined;
       if (!next) continue;
-      let element: VarRefExpr;
-      if (
-        first instanceof AssignmentNode && first.target instanceof VarRefExpr &&
-        withoutCasts(first.value as ExprNode) === next
-      ) {
-        if (!deadAfter(fn, list, i, first.target.name)) continue;
-        element = first.target;
-        element.javaType = first.value.javaType ??
-          (first.value instanceof CastExpr
-            ? first.value.toType.name
-            : next.javaType);
-        body.statements.shift();
-      } else {
-        if (!(first instanceof ExprStmtNode)) continue;
-        let name = "item";
-        for (let n = 2; names.has(name); n++) name = `item${n}`;
-        names.add(name);
-        element = new VarRefExpr(next.addrRange, name, next.typeInfo);
-        element.javaType = next.javaType;
-        rewriteExpressions(
-          body,
-          (expr) =>
-            expr === next
-              ? new VarRefExpr(expr.addrRange, name, expr.typeInfo)
-              : expr,
-        );
-      }
-      loop.loopType = LoopType.ForIn;
-      loop.condition = undefined;
-      loop.iterationVariable = element;
-      loop.iterable = withoutCasts(source);
+      if (!liftElement(loop, withoutCasts(source), next, names, dead)) continue;
       list.splice(i - 1, 1);
       i--;
     }
   }
+  return ranges;
 }

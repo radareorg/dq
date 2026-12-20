@@ -47,12 +47,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
-import { cloneAst } from "../ast/HighLevelAST.ts";
-import {
-  astChildren,
-  countAst,
-  rewriteExpressions,
-} from "../ast/AstTraversal.ts";
+import { astChildren } from "../ast/AstTraversal.ts";
 import {
   hasMethodFlag,
   isStaticCall,
@@ -106,13 +101,6 @@ const OVERRIDE_NAMES = new Set([
   "writeToParcel",
 ]);
 
-function countRefs(root: AstNode, name: string): number {
-  return countAst(
-    root,
-    (node) => node instanceof VarRefExpr && node.name === name,
-  );
-}
-
 export class KotlinCodeGenerator extends JvmCodeGenerator {
   protected override identifier = kotlinIdentifier;
   protected override qualifiedName = kotlinClassName;
@@ -131,9 +119,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private readNames = new Set<string>();
   private pass: 1 | 2 = 1;
   private loopVariables = new Set<string>();
-  /** `n = a.size` locals, so a later `i < n` loop can iterate `a`. */
-  private lengthSources = new Map<string, string>();
-
   // ---------------------------------------------------------------------------
   //  Functions
   // ---------------------------------------------------------------------------
@@ -174,7 +159,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     this.parameterNames.clear();
     this.loopVariables.clear();
     this.readNames.clear();
-    this.lengthSources.clear();
 
     this.returnDescriptor = isConstructor || isClassInit
       ? "V"
@@ -473,7 +457,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       if (options.staticInit && this.isStaticSetup(stmt)) continue;
 
       const next = statements[index + 1];
-      this.recordLengthSource(stmt);
 
       const monitor = this.monitorCall(stmt, "__monitor_enter");
       if (monitor) {
@@ -716,25 +699,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     return `${pad}${label} -> {\n${inner}${
       this.pad(indentLevel + 1)
     }${value}\n${pad}}\n`;
-  }
-
-  /** Remember `n = a.size` so `for (i in 0 until n)` can iterate `a`. */
-  private recordLengthSource(stmt: AstNode): void {
-    if (
-      stmt.kind !== AstKind.Assignment && stmt.kind !== AstKind.VariableDecl
-    ) return;
-    const target = stmt.kind === AstKind.Assignment
-      ? this.varName((stmt as AssignmentNode).target)
-      : (stmt as VariableDeclNode).name;
-    const value = stmt.kind === AstKind.Assignment
-      ? (stmt as AssignmentNode).value
-      : (stmt as VariableDeclNode).initializer;
-    if (!target || value?.kind !== AstKind.MemberAccess) return;
-    const access = value as MemberAccessExpr;
-    const array = this.varName(access.object);
-    if (access.member === "length" && array) {
-      this.lengthSources.set(target, array);
-    }
   }
 
   /** `Companion = Owner.Companion(null)` and `INSTANCE = Owner()` are implicit. */
@@ -1208,28 +1172,14 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   /**
    * Counted loops: `i = a; i < b; i += 1` is `for (i in a until b)`,
    * `i <= b` is `a..b`, decrements are `downTo`, other strides are `step`.
-   * When the body only reads `arr[i]` into one local, iterate the array.
    */
   private rangeLoop(
     n: LoopNode,
   ): { header: string; body: BlockNode } | undefined {
-    const init = n.init?.kind === AstKind.Assignment
-      ? n.init as AssignmentNode
-      : undefined;
-    const iter = n.iter?.kind === AstKind.Assignment
-      ? n.iter as AssignmentNode
-      : undefined;
-    const condition = n.condition?.kind === AstKind.Binary
-      ? n.condition as BinaryExpr
-      : undefined;
-    if (!init || !iter || !condition) return undefined;
-    const variable = this.varName(init.target);
-    if (!variable || this.varName(iter.target) !== variable) return undefined;
-    if (this.varName(condition.left) !== variable) return undefined;
-    const step = this.strideOf(iter.value as ExprNode, variable);
-    if (step === undefined || step === 0) return undefined;
-    const start = this.generateExpression(init.value as ExprNode);
-    const bound = condition.right as ExprNode;
+    const range = this.prepared?.ranges.get(n);
+    if (!range) return;
+    const { variable, step, bound, op } = range;
+    const start = this.generateExpression(range.start);
     const info = this.familyFor(variable, "Int", false);
     info.declared = true;
     this.current.set(variable, info);
@@ -1238,21 +1188,17 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     let header: string | undefined;
     if (step > 0) {
       if (
-        condition.op === BinaryOperator.Lt || condition.op === BinaryOperator.Ne
+        op === BinaryOperator.Lt || op === BinaryOperator.Ne
       ) {
-        const arrayLoop = step === 1
-          ? this.arrayElementLoop(n, variable, bound, init.value as ExprNode)
-          : undefined;
-        if (arrayLoop) return arrayLoop;
         header = `${name} in ${start} until ${this.generateExpression(bound)}`;
-      } else if (condition.op === BinaryOperator.Le) {
+      } else if (op === BinaryOperator.Le) {
         header = `${name} in ${start}..${this.generateExpression(bound)}`;
       }
       if (header && step !== 1) header += ` step ${step}`;
     } else {
-      if (condition.op === BinaryOperator.Ge) {
+      if (op === BinaryOperator.Ge) {
         header = `${name} in ${start} downTo ${this.generateExpression(bound)}`;
-      } else if (condition.op === BinaryOperator.Gt) {
+      } else if (op === BinaryOperator.Gt) {
         const boundValue = bound.kind === AstKind.Const
           ? (bound as ConstExpr).value
           : undefined;
@@ -1265,105 +1211,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     }
     if (!header) return undefined;
     return { header, body: n.body };
-  }
-
-  /** `for (i in 0 until a.size) { x = a[i]; ... }` is `for (x in a)`. */
-  private arrayElementLoop(
-    n: LoopNode,
-    index: string,
-    bound: ExprNode,
-    start: ExprNode,
-  ): { header: string; body: BlockNode } | undefined {
-    if (start.kind !== AstKind.Const || (start as ConstExpr).value !== 0) {
-      return undefined;
-    }
-    let array: string | undefined;
-    if (
-      bound.kind === AstKind.MemberAccess &&
-      (bound as MemberAccessExpr).member === "length"
-    ) {
-      array = this.varName((bound as MemberAccessExpr).object);
-    } else if (bound.kind === AstKind.VarRef) {
-      array = this.lengthSources.get((bound as VarRefExpr).name);
-    }
-    if (!array) return undefined;
-    const first = n.body.statements[0];
-    if (first?.kind === AstKind.Assignment) {
-      const assignment = first as AssignmentNode;
-      const element = this.varName(assignment.target);
-      if (element && assignment.value.kind === AstKind.ArrayAccess) {
-        const access = assignment.value as ArrayAccessExpr;
-        if (
-          this.varName(access.array) === array &&
-          this.varName(access.index) === index
-        ) {
-          const rest = new BlockNode(
-            n.body.addrRange,
-            n.body.statements.slice(1),
-          );
-          if (countRefs(rest, index) === 0) {
-            const info = this.familyFor(element, this.valueType(access), false);
-            info.declared = true;
-            this.current.set(element, info);
-            this.loopVariables.add(info.name);
-            return {
-              header: `${info.name} in ${this.localName(array)}`,
-              body: rest,
-            };
-          }
-        }
-      }
-    }
-    // Every use of the index is `a[i]`: iterate the elements directly.
-    const uses = countRefs(n.body, index);
-    const elementUses = countAst(
-      n.body,
-      (node) =>
-        node instanceof ArrayAccessExpr &&
-        this.varName(node.array) === array &&
-        this.varName(node.index) === index,
-    );
-    if (uses === 0 || uses !== elementUses) return undefined;
-    const element = this.freshName("item");
-    const body = cloneAst(n.body);
-    rewriteExpressions(
-      body,
-      (expression) =>
-        expression instanceof ArrayAccessExpr &&
-          this.varName(expression.array) === array &&
-          this.varName(expression.index) === index
-          ? new VarRefExpr(
-            expression.addrRange,
-            element,
-            expression.typeInfo,
-          )
-          : expression,
-    );
-    this.loopVariables.add(element);
-    return { header: `${element} in ${this.localName(array)}`, body };
-  }
-
-  private freshName(base: string): string {
-    const taken = new Set<string>([...this.aliases.values()]);
-    for (const list of this.families.values()) {
-      for (const info of list) taken.add(info.name);
-    }
-    if (!taken.has(base)) return base;
-    for (let n = 2;; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`;
-  }
-
-  private strideOf(value: ExprNode, variable: string): number | undefined {
-    if (value.kind !== AstKind.Binary) return undefined;
-    const binary = value as BinaryExpr;
-    if (this.varName(binary.left) !== variable) return undefined;
-    if (
-      binary.right.kind !== AstKind.Const ||
-      typeof (binary.right as ConstExpr).value !== "number"
-    ) return undefined;
-    const amount = (binary.right as ConstExpr).value as number;
-    if (binary.op === BinaryOperator.Add) return amount;
-    if (binary.op === BinaryOperator.Sub) return -amount;
-    return undefined;
   }
 
   private generateSwitch(

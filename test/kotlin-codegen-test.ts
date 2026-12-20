@@ -1,3 +1,5 @@
+import { recoverJvmLoops } from "../src/semantics/JvmLoops.ts";
+import { deadAfter } from "../src/semantics/KotlinDataFlow.ts";
 import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 // Focused tests for the Kotlin renderer (`pdqe.lang=kotlin`) and the idiom
 // recovery it runs: parameter names from kotlinc intrinsics, extension
@@ -6,6 +8,7 @@ import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 
 import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   type AstNode,
   BinaryExpr,
@@ -19,6 +22,7 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -469,5 +473,49 @@ assert(
         "keep iterator for " + mode + " use",
         loop.loopType === LoopType.While && ast.body.statements[1] === loop,
       );}
+  }
+}
+
+{
+  const ref = (name: string) => new VarRefExpr(range, name);
+  const number = (n: number) => new ConstExpr(range, n);
+  for (const mode of ["read", "store", "stale", "live"]) {
+    const access = new ArrayAccessExpr(range, ref("xs"), ref("i"));
+    const loop = new LoopNode(
+      range,
+      LoopType.For,
+      new AssignmentNode(range, ref("i"), number(0)),
+      new BinaryExpr(range, BinaryOperator.Lt, ref("i"), ref("n")),
+      new AssignmentNode(
+        range,
+        ref("i"),
+        new BinaryExpr(range, BinaryOperator.Add, ref("i"), number(1)),
+      ),
+      new BlockNode(range, [
+        mode === "store"
+          ? new AssignmentNode(range, access, number(7))
+          : new ExprStmtNode(range, call("use", [access], "static")),
+      ]),
+    );
+    const ast = fn("static.run", ["xs"], [
+      new AssignmentNode(
+        range,
+        ref("n"),
+        new MemberAccessExpr(range, ref("xs"), "length"),
+      ),
+      ...(mode === "stale"
+        ? [new AssignmentNode(range, ref("n"), number(5))]
+        : []),
+      loop,
+      ...(mode === "live" ? [new ReturnNode(range, ref("i"))] : []),
+    ]);
+    const ranges = recoverJvmLoops(ast, deadAfter);
+    if (mode === "live") {
+      assert("live index stays outside a range", !ranges.has(loop));
+    }
+    assert(
+      "array iteration with " + mode + " index",
+      loop.loopType === (mode === "read" ? LoopType.ForIn : LoopType.For),
+    );
   }
 }
