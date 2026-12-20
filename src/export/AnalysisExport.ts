@@ -1,3 +1,4 @@
+import { recordFields } from "../codegen/CStructDeclarations.ts";
 import {
   instructionExprs,
   type IRFunction,
@@ -41,21 +42,21 @@ export function analysisCommands(
     const fields = host.getStructLayouts().get(name);
     if (fields?.length) {
       const tag = fields[0].union ? "union" : "struct";
-      let offset = 0;
-      const declarations = [];
-      for (const field of fields) {
-        if (
-          !identifier.test(field.name) || !spelling.test(field.type) ||
-          field.offset !== offset || !field.size ||
-          host.parseCType(field.type)?.size !== field.size * 8
-        ) return;
-        define(field.type);
-        declarations.push(
-          field.type.replace(/(\[\d+\])?$/, " " + field.name + "$1") + ";",
+      const declarations = recordFields(
+        fields,
+        host.getStructLayouts(),
+        (child) => {
+          define(child);
+          return true;
+        },
+      );
+      if (declarations) {
+        definitions.add(
+          `"td ${tag} ${name} { ${
+            declarations.map((s) => s.trim()).join(" ")
+          } };"`,
         );
-        if (!fields[0].union) offset += field.size;
       }
-      definitions.add(`"td ${tag} ${name} { ${declarations.join(" ")} };"`);
       return;
     }
     const members = host.getEnumsJson()?.[name];

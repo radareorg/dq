@@ -43,6 +43,52 @@ function pointeeName(type: TypeInfo | undefined): string | undefined {
   return shape.catalogBase + (shape.arraySuffix ?? "") + "*".repeat(depth);
 }
 
+/** Select a complete element or descend into a record within a bounded array. */
+export function arrayMember(
+  base: ExprNode,
+  type: string,
+  bytes: number,
+  offset: number,
+  access: number,
+  layouts: StructLayouts,
+  depth = 0,
+): ExprNode | undefined {
+  const shape = typeShape(type);
+  const count = Number(shape?.arraySuffix?.slice(1, -1));
+  const stride = bytes / count;
+  if (
+    !shape || !count || !Number.isSafeInteger(stride) || stride <= 0 ||
+    offset < 0 ||
+    offset + access > bytes || offset % stride + access > stride
+  ) return;
+  const item = new ArrayAccessExpr(
+    base.addrRange,
+    base,
+    new ConstExpr(base.addrRange, Math.floor(offset / stride)),
+    base.typeInfo?.underlyingType ??
+      new TypeInfo(
+        type.slice(0, -shape.arraySuffix!.length),
+        stride * 8,
+        !!shape.pointerDepth,
+      ),
+  );
+  if (
+    !shape.pointerDepth && layouts.has(shape.catalogBase) && access !== stride
+  ) {
+    if (structSize(shape.catalogBase, layouts) !== stride) return;
+    return structAccess(
+      item,
+      shape.catalogBase,
+      offset % stride,
+      layouts,
+      false,
+      access,
+      depth + 1,
+    );
+  }
+  return access === stride ? item : undefined;
+}
+
 /** Resolve `offset` within a struct to a (possibly nested) member chain. */
 export function structAccess(
   base: ExprNode,
@@ -77,6 +123,17 @@ export function structAccess(
     arrow,
   );
   const sub = offset - field.offset;
+  if (accessBytes && shape?.arraySuffix) {
+    return arrayMember(
+      member,
+      field.type,
+      field.size,
+      sub,
+      accessBytes,
+      layouts,
+      depth,
+    );
+  }
   // A pointer field stores an address. Only embedded objects contain
   // their subfields at this same address.
   const fieldStruct = !shape?.pointerDepth && !shape?.arraySuffix &&

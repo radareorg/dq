@@ -66,7 +66,7 @@ import {
   functionParameterIndexForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
-import { structAccess } from "./TypedMemoryAccess.ts";
+import { arrayMember, structAccess } from "./TypedMemoryAccess.ts";
 import { scalarBytes, typeShape } from "../types/CTypeParser.ts";
 import {
   type StructLayouts,
@@ -985,17 +985,16 @@ export class ExprMapper {
       bits && bits % 8 === 0 && delta >= 0 && delta + bits / 8 <= global.size
     ) {
       const base = new VarRefExpr(range, global.name, type);
-      const element = type?.isArray && type.underlyingType;
-      if (
-        element && type.size === global.size * 8 && element.size === bits &&
-        delta * 8 % bits === 0
-      ) {
-        return new ArrayAccessExpr(
-          range,
+      if (type?.isArray && type.size === global.size * 8) {
+        const item = arrayMember(
           base,
-          new ConstExpr(range, delta * 8 / bits),
-          element,
+          global.type,
+          global.size,
+          delta,
+          bits / 8,
+          this.structLayouts(),
         );
+        if (item) return item;
       }
       const shape = typeShape(global.type);
       if (shape && !shape.pointerDepth && !shape.arraySuffix && !shape.scalar) {

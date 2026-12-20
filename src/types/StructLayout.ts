@@ -36,7 +36,11 @@ export function structLayoutsFrom(list: unknown): StructLayouts {
       // Offset-only headers can prove ABI roles but cover no memory access.
       const size = field.size === undefined ? 0 : fieldBytes(field.size);
       if (offset === undefined || size === undefined) continue;
-      fields.push({ name: field.name, type: field.type, offset, size });
+      const count = fieldBytes(field.array_size);
+      const type = count && !field.type.endsWith("]")
+        ? `${field.type}[${count}]`
+        : field.type;
+      fields.push({ name: field.name, type, offset, size });
     }
     layouts.set(row.name, fields);
   }

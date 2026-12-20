@@ -25,6 +25,8 @@ const rows: Record<string, unknown> = {
     }, { name: "f", type: "float", offset: 0, size: 4 }],
   }],
   avgj: [
+    { addr: 1280, name: "pairs", type: "Point[2]", size: 16 },
+    { addr: 1536, name: "batch", type: "Batch", size: 20 },
     { addr: 1024, name: "word", type: "Word", size: 4 },
     { addr: 256, name: "point", type: "Point", size: 8 },
     {
@@ -40,6 +42,15 @@ const rows: Record<string, unknown> = {
   "fdj @ 0x300": { name: "linked" },
   tj: { types: [{ type: "int", size: 32 }, { type: "char", size: 8 }] },
   tsj: [{
+    name: "Batch",
+    fields: [{
+      name: "points",
+      type: "struct Point",
+      offset: 4,
+      size: 16,
+      array_size: 2,
+    }],
+  }, {
     name: "Point",
     fields: [{ name: "x", type: "int", offset: 0, size: 4 }, {
       name: "y",
@@ -138,3 +149,12 @@ for (const source of ["afvxj", "axvj"]) {
     "site cannot override storage",
   );
 }
+assert(
+  load(1292).toString() === "pairs[1].y" &&
+    load(1552).toString() === "batch.points[1].y",
+  "arrays of records and nested array fields",
+);
+assert(
+  !(load(1540 + 6) instanceof MemberAccessExpr),
+  "no crossing array members",
+);
