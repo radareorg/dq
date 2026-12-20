@@ -4,7 +4,7 @@ import {
   type FunctionNode,
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
-import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
+import type { StructLayouts } from "../types/StructLayout.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 
 /** Emit only the records used by C declarations, with embedded records first. */

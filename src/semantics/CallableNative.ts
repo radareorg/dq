@@ -20,7 +20,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { type TypeMetadata, UnaryOperator } from "../ir/IRTypes.ts";
-import { structLayoutsFrom } from "../structurer/TypedMemoryAccess.ts";
+import { structLayoutsFrom } from "../types/StructLayout.ts";
 import type { CallableCallFact } from "../structurer/CallSiteFact.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { splitTopLevel } from "../utils/DelimitedText.ts";

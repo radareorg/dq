@@ -68,7 +68,7 @@ import {
   FormatSlot,
 } from "../semantics/Printf.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
-import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
+import type { StructLayouts } from "../types/StructLayout.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
 const ADDR_TAG = /\x01([0-9a-f]+)\x02/;

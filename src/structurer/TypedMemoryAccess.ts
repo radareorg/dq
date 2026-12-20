@@ -8,7 +8,8 @@
 // the enclosing statement list, since the scaled index is often a separate
 // temp (`x9 = i << 3; *(x9 + pts)`).
 
-import { typeStoreRows } from "../r2/TypeAliases.ts";
+import { scalarBytes } from "../types/CTypeParser.ts";
+import { type StructLayouts, structSize } from "../types/StructLayout.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -34,152 +35,6 @@ import {
   UnaryOperator,
 } from "../ir/IRTypes.ts";
 
-export interface StructField {
-  name: string;
-  type: string;
-  offset: number;
-  size: number;
-}
-
-export type StructLayouts = Map<string, StructField[]>;
-
-const SCALAR_BYTES: Record<string, number> = {
-  char: 1,
-  "unsigned char": 1,
-  "signed char": 1,
-  int8_t: 1,
-  uint8_t: 1,
-  bool: 1,
-  short: 2,
-  "unsigned short": 2,
-  int16_t: 2,
-  uint16_t: 2,
-  int: 4,
-  "unsigned int": 4,
-  int32_t: 4,
-  uint32_t: 4,
-  float: 4,
-  long: 8,
-  "unsigned long": 8,
-  "long long": 8,
-  int64_t: 8,
-  uint64_t: 8,
-  size_t: 8,
-  double: 8,
-};
-
-function fieldBytes(value: unknown): number | undefined {
-  const bytes = typeof value === "string" && value.trim()
-    ? Number(value)
-    : value;
-  return typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0
-    ? bytes
-    : undefined;
-}
-
-/** Build the struct-layout map from r2's `tsj` output. */
-export function structLayoutsFrom(list: unknown): StructLayouts {
-  const layouts: StructLayouts = new Map();
-  if (!Array.isArray(list)) return layouts;
-  for (const row of list) {
-    if (typeof row?.name !== "string" || !Array.isArray(row.fields)) continue;
-    const fields: StructField[] = [];
-    for (const field of row.fields) {
-      if (
-        typeof field?.name !== "string" || !field.name ||
-        typeof field.type !== "string"
-      ) continue;
-      const offset = fieldBytes(field.offset);
-      // Offset-only headers can prove ABI roles but cover no memory access.
-      const size = field.size === undefined ? 0 : fieldBytes(field.size);
-      if (offset === undefined || size === undefined) continue;
-      fields.push({ name: field.name, type: field.type, offset, size });
-    }
-    layouts.set(row.name, fields);
-  }
-  return layouts;
-}
-
-/**
- * Structs radare2 knows but does not list: a DWARF `typedef struct X {..} X`
- * overwrites the struct's kind in the type store, so `tsj` omits it while
- * `struct.X=...` and `struct.X.field=type,offset,count` keys survive.
- * Rebuild those from a `k anal/types/*` dump, in `tsj` shape.
- */
-export function structsFromTypeStore(dump: string, known: Set<string>) {
-  const members = new Map<string, string[]>();
-  const fieldInfo = new Map<
-    string,
-    { type: string; offset: number; count: number }
-  >();
-  for (const line of typeStoreRows(dump, "struct.")) {
-    const eq = line.indexOf("=");
-    if (eq < 0) continue;
-    const key = line.slice(7, eq);
-    const value = line.slice(eq + 1);
-    const dot = key.indexOf(".");
-    if (dot < 0) {
-      members.set(key, value.split(",").filter(Boolean));
-    } else {
-      const [type, rawOffset, count] = value.split(",");
-      const offset = fieldBytes(rawOffset);
-      if (offset === undefined) continue;
-      fieldInfo.set(key, {
-        type: type ?? "",
-        offset,
-        count: Math.max(1, Number(count) || 1),
-      });
-    }
-  }
-  const sizes = new Map<string, number>();
-  const sizeOf = (type: string, depth = 0): number => {
-    const bare = type.replace(/\b(?:const|volatile|struct)\b/g, "").trim();
-    if (bare.includes("*")) return 8;
-    if (SCALAR_BYTES[bare] !== undefined) return SCALAR_BYTES[bare];
-    if (sizes.has(bare)) return sizes.get(bare)!;
-    const fields = members.get(bare);
-    if (!fields || depth > 8) return 0;
-    let total = 0;
-    for (const field of fields) {
-      const info = fieldInfo.get(`${bare}.${field}`);
-      if (!info) continue;
-      total = Math.max(
-        total,
-        info.offset + sizeOf(info.type, depth + 1) * info.count,
-      );
-    }
-    sizes.set(bare, total);
-    return total;
-  };
-  const structs: { name: string; fields: StructField[] }[] = [];
-  for (const [name, fields] of members) {
-    if (known.has(name)) continue;
-    structs.push({
-      name,
-      fields: fields.map((field) => {
-        const info = fieldInfo.get(`${name}.${field}`);
-        const type = info?.type ?? "";
-        return {
-          name: field,
-          type: info && info.count > 1 ? `${type}[${info.count}]` : type,
-          offset: info?.offset ?? 0,
-          size: info ? sizeOf(type) * info.count : 0,
-        };
-      }),
-    });
-  }
-  return structs;
-}
-
-/** Byte size of a scalar C type name, or undefined. */
-export function scalarBytes(type: string): number | undefined {
-  const bare = type.replace(/\b(?:const|volatile|signed)\b/g, "").replace(
-    /\s+/g,
-    " ",
-  ).trim();
-  return bare.includes("*") ? 8 : SCALAR_BYTES[bare];
-}
-
 /** Bare struct/scalar name a pointer type points at (`Point *` -> `Point`). */
 function pointeeName(type: TypeMetadata | undefined): string | undefined {
   if (!type) return undefined;
@@ -197,16 +52,6 @@ function pointeeName(type: TypeMetadata | undefined): string | undefined {
     .trim();
 }
 
-/** Total byte size of a struct (max field extent). */
-export function structSize(
-  name: string,
-  layouts: StructLayouts,
-): number | undefined {
-  const fields = layouts.get(name);
-  if (!fields || fields.length === 0) return undefined;
-  return fields.reduce((max, f) => Math.max(max, f.offset + f.size), 0);
-}
-
 /** Element size in bytes for a pointer's pointee, struct or scalar. */
 function elementBytes(
   pointee: string,
@@ -214,7 +59,7 @@ function elementBytes(
 ): number | undefined {
   return layouts.has(pointee)
     ? structSize(pointee, layouts)
-    : SCALAR_BYTES[pointee];
+    : scalarBytes(pointee);
 }
 
 /** Resolve `offset` within a struct to a (possibly nested) member chain. */
@@ -445,7 +290,7 @@ function convertDeref(
     const pointerElement = element?.isPointer && !mem.hardwareRegister &&
       (accessBytes === 4 || accessBytes === 8) &&
       element.size === accessBytes * 8;
-    const eltBytes = pointerElement ? element.size / 8 : SCALAR_BYTES[pointee];
+    const eltBytes = pointerElement ? element.size / 8 : scalarBytes(pointee);
     if (
       eltBytes && (!accessBytes || accessBytes === eltBytes) &&
       (offset > 0 || pointerElement) && offset % eltBytes === 0

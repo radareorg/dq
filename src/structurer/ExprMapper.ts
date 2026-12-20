@@ -65,13 +65,13 @@ import {
   functionParameterIndexForRegister,
   type LocatedFunctionParameter,
 } from "../analysis/FunctionParameterStorage.ts";
+import { structAccess } from "./TypedMemoryAccess.ts";
+import { scalarBytes } from "../types/CTypeParser.ts";
 import {
-  scalarBytes,
-  structAccess,
   type StructLayouts,
   structLayoutsFrom,
   structSize,
-} from "./TypedMemoryAccess.ts";
+} from "../types/StructLayout.ts";
 
 // Extension lifters can supply operators outside the source AST vocabulary.
 const unaryOps = new Map<string, UnaryOperator>(
@@ -1234,7 +1234,10 @@ export class ExprMapper {
       if (!this.archModel().sameRegister(storage.base, baseName)) {
         continue;
       }
-      const elementBytes = scalarBytes(array[1]);
+      const elementBytes = scalarBytes(
+        array[1],
+        this.ctx.r2?.getBaseTypeSizes?.(),
+      );
       const count = Number(array[2]);
       const start = storage.offset;
       if (

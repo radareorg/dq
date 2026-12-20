@@ -57,11 +57,7 @@ import { MetadataContext } from "./MetadataContext.ts";
 import { machOReadOnlyRanges } from "./MachOReadOnly.ts";
 import { hardwareFromSvd } from "../semantics/Hardware.ts";
 import { encodeBase64 } from "../utils/Base64.ts";
-import {
-  namedTypeSizesFrom,
-  parseCTypeShape,
-  typeInfoFromCType,
-} from "../types/CTypeParser.ts";
+import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 import { solanaLogSignature } from "../semantics/Solana.ts";
 // src/r2/Radare2Client.ts
@@ -78,10 +74,11 @@ import { solanaLogSignature } from "../semantics/Solana.ts";
 // -----------------------------------------------------------------------------
 
 import {
+  addStoredStructs,
+  namedTypeSizesFrom,
   type StructLayouts,
   structLayoutsFrom,
-  structsFromTypeStore,
-} from "../structurer/TypedMemoryAccess.ts";
+} from "../types/StructLayout.ts";
 import {
   functionTypeLinksFromStore,
   typeAliasesFromStore,
@@ -3318,7 +3315,9 @@ export class Radare2Client implements Radare2Interface {
     const types = Array.isArray(out?.types) ? out.types : [];
     for (const t of types) {
       if (t && typeof t.type === "string" && typeof t.size === "number") {
-        if (t.size > 0) sizes.set(t.type, t.size);
+        if (Number.isSafeInteger(t.size) && t.size > 0) {
+          sizes.set(t.type, t.size);
+        }
       }
     }
     this.cache.baseTypeSizes = sizes;
@@ -3442,7 +3441,7 @@ export class Radare2Client implements Radare2Interface {
   getNamedTypeSizes(): ReadonlyMap<string, number> {
     return this.cache.namedTypeSizes ??= namedTypeSizesFrom(
       this.getBaseTypeSizes(),
-      this.getStructsJson(),
+      this.getStructLayouts(),
       this.getEnumsJson(),
     );
   }
@@ -3452,9 +3451,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   getStructLayouts(): StructLayouts {
-    return this.cache.structLayouts ??= structLayoutsFrom(
-      this.getStructsJson(),
-    );
+    return this.structMetadata().layouts;
   }
 
   /** Fetch all strings (`izj` JSON). */
@@ -4404,20 +4401,28 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch struct metadata via 'tsj' (JSON). */
-  getStructsJson(): any {
+  getStructsJson(): readonly unknown[] {
+    return this.structMetadata().rows;
+  }
+
+  private structMetadata() {
     if (this.cache.structs) return this.cache.structs;
     this.log.info("Fetching structs: tsj");
-    let out = this.cmdJson("tsj");
+    const out: unknown = this.cmdJson("tsj");
+    const listed: readonly unknown[] = Array.isArray(out) ? out : [];
+    const layouts = structLayoutsFrom(listed);
+    let rows = listed;
     try {
-      const listed = Array.isArray(out) ? out : [];
-      const known = new Set<string>(listed.map((s: any) => String(s?.name)));
-      const missing = structsFromTypeStore(this.typeStore(), known);
-      if (missing.length > 0) out = [...listed, ...missing];
+      const missing = addStoredStructs(
+        this.typeStore(),
+        layouts,
+        this.getBaseTypeSizes(),
+      );
+      if (missing.length) rows = [...listed, ...missing];
     } catch (e) {
       this.log.debug("type store fallback failed: " + e);
     }
-    this.cache.structs = out;
-    return out;
+    return this.cache.structs = { rows, layouts };
   }
 
   /** Fetch struct declarations as C via 'tsc'. */

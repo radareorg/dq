@@ -88,7 +88,11 @@ import {
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
 import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
-import { namedTypeSizesFrom, typeInfoFromCType } from "../types/CTypeParser.ts";
+import {
+  namedTypeSizesFrom,
+  structLayoutsFrom,
+} from "../types/StructLayout.ts";
+import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -202,7 +206,8 @@ export class IRBuilder {
     try {
       this.namedTypeSizes = this.r2.getNamedTypeSizes?.() ?? namedTypeSizesFrom(
         this.r2.getBaseTypeSizes?.(),
-        this.r2.getStructsJson(),
+        this.r2.getStructLayouts?.() ??
+          structLayoutsFrom(this.r2.getStructsJson()),
         this.r2.getEnumsJson(),
       );
     } catch (e) {

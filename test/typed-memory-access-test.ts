@@ -23,9 +23,11 @@ import { GlobalConfig } from "../src/utils/Config.ts";
 import {
   rewriteTypedMemoryAccess,
   structAccess,
+} from "../src/structurer/TypedMemoryAccess.ts";
+import {
   type StructLayouts,
   structLayoutsFrom,
-} from "../src/structurer/TypedMemoryAccess.ts";
+} from "../src/types/StructLayout.ts";
 
 const r: [number, number] = [4, 8];
 const layouts: StructLayouts = new Map([

@@ -3203,3 +3203,16 @@ The first new assertion failed on unsigned long int ** with 32-bit
 pointers. Tests now cover ILP32, LP64, LLP64, missing long and distinct
 size_t. The parser, signature, metadata, propagation, flow, callable,
 memory, ternary, reaching definitions and JNI checks pass.
+
+### Target widths · Use one struct layout per metadata snapshot
+
+Named types and memory recovery used separate field extent calculations.
+Reconstructed fields assumed eight bytes for pointers and long. Even an
+explicitly listed record changed size when embedded by the fallback.
+Decode tsj once, fill missing records from the type store with the cached
+base sizes, and use that map for named widths and field lookup. Incomplete
+records have no known stride. Keep the raw rows available for callers.
+
+The target layout tests reproduced the 32-bit and nested-record failures.
+They cover all three data models, missing widths, explicit field sizes,
+nested arrays and one query per table. Nine focused suites and make pass.

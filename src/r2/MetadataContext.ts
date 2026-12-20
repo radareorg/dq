@@ -16,7 +16,7 @@ import type {
   SyscallConvention,
   SyscallInfo,
 } from "./RadareInterface.ts";
-import type { StructLayouts } from "../structurer/TypedMemoryAccess.ts";
+import type { StructLayouts } from "../types/StructLayout.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type { ThunkTarget } from "../analysis/Thunk.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
@@ -151,7 +151,7 @@ class MetadataCache {
   typeAliases?: Map<string, string>;
   typeStore?: string;
   functionTypeLinks?: Map<number, string>;
-  structs: any;
+  structs?: { rows: readonly unknown[]; layouts: StructLayouts };
   enums: any;
   enumReverse = new Map<number | string, string>();
   cDeclarations = new Map<string, string>();
@@ -167,7 +167,6 @@ class MetadataCache {
   functionComments = new Map<number, Map<number, string>>();
   commentAt = new Map<number, string | undefined>();
   namedTypeSizes?: ReadonlyMap<string, number>;
-  structLayouts?: StructLayouts;
 }
 
 /**
@@ -233,7 +232,6 @@ export class MetadataContext {
     next.baseTypeSizes = previous.baseTypeSizes;
     next.namedTypeSizes = previous.namedTypeSizes;
     next.structs = previous.structs;
-    next.structLayouts = previous.structLayouts;
     next.enums = previous.enums;
     next.enumReverse = previous.enumReverse;
     next.typeAliases = previous.typeAliases;

@@ -577,7 +577,7 @@ export interface Radare2Interface {
   /** Named sizes and parsed layouts owned by this metadata context. */
   getNamedTypeSizes?(): ReadonlyMap<string, number>;
   parseCType?(type: unknown): import("../ir/IR.ts").TypeInfo | undefined;
-  getStructLayouts?(): import("../structurer/TypedMemoryAccess.ts").StructLayouts;
+  getStructLayouts?(): import("../types/StructLayout.ts").StructLayouts;
 
   /**
    * Retrieve the register profile (`drpj`).
@@ -678,7 +678,7 @@ export interface Radare2Interface {
   /**
    * Fetch struct definitions via 'tsj' (JSON) or 'tsc' (C declarations).
    */
-  getStructsJson(): any;
+  getStructsJson(): unknown;
   getStructsC(): string;
 
   /**

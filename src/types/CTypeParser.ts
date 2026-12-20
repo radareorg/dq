@@ -91,34 +91,6 @@ export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   };
 }
 
-/** Named sizes belong to the metadata context that supplied these tables. */
-export function namedTypeSizesFrom(
-  base: ReadonlyMap<string, number> | undefined,
-  structs: unknown,
-  enums: unknown,
-): ReadonlyMap<string, number> {
-  const sizes = new Map(base);
-  for (const st of Array.isArray(structs) ? structs : []) {
-    if (typeof st?.name !== "string" || !Array.isArray(st.fields)) continue;
-    let bytes = 0;
-    for (const field of st.fields) {
-      const end = Number(field?.offset ?? 0) + Number(field?.size ?? 0);
-      if (Number.isFinite(end)) bytes = Math.max(bytes, end);
-    }
-    if (bytes > 0) {
-      sizes.set(st.name, bytes * 8);
-      sizes.set(`struct ${st.name}`, bytes * 8);
-    }
-  }
-  if (enums && typeof enums === "object" && !Array.isArray(enums)) {
-    for (const name of Object.keys(enums)) {
-      sizes.set(name, 32);
-      sizes.set(`enum ${name}`, 32);
-    }
-  }
-  return sizes;
-}
-
 /** Widths in the r2 type tables are in bits. Missing evidence stays unknown. */
 export function cPointerBits(
   sizes: ReadonlyMap<string, number>,
@@ -168,4 +140,21 @@ export function typeInfoFromCType(
     type = new TypeInfo(spelling, pointerBits, true, false, undefined, type);
   }
   return type;
+}
+
+/** A byte stride needs a complete, byte-aligned target width. */
+export function scalarBytes(
+  type: string,
+  sizes?: ReadonlyMap<string, number>,
+): number | undefined {
+  const bare = type.replace(/\b(?:const|volatile|restrict)\b/g, "").replace(
+    /\s+/g,
+    " ",
+  ).trim();
+  const bits = bare.includes("*")
+    ? sizes && cPointerBits(sizes)
+    : cScalarBits(bare, sizes);
+  return bits && Number.isSafeInteger(bits) && bits > 0 && bits % 8 === 0
+    ? bits / 8
+    : undefined;
 }

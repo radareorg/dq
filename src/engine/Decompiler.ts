@@ -16,10 +16,8 @@ import { Radare2Client } from "../r2/Radare2Client.ts";
 import { Structurer } from "../analysis/Structurer.ts";
 import { CallInlining, type InlineBody } from "../analysis/CallInlining.ts";
 import { TypePropagator } from "../analysis/TypePropagator.ts";
-import {
-  rewriteTypedMemoryAccess,
-  structLayoutsFrom,
-} from "../structurer/TypedMemoryAccess.ts";
+import { rewriteTypedMemoryAccess } from "../structurer/TypedMemoryAccess.ts";
+import { structLayoutsFrom } from "../types/StructLayout.ts";
 import {
   coreFoundationPrototype,
   coreFoundationTypeInfo,
