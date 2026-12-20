@@ -292,6 +292,11 @@ accesses retain their own width, and interior addresses need separate
 offset or field evidence. A declaration gives no evidence about the
 contents or immutability of storage.
 
+Keep the load and store cases in `test/expr-mapper-global-address-test.ts`
+when moving this lookup earlier in the pipeline. In particular, folding
+`*(&total)` to `total` loses a narrow access if the declaration is wider
+than the instruction.
+
 ### Values from outside the binary
 
 [FACTS-1](#p2--dataflow-and-representation) uses the current instruction

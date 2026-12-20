@@ -789,7 +789,9 @@ export class AstFixup {
       if (expression instanceof MemExpr) {
         if (
           expression.expr instanceof UnaryExpr &&
-          expression.expr.op === UnaryOperator.AddressOf
+          expression.expr.op === UnaryOperator.AddressOf &&
+          // An absolute access can read only part of the named object.
+          expression.expr.address?.absolute === undefined
         ) return expression.expr.operand;
         if (expression.expr instanceof BinaryExpr) {
           const binary = expression.expr;

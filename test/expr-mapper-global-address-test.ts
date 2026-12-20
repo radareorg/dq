@@ -1,4 +1,5 @@
 // test/expr-mapper-global-address-test.ts
+import { AstFixup } from "../src/structurer/AstFixup.ts";
 // Fold global-address base registers into absolute memory references.
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
@@ -12,6 +13,7 @@ import {
   BinaryExpr,
   ConstExpr,
   MemExpr,
+  UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import {
@@ -409,4 +411,95 @@ assert(
         : address === undefined,
     );
   }
+}
+
+{
+  const addr = 0x10000c0d4;
+  let queries = 0;
+  let declaration = { addr, name: "counter", size: 4, type: "int" };
+  const context = new MetadataContext({
+    fload: () => "",
+    cmd(command: string) {
+      if (command === "avgj") {
+        queries++;
+        return JSON.stringify([
+          null,
+          { ...declaration, size: -1 },
+          declaration,
+          { ...declaration, addr: addr + 1, type: null },
+        ]);
+      }
+      if (command === "tj") {
+        return JSON.stringify({
+          types: [{ type: "int", size: 32 }, { type: "uint64_t", size: 64 }],
+        });
+      }
+      if (command.startsWith("fdj")) {
+        return JSON.stringify({ name: "old_flag", addr });
+      }
+      return "";
+    },
+  });
+  const client = new Radare2Client(context);
+  const mapper = new ExprMapper({
+    r2: client,
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const pointer = mapper.mapExpr(
+    new ConstantExpression(new IRConstant(addr, 64)),
+  );
+  assert(
+    "taking a global address keeps the declared pointee and address",
+    pointer instanceof UnaryExpr && pointer.op === "&" &&
+      pointer.address?.absolute === addr &&
+      pointer.operand instanceof VarRefExpr &&
+      pointer.operand.name === "counter" &&
+      pointer.operand.typeInfo?.name === "int",
+  );
+  const ref = new IRMemoryRef(
+    undefined,
+    addr,
+    undefined,
+    1,
+    4,
+    undefined,
+    "bytes",
+  );
+  ref.symbol = "old_flag";
+  const load = mapper.mapExpr(new MemoryExpression(ref));
+  assert(
+    "a byte-sized IR width and an earlier flag respect the global declaration",
+    load instanceof MemExpr && load.symbol === "counter" &&
+      load.typeInfo?.name === "int",
+  );
+  const store = mappedStoreNode(client) as AssignmentNode;
+  assert(
+    "avgj supplies the exact lvalue and target C type",
+    store.target instanceof MemExpr && store.target.symbol === "counter" &&
+      store.target.typeInfo?.name === "int" &&
+      mappedStore(client) === "counter = w8;",
+  );
+  assert(
+    "avgj indexes valid declarations once, including misses",
+    !client.getGlobalAt(addr + 1) && !client.getGlobalAt(addr + 2) &&
+      queries === 1,
+  );
+  declaration = { addr, name: "total", size: 8, type: "uint64_t" };
+  context.invalidateAnalysis();
+  const partial = mappedStoreNode(client);
+  new AstFixup().propagateRegisterTemporaries(
+    [partial],
+    ArchModel.fromRegisterProfile({
+      alias_info: [],
+      reg_info: [{ name: "w8", size: 32, offset: 0 }],
+    }),
+  );
+  assert(
+    "a retyped global preserves a narrow store through cleanup",
+    queries === 2 &&
+      new CCodeGenerator().generateStatement(partial, 0) ===
+        "*((uint32_t *)(&total)) = w8;",
+  );
 }

@@ -298,7 +298,8 @@ export class ExprMapper {
           ) {
             const selector = this.ctx.r2?.getObjCSelectorAt?.(addr);
             if (selector) return new ConstExpr(range, selector);
-            const nameAt = this.ctx.r2?.getNameAt?.(addr);
+            const global = this.ctx.r2?.getGlobalAt?.(addr);
+            const nameAt = global?.name ?? this.ctx.r2?.getNameAt?.(addr);
             try {
               this.log.debug(
                 `mapExpr: constant val=${val} addr=${addr} nameAt=${nameAt}`,
@@ -323,7 +324,9 @@ export class ExprMapper {
             // materializing `&sym` (or a synthesized `&global.commonN` for the
             // anonymous __common globals). Render it as an address-of so the
             // raw pointer constant reads as the thing it points at.
-            const symName = this.nameForAddress(addr);
+            const symName = global
+              ? { name: global.name, offset: 0 }
+              : this.nameForAddress(addr);
             if (
               symName && symName.offset === 0 &&
               this.isCleanSymbolName(symName.name)
@@ -331,7 +334,11 @@ export class ExprMapper {
               const reference = new UnaryExpr(
                 range,
                 UnaryOperator.AddressOf,
-                new VarRefExpr(range, symName.name),
+                new VarRefExpr(
+                  range,
+                  symName.name,
+                  global ? this.ctx.r2?.parseCType?.(global.type) : undefined,
+                ),
               );
               reference.address = {
                 bits: expr.constant.size || 64,
@@ -413,6 +420,10 @@ export class ExprMapper {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
       if (mr.symbol) {
+        if (!mr.base && !mr.index && mr.addressMask === undefined) {
+          const global = this.globalMemory(mr, mr.offset, range);
+          if (global) return global;
+        }
         const memory = new MemExpr(
           range,
           new ConstExpr(range, mr.offset),
@@ -522,6 +533,8 @@ export class ExprMapper {
           memory.hardwareRegister = hardware;
           return memory;
         }
+        const global = this.globalMemory(mr, absolute, range);
+        if (global) return global;
         const named = this.nameForAddress(absolute);
         let addrExpr: ExprNode = new VarRefExpr(
           range,
@@ -925,6 +938,34 @@ export class ExprMapper {
       );
     }
     return this.mapExpr(expr);
+  }
+
+  private globalMemory(
+    mr: IRMemoryRef,
+    addr: number,
+    range: AddrRange,
+  ): MemExpr | undefined {
+    const global = this.ctx.r2?.getGlobalAt?.(addr);
+    // MemExpr.symbol is printed verbatim as an lvalue.
+    if (!global || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(global.name)) return;
+    const bits = mr.sizeUnit === "bytes" ? (mr.size ?? 0) * 8 : mr.size;
+    const type = this.ctx.r2?.parseCType?.(global.type);
+    if (bits !== global.size * 8) {
+      const address = new UnaryExpr(
+        range,
+        UnaryOperator.AddressOf,
+        new VarRefExpr(range, global.name, type),
+      );
+      address.address = { ...mr.address, absolute: addr };
+      return new MemExpr(range, address, this.memoryValueType(mr));
+    }
+    const memory = new MemExpr(
+      range,
+      new ConstExpr(range, addr),
+      type?.size === bits ? type : this.memoryValueType(mr),
+    );
+    memory.symbol = global.name;
+    return memory;
   }
 
   /** Preserve the accessed width so dereference use can constrain pointers. */

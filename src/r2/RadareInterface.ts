@@ -242,6 +242,14 @@ export interface FunctionVariableInfo {
   ref?: VariableReference;
 }
 
+export interface GlobalVariableInfo {
+  addr: number;
+  name: string;
+  /** Storage size in bytes. */
+  size: number;
+  type: string;
+}
+
 export interface FlagInfo {
   name: string;
   realname?: string;
@@ -497,6 +505,9 @@ export interface Radare2Interface {
     width: number,
     count: number,
   ): Array<{ value: number }>;
+
+  /** Exact global declaration from avgj. */
+  getGlobalAt?(addr: number): GlobalVariableInfo | undefined;
 
   /** Selected nearest-flag metadata (`fdj`), including its actual address. */
   getFlagAt?(addr: number): FlagInfo | null | undefined;

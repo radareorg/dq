@@ -17,6 +17,7 @@ import type {
   ExceptionHandlerInfo,
   FlagInfo,
   FunctionVariableInfo,
+  GlobalVariableInfo,
   JNINativeMethodFact,
   LoaderString,
   SyscallConvention,
@@ -149,6 +150,7 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   nameCache = new Map<number, string | null>();
+  globals?: Map<number, GlobalVariableInfo>;
   flagCache = new Map<number, FlagInfo | null>();
   swiftSelfRegister?: string;
   comments?: { addr: number; comment: string }[];

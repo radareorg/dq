@@ -132,6 +132,7 @@ import {
   type FunctionConvention,
   FunctionInfo,
   FunctionVariableInfo,
+  type GlobalVariableInfo,
   InstructionInfo,
   JNINativeMethodFact,
   type LoaderString,
@@ -4098,6 +4099,32 @@ export class Radare2Client implements Radare2Interface {
       }
     }
     return names;
+  }
+
+  getGlobalAt(addr: number): GlobalVariableInfo | undefined {
+    if (!isAddress(addr)) return;
+    if (!this.cache.globals) {
+      const globals = new Map<number, GlobalVariableInfo>();
+      this.cache.globals = globals;
+      let rows: unknown;
+      try {
+        rows = this.cmdJson("avgj");
+      } catch (e) {
+        this.log.debug(`avgj unavailable: ${e}`);
+      }
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (
+            !row || !isReadRange(row.addr, row.size) ||
+            typeof row.name !== "string" || !row.name.trim() ||
+            typeof row.type !== "string" || !row.type.trim()
+          ) continue;
+          const { addr, name, size, type } = row;
+          globals.set(addr, { addr, name, size, type });
+        }
+      }
+    }
+    return this.cache.globals.get(addr);
   }
 
   getFlagAt(addr: number): FlagInfo | null {
