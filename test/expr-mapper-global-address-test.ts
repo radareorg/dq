@@ -1,4 +1,5 @@
 // test/expr-mapper-global-address-test.ts
+import { testClient } from "./harness/client.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
 // Fold global-address base registers into absolute memory references.
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -52,6 +53,31 @@ function assert(name: string, ok: boolean): void {
           : new ConstantExpression(new IRConstant(value, 64)),
       ),
     );
+  const use = new IRInstruction(12, 16, IROpcode.Assign, []);
+  const table = new ExprMapper({
+    r2: testClient({
+      readPointerTable: () => [{ value: 0x50000 }, { value: 0x60000 }],
+      getStringAt: (addr) =>
+        addr >= 0x50000
+          ? { offset: addr, string: addr === 0x50000 ? "foo" : "bar" }
+          : null,
+    }),
+    currentInsts: [assign(4, 0x40000), use],
+    currentInstruction: use,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const indexed = new MemoryExpression(
+    new IRMemoryRef(base, 0, new IRRegister("x1", 64), 8, 64),
+  );
+  assert(
+    "two strings cannot bound an arbitrary index",
+    table.mapExpr(indexed) instanceof MemExpr,
+  );
+  assert(
+    "indexed stores retain their destination",
+    table.mapExpr(indexed, true) instanceof MemExpr,
+  );
   const mapper = new ExprMapper({
     r2: { getObjCSelectorAt: (addr: number) => "selector" + addr } as any,
     currentInsts: [assign(8, 24), assign(4, 16)],

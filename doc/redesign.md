@@ -3545,3 +3545,10 @@ their refined `uintptr_t` types. Rust exposed a string conversion issue.
 The subsequent fix emits a terminated string pointer for a C byte pointer
 parameter. The array and Rust fixes received focused checks. The full
 integration comparison remains for the next full run.
+
+### Keep indexed memory accesses intact
+
+Two consecutive string pointers gave every nonzero index the second string,
+even for stores. Drop the mapper's table sampling and conditional expansion.
+A future fold needs an immutable table, a proven element layout and bounds
+for every reachable index. Only loads qualify.

@@ -104,8 +104,6 @@ export interface ExprMapperContext {
 export class ExprMapper {
   private log = new Logger("ExprMapper");
   private strNameCache: Map<string, string> | null = null;
-  /** Devirtualized string tables, keyed by the memref's structural id. */
-  private tableStringCache = new Map<string, string[]>();
   private constantBases?: Map<string, { addr: number; value: number } | null>;
   private ctx: ExprMapperContext;
   private fallbackArch?: ArchModel;
@@ -134,7 +132,6 @@ export class ExprMapper {
   updateContext(ctx: Partial<ExprMapperContext>): void {
     // A new function's instruction list invalidates per-function caches.
     if (ctx.currentInsts && ctx.currentInsts !== this.ctx.currentInsts) {
-      this.tableStringCache.clear();
       this.constantBases = undefined;
     }
     Object.assign(this.ctx, ctx);
@@ -487,8 +484,6 @@ export class ExprMapper {
         memory.hardwareRegister = mr.hardwareRegister;
         return memory;
       }
-      const devirtualized = this.devirtualizeConstantTable(mr, range);
-      if (devirtualized) return devirtualized;
       const fieldAccess = this.selfFieldAccess(mr, range);
       if (fieldAccess) return fieldAccess;
       const structField = this.structLocalFieldAccess(mr, range);
@@ -1124,96 +1119,6 @@ export class ExprMapper {
       reg.name,
       reg.typeInfo ?? this.registerWidthType(reg),
     );
-  }
-
-  /**
-   * `table[idx]` over a CONSTANT pointer table whose consecutive entries
-   * all point at strings expands into a select over the known values —
-   * the data-table form clang gives an else-if ladder of string picks.
-   * Conservative gates: constant base, pointer-sized scale, and at least
-   * two consecutive string entries (the run's natural end bounds it).
-   */
-  private devirtualizeConstantTable(
-    mr: IRMemoryRef,
-    range: AddrRange,
-  ): ExprNode | undefined {
-    if (!mr.base || !mr.index) return undefined;
-    const scale = Number(mr.scale);
-    if (scale !== 4 && scale !== 8) return undefined;
-    // The same table access is mapped several times (arg recovery,
-    // snapshots, final output) and the base register only resolves to a
-    // constant when a program point is set. Cache the resolved strings by
-    // the access's structural identity so every mapping devirtualizes.
-    const key = `${mr.base.name}:${mr.index?.name}:${scale}:${mr.offset || 0}`;
-    const cached = this.tableStringCache.get(key);
-    const base = this.constantRegisterValueBefore(mr.base.name) ??
-      this.lastConstantRegisterValue(mr.base.name);
-    if (base === undefined) {
-      return cached
-        ? this.buildTableSelect(cached, mr.index, range)
-        : undefined;
-    }
-    const tableAddr = base + (mr.offset || 0);
-    if (!Number.isSafeInteger(tableAddr) || tableAddr <= MIN_MAPPED_ADDR) {
-      return undefined;
-    }
-
-    const r2 = this.ctx.r2;
-    if (!r2?.readPointerTable || !r2.getStringAt) return undefined;
-    let entries: Array<{ value: number }>;
-    try {
-      entries = r2.readPointerTable(tableAddr, scale, 8);
-    } catch (e) {
-      return undefined;
-    }
-    if (!Array.isArray(entries)) return undefined;
-
-    // Two table shapes: entries are string POINTERS (getStringAt of the
-    // entry value), or the entries ARE inline short strings stored in the
-    // table itself (getStringAt of the entry's ADDRESS). Try both.
-    const strings: string[] = [];
-    for (let i = 0; i < entries.length; i++) {
-      const ptr = Number(entries[i]?.value);
-      let str: string | undefined;
-      if (Number.isSafeInteger(ptr) && ptr > MIN_MAPPED_ADDR) {
-        str = r2.getStringAt(ptr)?.string || undefined;
-      }
-      if (!str) {
-        const inline = r2.getStringAt(tableAddr + i * scale);
-        if (inline?.string && inline.offset === tableAddr + i * scale) {
-          str = inline.string;
-        }
-      }
-      if (!str) break;
-      strings.push(str);
-    }
-    if (strings.length < 2) return undefined;
-    this.tableStringCache.set(key, strings);
-    return this.buildTableSelect(strings, mr.index, range);
-  }
-
-  /** Nested ternary selecting a string literal by the table index. */
-  private buildTableSelect(
-    strings: string[],
-    index: IRRegister,
-    range: AddrRange,
-  ): ExprNode {
-    const idx = this.mapOperand(index);
-    let selected: ExprNode = new ConstExpr(range, strings[strings.length - 1]);
-    for (let i = strings.length - 2; i >= 0; i--) {
-      selected = new ConditionalExpr(
-        range,
-        new BinaryExpr(
-          range,
-          BinaryOperator.Eq,
-          idx,
-          new ConstExpr(range, i),
-        ),
-        new ConstExpr(range, strings[i]),
-        selected,
-      );
-    }
-    return selected;
   }
 
   /**
