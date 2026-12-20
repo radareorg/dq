@@ -173,18 +173,18 @@ export class IRBuilder {
         "no register profile (drpj); falling back to name-based register facts",
       );
     }
-    const profile = this.r2.createArchModel?.(rpj) ??
-      ArchModel.fromRegisterProfile(rpj ?? undefined);
+    const target = this.r2.getArchitecture?.();
+    const profile = (this.r2.createArchModel?.(rpj) ??
+      ArchModel.fromRegisterProfile(rpj)).forTarget(target);
     this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
     this.isStm8 = isStm8(profile);
     const sizes = profile.getRegisterSizes();
     this.isAmdUcode = sizes.has("rom") && sizes.has("done") &&
-      this.r2.getArchitecture?.() === "amducode";
+      target === "amducode";
     this.esil = new EsilParser(
       sizes,
       profile.programCounterName(),
-      sizes.get("r0") === 32 && sizes.get("pc") === 32 &&
-        sizes.get("cpsr") === 32,
+      profile.arm.flagBits === 32,
       this.isAmdUcode ? amdStatus(profile, sizes) : undefined,
       () => this.r2.getByteOrder?.(),
     );
@@ -637,7 +637,7 @@ export class IRBuilder {
       );
     xtensaLoops?.prepare(fn);
     const sparc = isSparc32(this.arch);
-    const arm64 = this.arch.registerBitWidth("x0") === 64;
+    const arm64 = this.arch.arm.aarch64;
     const bpf = this.arch.isBpf();
     const v850 = isV850(this.arch);
     const debug = this.log.debugEnabled();
@@ -1101,7 +1101,7 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
-    if (arm64 && this.arch.isRegister("d0") && !managedInstructions && !go) {
+    if (arm64 && this.arch.arm.vfp && !managedInstructions && !go) {
       recoverArm64ObjectiveC(
         fn,
         this.r2,
@@ -1117,7 +1117,7 @@ export class IRBuilder {
         this.r2,
       );
       const swiftARM64 = this.sourceLanguage === "swift" && arm64 &&
-        this.arch.isRegister("d0");
+        this.arch.arm.vfp;
       recoverFloatReturn(
         fn,
         info.callconv,

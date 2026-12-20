@@ -635,8 +635,7 @@ export function literalPoolAddress(
     op.opex?.operands?.some((operand) =>
       operand.type === "mem" && arch.isProgramCounter(operand.base)
     ) &&
-    arch.registerBitWidth("r0") === 32 && arch.registerBitWidth("pc") === 32 &&
-    arch.isRegister("cpsr")
+    arch.arm.literalPool
   ) return op.ptr;
 }
 

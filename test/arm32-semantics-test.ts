@@ -1,4 +1,5 @@
 // Independent ARM32/Thumb lifting examples, without firmware input.
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -258,7 +259,38 @@ const profile = {
     offset: i * 32,
   })),
 };
-function literalLoad(order: "little" | "big" | undefined, bytes: number[]) {
+const scalar32 = ArchModel.fromRegisterProfile({
+  ...profile,
+  reg_info: [...profile.reg_info, { name: "s0", size: 32, offset: 1024 }],
+}).forTarget("arm").forFunction().copy();
+assert(
+  "ARM32 floating-point recovery never infers AArch64 from a missing x0",
+  scalar32.arm.vfp && !scalar32.arm.aarch64 && scalar32.arm.flagBits === 32,
+);
+const renamed = ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "PC", reg: "next" }],
+  reg_info: [{ name: "next", size: 32 }, {
+    name: "negative",
+    type_str: "flg",
+    size: 1,
+  }],
+}).forTarget("arm");
+assert(
+  "renamed flags and PC establish 32-bit arithmetic independently of VFP",
+  renamed.arm.literalPool && renamed.arm.flagBits === 32 && !renamed.arm.vfp,
+);
+const other = scalar32.forTarget("other");
+assert(
+  "a non-ARM decoder overrides matching register names",
+  !other.arm.literalPool && !other.arm.flagBits && !other.arm.vfp,
+);
+
+function literalLoad(
+  order: "little" | "big" | undefined,
+  bytes: number[],
+  target = "",
+  pc = "pc",
+) {
   const ops = [{
     addr: 0x1000,
     size: 4,
@@ -267,11 +299,20 @@ function literalLoad(order: "little" | "big" | undefined, bytes: number[]) {
     type: "load",
     ptr: 0x1010,
     esil: "8,0x1008,+,0xffffffff,&,[4],r0,=",
-    opex: { operands: [{ type: "mem", base: "pc", disp: 8 }] },
+    opex: { operands: [{ type: "mem", base: pc, disp: 8 }] },
   }];
   const r2: Radare2Interface = {
     analyzeAll() {},
-    getRegisterProfile: () => profile,
+    getArchitecture: () => target,
+    getRegisterProfile: () =>
+      pc === "pc" ? profile : {
+        alias_info: [{ role_str: "PC", reg: pc }],
+        reg_info: [pc, "r0"].map((name, i) => ({
+          name,
+          size: 32,
+          offset: i * 32,
+        })),
+      },
     getFunctions:
       () => [{ name: "literal", addr: 0x1000, size: 4, callconv: "unknown" }],
     getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
@@ -316,6 +357,15 @@ assert(
 assert(
   "out-of-range bytes cannot turn into a plausible pool value",
   literalLoad("big", [0, 0, 0, 256]) instanceof MemoryExpression,
+);
+assert(
+  "overlapping register names cannot identify an unrelated target as ARM",
+  literalLoad("little", [1, 0, 0, 0], "other") instanceof MemoryExpression,
+);
+assert(
+  "ARM literal loads use the configured PC role without requiring a status register",
+  literalLoad("little", [1, 0, 0, 0], "arm", "iptr") instanceof
+    ConstantExpression,
 );
 const highWord = literalLoad("little", [0xff, 0xff, 0xff, 0xff]);
 assert(

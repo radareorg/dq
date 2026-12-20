@@ -144,6 +144,28 @@ interface FunctionRoles {
   readonly canonical: ReadonlyMap<string, string>;
 }
 
+// Use recorded widths here. registerBitWidth supplies defaults for absent names.
+function armFeatures(profile: RegisterProfile, target?: string) {
+  const sizes = profile.registerSizes;
+  const pc = sizes.get(profile.pcRegs.values().next().value ?? "pc");
+  const arm = target
+    ? /^(?:arm(?:64)?|aarch64|thumb)(?:\.|$)/i.test(target)
+    : undefined;
+  const aarch64 = arm !== false && pc !== 32 &&
+    (sizes.get("x0") === 64 || arm === true && pc === 64);
+  const aarch32 = pc === 32 &&
+    (arm ?? (sizes.get("r0") === 32 && sizes.get("cpsr") === 32));
+  const scalar = sizes.get("d0") === 64 || sizes.get("s0") === 32;
+  return {
+    aarch64,
+    literalPool: aarch32,
+    flagBits: aarch32 && (sizes.get("cpsr") === 32 || profile.flagRegs.size > 0)
+      ? 32 as const
+      : undefined,
+    vfp: (aarch32 || aarch64) && scalar,
+  };
+}
+
 export class ArchModel {
   private roles: FunctionRoles;
   private temporaryRegisters: ReadonlyMap<string, number> = new Map();
@@ -152,8 +174,19 @@ export class ArchModel {
     private readonly profile: RegisterProfile = readRegisterProfile(),
     private readonly defaultPreserved?: readonly string[],
     roles?: FunctionRoles,
+    readonly arm = armFeatures(profile),
   ) {
     this.roles = roles ?? this.resolveRoles();
+  }
+
+  forTarget(name?: string): ArchModel {
+    if (!name || !/^[\w.-]+$/.test(name)) return this;
+    return new ArchModel(
+      this.profile,
+      this.defaultPreserved,
+      this.roles,
+      armFeatures(this.profile, name),
+    );
   }
 
   static fromRadare2(r2?: unknown): ArchModel {
@@ -179,6 +212,7 @@ export class ArchModel {
       this.profile,
       defaultPreserved ?? this.defaultPreserved,
       this.roles,
+      this.arm,
     );
     model.temporaryRegisters = this.temporaryRegisters;
     return model;
@@ -230,6 +264,7 @@ export class ArchModel {
       this.profile,
       this.defaultPreserved,
       this.resolveRoles(cc, dynamic),
+      this.arm,
     );
   }
 
