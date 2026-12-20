@@ -11,6 +11,7 @@ async function check(
   expected: string,
   address = "0",
 ) {
+  if (Deno.args[0] && !new RegExp(Deno.args[0]).test(name)) return;
   const result = await new Deno.Command(Deno.execPath(), {
     args: [
       "run",
@@ -250,4 +251,38 @@ await check(
   { bits: 32, at: [{ address: 0, after: ["w0 == in.w0 + 1"] }], returns: "0" },
   0,
   "PROVED at 0x0 after",
+);
+await check(
+  "memory aliases",
+  "hex://010000f9400040f9c0035fd6",
+  {
+    bits: 64,
+    memory: ["x0", "x2"],
+    requires: ["x0 == x2"],
+    returns: "x1",
+    expects: ["m1 == in.x1"],
+  },
+  0,
+  "PROVED returns",
+);
+await check(
+  "outside declared cells",
+  "hex://000440f9c0035fd6",
+  { bits: 64, memory: ["x0"], returns: "m0" },
+  2,
+  "outside declared memory",
+);
+await check(
+  "load offset",
+  "hex://000440f9c0035fd6",
+  { bits: 64, memory: ["x0 + 8"], returns: "m0" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "write refutation",
+  "hex://010000f9c0035fd6",
+  { bits: 64, memory: ["x0"], expects: ["m0 == in.m0"] },
+  1,
+  "REFUTED",
 );

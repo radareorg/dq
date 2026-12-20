@@ -12,6 +12,7 @@ export function readModel(
   if (result?.status !== "sat") {
     throw Error(query.label + ": solver returned " + result?.status);
   }
+  if (query.requireUnsat) throw Error(query.requireUnsat);
   for (const name of query.variables) {
     const value = result.model?.[name];
     if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) {

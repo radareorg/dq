@@ -1,3 +1,4 @@
+import { type Bounds, memoryAccess } from "./Memory.ts";
 import { hasInstructionBytes, isAddress } from "../r2/AddressRange.ts";
 import type { FunctionCFG } from "../r2/RadareInterface.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
@@ -74,9 +75,16 @@ export function execute(
   prefix: string,
   definitions: string[],
   sites?: ReadonlyMap<number, Snapshot[]>,
+  bounds?: Bounds,
 ) {
   const exits: State[] = [];
   let steps = 0;
+  let writes = 0;
+  function define(value: string) {
+    const name = prefix + (++writes);
+    definitions.push(`(define-fun ${name} () (_ BitVec 64) ${value})`);
+    return name;
+  }
   function walk(pc: number, state: State, seen: Set<number>) {
     while (true) {
       const where = " at 0x" + pc.toString(16);
@@ -149,6 +157,20 @@ export function execute(
         const op = ["bvand", "bvor", "bvxor"][(word >>> 29) & 3];
         if (!op) throw Error("unsupported flags" + where);
         result = `(${op} ${a} ${b})`;
+      } else if (matches(0xff800000, 0xf9000000) && bounds?.cells.length) {
+        if (rn === 31) throw Error("SP operand" + where);
+        const address = `(bvadd ${a} ${bv(((word >>> 10) & 4095) * 8, 64)})`;
+        const load = !!(word & 0x400000);
+        const value = memoryAccess(
+          bounds,
+          state.guard,
+          state.regs,
+          address,
+          load ? undefined : read(rd),
+          define,
+        );
+        if (load) result = value;
+        else if (snapshot) snapshot.after = [...state.regs];
       } else if (matches(0x7f800000, 0x52800000)) { // MOVZ
         const shift = ((word >>> 21) & 3) * 16;
         if (shift >= bits) throw Error("invalid MOVZ" + where);
@@ -159,10 +181,8 @@ export function execute(
         throw Error("unsupported instruction" + where);
       }
       if (result && rd !== 31) {
-        const name = prefix + steps;
         const value = bits === 32 ? `((_ zero_extend 32) ${result})` : result;
-        definitions.push(`(define-fun ${name} () (_ BitVec 64) ${value})`);
-        state.regs[rd] = name;
+        state.regs[rd] = define(value);
         if (snapshot) snapshot.after = [...state.regs];
       }
       pc += 4;

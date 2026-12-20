@@ -53,7 +53,7 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const run = (q: Query) => readModel(q, solve(r2, q.smt));
     for (const q of checks) {
       const model = run(q);
-      if (!q.requireSat) r2.log(report(q, model));
+      if (!q.requireSat && !q.requireUnsat) r2.log(report(q, model));
     }
   } catch (e) {
     r2.log("INCONCLUSIVE " + (e instanceof Error ? e.message : String(e)));

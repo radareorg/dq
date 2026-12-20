@@ -90,7 +90,7 @@ async function main() {
   let failed = false;
   for (const check of checks) {
     const model = await solve(check);
-    if (check.requireSat) continue;
+    if (check.requireSat || check.requireUnsat) continue;
     console.log(report(check, model));
     if (model !== null) failed = true;
   }

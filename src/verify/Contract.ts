@@ -1,7 +1,15 @@
-import { bv, execute, inputs, type Snapshot, view } from "./AArch64.ts";
+import { type Bounds, disjoin } from "./Memory.ts";
+import {
+  bv,
+  execute,
+  inputs as registers,
+  type Snapshot,
+  view,
+} from "./AArch64.ts";
 
 export interface Contract {
   bits: 32 | 64;
+  memory?: string[];
   requires?: string[];
   expects?: string[];
   returns?: string;
@@ -61,7 +69,7 @@ function expression(
     throw Error("expected a short expression");
   }
   const tokens = text.match(
-    /0x[\da-fA-F]+|\d+|(?:in\.)?[xw]\d+|s?[<>]=?|==|!=|&&|\|\||\S/g,
+    /0x[\da-fA-F]+|\d+|(?:in\.)?[xwm]\d+|s?[<>]=?|==|!=|&&|\|\||\S/g,
   ) ?? [];
   let pos = 0;
   function parse(level = 0): string {
@@ -93,10 +101,14 @@ function expression(
       return bv(n, bits);
     }
     const old = token.startsWith("in.");
-    return view(
-      (old ? initial : current)[register(old ? token.slice(3) : token, bits)],
-      bits,
-    );
+    const name = old ? token.slice(3) : token;
+    const values = old ? initial : current;
+    if (/^m(0|[1-9]\d*)$/.test(name)) {
+      const term = values[32 + Number(name.slice(1))];
+      if (!term) throw Error("undeclared memory cell " + name);
+      return term;
+    }
+    return view(values[register(name, bits)], bits);
   }
   const result = parse();
   if (pos !== tokens.length) throw Error("unexpected token " + tokens[pos]);
@@ -109,6 +121,7 @@ export interface Query {
   variables: string[];
   // A satisfiable witness is required for preconditions and site reachability.
   requireSat?: string;
+  requireUnsat?: string;
 }
 
 export function queries(
@@ -122,9 +135,10 @@ export function queries(
     !Array.isArray(expects) || !Array.isArray(independent) ||
     !Array.isArray(at) ||
     Object.keys(c).some((k) =>
-      !["bits", "requires", "expects", "returns", "independent", "at"].includes(
-        k,
-      )
+      !["bits", "requires", "expects", "returns", "independent", "at", "memory"]
+        .includes(
+          k,
+        )
     )
   ) throw Error("invalid contract");
   if (
@@ -133,10 +147,28 @@ export function queries(
   ) {
     throw Error("no obligations");
   }
+  const memory = c.memory === undefined ? [] : c.memory;
+  if (
+    !Array.isArray(memory) || memory.length > 16 ||
+    (memory.length && (bits !== 64 || independent.length))
+  ) throw Error("expected up to 16 memory cells in a 64-bit single-run check");
+  const inputs = [...registers, "sp", ...memory.map((_, i) => "m" + i)];
+  const bounds: Bounds = {
+    cells: memory.map((text) => expression(text, bits, registers)),
+    violations: [],
+  };
   const defs = [
     "(set-logic QF_BV)",
     ...inputs.map((x) => `(declare-const ${x} (_ BitVec 64))`),
   ];
+  for (const [i, cell] of bounds.cells.entries()) {
+    defs.push(`(assert (= (bvand ${cell} ${bv(7, 64)}) ${bv(0, 64)}))`);
+    for (let j = 0; j < i; j++) {
+      defs.push(
+        `(assert (or (distinct ${cell} ${bounds.cells[j]}) (= m${i} m${j})))`,
+      );
+    }
+  }
   const sites = new Map<number, Snapshot[]>();
   for (const site of at) {
     const { address, before = [], after = [] } = site;
@@ -156,7 +188,7 @@ export function queries(
     }
     sites.set(Number(address), []);
   }
-  const output = execute(code, entry, inputs, "v", defs, sites);
+  const output = execute(code, entry, inputs, "v", defs, sites, bounds);
   const assumptions = (initial: string[]) =>
     requires.map((s) => `(assert ${expression(s, bits, initial)})`);
   defs.push(...assumptions(inputs));
@@ -167,6 +199,15 @@ export function queries(
     ...query("requires", defs),
     requireSat: "unsatisfiable requires",
   }];
+  if (bounds.violations.length) {
+    result.push({
+      ...query("memory coverage", [
+        ...defs,
+        `(assert ${disjoin(bounds.violations)})`,
+      ]),
+      requireUnsat: "access outside declared memory",
+    });
+  }
   for (const [pc, visits] of sites) {
     const label = "0x" + pc.toString(16);
     if (!visits.length) throw Error("no instruction reached at " + label);
