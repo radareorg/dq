@@ -3642,3 +3642,10 @@ definition at the access. Reuse entry liveness when a function has class
 fields, and require the source to be live at the copy. Pass Swift setter
 recovery the instruction that loaded the field. Clobbered, later or
 unproven copies fall back to memory.
+
+### Classify operand-only writes consistently
+
+Use the same operand fallback for entry facts and replay. Comparing a
+register or jumping through it leaves its incoming value live. A later
+assignment to an alias invalidates it. Include conditional-call guards in
+the shared explicit read set.

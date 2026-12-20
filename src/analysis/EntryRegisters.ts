@@ -7,8 +7,7 @@ import {
   type IRExpression,
   type IRFunction,
   type IRInstruction,
-  IROpcode,
-  IRRegister,
+  operandRegisterWrite,
   someExpressionRegisterWrite,
 } from "../ir/IR.ts";
 
@@ -63,9 +62,9 @@ export function visitEntryReads(
         for (const name of live) {
           if (!arch.isPreservedByCall(inst, name)) live.delete(name);
         }
-      } else if (inst.opcode === IROpcode.Cmov || !effects.length) {
-        const dst = inst.operands[0];
-        if (dst instanceof IRRegister) kill(dst.name, live, arch);
+      } else {
+        const dst = operandRegisterWrite(inst);
+        if (dst) kill(dst.name, live, arch);
       }
       if (rewrite && inst.flagResult) {
         visit?.(inst.flagResult, live, inst, true);

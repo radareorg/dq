@@ -269,3 +269,22 @@ for (const loop of [false, true]) {
     reads.sort().join(",") === (loop ? "" : "0,1,2"),
   );
 }
+
+{
+  const fn = new IRFunction("compare", 0);
+  const block = fn.createBlock(0);
+  for (
+    const [i, opcode] of [IROpcode.Cmp, IROpcode.Assign, IROpcode.Ret].entries()
+  ) {
+    block.addInstruction(
+      new IRInstruction(i, i + 1, opcode, [new IRRegister("r4", 32)]),
+    );
+  }
+  const live = visitEntryReads(fn, ArchModel.fromRegisterProfile(profile), [
+    "gp",
+  ]);
+  assert(
+    "operand comparisons read an alias, assignments kill it",
+    !!live.get(1)?.has("gp") && !live.get(2)?.has("gp"),
+  );
+}

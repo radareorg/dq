@@ -949,17 +949,25 @@ export function someRegisterWrite(
 ): boolean {
   const effects = instructionExprs(inst);
   for (let i = start; i < effects.length; i++) {
-    if (
-      someExpressionRegisterWrite(effects[i], test)
-    ) return true;
+    if (someExpressionRegisterWrite(effects[i], test)) return true;
   }
-  if (
-    start || effects.length && inst.opcode !== IROpcode.Cmov ||
-    inst.opcode === IROpcode.Cmp || inst.isJump() || inst.isCall() ||
-    inst.isReturn()
-  ) return false;
+  const dst = !start && operandRegisterWrite(inst);
+  return !!dst && test(dst.name);
+}
+
+/** Comparisons and control operands read their first register. */
+export function operandRegisterWrite(
+  inst: IRInstruction,
+): IRRegister | undefined {
   const dst = inst.operands[0];
-  return dst instanceof IRRegister && test(dst.name);
+  if (
+    !(dst instanceof IRRegister) || inst.opcode === IROpcode.Cmp ||
+    inst.opcode === IROpcode.Nop ||
+    inst.isJump() || inst.isCall() || inst.isReturn()
+  ) return;
+  if (inst.opcode === IROpcode.Cmov || (!inst.expr && !inst.exprs?.length)) {
+    return dst;
+  }
 }
 
 /** Register destinations are writes. A store still reads its address. */
@@ -992,6 +1000,7 @@ export function collectRegisterReads(
     return false;
   };
   for (const effect of instructionExprs(inst)) someRegisterRead(effect, add);
+  if (inst.conditionalCall) someRegisterRead(inst.conditionalCall, add);
   if (inst.flagResult) someRegisterRead(inst.flagResult, add);
   if (inst.sampledCallee) someRegisterRead(inst.sampledCallee, add);
 }
