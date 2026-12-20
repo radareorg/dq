@@ -97,7 +97,8 @@ export function readFactDocument(
         const delta = pointer - integer(row.base, bits);
         value = BigInt(image.base) + delta;
         if (
-          delta < 0n || !Number.isSafeInteger(Number(value)) ||
+          value < 0n || value >= (1n << BigInt(bits)) || delta < 0n ||
+          !Number.isSafeInteger(Number(value)) ||
           !image.mapped(Number(value))
         ) throw Error("unmapped pointer 0x" + raw.toString(16));
       } else if (row.addressBits !== undefined) {
@@ -145,6 +146,16 @@ export function readFactDocument(
           at: Number(integer(row.at, 53)),
           case: row.case,
         });
+        continue;
+      }
+      if (kind === "slot") {
+        fields(row, [...common, "index"]);
+        if (
+          strength !== "observation" ||
+          (scope !== "entry" && scope !== "return") ||
+          !Number.isSafeInteger(row.index) || row.index < 0
+        ) throw Error("invalid ABI slot");
+        result.samples!.push({ ...sample, kind, scope, index: row.index });
         continue;
       }
       if (kind !== "register") throw Error("unknown storage");

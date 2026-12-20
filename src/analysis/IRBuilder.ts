@@ -1640,7 +1640,7 @@ export class IRBuilder {
     });
   }
 
-  /** Materialize proven entry reads before address/string recovery. */
+  /** Materialize surviving entry assumptions before address/string recovery. */
   private resolveFixedRegisterReads(fn: IRFunction): void {
     fn.diagnostics.push(...this.facts.errors);
     if (this.facts.samples) {
@@ -1648,6 +1648,7 @@ export class IRBuilder {
     }
     if (!this.facts.entries.length) return;
     const views = entryViews(this.arch, this.facts.entries, fn);
+    if (!views.size) return;
     const used = new Set<EntryAssumption>();
     visitEntryReads(
       fn,

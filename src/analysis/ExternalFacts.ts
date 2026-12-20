@@ -33,7 +33,7 @@ export function entryViews(
   fn?: IRFunction,
 ) {
   const views = new Map<string, { value: bigint; origin: EntryAssumption }>();
-  const rejected = new Set<EntryAssumption>();
+  const rejected = new Set<string>();
   const sizes = arch.getRegisterSizes();
   for (const origin of entries) {
     if (origin.fn !== undefined && origin.fn !== fn?.addr) continue;
@@ -48,8 +48,7 @@ export function entryViews(
       const prior = views.get(view);
       const zero = arch.isZeroRegister(view);
       if ((zero && value !== 0n) || (prior && prior.value !== value)) {
-        rejected.add(origin);
-        if (prior) rejected.add(prior.origin);
+        rejected.add(view);
         fn?.diagnostics.push(
           `/* reflow: conflicting entry values for ${view} (${origin.source} vs ${
             zero ? "hardware zero" : prior!.origin.source
@@ -60,7 +59,13 @@ export function entryViews(
     }
   }
   for (const [name, view] of views) {
-    if (rejected.has(view.origin) || arch.isZeroRegister(name)) {
+    if (
+      arch.isZeroRegister(name) ||
+      [...rejected].some((key) =>
+        key === view.origin.register ||
+        arch.registerBitOffset(key, view.origin.register) !== undefined
+      )
+    ) {
       views.delete(name);
     }
   }
@@ -88,7 +93,12 @@ export interface Sample {
   raw: bigint;
   value: bigint;
 }
-export type Observation = RegisterSample | TargetSample;
+export type Observation = RegisterSample | TargetSample | SlotSample;
+interface SlotSample extends Sample {
+  kind: "slot";
+  scope: "entry" | "return";
+  index: number;
+}
 export interface TargetSample extends Sample {
   kind: "call" | "switch";
   at: number;
@@ -122,7 +132,7 @@ export function annotateObservations(
     blocks.flatMap((b) => b.instructions.map((i) => [i.addr, i] as const)),
   );
   const targets = new Map<number, CallExpr | SwitchNode>();
-  if (fn.samples?.some((s) => s.kind !== "register")) {
+  if (fn.samples?.some((s) => s.kind === "call" || s.kind === "switch")) {
     walkAst(body, (node) => {
       if (
         node instanceof SwitchNode ||
@@ -132,6 +142,22 @@ export function annotateObservations(
     });
   }
   for (const sample of fn.samples ?? []) {
+    if (sample.kind === "slot") {
+      const cc = fn.callingConvention;
+      const { scope, index, bits } = sample;
+      const reg = scope === "entry" ? cc?.args[index] : cc?.rets?.[index] ??
+        (index === 0 ? fn.returnRegister ?? cc?.ret : undefined);
+      const width = reg && arch.getRegisterSizes().get(reg);
+      if (!reg || !width || bits > width) {
+        fn.diagnostics.push("/* reflow: unresolved or oversized ABI slot */");
+        continue;
+      }
+      fn.factNotes.push(
+        "observed " + (scope === "entry" ? "argument" : "result") + "[" +
+          index + "] " + reg + ":" + bits + " = " + sampleText(sample),
+      );
+      continue;
+    }
     if (sample.kind !== "register") {
       const { kind, at, source, raw } = sample;
       const inst = sites.get(at);

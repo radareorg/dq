@@ -607,8 +607,9 @@ export interface Radare2Interface {
   /** Independent architecture model for a function's calling convention. */
   createArchModel?(profile?: unknown, convention?: string): ArchModel;
 
-  /** Configured global pointers and anal.roregs values, including width aliases. */
+  /** Configuration and optional capture for the current invocation. */
   getExternalFacts?(): import("../analysis/ExternalFacts.ts").ExternalFacts;
+  /** Legacy input for hosts supplying only register assumptions. */
   getFixedRegisterValues?(): ReadonlyMap<string, bigint>;
 
   /**

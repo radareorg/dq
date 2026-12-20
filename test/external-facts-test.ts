@@ -1,6 +1,6 @@
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { readFactDocument } from "../src/r2/FactDocument.ts";
-import { sampleText } from "../src/analysis/ExternalFacts.ts";
+import { entryViews, sampleText } from "../src/analysis/ExternalFacts.ts";
 import { testClient } from "./harness/client.ts";
 import { analysisOptions } from "../src/utils/Config.ts";
 import {
@@ -238,4 +238,40 @@ check(
   access.factNotes[1].includes("conflicts with read-only bytes") &&
     immutable[0] === 4 && instruction.expr === load,
   "immutable bytes win",
+);
+
+check(
+  !entryViews(
+    arch,
+    read(entry, { ...entry, value: 1 }, { ...entry, value: 1 }).entries,
+    fn,
+  ).size,
+  "repeated hints cannot restore a contradicted assumption",
+);
+const slot = {
+  kind: "slot",
+  index: 0,
+  bits: 64,
+  function: 4096,
+  scope: "entry",
+  strength: "observation",
+  value: 123,
+  source: "r2frida",
+};
+const hook = new IRFunction("hook", 4096);
+hook.callingConvention = { name: "cc", args: ["x0"], ret: "x0" };
+hook.samples =
+  read(slot, { ...slot, scope: "return", value: 124 }, { ...slot, index: 1 })
+    .samples;
+annotateObservations(
+  hook,
+  arch,
+  new Map(),
+  new BlockNode([4096, 4100]),
+  client,
+);
+check(
+  hook.factNotes[0].includes("argument[0] x0") &&
+    hook.factNotes[1].includes("result[0] x0") && hook.diagnostics.length === 1,
+  "match ABI slots only where the function provides storage",
 );
