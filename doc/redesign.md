@@ -6,9 +6,8 @@
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
-**Next up** — Finish the renderer audit and verify remaining raw metadata
-boundaries. The [follow-up work](#follow-up-work)
-is tracked separately. TI timing and SM110 lane behavior still need
+**Next up** — Scope external facts to the values they describe (FACTS-1).
+The [follow-up work](#follow-up-work) is tracked separately. TI timing and SM110 lane behavior still need
 independent traces before changing their unknown effects.
 
 Architecture adapters describe machine behavior. ABI providers describe how
@@ -862,7 +861,7 @@ change starts with a failing example or redundant code that can be removed.
 | 5 · Done | Read walks, writable slots and statement lists share one structural child enumerator. | Keep [traversal tests](../test/ast-traversal-test.ts) for guards, composite fields, nested handlers, shared tuples and edits to pending slots. |
 | 6 · Done | An absent `conditionalCall` means unconditional execution. Guarded calls carry an IR expression, including `UnknownValueExpression` for a missing predicate. | Preserve explicit and unknown guards through direct and indirect transfers and argument recovery. |
 | 7 · Done | The renderer audit moved shared effects, JVM slots, managed call layouts, loop control, local facts, Vala names and Swift witness analysis into reusable components. | Recheck [stage dependencies](#renderer-audit--stage-dependencies) when a hook, target layout or recovery pass changes. |
-| 8 · In progress | `TypeKind` and its descriptor hierarchy are gone; `TypeInfo` is the only type value. Declarations now use the inherited `typeInfo` field. Only schema v1 emits `typeDesc` as an alias. AST values and signature parameters and results now use `TypeInfo`. Passes reuse the C shape associated with each type. | Check target widths, signedness and qualifiers independently. Compare every spec and the `/bin/ls` output in all languages byte for byte. |
+| 8 · Done | AST values, declarations, signature parameters and results use `TypeInfo`. Passes reuse the C shape associated with each value. See [TYPE-1](#type-1--one-type-value). | Keep [shape](../test/c-type-shape-test.ts) and [renderer](../test/source-type-matrix-test.ts) tests for target widths, signedness and qualifiers. Compare all specs in the next full run. |
 
 ## 10. Decision log
 
@@ -3062,7 +3061,7 @@ read. Preserve the distinction between a producer and a replayable load.
 ### TYPES-1 · Keep type evidence distinct from inferred defaults
 
 Address-of used the pointee width for the pointer. A byte on a 32-bit
-target now gets a 32-bit pointer. Use TypeMetadata at the literal hook,
+target now gets a 32-bit pointer. Use `TypeInfo` at the literal hook,
 the existing pointer builder and the shared boolean operator predicate.
 Wide literals now carry a real type. A first attempt let the unsigned
 fallback for a high-bit mask override signed operands. Preserve explicit
@@ -3313,7 +3312,7 @@ expression. Compare through sameIRValue in the register and memory walks.
 The regression covers that collision and a self-referencing register.
 Share the mapper's operator tables with Go recovery. Unsupported operators
 take the existing generic mapping path. Multiple return values now use
-the same TypeMetadata contract as a single result and parameters. Remove
+the same `TypeInfo` contract as a single result and parameters. Remove
 the remaining explicit any casts from Go recovery. Six Go suites and
 both expression mapper suites pass.
 
@@ -3460,3 +3459,36 @@ lost 212 lines.
 The integration harness accepts a CFabric build through `PLUGIN`. Loading
 the native plugin with `L` produced the same output as the bundle and ran
 about five times faster.
+
+#### TYPE-1 follow-up · One type per declaration
+
+A refined declaration used to keep its old type in `typeInfo` while the
+renderer read `typeDesc`. Both analysis and rendering now use `typeInfo`.
+Scripts should use that field too. The schema v1 writer still emits
+`typeDesc` as a reference to the same entry. A function's signature stays
+separate from its inferred result type.
+
+Decode external call types with `signatureType` and preserve existing
+`TypeInfo` values. Build pointer layers before an outer C array. Stack
+arrays and input buffers use the same array constructor. Preserve opaque
+declarators when an element count cannot be proved.
+
+Use `typeShape` for typed operands. The parser keeps the original spelling's
+qualifiers and target widths in a weak map keyed by the type. Check the
+current name before reuse because scripts can rename a type. Apply later
+width and signedness refinements when reading the shape. Only immutable
+syntax is shared across targets. Language adapters still accept raw runtime
+descriptors and choose their own spelling.
+
+From `aaf105f` through `8353f32`, the number of source files referencing
+`parseCTypeShape` fell from 27 to 9. Production code lost one line overall. The build
+and focused checks passed. Type checking the unit files reported 88 existing
+diagnostics, down from 90, with no new diagnostics.
+
+A comparison of `/bin/ls` main at `aaf105f` and `79940d2` matched in 12
+source languages including Kotlin. JSON and S-expressions changed. After
+resolving JSON type references, only nine declarations changed to match
+their refined `uintptr_t` types. Rust exposed a string conversion issue.
+The subsequent fix emits a terminated string pointer for a C byte pointer
+parameter. The array and Rust fixes received focused checks. The full
+integration comparison remains for the next full run.
