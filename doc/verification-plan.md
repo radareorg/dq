@@ -13,7 +13,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Shared integer IR for exact arithmetic
 - [x] Second architecture using shared contract and IR semantics
 - [x] Automatic return contract inference for arithmetic leaves
-- [ ] Decompiler equivalence
+- [x] Decompiler equivalence for single modular integer return expressions
 
 ## Memory
 
@@ -104,3 +104,27 @@ then verifies the resulting expression before printing reusable JSON.
 It supports one arithmetic width per function and requires an explicit
 return register assignment. It makes no claims about intended preconditions
 or side effects. An inferred formula describes the modeled implementation.
+
+## Decompiler return equivalence
+
+Use `pdqvd` in the JavaScript or full CFabric plugin. It obtains the C
+decompiler's AST from the current AArch64 function and binds parameters by
+their recorded entry register storage. It translates a single 32-bit or
+64-bit integer return expression into a contract and checks the original
+instruction bytes. The verdict prints the width and expression checked.
+
+```sh
+r2 -NN -q -a arm -b 64 -i r2dq.r2.js -c 'af;pdqvd' hex://00040011c0035fd6
+```
+
+Expect `PROVED decompiled 32-bit AST returns (w0 + 1)`. The plugin tests
+also change the ESIL hint to add two while retaining the original bytes
+and require a counterexample.
+
+This compares return bits using modular integer semantics. Addition,
+subtraction, multiplication, AND, OR and XOR commute with projection to the
+observed low bits. Wider intermediate values are allowed for these operations.
+Narrower intermediate arithmetic, ambiguous argument storage, multiple
+statements and unsupported operators give INCONCLUSIVE. The result does
+not certify C compiler behavior, signed-overflow semantics, side effects,
+the inferred function prototype or equivalence of arbitrary programs.

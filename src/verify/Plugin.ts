@@ -1,3 +1,6 @@
+import { Logger } from "../utils/Logger.ts";
+import { Decompiler } from "../engine/Decompiler.ts";
+import { returnContract } from "./Equivalence.ts";
 import { infer } from "./Infer.ts";
 import type { R2Pipe } from "../r2pipe.ts";
 import { instructions } from "./Machine.ts";
@@ -7,6 +10,7 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
+  "pdqvd                Check the decompiled AArch64 integer return AST",
   "pdqvi                Infer and check an integer return contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
@@ -32,16 +36,32 @@ function solve(r2: R2Pipe, smt: string): string {
   return output.join("\n");
 }
 
+function decompiledReturn(entry: number) {
+  const level = Logger.level;
+  try {
+    Logger.setLevel("WARN");
+    return returnContract(
+      new Decompiler(undefined, "C").decompileAt(entry).ast,
+    );
+  } finally {
+    Logger.setLevel(level);
+  }
+}
+
 export function verifyCommand(r2: R2Pipe, arg: string): void {
   try {
     if (!arg || arg === "?") return r2.log(help);
-    const match = arg === "i" ? [arg, arg, ""] : /^([*s]?)\s+(.+)$/.exec(arg);
+    const match = arg === "i" || arg === "d"
+      ? [arg, arg, ""]
+      : /^([*s]?)\s+(.+)$/.exec(arg);
     if (!match) throw Error("see pdqv?");
     const [, mode, path] = match;
     const input = path ? r2.fload(path.trim()) : "";
     if (mode === "s") return r2.log(solve(r2, input));
     const arch = r2.cmd("e asm.arch").trim();
-    const spec = mode === "i"
+    const spec = mode === "d"
+      ? { arch: "aarch64" }
+      : mode === "i"
       ? { arch: arch === "riscv" ? "rv64" : "aarch64" }
       : JSON.parse(input);
     if (
@@ -56,7 +76,11 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
       throw Error("seek to the function entry and run af");
     }
     const code = instructions(fn);
-    const contract = mode === "i" ? infer(code, entry, spec.arch) : spec;
+    const contract = mode === "d"
+      ? decompiledReturn(entry)
+      : mode === "i"
+      ? infer(code, entry, spec.arch)
+      : spec;
     const checks = queries(
       code,
       entry,
@@ -76,6 +100,9 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
       if (q.requireSat || q.requireUnsat) continue;
       if (mode === "i" && model !== null) {
         throw Error("inferred contract failed verification");
+      }
+      if (mode === "d") {
+        q.label = "decompiled " + contract.bits + "-bit AST " + q.label;
       }
       if (mode !== "i") r2.log(report(q, model));
     }

@@ -13,7 +13,8 @@ reference handling and control flow operations.
 ## Assembly contracts
 
 Check preconditions, return values, postconditions and register independence
-on small AArch64 functions with Deno, radare2 and a build of radius2 with `--solve`.
+on AArch64 functions and RV64 arithmetic leaves using Deno, radare2 and
+a build of radius2 with `--solve`.
 
 ```sh
 src/verify/main.ts hex://00040011c0035fd6 0 examples/contracts/increment.json
@@ -22,7 +23,8 @@ src/verify/main.ts hex://00040011c0035fd6 0 examples/contracts/increment.json
 Inside radare2, use [`pdqv?`](doc/contracts.md#run-inside-radare2) for contract checks,
 SMT export and standalone SAT queries.
 See [Assembly contracts](doc/contracts.md) for the instruction subset,
-counterexamples and replayable SMT queries.
+counterexamples and replayable SMT queries. The [verification checklist](doc/verification-plan.md)
+covers memory, loops, calls, automatic inference and return equivalence.
 
 ## Installation
 

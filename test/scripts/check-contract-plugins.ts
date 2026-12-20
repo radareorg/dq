@@ -25,6 +25,19 @@ for (
     if (!result.success) throw Error(decoder.decode(result.stderr));
     return decoder.decode(result.stdout).trim();
   };
+  const inferred = JSON.parse(run("pdqvi"));
+  if (inferred.bits !== 32 || inferred.returns !== "(w0 + 1)") {
+    throw Error("unexpected inferred contract");
+  }
+  const equivalent = run("pdqvd");
+  if (!equivalent.includes("PROVED decompiled 32-bit AST returns (w0 + 1)")) {
+    throw Error(equivalent);
+  }
+  // Change only the decompiler's ESIL input. Machine bytes still add one.
+  const changed = run("ahe 2,w0,+,w0,=,w0,x0,=;pdqvd");
+  if (!changed.includes("REFUTED decompiled 32-bit AST returns (w0 + 2)")) {
+    throw Error(changed);
+  }
   const raw = JSON.parse(run("pdqvs examples/contracts/wrap.smt2"));
   if (raw.status !== "sat" || raw.model.x !== "0xff") {
     throw Error("missing wrap model");
@@ -54,7 +67,7 @@ for (
     await Deno.remove(path);
   }
   console.log(
-    "PASS contract verification, refutation, unsupported instruction, SAT model and replay",
+    "PASS AST equivalence, inference, contract verification, refutation, unsupported instruction, SAT model and replay",
     host[1],
   );
 }

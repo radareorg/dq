@@ -1,7 +1,8 @@
 # Assembly contracts
 
-Use `src/verify/main.ts` to check a register contract on a little-endian AArch64
-leaf function. Use Deno, radare2 and a radius2 build with `--solve` on PATH.
+Use `src/verify/main.ts` to check little-endian AArch64 functions or RV64
+arithmetic leaves. See the [verification checklist](verification-plan.md)
+for supported instruction forms, assumptions and runnable examples. Use Deno, radare2 and a radius2 build with `--solve` on PATH.
 The checker runs separately from the plugin. It uses the Boolector solver
 already linked into radius2. No separate solver installation is required.
 
@@ -52,6 +53,8 @@ pdqvs examples/contracts/wrap.smt2
 | --- | --- |
 | `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
 | `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
+| `pdqvi` | Infer and verify a reusable return contract for an arithmetic leaf. |
+| `pdqvd` | Compare the decompiled AArch64 integer return expression against the instruction bytes. |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
 The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
@@ -209,15 +212,20 @@ src/verify/main.ts hex://1f00016b00c0811ac0035fd6 0 examples/contracts/maximum.j
 
 ## Contract language
 
-Set `bits` to 32 for W0 through W30 or 64 for X0 through X30. Use lowercase
+On AArch64 set `bits` to 32 for W0 through W30 or 64 for X0 through X30. Use lowercase
 register names throughout. Every entry X register starts unconstrained.
 W reads take the low half and W writes clear the upper half.
 Supply at least one obligation.
 
 | Field | Meaning |
 | --- | --- |
+| `arch` | Defaults to `aarch64`. Select `rv64` for [RV64 arithmetic](verification-plan.md#rv64). |
+| `memory` | Declare [aligned cells](verification-plan.md#memory) by entry address expression. |
+| `abi` | Use `aapcs64` for [stack and register checks](verification-plan.md#stack-and-preserved-registers). |
+| `loops` | Supply [header invariants and visit limits](verification-plan.md#loops) to prove. |
+| `calls` | Check [direct callees](verification-plan.md#calls) in the caller's context. |
 | `requires` | All listed predicates must hold at entry. Contradictions give INCONCLUSIVE. |
-| `returns` | The exit value of W0 or X0 must equal this expression evaluated at entry. |
+| `returns` | The exit value of W0 or X0 (X10 on RV64) must equal this expression evaluated at entry. |
 | `expects` | Each predicate must hold at every return. Bare registers refer to exit values and `in.w0` or `in.x0` refers to entry. |
 | `at` | Check `before` and `after` predicates on every path reaching a specified instruction. |
 | `independent` | Each source names an entry register and each sink names an exit register. |
@@ -254,16 +262,17 @@ The checker reads `agfj` instruction bytes, validates them with r2dq's address
 and integer helpers and derives successor addresses from the encodings.
 It assumes radare2 supplied the intended bytes and mapping. It uses a dedicated
 instruction model so heuristic decompiler rewrites cannot remove a path.
-Each syntactic path must reach a plain RET X30. The observation point is
-immediately before RET. Return-address validity, ABI compliance, faults,
-interrupts and runtime code changes are outside the model.
+Each feasible path must reach a modeled return. The observation point is
+immediately before RET. Faults, interrupts, mapped-address validity and
+runtime code changes are outside the model.
 
-Supported forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,
+Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,
 immediate ADD, SUB and CMP, MOVZ, CSEL, B, CBZ, CBNZ, B.cond, NOP and RET X30.
 Conditional selects and B.cond require a prior modeled CMP and support EQ, NE,
 HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
-SP operands, memory, calls, loops, missing instructions and unsupported
-encodings give INCONCLUSIVE even on syntactic paths excluded by a precondition.
+The [verification checklist](verification-plan.md) describes SP arithmetic,
+declared memory, direct calls and checked loop bounds. Missing instructions
+and unsupported encodings can give INCONCLUSIVE even on infeasible paths.
 Limits are 256 instructions per path, 2048 total instruction visits, 128 returns
 and a 10-second Boolector solver timeout per query.
 
@@ -298,5 +307,7 @@ src/verify/main.ts --smt2 hex://00040011c0035fd6 0 examples/contracts/increment.
 make test-contracts
 ```
 
-Each reset starts a fresh solver. Check the process exit code and the status
+For extended contracts the queries labeled `requires` and `reachable` must
+be satisfiable. Coverage, visit bounds, return link checks and all violation
+queries must be unsatisfiable. Each reset starts a fresh solver. Check the process exit code and the status
 of every JSON line before relying on replay results.
