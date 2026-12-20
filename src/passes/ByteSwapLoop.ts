@@ -103,7 +103,7 @@ export function recoverByteSwapLoops(
   const bits = arch.stackSlotSize() * 8;
   const word = TypeInfo.integer(bits, false);
   const byte = TypeInfo.integer(8, false);
-  const pointer = new TypeInfo("uint8_t *", bits, true, false, undefined, byte);
+  const pointer = TypeInfo.pointer(byte, bits, "uint8_t *");
   let names: Set<string> | undefined;
   function fresh(base: string): string {
     if (!names) {

@@ -136,14 +136,7 @@ export function recoverInputBuffers(
     if (!valid) continue;
     arrays.add(slot);
     const byte = new TypeInfo("char", 8);
-    const type = new TypeInfo(
-      "char[" + size + "]",
-      size * 8,
-      false,
-      true,
-      size,
-      byte,
-    );
+    const type = TypeInfo.array(byte, size);
     decl.typeInfo = type;
     decl.weakType = false;
     for (const stmt of stmts) {
@@ -233,14 +226,7 @@ function recoverBufferPointers(
     }
   });
   const byte = new TypeInfo("char", 8);
-  const type = new TypeInfo(
-    "char *",
-    arch.stackSlotSize() * 8,
-    true,
-    false,
-    undefined,
-    byte,
-  );
+  const type = TypeInfo.pointer(byte, arch.stackSlotSize() * 8, "char *");
   for (const reg of pointers) {
     const defs = writes.get(arch.canonicalRegister(reg) ?? reg)!;
     if (

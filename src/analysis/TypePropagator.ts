@@ -686,14 +686,7 @@ export class TypePropagator {
 
   private pointerTo(type: TypeInfo | undefined): TypeInfo {
     const pointee = type ?? new TypeInfo("void", 0);
-    return new TypeInfo(
-      `${pointee.name} *`,
-      this.pointerBits(),
-      true,
-      false,
-      undefined,
-      pointee,
-    );
+    return TypeInfo.pointer(pointee, this.pointerBits(), `${pointee.name} *`);
   }
 
   private refineVariable(name: string, expected: TypeInfo): boolean {

@@ -19,8 +19,24 @@ export class TypeInfo {
   ) {}
 
   /** Pointer width belongs to the target. Zero means no width evidence. */
-  static pointer(to: TypeInfo, bits: BitSize = 0): TypeInfo {
-    return new TypeInfo(to.name + "*", bits, true, false, undefined, to);
+  static pointer(
+    to: TypeInfo,
+    bits: BitSize = 0,
+    name = to.name + "*",
+  ): TypeInfo {
+    return new TypeInfo(name, bits, true, false, undefined, to);
+  }
+
+  static array(element: TypeInfo, length?: number): TypeInfo {
+    const bits = element.size * (length ?? 0);
+    return new TypeInfo(
+      `${element.name}[${length ?? ""}]`,
+      Number.isSafeInteger(bits) ? bits : 0,
+      false,
+      true,
+      length,
+      element,
+    );
   }
 
   /** Create an integer type (signed/unsigned) */

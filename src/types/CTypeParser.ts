@@ -175,11 +175,21 @@ export function typeInfoFromCType(
   // Keep the standalone parser's historical default only without a target.
   const pointerBits = (namedTypeSizes && cPointerBits(namedTypeSizes)) ??
     fallbackPointerBits ?? (namedTypeSizes ? 0 : 64);
-  const name = shape.constFreeBase + (shape.arraySuffix ?? "");
-  let type = new TypeInfo(
+  const name = shape.constFreeBase;
+  const type = new TypeInfo(
     name || "void",
     cScalarBits(name, namedTypeSizes, pointerBits) ?? 0,
   );
+  return applyCDeclarator(type, shape, pointerBits);
+}
+
+/** Apply pointer layers before the outer array in declarations like char *[3]. */
+export function applyCDeclarator(
+  type: TypeInfo,
+  shape: CTypeShape,
+  pointerBits: number,
+  spelling = type.name,
+): TypeInfo {
   // The target may override a scalar width or leave it unknown. Never
   // substitute the standalone parser's host-independent default in that case.
   const scalar = shape.scalar;
@@ -193,8 +203,18 @@ export function typeInfoFromCType(
     : shape;
   for (let i = 0; i < shape.pointerDepth; i++) {
     // Preserve r2's spelling ("char *", "char **").
-    const spelling = type.name + (i ? "*" : " *");
-    type = new TypeInfo(spelling, pointerBits, true, false, undefined, type);
+    spelling += i ? "*" : " *";
+    type = TypeInfo.pointer(type, pointerBits, spelling);
+  }
+  if (shape.arraySuffix) {
+    const count = /^\[\s*(\d*)\s*\]$/.exec(shape.arraySuffix)?.[1];
+    if (
+      count === undefined || !Number.isSafeInteger(Number(count)) ||
+      /[()]/.test(shape.rawBase)
+    ) {
+      return new TypeInfo(shape.text, 0);
+    }
+    type = TypeInfo.array(type, count ? Number(count) : undefined);
   }
   shapes.set(type, { name: type.name, shape: resolved });
   return type;

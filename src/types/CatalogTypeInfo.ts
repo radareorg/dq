@@ -1,5 +1,9 @@
 import { TypeInfo } from "../ir/IR.ts";
-import { parseCTypeShape, typeInfoFromCType } from "./CTypeParser.ts";
+import {
+  applyCDeclarator,
+  parseCTypeShape,
+  typeInfoFromCType,
+} from "./CTypeParser.ts";
 
 export interface TypeCatalog {
   references: ReadonlySet<string>;
@@ -30,13 +34,10 @@ export function catalogTypeInfo(
   const base = catalog.constOnly ? shape.constFreeBase : shape.catalogBase;
   let parsed: TypeInfo;
   if (catalog.references.has(base)) {
-    parsed = new TypeInfo(
-      base,
-      abiBits,
-      true,
-      false,
-      undefined,
+    parsed = TypeInfo.pointer(
       new TypeInfo(catalog.pointeeName(base), 0),
+      abiBits,
+      base,
     );
   } else if (catalog.abiScalars?.has(base)) {
     parsed = new TypeInfo(base, abiBits);
@@ -47,11 +48,5 @@ export function catalogTypeInfo(
         new TypeInfo(base, 0)
       : new TypeInfo(base, bits);
   }
-  if (!shape.pointerDepth) return parsed;
-  let spelling = shape.pointerless;
-  for (let depth = 0; depth < shape.pointerDepth; depth++) {
-    spelling += depth ? "*" : " *";
-    parsed = new TypeInfo(spelling, abiBits, true, false, undefined, parsed);
-  }
-  return parsed;
+  return applyCDeclarator(parsed, shape, abiBits, shape.rawBase);
 }

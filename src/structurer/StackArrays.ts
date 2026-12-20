@@ -122,14 +122,7 @@ export function recoverStackArrays(stmts: AstNode[]): void {
     }
     const element = TypeInfo.integer(width * 8, false),
       length = rows * stride / width;
-    decl.typeInfo = new TypeInfo(
-      element.name + "[" + length + "]",
-      rows * stride * 8,
-      false,
-      true,
-      length,
-      element,
-    );
+    decl.typeInfo = TypeInfo.array(element, length);
     decl.weakType = false;
   }
 }

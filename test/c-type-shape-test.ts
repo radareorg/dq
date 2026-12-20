@@ -33,6 +33,18 @@ assert(
   array?.rawBase === "int" && array.arraySuffix === "[4]" && !array.scalar,
 );
 
+const words = typeInfoFromCType("uint16_t[4]");
+const slots = typeInfoFromCType("char *[3]", new Map([["void *", 32]]));
+assert(
+  "C arrays retain element types and total widths",
+  words?.isArray === true && words.size === 64 && words.arraySize === 4 &&
+    words.underlyingType?.size === 16 && words.toString() === "uint16_t[4]",
+);
+assert(
+  "arrays of pointers use target pointer stride",
+  slots?.isArray === true && !slots.isPointer && slots.size === 96 &&
+    slots.underlyingType?.isPointer === true && slots.name === "char *[3]",
+);
 const nested = typeInfoFromCType("const char **");
 assert(
   "TypeInfo construction consumes the shared pointer shape",
