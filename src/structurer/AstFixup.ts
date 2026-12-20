@@ -1073,49 +1073,42 @@ export class AstFixup {
     const wasOverwritten = (name: string) =>
       Array.from(arch.aliasesOf(name)).some((alias) => overwritten.has(alias));
 
-    const visit = (node: any, assignmentTarget = false) => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) visit(item);
-        return;
-      }
-      if (node.kind === AstKind.VarRef) {
-        const ref = node as VarRefExpr;
-        if (!assignmentTarget && !wasOverwritten(ref.name)) {
+    const visit = (node: AstNode | undefined) => {
+      if (!node) return;
+      if (node instanceof VarRefExpr) {
+        if (!wasOverwritten(node.name)) {
           const stored = parameters.find((parameter) =>
             typeof parameter.storage === "string" &&
-            arch.sameRegister(parameter.storage, ref.name)
+            arch.sameRegister(parameter.storage, node.name)
           );
           const selfReg = arch.selfRegisterName?.();
-          if (!stored && selfReg && arch.sameRegister(ref.name, selfReg)) {
-            ref.name = "self";
+          if (!stored && selfReg && arch.sameRegister(node.name, selfReg)) {
+            node.name = "self";
             return;
           }
           const parameter = stored ??
-            functionParameterForRegister(parameters, ref.name, arch);
+            functionParameterForRegister(parameters, node.name, arch);
           if (parameter?.name) {
-            ref.name = parameter.name;
+            node.name = parameter.name;
             // The parameter's declared type outranks the register width.
-            if (parameter.type) ref.typeInfo = parameter.type as TypeInfo;
+            if (parameter.type) node.typeInfo = parameter.type as TypeInfo;
           }
         }
         return;
       }
-      if (node.kind === AstKind.Assignment) {
-        const assignment = node as AssignmentNode;
+      if (node instanceof AssignmentNode) {
         // The right side is evaluated before the destination is overwritten.
-        visit(assignment.value);
-        if (assignment.target instanceof VarRefExpr) {
-          visit(assignment.target, true);
-          if (arch.isRegister(assignment.target.name)) {
-            markOverwritten(assignment.target.name);
+        visit(node.value);
+        if (node.target instanceof VarRefExpr) {
+          if (arch.isRegister(node.target.name)) {
+            markOverwritten(node.target.name);
           }
         } else {
-          visit(assignment.target);
+          visit(node.target);
         }
         return;
       }
-      if (node.kind === AstKind.If) {
+      if (node instanceof IfNode) {
         // The arms are alternatives: a write in one arm does not precede
         // the other arm's reads, only what follows the whole statement.
         visit(node.condition);
@@ -1128,13 +1121,13 @@ export class AstFixup {
         for (const name of afterThen) overwritten.add(name);
         return;
       }
-      if (node.kind === AstKind.Loop && node.loopType === LoopType.DoWhile) {
+      if (node instanceof LoopNode && node.loopType === LoopType.DoWhile) {
         // A rotated loop tests the result produced by its body, not ABI inputs.
         visit(node.body);
         visit(node.condition);
         return;
       }
-      if (node.kind === AstKind.VariableDecl) {
+      if (node instanceof VariableDeclNode) {
         // A declaration with a register-named variable overwrites that
         // register: later reads are NOT the ABI input anymore.
         visit(node.initializer);
@@ -1143,27 +1136,27 @@ export class AstFixup {
         }
         return;
       }
-      if (node.kind === AstKind.Call) {
+      if (node instanceof CallExpr) {
         const target = new VarRefExpr(node.addrRange, node.func);
         if (arch.isRegister(target.name)) {
           visit(target);
           if (target.name !== node.func) node.func = target.name;
         }
-        for (const arg of node.args || []) visit(arg);
+        for (const child of astChildren(node)) visit(child);
         // Pure machine predicates and missing inputs have no ABI result
         // register. In particular, testing overflow must not kill x0.
         if (
           node.callKind === "pure-intrinsic" ||
           node.callKind === "unknown-value"
         ) return;
-        if ((node as CallExpr).callKind === "opaque-effect") {
+        if (node.callKind === "opaque-effect") {
           for (const register of arch.getRegisterSizes().keys()) {
             markOverwritten(register);
           }
           return;
         }
-        if ((node as CallExpr).callKind === "system-effect") {
-          const clobbers = (node as CallExpr).machineClobbers;
+        if (node.callKind === "system-effect") {
+          const clobbers = node.machineClobbers;
           for (
             const register of clobbers === "all"
               ? arch.getRegisterSizes().keys()
@@ -1173,26 +1166,19 @@ export class AstFixup {
           }
           return;
         }
-        const call = node as CallExpr;
         for (
-          const reg of call.returnStorage
-            ? arch.aliasesOf(call.returnStorage)
+          const reg of node.returnStorage
+            ? arch.aliasesOf(node.returnStorage)
             : arch.returnRegisterAliases()
         ) markOverwritten(reg);
-        const resultStorage = call.returnStorage ??
-          arch.returnStorageForType(call.typeInfo);
+        const resultStorage = node.returnStorage ??
+          arch.returnStorageForType(node.typeInfo);
         if (resultStorage) markOverwritten(resultStorage);
         return;
       }
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "integer" || key === "address") continue;
-        if (key === "typeInfo" || key === "addrRange" || key === "annotation") {
-          continue;
-        }
-        visit(value);
-      }
+      for (const child of astChildren(node)) visit(child);
     };
-    visit(stmts);
+    for (const stmt of stmts) visit(stmt);
   }
 
   /**
@@ -1268,7 +1254,7 @@ export class AstFixup {
     const declarations: VariableDeclNode[] = [];
     for (const [name, type] of assigned) {
       if (existing.has(name) || parameterNames.has(name)) continue;
-      const vd = new VariableDeclNode([0, 0], name, type as any, undefined);
+      const vd = new VariableDeclNode([0, 0], name, type, undefined);
       // Register-width types are a display default, not a recovered fact:
       // mark them so later type inference may refine them (e.g. a comparison
       // result to Bool) instead of treating the width as authoritative.
@@ -1467,18 +1453,18 @@ export class AstFixup {
   private syntheticVoidReturn(endAddr: number): ReturnNode {
     const node = new ReturnNode([endAddr, endAddr]);
     node.annotation = "synthetic low-confidence void return";
-    (node as any).synthetic = true;
-    (node as any).confidence = "low";
-    (node as any).provenance = ["synthetic-void-return"];
+    node.synthetic = true;
+    node.confidence = "low";
+    node.provenance = ["synthetic-void-return"];
     return node;
   }
 
   syntheticReturnZero(endAddr: number): ReturnNode {
     const node = new ReturnNode([endAddr, endAddr], new ConstExpr([0, 0], 0));
     node.annotation = "synthetic low-confidence default return";
-    (node as any).synthetic = true;
-    (node as any).confidence = "low";
-    (node as any).provenance = ["synthetic-default-return"];
+    node.synthetic = true;
+    node.confidence = "low";
+    node.provenance = ["synthetic-default-return"];
     return node;
   }
 }

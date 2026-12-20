@@ -3032,3 +3032,7 @@ Stack-address recovery was recursively rewriting arbitrary object fields and col
 ### REGION-1 · Bind Swift getters in their own statement list
 
 Moved Swift getter recovery next to setter recovery and small-string decoding next to the Swift ABI helpers. The old object walk descended into both arms and could reuse one source for several getters. Use the typed expression walker on a single condition or statement, leaving nested bodies to their own traversal. Added nested and ambiguous cases. Five focused suites and the build pass.
+
+### TYPES-1 · Traverse actual call inputs
+
+Replacing the untyped object walk in parameter renaming exposed two missing reads. The shared AST child table includes the indirect callee and receiver before the arguments, so all three are now visited before result storage is killed. A test reads the input as a callee and the return value through the same register. Five focused suites pass. AstFixup, PrologueEpilogueFilter, InstructionMapper, Structurer and IRBuilder pass no-explicit-any together.

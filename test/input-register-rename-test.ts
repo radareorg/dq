@@ -124,3 +124,19 @@ assert(
   "a do/while latch reads the updated return register rather than the entry parameter",
   latchValue.name === "w0",
 );
+
+{
+  const call = new CallExpr([0, 4], "invoke", []);
+  const target = new VarRefExpr([0, 4], "x0");
+  call.callee = target;
+  const after = new VarRefExpr([4, 8], "x0");
+  new AstFixup().renameInputRegisters(
+    [new ExprStmtNode([0, 4], call), new ReturnNode([4, 8], after)],
+    [{ name: "callback", storage: "x0" }],
+    arch,
+  );
+  assert(
+    "the indirect target reads the input before the call replaces its register",
+    target.name === "callback" && after.name === "x0",
+  );
+}
