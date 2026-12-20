@@ -3125,3 +3125,7 @@ The series removed 329 net production lines and added 1,532 net test lines. Deno
 ### LANG-1 · Keep field handles distinct at CIL joins
 
 A diamond returning two different ldtoken values chose whichever predecessor ran first. Both handles printed as __token:RuntimeFieldHandle(). Compare the decoded expression shapes including metadata, types and invocation kind. Use the existing unresolved stack slot on disagreement. Both predecessor orders now agree, and identical tokens still flow through. The CIL recovery, C# rendering and loop suites pass. No standalone integration spec matched the csharp filter.
+
+### STORAGE-2 · Rewrite expressions without mutating metadata
+
+The old property walker tried to assign through a frozen call argumentStorage array. Use the existing postorder walker and stop at nested blocks when resolving definitions for one statement. The statement-list walk supplies each block's own definitions. Use typed operators and fields. Reject malformed offsets before they can claim the first field. Tests cover a frozen register list, a nested index and a malformed field preceding a valid field. Typed memory, AST traversal, fixup and address mapping pass. TypedMemoryAccess dropped from 15 explicit any uses to zero.

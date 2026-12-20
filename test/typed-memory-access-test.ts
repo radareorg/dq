@@ -7,6 +7,7 @@ import {
   ConstExpr,
   ExprNode,
   FunctionNode,
+  IfNode,
   MemberAccessExpr,
   MemExpr,
   ReturnNode,
@@ -23,6 +24,7 @@ import {
   rewriteTypedMemoryAccess,
   structAccess,
   type StructLayouts,
+  structLayoutsFrom,
 } from "../src/structurer/TypedMemoryAccess.ts";
 
 const r: [number, number] = [4, 8];
@@ -63,6 +65,66 @@ function access(
   const ret = new ReturnNode(r, load);
   rewriteTypedMemoryAccess(new BlockNode(r, [ret]), layouts);
   return ret.expr;
+}
+
+{
+  const args = Object.freeze(["a0"]);
+  const pointer = new VarRefExpr(r, "items", typeInfoFromCType("int *"));
+  const value = new MemExpr(
+    r,
+    new BinaryExpr(r, BinaryOperator.Add, pointer, new ConstExpr(r, 4)),
+    TypeInfo.integer(32),
+  );
+  const call = new CallExpr(r, "consume", [value]);
+  call.argumentStorage = args;
+  rewriteTypedMemoryAccess(
+    new BlockNode(r, [new ReturnNode(r, call)]),
+    layouts,
+  );
+  check(
+    "rewrite call arguments without writing frozen ABI facts",
+    call.args[0] instanceof ArrayAccessExpr && call.argumentStorage === args,
+  );
+}
+{
+  const temp = new VarRefExpr(r, "stride");
+  const index = new VarRefExpr(r, "i");
+  const base = new VarRefExpr(r, "items", typeInfoFromCType("int *"));
+  const load = () =>
+    new MemExpr(
+      r,
+      new BinaryExpr(r, BinaryOperator.Add, base, temp),
+      TypeInfo.integer(32),
+    );
+  const inside = new ReturnNode(r, load());
+  const outside = new ReturnNode(r, load());
+  const body = new BlockNode(r, [
+    new AssignmentNode(
+      r,
+      temp,
+      new BinaryExpr(r, BinaryOperator.Mul, index, new ConstExpr(r, 4)),
+    ),
+    new IfNode(r, new VarRefExpr(r, "test"), new BlockNode(r, [inside])),
+    outside,
+  ]);
+  rewriteTypedMemoryAccess(body, layouts);
+  check(
+    "an enclosing statement list does not reprocess a nested index",
+    inside.expr instanceof MemExpr && outside.expr instanceof ArrayAccessExpr,
+  );
+}
+{
+  const fields = structLayoutsFrom([{
+    name: "S",
+    fields: [
+      { name: "invalid", type: "int", offset: "?", size: 4 },
+      { name: "first", type: "int", offset: "0", size: "4" },
+    ],
+  }]);
+  check(
+    "a malformed displacement cannot claim the first field",
+    structAccess(p, "S", 0, fields, true, 4)?.toString() === "p->first",
+  );
 }
 
 const at40 = new ConstExpr(r, 40);

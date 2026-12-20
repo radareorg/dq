@@ -247,14 +247,14 @@ export function walkAst(
   ) => void,
   order: "pre" | "post" = "pre",
 ): void {
-  walk(root, visit, order, false);
+  walk(root, visit, order, "all");
 }
 
 function walk(
   root: AstNode | readonly AstNode[] | undefined,
   visit: (node: AstNode, parent?: ChildParent, key?: ChildKey) => void,
   order: "pre" | "post",
-  listsOnly: boolean,
+  scope: "all" | "lists" | "statement",
 ): void {
   const stack: WalkFrame[] = [];
   // Each frame owns a suffix of the buffers until it finishes. Store slots
@@ -268,7 +268,8 @@ function walk(
   ): void => {
     // Statement passes never need expression operands. Keep the same slot
     // scheduling for mutable lists and the same pre/post ordering as walkAst.
-    if (listsOnly) {
+    if (scope === "statement" && node instanceof BlockNode) return;
+    if (scope === "lists") {
       switch (node.kind) {
         case AstKind.Program:
         case AstKind.Function:
@@ -333,7 +334,7 @@ export function forEachStatementList(
       if (node instanceof BlockNode) visit(node.statements);
     },
     order,
-    true,
+    "lists",
   );
   if (Array.isArray(root) && order === "post") visit(root);
 }
@@ -386,13 +387,19 @@ export function rewriteExpressions(
     parent?: Record<string | number, any>,
     key?: string | number,
   ) => ExprNode,
+  scope: "all" | "statement" = "all",
 ): AstNode {
   let result = root;
-  walkAst(root, (node, parent, key) => {
-    const next = isExpressionNode(node) ? rewrite(node, parent, key) : node;
-    if (parent) parent[key!] = next;
-    else result = next;
-  }, "post");
+  walk(
+    root,
+    (node, parent, key) => {
+      const next = isExpressionNode(node) ? rewrite(node, parent, key) : node;
+      if (parent) parent[key!] = next;
+      else result = next;
+    },
+    "post",
+    scope,
+  );
   return result;
 }
 

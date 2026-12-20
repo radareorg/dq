@@ -12,7 +12,7 @@ import { typeStoreRows } from "../r2/TypeAliases.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
-  AstKind,
+  type AstNode,
   BinaryExpr,
   BlockNode,
   CastExpr,
@@ -24,8 +24,15 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { childStatementLists } from "../ast/AstTraversal.ts";
-import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import {
+  forEachStatementList,
+  rewriteExpressions,
+} from "../ast/AstTraversal.ts";
+import {
+  BinaryOperator,
+  type TypeMetadata,
+  UnaryOperator,
+} from "../ir/IRTypes.ts";
 
 export interface StructField {
   name: string;
@@ -61,22 +68,32 @@ const SCALAR_BYTES: Record<string, number> = {
   double: 8,
 };
 
+function fieldBytes(value: unknown): number | undefined {
+  const bytes = typeof value === "string" && value.trim()
+    ? Number(value)
+    : value;
+  return typeof bytes === "number" && Number.isSafeInteger(bytes) && bytes >= 0
+    ? bytes
+    : undefined;
+}
+
 /** Build the struct-layout map from r2's `tsj` output. */
 export function structLayoutsFrom(list: unknown): StructLayouts {
   const layouts: StructLayouts = new Map();
   if (!Array.isArray(list)) return layouts;
-  for (const s of list) {
-    if (s && typeof s.name === "string" && Array.isArray(s.fields)) {
-      layouts.set(
-        s.name,
-        s.fields.map((f: any) => ({
-          name: String(f?.name ?? ""),
-          type: String(f?.type ?? ""),
-          offset: Number(f?.offset) || 0,
-          size: Number(f?.size) || 0,
-        })),
-      );
+  for (const row of list) {
+    if (typeof row?.name !== "string" || !Array.isArray(row.fields)) continue;
+    const fields: StructField[] = [];
+    for (const field of row.fields) {
+      if (
+        typeof field?.name !== "string" || !field.name ||
+        typeof field.type !== "string"
+      ) continue;
+      const offset = fieldBytes(field.offset), size = fieldBytes(field.size);
+      if (offset === undefined || size === undefined) continue;
+      fields.push({ name: field.name, type: field.type, offset, size });
     }
+    layouts.set(row.name, fields);
   }
   return layouts;
 }
@@ -87,7 +104,7 @@ export function structLayoutsFrom(list: unknown): StructLayouts {
  * `struct.X=...` and `struct.X.field=type,offset,count` keys survive.
  * Rebuild those from a `k anal/types/*` dump, in `tsj` shape.
  */
-export function structsFromTypeStore(dump: string, known: Set<string>): any[] {
+export function structsFromTypeStore(dump: string, known: Set<string>) {
   const members = new Map<string, string[]>();
   const fieldInfo = new Map<
     string,
@@ -102,10 +119,12 @@ export function structsFromTypeStore(dump: string, known: Set<string>): any[] {
     if (dot < 0) {
       members.set(key, value.split(",").filter(Boolean));
     } else {
-      const [type, offset, count] = value.split(",");
+      const [type, rawOffset, count] = value.split(",");
+      const offset = fieldBytes(rawOffset);
+      if (offset === undefined) continue;
       fieldInfo.set(key, {
         type: type ?? "",
-        offset: Number(offset) || 0,
+        offset,
         count: Math.max(1, Number(count) || 1),
       });
     }
@@ -130,7 +149,7 @@ export function structsFromTypeStore(dump: string, known: Set<string>): any[] {
     sizes.set(bare, total);
     return total;
   };
-  const structs: any[] = [];
+  const structs: { name: string; fields: StructField[] }[] = [];
   for (const [name, fields] of members) {
     if (known.has(name)) continue;
     structs.push({
@@ -160,7 +179,7 @@ export function scalarBytes(type: string): number | undefined {
 }
 
 /** Bare struct/scalar name a pointer type points at (`Point *` -> `Point`). */
-function pointeeName(type: any): string | undefined {
+function pointeeName(type: TypeMetadata | undefined): string | undefined {
   if (!type) return undefined;
   const isPtr = type.isPointer === true ||
     (typeof type.name === "string" && type.name.includes("*"));
@@ -231,14 +250,13 @@ export function structAccess(
 }
 
 /** Peel value-preserving width conversions: casts and sign/zero extension. */
-function unwrapCast(expr: any): any {
+function unwrapCast(expr: ExprNode): ExprNode {
   let cur = expr;
   for (let i = 0; i < 8 && cur; i++) {
     if (cur instanceof CastExpr) {
       cur = cur.expr;
     } else if (
-      cur instanceof BinaryExpr && typeof cur.op === "string" &&
-      /(?:^|_)(?:sign?ext|zero?ext|sext|zext|extend)$/i.test(cur.op)
+      cur instanceof BinaryExpr && cur.op === BinaryOperator.SignExt
     ) {
       cur = cur.left;
     } else {
@@ -249,9 +267,9 @@ function unwrapCast(expr: any): any {
 }
 
 /** Flatten a left/right `+` tree into its addends. */
-function addTerms(expr: any, out: ExprNode[]): void {
+function addTerms(expr: ExprNode, out: ExprNode[]): void {
   if (
-    expr instanceof BinaryExpr && String(expr.op) === String(BinaryOperator.Add)
+    expr instanceof BinaryExpr && expr.op === BinaryOperator.Add
   ) {
     addTerms(expr.left, out);
     addTerms(expr.right, out);
@@ -261,7 +279,7 @@ function addTerms(expr: any, out: ExprNode[]): void {
 }
 
 /** The defining right-hand side of `name` in a statement, if it assigns it. */
-function assignedValue(stmt: any, name: string): ExprNode | undefined {
+function assignedValue(stmt: AstNode, name: string): ExprNode | undefined {
   if (stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr) {
     return stmt.target.name === name ? stmt.value : undefined;
   }
@@ -277,8 +295,8 @@ function assignedValue(stmt: any, name: string): ExprNode | undefined {
  * index register is chased back through the statement list to its shift/mul.
  */
 function resolveScaleIndex(
-  expr: any,
-  list: ExprNode[],
+  expr: ExprNode,
+  list: readonly AstNode[],
   stmtIdx: number,
   depth = 0,
 ): { scale: number; index: ExprNode } | undefined {
@@ -289,10 +307,10 @@ function resolveScaleIndex(
     typeof node.right.value === "number"
   ) {
     const k = node.right.value;
-    if (String(node.op) === String(BinaryOperator.Shl)) {
+    if (node.op === BinaryOperator.Shl) {
       return { scale: 2 ** k, index: resolveName(node.left, list, stmtIdx) };
     }
-    if (String(node.op) === String(BinaryOperator.Mul)) {
+    if (node.op === BinaryOperator.Mul) {
       return { scale: k, index: resolveName(node.left, list, stmtIdx) };
     }
   }
@@ -310,8 +328,8 @@ function resolveScaleIndex(
  * bare copies (`x9 = i`) to the source, stopping at the first real computation.
  */
 function resolveName(
-  expr: any,
-  list: ExprNode[],
+  expr: ExprNode,
+  list: readonly AstNode[],
   stmtIdx: number,
   depth = 0,
 ): ExprNode {
@@ -335,8 +353,8 @@ const ARRAY_SCALES = new Set([1, 2, 4, 8, 16]);
 
 /** The stack variable a term ultimately takes the address of (`&a`). */
 function resolveAddressBase(
-  expr: any,
-  list: ExprNode[],
+  expr: ExprNode,
+  list: readonly AstNode[],
   stmtIdx: number,
   depth = 0,
 ): VarRefExpr | undefined {
@@ -344,7 +362,7 @@ function resolveAddressBase(
   const node = unwrapCast(expr);
   if (
     node instanceof UnaryExpr &&
-    String(node.op) === String(UnaryOperator.AddressOf) &&
+    node.op === UnaryOperator.AddressOf &&
     node.operand instanceof VarRefExpr
   ) {
     return node.operand;
@@ -367,7 +385,7 @@ function resolveAddressBase(
 function convertDeref(
   mem: MemExpr,
   layouts: StructLayouts,
-  list: ExprNode[],
+  list: readonly AstNode[],
   stmtIdx: number,
 ): ExprNode | undefined {
   const terms: ExprNode[] = [];
@@ -433,7 +451,7 @@ function convertDeref(
       return new ArrayAccessExpr(
         base.addrRange,
         base,
-        new ConstExpr(base.addrRange, (offset / eltBytes) as any),
+        new ConstExpr(base.addrRange, offset / eltBytes),
         base.typeInfo?.underlyingType,
       );
     }
@@ -459,53 +477,21 @@ function convertDeref(
     : undefined;
 }
 
-/** Rewrite dereferences within one statement's expressions (not nested blocks). */
-function rewriteExprs(
-  node: any,
-  layouts: StructLayouts,
-  list: ExprNode[],
-  stmtIdx: number,
-): any {
-  if (!node || typeof node !== "object") return node;
-  // Nested statement lists are walked separately with their own context.
-  if (node.kind === AstKind.Block) return node;
-  if (Array.isArray(node)) {
-    for (let i = 0; i < node.length; i++) {
-      node[i] = rewriteExprs(node[i], layouts, list, stmtIdx);
-    }
-    return node;
-  }
-  for (const key of Object.keys(node)) {
-    if (key === "integer" || key === "address") continue;
-    if (key === "typeInfo" || key === "addrRange") continue;
-    node[key] = rewriteExprs(node[key], layouts, list, stmtIdx);
-  }
-  if (node.kind === AstKind.Deref) {
-    const converted = convertDeref(node as MemExpr, layouts, list, stmtIdx);
-    if (converted) {
-      converted.integer = (node as MemExpr).integer;
-      return converted;
-    }
-  }
-  return node;
-}
-
-function walkStatements(list: ExprNode[], layouts: StructLayouts): void {
-  for (let i = 0; i < list.length; i++) {
-    const stmt = list[i];
-    for (const sub of childStatementLists(stmt)) {
-      walkStatements(sub as ExprNode[], layouts);
-    }
-    list[i] = rewriteExprs(stmt, layouts, list, i);
-  }
-}
-
-/** Rewrite typed dereferences in place across the AST. */
+/** Resolve each dereference against definitions in its own statement list.
+ * ABI facts and other non-expression metadata may be shared or frozen. */
 export function rewriteTypedMemoryAccess(
   body: BlockNode,
   layouts: StructLayouts,
 ): void {
-  if (body && Array.isArray(body.statements)) {
-    walkStatements(body.statements as any, layouts);
-  }
+  forEachStatementList(body, (list) => {
+    for (let i = 0; i < list.length; i++) {
+      list[i] = rewriteExpressions(list[i], (expr) => {
+        if (!(expr instanceof MemExpr)) return expr;
+        const converted = convertDeref(expr, layouts, list, i);
+        if (!converted) return expr;
+        converted.integer = expr.integer;
+        return converted;
+      }, "statement");
+    }
+  }, "post");
 }
