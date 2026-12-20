@@ -2,7 +2,12 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — PACKET-3, SIMT-2c and SIMT-3. Verify timing, memory and participating lanes against execution traces.
+**Progress — 35 of 38 main items complete (92%).** Count top-level items
+in section 9 once each. The percentage measures completed decisions and
+tests, not implementation time or instruction coverage.
+
+**Next up** — Compare TI timing and SM110 lane behavior with independent
+execution traces. Keep the existing unknown effects until those checks pass.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -289,7 +294,7 @@ for these joins. FLOW-1 records when versions would add precision.
 
 ### Unify memory identity
 
-Currently, memory identity has several competing representations.
+The initial review found several competing spellings of memory identity.
 
 ```text
 base:offset
@@ -324,7 +329,11 @@ Structurer should primarily answer one question.
 
 **How can this control-flow graph be represented as structured source code?**
 
-Currently it also performs Swift method resolution, calling convention initialization, argument recovery, register propagation, dead code elimination, type inference, declaration merging and runtime cleanup.
+At the start of the review it also performed Swift method resolution,
+calling convention initialization, argument recovery, register propagation,
+dead code elimination, type inference, declaration merging and runtime
+cleanup. It now orders those stages and builds regions. Keep register
+naming and declaration cleanup in AstFixup after the final region changes.
 
 Give each transformation an explicit stage.
 
@@ -348,13 +357,13 @@ Type propagation
 Language presentation
 ```
 
-Three files currently implement overlapping liveness and dead-store algorithms.
+The review identified overlapping liveness and dead-store algorithms in three files.
 
 - `PrologueEpilogueFilter.ts`
 - `AstFixup.ts`
 - `DeadCodeElimPass.ts`
 
-The first two alone contain **4,827 lines**.
+The first two contained 4,827 lines at review time and 4,236 at 8178ef8.
 
 Some simplification necessarily belongs at different representation levels, but the rules for reads, writes, aliases and observable effects should be shared.
 
@@ -363,8 +372,8 @@ Some simplification necessarily belongs at different representation levels, but 
 - **Duplicated analysis.** LANG-1 removed the second CIL stack recovery run. Keep both engine and direct structuring paths covered when changing recovery order.
 - **Untyped metadata.** The initial audit counted 605 uses of `as any` in `src/`. Track all explicit uses of `any` with Deno from `e7de38e` onward. Reuse typed instruction fields before adding another metadata container.
 - **AST copies.** [cloneAst](../src/ast/HighLevelAST.ts) preserves references within a copy. See AST-1 for shared facts.
-- **Language dispatch scattered throughout the pipeline.** Swift recovery in particular has grown into a substantial orchestration layer inside `Decompiler.ts`. Give language-specific passes defined extension points.
-- **Global configuration inside analysis.** Capture immutable options at the beginning of each invocation and pass relevant options explicitly.
+- **Language dispatch.** [Swift recovery](../src/semantics/SwiftRecovery.ts) now owns preparation and recovery order. Keep target rules in those stages.
+- **Configuration.** [analysisOptions](../src/utils/Config.ts) captures immutable options for each invocation. Reuse those options in hooks and nested analysis.
 - **Structured output.** Traversal and serialization share child fields. Serialization explicitly selects extra public metadata.
 
 ## 9. Work tracker
@@ -450,6 +459,12 @@ evidence required to retire it.
     decode of the same bytes.
 - [ ] **PACKET-3** Verify cycle-dependent results and delayed transfers
   against TI traces before enabling their execution. Preserve opaque packets.
+  - [ ] **PACKET-3a** Compare a read before and after the first cycle
+    when a result becomes visible. Record issue cycles, register values
+    and predicate state. Include a multi-cycle NOP.
+  - [ ] **PACKET-3b** Check both outcomes of a delayed branch. Compare
+    the intervening writes and next PC with the trace. Count cycles
+    independently of the number of decoded instructions.
 - [x] **SIMT-1** Recover direct per-thread branches. Test positive, inverted
   and combined predicates and missing facts. Preserve unknown effects.
 - [ ] **SIMT-2** Prove guarded writes and memory accesses with partial
@@ -459,19 +474,27 @@ evidence required to retire it.
   modeling barriers, votes or shuffles.
   - [x] **SIMT-2a** Lift a full-width SM110 immediate move. Test both
     polarities, disabled writes, discarded results and conflicting roles.
-  - [x] **SIMT-2e** Check the type of a folded predicate when a low address also resolves as text.
   - [x] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
     the address space and uniform input without inventing a pointer.
   - [ ] **SIMT-2c** Verify width, address calculation and fault behavior
-    against a trace before emitting concrete memory accesses.
+    against a trace before emitting concrete memory accesses. Record
+    the descriptor, address space, effective addresses, width and active
+    lanes. Include an invalid address on an inactive lane.
   - [x] **SIMT-2d** Recover a predicate producer. Check its source widths,
     comparison and any combined predicate before substituting it into
     a branch or data operation. Check a predicate overwritten after use.
+  - [x] **SIMT-2e** Check the type of a folded predicate when a low address also resolves as text.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
   - [x] **SIMT-3a** Keep direct and indirect calls inside the decoded execution and target predicates.
-  - [x] **SIMT-3c** Test opposite call guards in the same block and prevent result forwarding across guards.
   - [x] **SIMT-3b** Keep the exit guard and the skipped path in the CFG, leaving lane termination opaque.
+  - [x] **SIMT-3c** Test opposite call guards in the same block and prevent result forwarding across guards.
+  - [ ] **SIMT-3d** Compare call, return and exit masks with the active
+    lanes at the next instruction. Check the skipped path and ensure a
+    terminated lane cannot participate later.
+  - [ ] **SIMT-3e** Compare barrier arrival and release masks under
+    partial participation. Keep votes and shuffles opaque until the
+    operation and its participating lanes are independently verified.
 - [x] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -3086,3 +3109,9 @@ Compared /bin/ls at 81cfc00 and acdd394. The latter recognized the shared lea cl
 ### SIMT-3c · A return register does not prove a call executed
 
 Two SM110 calls gated by p0 and !p0 and the same target predicate exposed a cross-guard substitution. The call facts nested the first call inside the second, then call cleanup removed the original. A guarded producer may never write the result. A guarded consumer cannot own an unconditional call. Apply both rules to register and copy recovery. A shared result may still be read from its register. Test each side independently and keep the existing unconditional nested call. Added a generated-C fixture to check-address-semantics.ts. The harness selects lanes and counts direct calls, register calls and opaque exits. All 49,152 simulated checks pass at -O0, -O2 and -O3 with UBSan. These checks do not model hardware exit or synchronization.
+
+### Verification boundary · What remains to establish
+
+Use the packet contract in radare2 doc/vliw.md. A live KVX swap exchanged r0 and r1 and pdq returned the second argument. The GNU C6x fixture 11bd41202afe8307 exposed a b0 guard, a five-cycle delay and a b15 write at cycle one. The big-endian C64x fixture 0041bd10 exposed the same branch target and delay. Both parents reported modeled false. Each produced one opaque effect and preserved the target. Neither observation establishes cycle-by-cycle execution.
+
+The [SM110 runtime fixture](../test/scripts/check-address-semantics.ts) supplies the initial active mask and counts opaque effects. The native and JavaScript plugins agreed on both guarded calls and the guarded exit. This verifies predicate placement. No independent device or cycle-accurate emulator traces were available for the five remaining checks. Record the input bytes, initial state and observed state at each relevant cycle or instruction before changing a fallback.
