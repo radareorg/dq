@@ -184,7 +184,7 @@ export class IRBuilder {
     this.esil = new EsilParser(
       sizes,
       profile.programCounterName(),
-      profile.arm.flagBits === 32,
+      profile.arm,
       this.isAmdUcode ? amdStatus(profile, sizes) : undefined,
       () => this.r2.getByteOrder?.(),
     );

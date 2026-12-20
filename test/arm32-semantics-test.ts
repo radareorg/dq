@@ -280,6 +280,20 @@ assert(
   renamed.arm.literalPool && renamed.arm.flagBits === 32 && !renamed.arm.vfp,
 );
 const other = scalar32.forTarget("other");
+const flagTest = "5,r0,==,$z,zf,:=";
+const armFlags = EsilParser.forArch(scalar32).liftAll(flagTest).effects;
+const kept =
+  EsilParser.forArch(other, { keepFlagWrites: true }).liftAll(flagTest).effects;
+assert(
+  "keeping writes for effect analysis does not impose ARM32 truncation",
+  armFlags[0] instanceof AssignExpression &&
+    kept[0] instanceof AssignExpression &&
+    armFlags[0].src instanceof BinaryOpExpression &&
+    kept[0].src instanceof BinaryOpExpression &&
+    armFlags[0].src.left instanceof ConversionExpression &&
+    armFlags[0].src.left.operation === "uint32_t" &&
+    !(kept[0].src.left instanceof ConversionExpression),
+);
 assert(
   "a non-ARM decoder overrides matching register names",
   !other.arm.literalPool && !other.arm.flagBits && !other.arm.vfp,

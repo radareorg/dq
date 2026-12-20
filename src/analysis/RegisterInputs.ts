@@ -54,10 +54,7 @@ export function registerInputFacts(
   const xtensa = isXtensa(arch);
   const canonical = (name: string) =>
     candidates.find((r) => arch.sameRegister(r, name));
-  const parser = new EsilParser(
-    arch.getRegisterSizes(),
-    arch.programCounterName(),
-  );
+  const parser = EsilParser.forArch(arch);
   const effects = new Map<
     number,
     Array<{ reads: Set<string>; writes: Set<string> }>

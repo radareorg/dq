@@ -39,10 +39,7 @@ export function transparentThunkTarget(
   ];
   const values = new Map<string, Value>();
   const key = (reg: string) => arch.canonicalRegister(reg) ?? reg;
-  const parser = new EsilParser(
-    arch.getRegisterSizes(),
-    arch.programCounterName(),
-  );
+  const parser = EsilParser.forArch(arch);
   const validAddress = (value: number | undefined): value is number =>
     value !== undefined && Number.isSafeInteger(value) && value >= 0;
   const evaluate = (expr: IRExpression, end: number): Value | undefined => {

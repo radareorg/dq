@@ -55,10 +55,7 @@ export function verifyPureLeaf(
   ) {
     for (const alias of arch.aliasesOf(reg)) available.add(alias);
   }
-  const parser = new EsilParser(
-    arch.getRegisterSizes(),
-    arch.programCounterName(),
-  );
+  const parser = EsilParser.forArch(arch);
   parser.parseAll(last.esil ?? "", last.addr);
   if (parser.unliftedTokens.length) return;
   const value = (expr: IRExpression): boolean => {

@@ -32,6 +32,7 @@ import {
   UnknownEffectExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
   type IntegerSemantics,
@@ -230,10 +231,20 @@ export class EsilParser {
   private insnAddr?: number;
   private temporaryIndex = 0;
 
+  private readonly flagBits?: 32;
+  private readonly keepFlagWrites: boolean;
+
+  static forArch(arch: ArchModel, options?: { keepFlagWrites: boolean }) {
+    return new EsilParser(arch.getRegisterSizes(), arch.programCounterName(), {
+      flagBits: arch.arm.flagBits,
+      ...options,
+    });
+  }
+
   constructor(
     private registerSizes?: Map<string, number>,
     private pcName = "pc",
-    private arm32Flags = false,
+    flags: boolean | { flagBits?: 32; keepFlagWrites?: boolean } = false,
     // Profiles with independently addressable status banks must preserve
     // their writes without enabling ARM's 32-bit cur/old arithmetic.
     private status?: {
@@ -241,7 +252,14 @@ export class EsilParser {
       mayOverlap: (a: string, b: string) => boolean;
     },
     private byteOrder?: () => "little" | "big" | undefined,
-  ) {}
+  ) {
+    // Standalone scripts can still pass true for ARM32 flag arithmetic.
+    const policy = typeof flags === "boolean"
+      ? { flagBits: flags ? 32 as const : undefined }
+      : flags;
+    this.flagBits = policy.flagBits;
+    this.keepFlagWrites = !!(this.flagBits || status || policy.keepFlagWrites);
+  }
 
   /**
    * Parse a comma-separated ESIL string into an IRExpression tree.
@@ -563,7 +581,7 @@ export class EsilParser {
     return expr instanceof ConditionalEffectExpression ||
       expr instanceof UnknownEffectExpression ||
       (expr instanceof AssignExpression &&
-        (this.arm32Flags || !!this.status || !this.isFlagDst(expr.dst)));
+        (this.keepFlagWrites || !this.isFlagDst(expr.dst)));
   }
 
   private collectEffects(stack: IRExpression[]): IRExpression[] {
@@ -928,7 +946,7 @@ export class EsilParser {
           continue;
         }
         if (tk === "=") {
-          this.lastResult = this.arm32Flags &&
+          this.lastResult = this.flagBits &&
               tokens.slice(i + 1).some((token) => /^\$[zscbo]/.test(token))
             ? this.snapshotFlagInputs(val, stack)
             : val;
@@ -1612,7 +1630,7 @@ export class EsilParser {
     // before that truncation, while zero and sign use the truncated result.
     let arithmetic = last;
     if (
-      this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
+      this.flagBits && arithmetic instanceof BinaryOpExpression &&
       arithmetic.op === BinaryOperator.And
     ) {
       if (
@@ -1625,7 +1643,7 @@ export class EsilParser {
       ) arithmetic = arithmetic.left;
     }
     const unsigned = (value: IRExpression) =>
-      this.arm32Flags ? new ConversionExpression("uint32_t", value) : value;
+      this.flagBits ? new ConversionExpression("uint32_t", value) : value;
     const signBit = (value: IRExpression): IRExpression =>
       new BinaryOpExpression(
         BinaryOperator.Ne,
@@ -1657,7 +1675,7 @@ export class EsilParser {
         return this.makeReg("zf");
       case "s": // sign flag: sign bit of last result
         if (last) {
-          if (this.arm32Flags) return signBit(last);
+          if (this.flagBits) return signBit(last);
           return new BinaryOpExpression(BinaryOperator.Lt, last, zero());
         }
         return this.makeReg("sf");
@@ -1675,7 +1693,7 @@ export class EsilParser {
         return this.makeReg("borrow");
       case "c": // carry out of the last operation; keep symbolic
         if (
-          this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
+          this.flagBits && arithmetic instanceof BinaryOpExpression &&
           arithmetic.op === BinaryOperator.Add
         ) {
           return new BinaryOpExpression(
@@ -1691,7 +1709,7 @@ export class EsilParser {
         return this.makeReg("carry");
       case "o": // signed overflow of the last operation; keep symbolic
         if (
-          this.arm32Flags && arithmetic instanceof BinaryOpExpression &&
+          this.flagBits && arithmetic instanceof BinaryOpExpression &&
           (arithmetic.op === BinaryOperator.Sub ||
             arithmetic.op === BinaryOperator.Add)
         ) {

@@ -151,11 +151,7 @@ function wrapperEffects(
   call: IRInstruction,
   arch: ArchModel,
 ) {
-  const esil = new EsilParser(
-    arch.getRegisterSizes(),
-    arch.programCounterName(),
-    true,
-  );
+  const esil = EsilParser.forArch(arch, { keepFlagWrites: true });
   const before: AssignExpression[] = [], after: AssignExpression[] = [];
   let writes = before;
   for (const inst of body) {
