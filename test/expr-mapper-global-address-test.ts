@@ -96,6 +96,29 @@ function assert(name: string, ok: boolean): void {
     device instanceof MemExpr &&
       device.hardwareRegister === indexed.memref.hardwareRegister,
   );
+  const copy = assign(4);
+  const fields = new ExprMapper({
+    currentInsts: [copy, use],
+    currentInstruction: use,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => ["x1"],
+    selfClassFields: [{ name: "enabled", offset: 8 }],
+    receiverInputs: new Map([[4, new Set(["x1"])]]),
+  });
+  const field = () => fields.selfFieldMemberFor(new IRMemoryRef(base, 8));
+  assert("the live receiver copy identifies a field", field() === "enabled");
+  fields.updateContext({ currentInsts: [copy, assign(8, 24), use] });
+  assert("a clobbered receiver copy cannot identify a field", !field());
+  fields.updateContext({ currentInsts: [use, copy] });
+  assert("a future copy cannot identify a field", !field());
+  fields.updateContext({
+    currentInsts: [copy, use],
+    receiverInputs: new Map(),
+  });
+  assert(
+    "a copy after the receiver was lost cannot identify a field",
+    !field(),
+  );
   const mapper = new ExprMapper({
     r2: testClient({ getObjCSelectorAt: (addr) => "selector" + addr }),
     currentInsts: [assign(4, 16), assign(8, 24), use],

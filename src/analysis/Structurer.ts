@@ -1,3 +1,4 @@
+import { visitEntryReads } from "./EntryRegisters.ts";
 import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
 import {
   resolveSwiftPropertyAccessors,
@@ -904,7 +905,11 @@ export class Structurer {
         reduced,
         this.currentInsts,
         arch,
-        (ref) => this.exprMapper.selfFieldMemberFor(ref),
+        (ref, at) =>
+          this.exprMapper.atInstruction(
+            at,
+            () => this.exprMapper.selfFieldMemberFor(ref),
+          ),
       );
     }
     if (swift) {
@@ -1174,6 +1179,17 @@ export class Structurer {
       localVarMap: this.localVarMap,
       currentFunctionParams,
       selfClassFields,
+      currentInstruction: undefined,
+      receiverInputs: selfClassFields?.length
+        ? visitEntryReads(
+          irf,
+          this.arch,
+          [
+            this.arch.selfRegisterName(),
+            this.callArgRecovery.getArgRegisters()[0],
+          ].filter((name): name is string => !!name),
+        )
+        : undefined,
       localVarFacts: irf.localVarFacts,
       stackSnapshots: this.settings.language === "c" ? argSnapshots : undefined,
     });

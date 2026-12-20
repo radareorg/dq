@@ -48,7 +48,7 @@ export function resolveSwiftStateSetters(
   body: AstNode[],
   insts: readonly IRInstruction[],
   arch: ArchModel,
-  selfField: (ref: IRMemoryRef) => string | undefined,
+  selfField: (ref: IRMemoryRef, at: IRInstruction) => string | undefined,
 ): void {
   function assignment(call: CallExpr) {
     const addr = call.addrRange[0];
@@ -71,7 +71,7 @@ export function resolveSwiftStateSetters(
           !field && effect.dst instanceof RegisterExpression &&
           effect.src instanceof MemoryExpression
         ) {
-          field = selfField(effect.src.memref);
+          field = selfField(effect.src.memref, inst);
         }
         if (
           value === undefined && effect.dst instanceof MemoryExpression &&

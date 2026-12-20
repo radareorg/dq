@@ -3634,3 +3634,11 @@ invalid offsets and nonnumeric bases before querying metadata.
 Fixed symbols apply only to fixed addresses. Keep base, index and mask
 for dynamic references and preserve device metadata even when an access
 also has a symbol or its address cannot be folded.
+
+### Prove receiver field access at the use
+
+Replace the function-wide search for any receiver copy with a reaching
+definition at the access. Reuse entry liveness when a function has class
+fields, and require the source to be live at the copy. Pass Swift setter
+recovery the instruction that loaded the field. Clobbered, later or
+unproven copies fall back to memory.
