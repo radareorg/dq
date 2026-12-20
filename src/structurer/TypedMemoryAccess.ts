@@ -1,4 +1,3 @@
-import { TypeInfo } from "../ir/IR.ts";
 // src/structurer/TypedMemoryAccess.ts
 // Rewrites raw pointer dereferences into struct-field and array-index access
 // once types are known. `*(p + 4)` becomes `p->y` for a `Point *p`, `*(a + 8)`
@@ -9,7 +8,8 @@ import { TypeInfo } from "../ir/IR.ts";
 // the enclosing statement list, since the scaled index is often a separate
 // temp (`x9 = i << 3; *(x9 + pts)`).
 
-import { scalarBytes } from "../types/CTypeParser.ts";
+import { TypeInfo } from "../ir/IR.ts";
+import { scalarBytes, typeShape } from "../types/CTypeParser.ts";
 import { type StructLayouts, structSize } from "../types/StructLayout.ts";
 import {
   ArrayAccessExpr,
@@ -34,23 +34,13 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 /** Bare struct/scalar name a pointer type points at (`Point *` -> `Point`). */
 function pointeeName(type: TypeInfo | undefined): string | undefined {
-  if (!type) return undefined;
-  const isPtr = type.isPointer === true ||
-    (typeof type.name === "string" && type.name.includes("*"));
-  if (!isPtr) return undefined;
-  const under = type.underlyingType;
-  const raw = under && typeof under.name === "string"
-    ? under.name
-    : typeof type.name === "string"
-    ? type.name.replace("*", "")
-    : undefined;
-  if (!raw) return undefined;
-  return bareName(raw);
-}
-
-function bareName(raw: string) {
-  return raw.replace(/\b(?:const|volatile|struct)\b/g, "").replace(/\s+/g, " ")
-    .trim();
+  if (!type || type.isArray) return;
+  const pointee = type.isPointer && type.underlyingType;
+  const shape = typeShape(pointee || type);
+  if (!shape) return;
+  const depth = shape.pointerDepth - (pointee ? 0 : 1);
+  if (depth < 0) return;
+  return shape.catalogBase + (shape.arraySuffix ?? "") + "*".repeat(depth);
 }
 
 /** Resolve `offset` within a struct to a (possibly nested) member chain. */
@@ -68,18 +58,24 @@ export function structAccess(
     offset >= f.offset && offset < f.offset + f.size
   );
   if (!field) return undefined;
+  const shape = typeShape(field.type);
   const member = new MemberAccessExpr(
     base.addrRange,
     base,
     field.name,
-    new TypeInfo(field.type, field.size * 8),
+    new TypeInfo(
+      field.type,
+      field.size * 8,
+      !!shape?.pointerDepth,
+      !!shape?.arraySuffix,
+    ),
     arrow,
   );
   const sub = offset - field.offset;
   // A pointer field stores an address. Only embedded objects contain
   // their subfields at this same address.
-  const fieldStruct = !field.type.includes("*") &&
-    bareName(field.type);
+  const fieldStruct = !shape?.pointerDepth && !shape?.arraySuffix &&
+    shape?.catalogBase;
   if (fieldStruct && layouts.has(fieldStruct)) {
     return structAccess(member, fieldStruct, sub, layouts, false, accessBytes);
   }
@@ -242,14 +238,16 @@ function convertDeref(
   for (const term of terms) {
     if (term instanceof ConstExpr && typeof term.value === "number") {
       offset += term.value;
-    } else if (
-      !base && term instanceof VarRefExpr && pointeeName(term.typeInfo)
-    ) {
-      base = term;
-      pointee = pointeeName(term.typeInfo);
-    } else {
-      rest.push(term);
+      continue;
     }
+    if (!base && term instanceof VarRefExpr) {
+      pointee = pointeeName(term.typeInfo);
+      if (pointee) {
+        base = term;
+        continue;
+      }
+    }
+    rest.push(term);
   }
 
   // A stack-local array is indexed off `&a` (no typed pointer base). r2 does

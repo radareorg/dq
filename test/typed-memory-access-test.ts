@@ -181,9 +181,11 @@ check(
   "matching scaled access",
   access(32, 32, scaled) instanceof ArrayAccessExpr,
 );
+const next = structAccess(p, "Node", 0, layouts, true, 8);
 check(
-  "a recursive pointer field is a leaf",
-  structAccess(p, "Node", 0, layouts, true, 8)?.toString() === "p->next",
+  "a recursive pointer field is a typed leaf",
+  next?.toString() === "p->next" && next.typeInfo?.isPointer === true &&
+    next.typeInfo.size === 64,
 );
 check(
   "nested member widths are checked at the leaf",

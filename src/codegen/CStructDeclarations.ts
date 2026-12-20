@@ -5,7 +5,8 @@ import {
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import type { StructLayouts } from "../types/StructLayout.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import type { TypeInfo } from "../ir/IR.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 
 /** Emit only the records used by C declarations, with embedded records first. */
 export function cStructDeclarations(
@@ -26,7 +27,7 @@ export function cStructDeclarations(
     const lines: string[] = [];
     let end = 0;
     for (const field of fields) {
-      const shape = parseCTypeShape(field.type);
+      const shape = typeShape(field.type);
       if (
         !shape || !identifier.test(field.name) || field.offset < end ||
         !Number.isSafeInteger(field.offset) ||
@@ -58,15 +59,15 @@ export function cStructDeclarations(
     emitted.add(name);
     return true;
   }
-  function use(type: string) {
-    const base = parseCTypeShape(type)?.catalogBase;
+  function use(type: TypeInfo) {
+    const base = typeShape(type)?.catalogBase;
     if (base && layouts.has(base)) define(base);
   }
-  use(fn.signature.returnType.name);
-  for (const param of fn.signature.parameters) use(param.type.name);
+  use(fn.signature.returnType);
+  for (const param of fn.signature.parameters) use(param.type);
   walkAst(fn.body, (node) => {
-    if (node instanceof VariableDeclNode) use(node.typeInfo.name);
-    if (node instanceof CastExpr) use(node.toType.name);
+    if (node instanceof VariableDeclNode) use(node.typeInfo);
+    if (node instanceof CastExpr) use(node.toType);
   });
   return definitions.join("\n\n");
 }
