@@ -4,7 +4,9 @@
 
 import {
   AstKind,
+  type AstNode,
   BinaryExpr,
+  CallExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
@@ -19,6 +21,7 @@ import {
   IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { transparentTransfer } from "../arch/Instructions.ts";
 import { isAbiWidthFallbackParameter } from "../analysis/TypeProvenance.ts";
 import { swiftNameFromMangled } from "./SwiftMangling.ts";
@@ -657,4 +660,33 @@ export function recoverSwiftEqualityThunk(
     fn.summary = { ...fn.summary, forwardTarget: { ...target, name } };
   }
   return true;
+}
+
+/**
+ * Fold a Swift small-string argument pair `(payload, discriminator)` in call
+ * sites into a single string literal: `Text.Storage(19279, -2161…)` becomes
+ * `Text.Storage("OK")`. The discriminator's top byte is `0xE0|len`; the
+ * preceding payload constant decodes to that many printable bytes.
+ */
+export function foldSwiftSmallStringArgs(stmts: AstNode[]): void {
+  walkAst(stmts, (node) => {
+    if (!(node instanceof CallExpr)) return;
+    const args = node.args;
+    for (let i = 0; i + 1 < args.length; i++) {
+      const data = args[i];
+      const discriminator = args[i + 1];
+      if (
+        !(data instanceof ConstExpr) || !(discriminator instanceof ConstExpr)
+      ) {
+        continue;
+      }
+      const payload = data.value;
+      const tag = discriminator.value;
+      if (typeof payload === "string" || typeof tag === "string") continue;
+      const text = decodeSwiftSmallString(payload, tag);
+      if (text === undefined) continue;
+      data.asciiComment = text; // the raw value stays for provenance
+      args.splice(i + 1, 1); // drop the discriminator half
+    }
+  });
 }

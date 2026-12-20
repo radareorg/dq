@@ -1,5 +1,8 @@
 import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
-import { resolveSwiftStateSetters } from "../semantics/SwiftState.ts";
+import {
+  resolveSwiftPropertyAccessors,
+  resolveSwiftStateSetters,
+} from "../semantics/SwiftState.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 // src/analysis/Structurer.ts
 // -----------------------------------------------------------------------------
@@ -23,7 +26,10 @@ import {
   applySwiftSignature,
 } from "../semantics/SwiftSignature.ts";
 import { swiftDecisionTrees } from "./SwiftDecisionTree.ts";
-import { swiftIndirectResultRegister } from "../semantics/SwiftABI.ts";
+import {
+  foldSwiftSmallStringArgs,
+  swiftIndirectResultRegister,
+} from "../semantics/SwiftABI.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import {
   classMethodsAt,
@@ -797,7 +803,7 @@ export class Structurer {
     const slotOffsets = new Map(
       Array.from(spVariables, ([offset, name]) => [name, offset]),
     );
-    this.astFixup.resolveSwiftPropertyAccessors(
+    resolveSwiftPropertyAccessors(
       filtered,
       indirectRegister === undefined ? undefined : {
         register: indirectRegister,
@@ -901,7 +907,7 @@ export class Structurer {
       );
     }
     if (swift) {
-      this.astFixup.foldSwiftSmallStringArgs(reduced);
+      foldSwiftSmallStringArgs(reduced);
       this.trace("foldSwiftSmallStringArgs", reduced);
     }
     // Drop instrumentation-counter RMW and write-only locals (callee-saved

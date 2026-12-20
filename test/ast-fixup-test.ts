@@ -32,6 +32,8 @@ import {
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { resolveSwiftPropertyAccessors } from "../src/semantics/SwiftState.ts";
+import { foldSwiftSmallStringArgs } from "../src/semantics/SwiftABI.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
@@ -894,14 +896,14 @@ assert(
   const cond = new BinaryExpr(
     r,
     BinaryOperator.Eq,
-    getter() as any,
+    getter(),
     new VarRefExpr(r, "x22"),
   );
   const stmts: any[] = [
     new VariableDeclNode(r, "q0", { name: "int128_t" } as any, selfField()),
     new IfNode(r, cond, new BlockNode(r, [])),
   ];
-  new AstFixup().resolveSwiftPropertyAccessors(stmts);
+  resolveSwiftPropertyAccessors(stmts);
   assert(
     "getter connects to the preceding self.field (underscore dropped)",
     cond.left instanceof MemberAccessExpr &&
@@ -909,14 +911,32 @@ assert(
       ((cond.left as MemberAccessExpr).object as VarRefExpr).name === "self",
   );
 
-  // With no preceding self.field source, the getter is left untouched.
+  const nested = new ReturnNode(r, getter());
+  resolveSwiftPropertyAccessors([
+    new VariableDeclNode(r, "q0", TypeInfo.integer(128), selfField()),
+    new IfNode(r, new VarRefExpr(r, "choice"), new BlockNode(r, [nested])),
+  ]);
+  assert(
+    "an outer field copy does not identify a nested getter",
+    nested.expr instanceof CallExpr,
+  );
+  const two = new CallExpr(r, "consume", [getter(), getter()]);
+  resolveSwiftPropertyAccessors([
+    new VariableDeclNode(r, "q0", TypeInfo.integer(128), selfField()),
+    new ExprStmtNode(r, two),
+  ]);
+  assert(
+    "one field copy cannot identify two getters",
+    two.args.every((arg) => arg instanceof CallExpr),
+  );
+
   const canonical = new BinaryExpr(
     r,
     BinaryOperator.Eq,
     new CallExpr(r, "SwiftUI.State.wrappedValue.getter", []),
     new ConstExpr(r, 0),
   );
-  new AstFixup().resolveSwiftPropertyAccessors([
+  resolveSwiftPropertyAccessors([
     new VariableDeclNode(r, "q0", { name: "int128_t" } as any, selfField()),
     new IfNode(r, canonical, new BlockNode(r, [])),
   ]);
@@ -928,11 +948,11 @@ assert(
   const lone = new BinaryExpr(
     r,
     BinaryOperator.Eq,
-    getter() as any,
+    getter(),
     new VarRefExpr(r, "x"),
   );
   const stmts2: any[] = [new IfNode(r, lone, new BlockNode(r, []))];
-  new AstFixup().resolveSwiftPropertyAccessors(stmts2);
+  resolveSwiftPropertyAccessors(stmts2);
   assert(
     "getter with no field source stays a call",
     lone.left.kind === AstKind.Call,
@@ -1023,7 +1043,7 @@ assert(
     new ExprStmtNode(r, setter), // the slot's address escapes: binding ends
     afterSetter,
   ];
-  new AstFixup().resolveSwiftPropertyAccessors(stmts3, indirect);
+  resolveSwiftPropertyAccessors(stmts3, indirect);
   assert(
     "indirect getter: address setup and bare call are removed",
     stmts3.length === 9 &&
@@ -1159,7 +1179,7 @@ assert(
     new ConstExpr(r, disc as any),
   ]);
   const stmts: any[] = [new ExprStmtNode(r, call)];
-  new AstFixup().foldSwiftSmallStringArgs(stmts);
+  foldSwiftSmallStringArgs(stmts);
   assert(
     "small-string (payload, discriminator) pair folds to one arg",
     call.args.length === 1,
@@ -1172,7 +1192,7 @@ assert(
     new ConstExpr(r, 19279),
     new ConstExpr(r, Number(disc)),
   ]);
-  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, unsafeWords)]);
+  foldSwiftSmallStringArgs([new ExprStmtNode(r, unsafeWords)]);
   assert(
     "unsafe Number words remain separate call arguments",
     unsafeWords.args.length === 2 &&
@@ -1193,7 +1213,7 @@ assert(
     new ConstExpr(r, (packedTail("123") | (BigInt(0xeb) << 56n)) as any),
     new VarRefExpr(r, "other"),
   ]);
-  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, long)]);
+  foldSwiftSmallStringArgs([new ExprStmtNode(r, long)]);
   assert(
     "a two-word small-string literal folds to one arg",
     long.args.length === 2 &&
@@ -1205,7 +1225,7 @@ assert(
     new ConstExpr(r, 1),
     new ConstExpr(r, 2),
   ]);
-  new AstFixup().foldSwiftSmallStringArgs([new ExprStmtNode(r, plain)]);
+  foldSwiftSmallStringArgs([new ExprStmtNode(r, plain)]);
   assert("non-string args are untouched", plain.args.length === 2);
 }
 

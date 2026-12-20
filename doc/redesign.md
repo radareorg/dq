@@ -3028,3 +3028,7 @@ A third scan in AstFixup handled a full write over a narrower view. Use that sto
 ### REGION-1 · Discover frame locals during address rewriting
 
 Stack-address recovery was recursively rewriting arbitrary object fields and collecting all variable references again. Use the shared expression traversal, numeric offsets and operator IDs. Return just the names introduced during that walk for declaration recovery. A typed load retains its access width, and an offset at the frame boundary stays explicit. Four focused suites pass.
+
+### REGION-1 · Bind Swift getters in their own statement list
+
+Moved Swift getter recovery next to setter recovery and small-string decoding next to the Swift ABI helpers. The old object walk descended into both arms and could reuse one source for several getters. Use the typed expression walker on a single condition or statement, leaving nested bodies to their own traversal. Added nested and ambiguous cases. Five focused suites and the build pass.
