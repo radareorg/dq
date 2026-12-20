@@ -87,6 +87,7 @@ import {
   liftSparcInstruction,
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
+import { visitEntryReads } from "./EntryRegisters.ts";
 import { buildLocalVarFacts } from "./FunctionFacts.ts";
 import {
   namedTypeSizesFrom,
@@ -1626,63 +1627,67 @@ export class IRBuilder {
     });
   }
 
-  /** Materialize program-wide register facts before address/string recovery. */
+  /** Materialize proven entry reads before address/string recovery. */
   private resolveFixedRegisterReads(fn: IRFunction): void {
     if (!this.fixedRegisters.size) return;
-    const replace = (child: IRExpression): IRExpression | undefined => {
-      if (!(child instanceof RegisterExpression)) return;
-      // Hardwired zeros already lower as literals. Keeping their IR identity
-      // also preserves the instruction's explicit immediate-format evidence.
-      if (this.arch.isZeroRegister(child.register.name)) return;
-      const value = this.fixedRegisters.get(child.register.name);
-      if (value === undefined) return;
-      const bits = BigInt.asUintN(child.register.size, value);
-      return new ConstantExpression(
-        new IRConstant(
-          bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
-          child.register.size,
-        ),
-      );
-    };
-    for (const block of fn.basicBlocks.values()) {
-      for (const inst of block.instructions) {
-        for (const effect of inst.exprs ?? (inst.expr ? [inst.expr] : [])) {
-          this.rewriteReads(effect, replace, (memory) => {
-            const mr = memory.memref;
-            if (!Number.isSafeInteger(mr.offset)) return;
-            let offset = BigInt(mr.offset);
-            const width = mr.address?.bits ?? mr.base?.size ?? mr.index?.size;
-            const resolved: ("base" | "index")[] = [];
-            for (
-              const [key, scale] of [["base", 1], [
-                "index",
-                mr.scale ?? 1,
-              ]] as const
-            ) {
-              const register = mr[key];
-              if (!register) continue;
-              const value = this.fixedRegisters.get(register.name);
-              if (value === undefined) continue;
-              offset += BigInt.asUintN(register.size, value) * BigInt(scale);
-              resolved.push(key);
-            }
-            if (width === undefined || !resolved.length) return;
-            const address = BigInt.asUintN(width, offset);
-            // IRMemoryRef offsets are Numbers: retain the original form if
-            // an absolute address cannot be represented without rounding.
-            if (address > BigInt(Number.MAX_SAFE_INTEGER)) return;
-            for (const key of resolved) mr[key] = undefined;
-            mr.offset = Number(address);
-          });
-        }
-        if (inst.flagResult) {
-          // Flag producers may be kept separately from their assignment effects.
-          const holder = new UnaryOpExpression("!", inst.flagResult);
+    visitEntryReads(
+      fn,
+      this.arch,
+      this.fixedRegisters.keys(),
+      (effect, live, inst, flag) => {
+        const replace = (child: IRExpression): IRExpression | undefined => {
+          if (
+            !(child instanceof RegisterExpression) ||
+            !live.has(child.register.name)
+          ) return;
+          // Hardwired zeros already lower as literals. Keeping their IR identity
+          // also preserves the instruction's explicit immediate-format evidence.
+          if (this.arch.isZeroRegister(child.register.name)) return;
+          const value = this.fixedRegisters.get(child.register.name);
+          if (value === undefined) return;
+          const bits = BigInt.asUintN(child.register.size, value);
+          return new ConstantExpression(
+            new IRConstant(
+              bits <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bits) : bits,
+              child.register.size,
+            ),
+          );
+        };
+        if (flag) {
+          const holder = new UnaryOpExpression("!", effect);
           this.rewriteReads(holder, replace, () => {});
           inst.flagResult = holder.operand;
+          return;
         }
-      }
-    }
+        this.rewriteReads(effect, replace, (memory) => {
+          const mr = memory.memref;
+          if (!Number.isSafeInteger(mr.offset)) return;
+          let offset = BigInt(mr.offset);
+          const width = mr.address?.bits ?? mr.base?.size ?? mr.index?.size;
+          const resolved: ("base" | "index")[] = [];
+          for (
+            const [key, scale] of [["base", 1], [
+              "index",
+              mr.scale ?? 1,
+            ]] as const
+          ) {
+            const register = mr[key];
+            if (!register || !live.has(register.name)) continue;
+            const value = this.fixedRegisters.get(register.name);
+            if (value === undefined) continue;
+            offset += BigInt.asUintN(register.size, value) * BigInt(scale);
+            resolved.push(key);
+          }
+          if (width === undefined || !resolved.length) return;
+          const address = BigInt.asUintN(width, offset);
+          // IRMemoryRef offsets are Numbers: retain the original form if
+          // an absolute address cannot be represented without rounding.
+          if (address > BigInt(Number.MAX_SAFE_INTEGER)) return;
+          for (const key of resolved) mr[key] = undefined;
+          mr.offset = Number(address);
+        });
+      },
+    );
   }
 
   /**

@@ -1,8 +1,14 @@
 import { testClient } from "./harness/client.ts";
+import { visitEntryReads } from "../src/analysis/EntryRegisters.ts";
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
   ConstantExpression,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
   MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
@@ -172,3 +178,49 @@ assert(
   mixed.src instanceof MemoryExpression &&
     mixed.src.memref.offset === 0x100000020,
 );
+
+const pic = lift(["16,r8,+,gp,=", "4,gp,+,[4],r8,="]);
+assert(
+  "a PIC prologue recomputes gp before the load",
+  pic[1].src instanceof MemoryExpression &&
+    pic[1].src.memref.base?.name === "gp",
+);
+const aliasWrite = lift(["r8,r4,=", "gp,r8,="]);
+assert(
+  "a write through a storage alias kills the entry value",
+  aliasWrite[1].src instanceof RegisterExpression,
+);
+
+for (const loop of [false, true]) {
+  const fn = new IRFunction("test", 0);
+  for (const [a, b] of [[0, 1], [0, 2], [1, 3], [2, 3]]) fn.addEdge(a, b);
+  if (loop) fn.addEdge(3, 0);
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 32));
+  for (const block of fn.basicBlocks.values()) {
+    block.addInstruction(
+      new IRInstruction(
+        block.addr,
+        block.addr + 1,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(reg(block.addr === 2 ? "r4" : "r8"), reg("gp")),
+      ),
+    );
+  }
+  const reads: number[] = [];
+  visitEntryReads(
+    fn,
+    ArchModel.fromRegisterProfile(profile),
+    ["gp"],
+    (_, live, inst) => {
+      if (live.has("gp")) reads.push(inst.addr);
+    },
+  );
+  assert(
+    loop
+      ? "backedge blocks entry substitution"
+      : "one write blocks substitution at a join",
+    reads.sort().join(",") === (loop ? "" : "0,1,2"),
+  );
+}

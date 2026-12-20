@@ -794,7 +794,7 @@ evidence required to retire it.
 - [ ] **FACTS-1** Represent values supplied from outside the binary as facts
   with a storage, a scope, a strength and a source. Assumptions may fold
   code. Observations annotate values and propose targets (§5).
-  - [ ] **FACTS-1a** Attach `anal.gp` and `anal.roregs` to the entry value
+  - [x] **FACTS-1a** Attach `anal.gp` and `anal.roregs` to the entry value
     instead of every read. Start with a MIPS PIC prologue that recomputes
     `gp` from `t9`: reads after the write must use the computed value.
     Keep the V850, Dart pool and readonly alias cases in
