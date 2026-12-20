@@ -1,7 +1,11 @@
 import type { R2Pipe } from "../r2pipe.ts";
 import type { ConventionDatabase } from "./ConventionDatabase.ts";
 import type { NativeAnalysis } from "./NativeAnalysis.ts";
-import type { DartPoolRef, LoaderSymbol } from "./Radare2Client.ts";
+import type {
+  AddressedSymbol,
+  DartPoolRef,
+  LoaderSymbol,
+} from "./Radare2Client.ts";
 import type {
   CPlusPlusClassFact,
   CPlusPlusFunctionFact,
@@ -31,7 +35,8 @@ class BinaryMetadataCache {
   registerModel?: { profile: unknown; model: ArchModel };
   mangledMap?: Map<number, string | string[]>;
   symbolNames?: Map<number, string> | null;
-  cPlusPlusSymbols?: Map<number, any>;
+  symbols?: AddressedSymbol[] | null;
+  cPlusPlusSymbols?: Map<number, LoaderSymbol>;
   classFacts?: Map<string, CPlusPlusClassFact>;
   goBinary?: boolean;
   relocNames?: Map<number, string>;
@@ -54,7 +59,7 @@ class BinaryMetadataCache {
 }
 
 /** Loader output: fixed while the same bin objects stay loaded at the same addresses. */
-const LOADER_JSON = ["ij", "isj", "iSj", "irj", "iwj", "icj", "izj"];
+const LOADER_JSON = ["ij", "iSj", "irj", "iwj", "icj", "izj"];
 
 /** The tables of `from` that come from the loader alone, never register profiles or plugins. */
 function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
@@ -64,6 +69,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   }
   kept.mangledMap = from.mangledMap;
   kept.symbolNames = from.symbolNames;
+  kept.symbols = from.symbols;
   kept.cPlusPlusSymbols = from.cPlusPlusSymbols;
   kept.classFacts = from.classFacts;
   kept.goBinary = from.goBinary;
