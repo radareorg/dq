@@ -21,7 +21,7 @@ export function visitEntryReads(
   fn: IRFunction,
   arch: ArchModel,
   names: Iterable<string>,
-  visit: (
+  visit?: (
     expr: IRExpression,
     live: ReadonlySet<string>,
     inst: IRInstruction,
@@ -29,22 +29,32 @@ export function visitEntryReads(
   ) => void,
 ) {
   const inputs = new Map<IRBasicBlock, Set<string>>();
+  // With no rewriting visitor, snapshot the live inputs before each instruction.
+  const liveAt = new Map<number, ReadonlySet<string>>();
   const entry = fn.basicBlocks.get(fn.addr);
-  if (!entry) return;
-  inputs.set(entry, new Set(names));
+  if (!entry) return liveAt;
+  const initial = new Set(names);
+  if (!initial.size) return liveAt;
+  inputs.set(entry, initial);
   function transfer(block: IRBasicBlock, rewrite: boolean) {
-    const live = new Set(inputs.get(block));
+    let snapshot = inputs.get(block)!;
+    const live = new Set(snapshot);
     for (const inst of block.instructions) {
       if (!live.size) break;
       if (inst.unlifted?.length || instructionHasStateBarrier(inst)) {
         live.clear();
         break;
       }
+      if (rewrite && !visit) {
+        // Transfer only removes names, so equal sizes mean identical sets.
+        if (snapshot.size !== live.size) snapshot = new Set(live);
+        liveAt.set(inst.addr, snapshot);
+      }
       const effects = instructionExprs(inst);
       for (const effect of effects) {
         // A guarded sequence may write a register before a later nested read.
         const guarded = effect instanceof ConditionalEffectExpression;
-        if (rewrite && !guarded) visit(effect, live, inst, false);
+        if (rewrite && !guarded) visit?.(effect, live, inst, false);
         walkIRExpression(effect, {
           visitExpression(expr) {
             if (!(expr instanceof AssignExpression)) return;
@@ -54,7 +64,7 @@ export function visitEntryReads(
             if (dst instanceof IRRegister) kill(dst.name, live, arch);
           },
         });
-        if (rewrite && guarded) visit(effect, live, inst, false);
+        if (rewrite && guarded) visit?.(effect, live, inst, false);
       }
       if (inst.isCall()) {
         for (const name of live) {
@@ -64,7 +74,9 @@ export function visitEntryReads(
         const dst = inst.operands[0];
         if (dst instanceof IRRegister) kill(dst.name, live, arch);
       }
-      if (rewrite && inst.flagResult) visit(inst.flagResult, live, inst, true);
+      if (rewrite && inst.flagResult) {
+        visit?.(inst.flagResult, live, inst, true);
+      }
     }
     return live;
   }
@@ -88,6 +100,7 @@ export function visitEntryReads(
     }
   }
   for (const block of inputs.keys()) transfer(block, true);
+  return liveAt;
 }
 
 function kill(name: string, live: Set<string>, arch: ArchModel) {

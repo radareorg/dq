@@ -22,6 +22,7 @@ import {
   instructionHasStateBarrier,
   IRBasicBlock,
   IRExpression,
+  type IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -105,8 +106,10 @@ import {
   functionParameterForRegister,
   type LocatedFunctionParameter,
 } from "./FunctionParameterStorage.ts";
+import { visitEntryReads } from "./EntryRegisters.ts";
 
 export interface CallSiteAnalyzerContext {
+  ir?: IRFunction;
   sourceLanguage?: string;
   callables?: boolean;
   r2?: Radare2Interface;
@@ -140,6 +143,7 @@ interface RecoveredArgs {
 
 export class CallSiteAnalyzer {
   private log = new Logger("CallSiteAnalyzer");
+  private entryReads?: ReturnType<typeof visitEntryReads>;
   private writes?: ReturnType<typeof registerWriteIndex>;
   private indirectTargetProbes = new Set<IRInstruction>();
   private facts?: Map<number, CallSiteFact>;
@@ -148,6 +152,7 @@ export class CallSiteAnalyzer {
 
   analyze(): Map<number, CallSiteFact> {
     // Each run owns its result. An instruction may be skipped on a later pass.
+    this.entryReads = undefined;
     this.writes = registerWriteIndex(
       this.ctx.currentInsts,
       this.ctx.callArgRecovery.archModel(),
@@ -1306,19 +1311,26 @@ export class CallSiteAnalyzer {
     provenance: CallSiteProvenance[],
   ): void {
     const recovery = this.ctx.callArgRecovery;
+    const arch = recovery.archModel();
+    const addr = this.ctx.currentInsts[callIdx].addr;
     for (const register of requiredRegisters) {
-      if (
-        recovery.getFoundRegister(found, register) ||
-        this.previousRegisterDefinition(register, callIdx) !== undefined
-      ) {
-        continue;
-      }
+      if (recovery.getFoundRegister(found, register)) continue;
       const parameter = functionParameterForRegister(
         this.ctx.currentFunctionParams,
         register,
-        recovery.archModel(),
+        arch,
       );
       if (!parameter) continue;
+      const def = this.previousRegisterDefinition(register, callIdx);
+      if (def === null && this.ctx.ir) {
+        // A branch stops the linear scan. Require the entry value on every incoming path.
+        this.entryReads ??= visitEntryReads(
+          this.ctx.ir,
+          arch,
+          arch.getArgumentRegisters(),
+        );
+        if (!this.entryReads.get(addr)?.has(register)) continue;
+      } else if (def !== undefined) continue;
       found.set(
         register,
         new VarRefExpr([0, 0], parameter.name, parameter.type),

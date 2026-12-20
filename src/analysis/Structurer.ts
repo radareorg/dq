@@ -400,6 +400,7 @@ export class Structurer {
       this.instMapper,
     );
     const callSiteFacts = new CallSiteAnalyzer({
+      ir: irf,
       sourceLanguage: this.settings.language,
       callables: this.settings.callables,
       r2: this.r2,

@@ -20,7 +20,6 @@ export function recoverAnalysis(
   arch: ArchModel,
   conflict: (reason: string, addr: number) => void,
 ) {
-  const liveAt = new Map<number, ReadonlySet<string>>();
   const registers = new Map<string, string>();
   for (const p of ast.signature.parameters) {
     if (typeof p.storage === "string") registers.set(p.storage, p.type.name);
@@ -33,13 +32,7 @@ export function recoverAnalysis(
       registers.set(storage.register, type.name);
     }
   }
-  if (registers.size) {
-    visitEntryReads(ir, arch, registers.keys(), (_effect, live, inst) => {
-      if (!liveAt.has(inst.addr)) {
-        liveAt.set(inst.addr, new Set(live));
-      }
-    });
-  }
+  const liveAt = visitEntryReads(ir, arch, registers.keys());
   const layouts: StructLayouts = new Map();
   const enums = new Map<string, Record<string, number>>();
   const hints = new Map<number, AnalysisHint>();
