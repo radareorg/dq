@@ -500,6 +500,28 @@ export class ArchModel {
     return out;
   }
 
+  /** Native snapshots use canonical keys. Script maps may use any alias
+   * or supply several views, in which case retain their insertion order. */
+  registerValue<T>(
+    values: ReadonlyMap<string, T | null>,
+    name: string,
+  ): T | undefined {
+    if (!name || !values.size) return;
+    const alt = ArchModel.fallbackAltWidthReg(name);
+    let value = alt && !this.group(alt) ? values.get(alt) : undefined;
+    for (const alias of this.group(name) ?? [name]) {
+      const other = values.get(alias);
+      if (other == null || !this.sameRegister(alias, name)) continue;
+      if (value != null) {
+        for (const [key, item] of values) {
+          if (item != null && this.sameRegister(key, name)) return item;
+        }
+      }
+      value = other;
+    }
+    return value ?? undefined;
+  }
+
   /** Storage overlap does not imply equivalent views (for example AL/AH). */
   overlappingRegisters(regName: string): Set<string> {
     const overlaps = this.aliasesOf(regName);

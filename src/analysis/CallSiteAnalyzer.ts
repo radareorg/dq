@@ -1132,12 +1132,9 @@ export class CallSiteAnalyzer {
     // unrelated arithmetic in later argument registers as extra arguments.
     const indirectEntryArity = !arity && probeArgs === 2 &&
         recovery.archModel().isRegister(target) &&
-        [...found.keys()].some((name) =>
-          recovery.sameRegister(name, argRegNames[1])
-        ) &&
-        ![...found.keys()].some((name) =>
-          recovery.sameRegister(name, argRegNames[0])
-        ) && this.isStraightLineEntryPrefix(callIdx)
+        recovery.getFoundRegister(found, argRegNames[1]) &&
+        !recovery.getFoundRegister(found, argRegNames[0]) &&
+        this.isStraightLineEntryPrefix(callIdx)
       ? probeArgs
       : undefined;
     if (arity || indirectEntryArity) {
@@ -1171,7 +1168,7 @@ export class CallSiteAnalyzer {
       this.ctx.sourceLanguage === "c" && arity && arity > 1 &&
       arity <= argRegNames.length && !callInst.callSummary?.variadic &&
       parseCTypeShape(paramTypes?.[0])?.pointerDepth &&
-      ![...found.keys()].some((name) => recovery.sameRegister(name, first)) &&
+      !recovery.getFoundRegister(found, first) &&
       this.firstPointerReachesCall(callInst, argRegNames.slice(0, arity))
     ) {
       found.set(
@@ -1300,28 +1297,27 @@ export class CallSiteAnalyzer {
     requiredRegisters: string[],
     provenance: CallSiteProvenance[],
   ): void {
-    let seeded = false;
+    const recovery = this.ctx.callArgRecovery;
     for (const register of requiredRegisters) {
-      const alreadyFound = Array.from(found.keys()).some((candidate) =>
-        this.ctx.callArgRecovery.sameRegister(candidate, register)
-      );
-      if (alreadyFound || !this.entryRegisterReaches(register, callIdx)) {
+      if (
+        recovery.getFoundRegister(found, register) ||
+        !this.entryRegisterReaches(register, callIdx)
+      ) {
         continue;
       }
       const parameter = functionParameterForRegister(
         this.ctx.currentFunctionParams,
         register,
-        this.ctx.callArgRecovery.archModel(),
+        recovery.archModel(),
       );
       if (!parameter) continue;
       found.set(
         register,
         new VarRefExpr([0, 0], parameter.name, parameter.type),
       );
-      seeded = true;
-    }
-    if (seeded && !provenance.includes("entry-parameter")) {
-      provenance.push("entry-parameter");
+      if (!provenance.includes("entry-parameter")) {
+        provenance.push("entry-parameter");
+      }
     }
   }
 
@@ -1803,12 +1799,7 @@ export class CallSiteAnalyzer {
     regs: Map<string, IRExpression | null>,
     wanted: string,
   ): IRExpression | undefined {
-    for (const [reg, expr] of regs.entries()) {
-      if (expr && this.ctx.callArgRecovery.sameRegister(reg, wanted)) {
-        return expr;
-      }
-    }
-    return undefined;
+    return this.ctx.callArgRecovery.archModel().registerValue(regs, wanted);
   }
 
   private recoverSnapshotStackArgs(
@@ -2365,13 +2356,6 @@ export class CallSiteAnalyzer {
     argRegNames: string[],
     provenance: CallSiteProvenance[],
   ): void {
-    const hasRecoveredArg = (reg: string): boolean => {
-      for (const candidate of found.keys()) {
-        if (this.ctx.callArgRecovery.sameRegister(candidate, reg)) return true;
-      }
-      return false;
-    };
-
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 100); j--) {
       const inst = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(inst)) break;
@@ -2387,7 +2371,7 @@ export class CallSiteAnalyzer {
           ),
       );
       if (select && argRegNames.includes(select.dst)) {
-        if (!hasRecoveredArg(select.dst)) {
+        if (!this.ctx.callArgRecovery.getFoundRegister(found, select.dst)) {
           found.set(select.dst, select.expr);
           provenance.push("conditional-move");
         }

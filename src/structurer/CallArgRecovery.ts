@@ -652,15 +652,8 @@ export class CallArgRecovery {
     return false;
   }
 
-  private getFoundRegister(
-    found: Map<string, ExprNode>,
-    regName: string,
-  ): ExprNode | undefined {
-    if (found.has(regName)) return found.get(regName);
-    for (const [candidate, value] of found.entries()) {
-      if (this.arch.sameRegister(candidate, regName)) return value;
-    }
-    return undefined;
+  getFoundRegister(found: Map<string, ExprNode>, name: string) {
+    return found.get(name) ?? this.arch.registerValue(found, name);
   }
 
   private isArgumentRegister(regName: string): boolean {

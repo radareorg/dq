@@ -126,3 +126,27 @@ if (
     blocks: new Map([[4, 1], [12, 2]]),
   }) !== null
 ) throw Error("definition crossed a block boundary");
+
+const arm = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "x0", size: 64, offset: 0 },
+    { name: "w0", size: 32, offset: 0 },
+    { name: "upper", size: 32, offset: 32 },
+  ],
+});
+for (
+  const keys of [["x0"], ["w0"], ["upper"], ["upper", "w0", "x0"], ["x0", "w0"]]
+) {
+  const map = new Map(keys.map((k) => [k, k]));
+  for (const name of ["x0", "w0", "upper"]) {
+    const expected = keys.find((k) => arm.sameRegister(k, name));
+    if (arm.registerValue(map, name) !== expected) {
+      throw Error("alias order " + keys + " for " + name);
+    }
+  }
+}
+const script = new Map<string, number | null>([["x0", null], ["w0", 0]]);
+if (
+  arm.registerValue(script, "x0") !== 0 ||
+  arch.registerValue(new Map([["eax", 1]]), "rax") !== 1
+) throw Error("noncanonical register maps");
