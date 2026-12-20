@@ -30,7 +30,12 @@ reverses what kotlinc lowers into plain JVM bytecode.
      synthesis. Handler bodies are resolved through the `move-exception; goto`
      trampolines; a rethrowing catch-all whose body is copied onto every exit of
      the region is recognized as `finally` and the copies are removed.
-3. **Kotlin idioms** (`src/semantics/Kotlin.ts`, run by the renderer)
+3. **JVM method layout** (`src/semantics/JavaTypes.ts`)
+   - Java and Kotlin use `jvmFunctionLayout` to identify the receiver and map
+     source parameters to DEX registers. A `long` or `double` occupies two
+     slots but contributes one parameter. `logicalArgs` handles the same
+     convention at call sites.
+4. **Kotlin idioms** (`src/semantics/Kotlin.ts`)
    - `Intrinsics.checkNotNullParameter(v, "name")` names parameters (and the
      `<this>` receiver of extension functions); other intrinsics fold into `==`,
      `+`, `!!` and `throw UninitializedPropertyAccessException`.
@@ -43,14 +48,26 @@ reverses what kotlinc lowers into plain JVM bytecode.
      grouped labels (`2, 3 ->`), ranges (`in 4..9 ->`) and `is T`.
    - Liveness (`deadAfter`) decides when a register write is dead and when a
      single-use temporary can be inlined; the passes run to a fixpoint.
-4. **Rendering** (`src/codegen/KotlinCodeGenerator.ts`)
+5. **Optional loop recovery** (`src/semantics/JvmLoops.ts`)
+   - `prepareKotlinFunction` runs `recoverJvmLoops` after idiom recovery and
+     before collecting locals. The pass replaces matched iterator and array
+     loops with `LoopType.ForIn` nodes. It returns a map keyed by the remaining
+     counted loops so both rendering passes use the same bounds and strides.
+   - Callers supply a liveness check and reserved names. An index read after
+     the loop must survive. A store to `xs[i]` must keep its index. Java leaves
+     this pass disabled to preserve ordinary counted loops.
+6. **Rendering** (`src/codegen/KotlinCodeGenerator.ts`)
+   - Java and Kotlin use `JvmAllocations` per block to pair pending allocations
+     with constructor calls. Each renderer supplies its own declaration syntax.
+   - `src/ast/BranchPatterns.ts` recognizes returning guards, else-if chains and
+     exhaustive switches that assign one local. Kotlin uses these read-only
+     helpers to choose statement or expression forms of `when`.
    - Registers become `val`/`var` locals typed from the values written to them;
      a register recycled for another type becomes another local (`v3`, `v3_2`).
      Hoisting happens only when a nested write is read outside its block. The
      body is rendered twice so unread pure writes can be dropped.
-   - Loops: `for (i in a until b)`, `a..b`, `downTo`, `step`,
-     `for (x in
-     array)` and `for (x in iterable)` from iterator protocols.
+   - The renderer spells ranges with `until`, `..`, `downTo` and `step`, and
+     prints recovered element loops as `for (x in iterable)`.
    - `synchronized(x) { }` from monitor pairs, `try/catch/finally`, expression
      bodies, `override`/`open`, `@JvmStatic`, backticked JVM-only names.
 
