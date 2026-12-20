@@ -147,7 +147,7 @@ A had a custom calling convention. B had no explicit convention.
                        ▼
                 Normalized IR
                        │
-             CFG + dataflow + SSA
+              CFG + dataflow
                        │
                Semantic recovery
                        │
@@ -157,6 +157,11 @@ A had a custom calling convention. B had no explicit convention.
                        │
               Language renderers
 ```
+
+The [value representation RFC](astrfc.md#migration) compares the current
+fixed-point pass, demand-driven block summaries and pruned register SSA.
+Keep the existing pass until a comparison on the same lifted functions
+shows which approach improves recovery. FACTS-1 can proceed independently.
 
 Four independent concepts should exist.
 
@@ -304,8 +309,8 @@ return), a strength and a source. An **assumption** (`anal.gp`,
 executions. It may name values and propose indirect targets, marked as
 observed, but it never removes a path. A fact refines what a value holds
 and never changes where the value comes from. The
-[SSA RFC](astrfc.md#facts-from-outside-the-binary) defines the states and
-the contents lattice that carry these records.
+[value representation RFC](astrfc.md#facts-from-outside-the-binary) defines the
+states and the contents lattice that carry these records.
 
 Read the facts once at the radare2 boundary and pass them in the
 invocation options like other configuration. Rebase runtime pointers
