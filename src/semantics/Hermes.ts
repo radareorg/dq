@@ -24,10 +24,17 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { forEachStatementList } from "../ast/AstTraversal.ts";
+import {
+  forEachStatementList,
+  someAst,
+  variableWrite,
+} from "../ast/AstTraversal.ts";
 import { IRInstruction } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { Radare2Interface } from "../r2/RadareInterface.ts";
+import type {
+  DecodedOperand,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 type Range = [number, number];
@@ -40,7 +47,7 @@ type HermesStatement =
   | IfNode;
 
 export interface HermesSemanticsContext {
-  r2?: Radare2Interface;
+  r2?: Pick<Radare2Interface, "getStringAt" | "getNameAt">;
   instructions?: readonly IRInstruction[];
   parameterNames?: readonly string[];
   stringByteLength?: number;
@@ -57,7 +64,7 @@ export function recoverHermesForIn(block: BlockNode): void {
   forEachStatementList(block, (statements) => {
     for (let index = 0; index + 1 < statements.length; index++) {
       const setup = callStatement(statements[index], "__getPropertyNames");
-      if (!setup || setup.args.length < 2) continue;
+      if (!setup || setup.args.length !== 4) continue;
 
       const guard = statements[index + 1];
       let loop: AstNode | undefined = statements[index + 2];
@@ -88,10 +95,10 @@ export function recoverHermesForIn(block: BlockNode): void {
       );
       const exhausted = loopNode.body.statements[nextIndex + 1];
       if (
-        nextIndex < 0 || !next || next.args.length < 3 ||
+        nextIndex < 0 || !next || next.args.length !== 5 ||
+        !(next.args[0] instanceof VarRefExpr) ||
         exhausted?.kind !== AstKind.If ||
-        !sameExpression(next.args[1], setup.args[0]) ||
-        !sameExpression(next.args[2], setup.args[1]) ||
+        !setup.args.every((slot, i) => sameVariable(slot, next.args[i + 1])) ||
         (!structuredGuard &&
           !singleControlTransfer(guard as IfNode, AstKind.Goto)) ||
         !singleControlTransfer(exhausted as IfNode, AstKind.Break)
@@ -99,6 +106,16 @@ export function recoverHermesForIn(block: BlockNode): void {
         continue;
       }
 
+      // Each advance depends on the state created by the setup call.
+      if (
+        someAst(loopNode.body, (node) => {
+          const write = variableWrite(node);
+          return !!write &&
+            setup.args.some((slot) =>
+              slot instanceof VarRefExpr && slot.name === write.name
+            );
+        })
+      ) continue;
       loopNode.loopType = LoopType.ForIn;
       loopNode.iterationVariable = next.args[0];
       loopNode.iterable = setup.args[1];
@@ -128,8 +145,9 @@ function singleControlTransfer(node: IfNode, kind: AstKind): boolean {
     node.thenBlock.statements[0].kind === kind;
 }
 
-function sameExpression(left: ExprNode, right: ExprNode): boolean {
-  return left.toString() === right.toString();
+function sameVariable(left: ExprNode, right: ExprNode): boolean {
+  return left instanceof VarRefExpr && right instanceof VarRefExpr &&
+    left.name === right.name;
 }
 
 /** Match the structured form of `if (cursor !== undefined)`. */
@@ -144,22 +162,12 @@ function propertyListAvailable(condition: AstNode, cursor: ExprNode): boolean {
   const undefinedValue = (node: AstNode): boolean =>
     node instanceof VarRefExpr && node.name === "undefined";
   return (
-    sameExpression(condition.left, cursor) &&
+    sameVariable(condition.left, cursor) &&
     undefinedValue(condition.right)
   ) || (
     undefinedValue(condition.left) &&
-    sameExpression(condition.right, cursor)
+    sameVariable(condition.right, cursor)
   );
-}
-
-interface OpexOperand {
-  type?: string;
-  value?: unknown;
-  kind?: string;
-  address?: number;
-  byte_length?: number;
-  implicit?: boolean;
-  index?: number;
 }
 
 const BINARY_OPS: Readonly<Record<string, BinaryOperator>> = {
@@ -217,9 +225,8 @@ export function mapHermesInstruction(
   inst: IRInstruction,
   context: HermesSemanticsContext,
 ): HermesStatement | null | undefined {
-  const rawMnemonic = String((inst as any).mnemonic || "").toLowerCase();
-  if (!rawMnemonic) return undefined;
-  const mnemonic = canonicalMnemonic(rawMnemonic);
+  const mnemonic = canonicalMnemonic(inst);
+  if (!mnemonic) return undefined;
   const operands = rawOperands(inst);
   const range: Range = [inst.addr, inst.endAddr];
   const expr = (index: number): ExprNode =>
@@ -236,7 +243,8 @@ export function mapHermesInstruction(
     return null;
   }
   if (
-    mnemonic === "jmp_true" && hermesResumeBefore(inst, context.instructions)
+    mnemonic === "jmp_true" &&
+    precededBy(inst, context.instructions, "resume_generator")
   ) {
     return null;
   }
@@ -246,7 +254,7 @@ export function mapHermesInstruction(
     // value. Its jump target is the point at which execution resumes. Once the
     // pair has been lifted to `yield`, retaining this VM-only Ret would turn
     // every yield into a source-level function return.
-    if (hermesYieldBefore(inst, context.instructions)) return null;
+    if (precededBy(inst, context.instructions, "save_generator")) return null;
     if (hermesDispatchReturn(inst, context.instructions)) return null;
     return new ReturnNode(range, expr(0));
   }
@@ -523,10 +531,7 @@ export function mapHermesInstruction(
   if (mnemonic === "save_generator") {
     const suspensionReturn = context.instructions?.find((candidate) =>
       candidate.addr === inst.endAddr &&
-      canonicalMnemonic(
-          String((candidate as any).mnemonic || "").toLowerCase(),
-        ) ===
-        "ret"
+      canonicalMnemonic(candidate) === "ret"
     );
     const returnOperand = suspensionReturn
       ? rawOperands(suspensionReturn)[0]
@@ -566,29 +571,13 @@ export function mapHermesInstruction(
   return undefined;
 }
 
-function hermesYieldBefore(
+function precededBy(
   inst: IRInstruction,
   instructions: readonly IRInstruction[] | undefined,
+  mnemonic: string,
 ): boolean {
   return instructions?.some((candidate) =>
-    candidate.endAddr === inst.addr &&
-    canonicalMnemonic(
-        String((candidate as any).mnemonic || "").toLowerCase(),
-      ) ===
-      "save_generator"
-  ) === true;
-}
-
-function hermesResumeBefore(
-  inst: IRInstruction,
-  instructions: readonly IRInstruction[] | undefined,
-): boolean {
-  return instructions?.some((candidate) =>
-    candidate.endAddr === inst.addr &&
-    canonicalMnemonic(
-        String((candidate as any).mnemonic || "").toLowerCase(),
-      ) ===
-      "resume_generator"
+    candidate.endAddr === inst.addr && canonicalMnemonic(candidate) === mnemonic
   ) === true;
 }
 
@@ -599,29 +588,23 @@ function hermesDispatchReturn(
   if (!instructions) return false;
   const completion = instructions.find((candidate) =>
     candidate.endAddr === inst.addr &&
-    canonicalMnemonic(
-        String((candidate as any).mnemonic || "").toLowerCase(),
-      ) ===
-      "complete_generator"
+    canonicalMnemonic(candidate) === "complete_generator"
   );
   if (!completion) return false;
   return instructions.some((candidate) =>
-    canonicalMnemonic(
-        String((candidate as any).mnemonic || "").toLowerCase(),
-      ) ===
-      "jmp_true" &&
-    Number((candidate as any).jump) === completion.addr &&
-    hermesResumeBefore(candidate, instructions)
+    canonicalMnemonic(candidate) === "jmp_true" &&
+    candidate.jump === completion.addr &&
+    precededBy(candidate, instructions, "resume_generator")
   );
 }
 
-function rawOperands(inst: IRInstruction): OpexOperand[] {
-  const operands = (inst as any).opex?.operands;
+function rawOperands(inst: IRInstruction): DecodedOperand[] {
+  const operands = inst.opex?.operands;
   return Array.isArray(operands) ? operands : [];
 }
 
-function canonicalMnemonic(mnemonic: string): string {
-  return mnemonic
+function canonicalMnemonic(inst: IRInstruction): string {
+  return (inst.mnemonic ?? "").toLowerCase()
     .replace(/_long_index$/, "")
     .replace(/_long$/, "")
     .replace(/_short$/, "")
@@ -633,21 +616,23 @@ function canonicalMnemonic(mnemonic: string): string {
 
 function registerExpression(
   range: Range,
-  operand: OpexOperand | undefined,
+  operand: DecodedOperand | undefined,
 ): VarRefExpr | undefined {
   return operand?.type === "reg" && typeof operand.value === "string"
     ? new VarRefExpr(range, operand.value)
     : undefined;
 }
 
-function numericOperand(operand: OpexOperand | undefined): number | undefined {
+function numericOperand(
+  operand: DecodedOperand | undefined,
+): number | undefined {
   const value = Number(operand?.value);
   return Number.isFinite(value) ? value : undefined;
 }
 
 function operandExpression(
   range: Range,
-  operand: OpexOperand | undefined,
+  operand: DecodedOperand | undefined,
   context: HermesSemanticsContext,
   resolveString = false,
 ): ExprNode {
@@ -703,7 +688,7 @@ function literalExpression(
 function propertyAccess(
   range: Range,
   object: ExprNode,
-  operands: readonly OpexOperand[],
+  operands: readonly DecodedOperand[],
   context: HermesSemanticsContext,
 ): ExprNode {
   const propertyOperand = [...operands].reverse().find((operand) =>
@@ -726,7 +711,7 @@ function propertyAccess(
 }
 
 function stringByteLength(
-  operand: OpexOperand,
+  operand: DecodedOperand,
   context: HermesSemanticsContext,
 ): number | undefined {
   return typeof operand.byte_length === "number"
@@ -754,7 +739,7 @@ function call(range: Range, func: string, args: ExprNode[]): CallExpr {
 function callInstruction(
   range: Range,
   mnemonic: string,
-  operands: readonly OpexOperand[],
+  operands: readonly DecodedOperand[],
   context: HermesSemanticsContext,
 ): CallExpr | undefined {
   if (!/^(?:call[1-4]?|call_direct|call_builtin|construct)$/.test(mnemonic)) {
@@ -813,7 +798,7 @@ function callInstruction(
 }
 
 function jumpTarget(inst: IRInstruction): number | undefined {
-  const target = Number((inst as any).jump);
+  const target = inst.jump;
   return Number.isFinite(target) ? target : undefined;
 }
 
@@ -821,7 +806,7 @@ function conditionalJump(
   inst: IRInstruction,
   range: Range,
   mnemonic: string,
-  operands: readonly OpexOperand[],
+  operands: readonly DecodedOperand[],
   context: HermesSemanticsContext,
 ): IfNode | undefined {
   if (!mnemonic.startsWith("j")) return undefined;

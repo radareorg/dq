@@ -195,7 +195,7 @@ export function liftSparcInstruction(
     const address = operands[store ? 1 : 0];
     if (
       !operandMatches(operands[store ? 0 : 1], rd, arch) ||
-      address?.type !== "mem" ||
+      address?.type !== "mem" || typeof address.index === "number" ||
       !arch.sameRegister(address.base, registers[rs1]) ||
       (address.disp ?? 0) !==
         (bits(code, 13, 1) ? signed(bits(code, 0, 13), 13) : 0)

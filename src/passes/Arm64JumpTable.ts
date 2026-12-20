@@ -33,7 +33,7 @@ export function arm64TableLoad(load: InstructionInfo): boolean {
   if (kind !== "ldr") return ["ldrb", "ldrh", "ldrsw"].includes(kind);
   const mem = load.opex?.operands?.[1];
   return mem
-    ? mem.type === "mem" && !!mem.index
+    ? mem.type === "mem" && typeof mem.index === "string" && !!mem.index
     : /\[x\d+,\s*[wx]\d+\b/.test(text(load));
 }
 
@@ -41,7 +41,8 @@ function indexedLoad(load: InstructionInfo) {
   const mem = load.opex?.operands?.[1];
   if (mem) {
     if (
-      mem.type !== "mem" || !mem.base || !mem.index || mem.disp ||
+      mem.type !== "mem" || !mem.base || typeof mem.index !== "string" ||
+      !mem.index || mem.disp ||
       mem.shift && mem.shift.type?.toLowerCase() !== "lsl"
     ) return;
     return {

@@ -158,11 +158,15 @@ export interface DisassemblyLine {
 /** Structured operand facts reported in an instruction's opex payload. */
 export interface DecodedOperand {
   type?: string;
+  kind?: string;
+  address?: number;
+  byte_length?: number;
   segment?: string;
   access?: string;
   value?: string | number | bigint;
   base?: string;
-  index?: string;
+  /** Address index register or ordinal of an implicit argument. */
+  index?: string | number;
   disp?: number;
   offset?: string | number;
   scale?: string | number;

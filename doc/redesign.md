@@ -3248,3 +3248,16 @@ take the existing generic mapping path. Multiple return values now use
 the same TypeMetadata contract as a single result and parameters. Remove
 the remaining explicit any casts from Go recovery. Six Go suites and
 both expression mapper suites pass.
+
+### Hermes identity · Prove the iterator registers
+
+Two separate calls to makeObject printed alike, so for-in recovery
+removed a call. Require the four setup variables to match all four
+iteration inputs, and keep the original loop if it writes a state
+variable. Tests cover repeated calls, mismatched state, a clobbered
+cursor and the two valid loop shapes.
+
+Remove the local operand copy and read typed mnemonics and jump targets.
+OPEX index can be a numeric argument ordinal or a register name. The
+memory, jump table and delay slot paths now reject numeric register
+indexes. Six focused suites and all five Hermes integration cases pass.

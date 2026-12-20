@@ -389,13 +389,16 @@ for (
     !recovered.blocks.find((b) => b.addr === table.addr)?.switchOp,
   );
 }
-for (const mode of ["missingAdd", "truncated", "unaligned", "big"]) {
+for (const mode of ["missingAdd", "truncated", "unaligned", "big", "ordinal"]) {
   const cfg = signedOffsetCfg();
   if (mode === "missingAdd") cfg.blocks[1].ops.splice(3, 1);
+  if (mode === "ordinal") cfg.blocks[1].ops[2].opex!.operands![1].index = 1;
   const recovered = new SwitchRecoveryPass({
     getByteOrder: () => mode === "big" ? "big" : "little",
     readHex: () =>
-      mode === "big"
+      mode === "ordinal"
+        ? "1000000020000000f8ffffff"
+        : mode === "big"
         ? "0000001000000020fffffff8"
         : mode === "truncated"
         ? "1000000020000000"

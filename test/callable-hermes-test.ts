@@ -1,5 +1,6 @@
 import { AssignmentNode, CallExpr } from "../src/ast/HighLevelAST.ts";
 import { JavaScriptCodeGenerator } from "../src/codegen/JavaScriptCodeGenerator.ts";
+import type { DecodedOperand } from "../src/r2/RadareInterface.ts";
 import { IRInstruction, IROpcode } from "../src/ir/IR.ts";
 import { mapHermesInstruction } from "../src/semantics/Hermes.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -15,7 +16,7 @@ const reg = (value: string, kind?: string, index?: number) => ({
   kind,
   index,
 });
-function invoke(mnemonic: string, operands: unknown[]): CallExpr {
+function invoke(mnemonic: string, operands: DecodedOperand[]): CallExpr {
   const instruction = new IRInstruction(
     0,
     4,
@@ -25,7 +26,7 @@ function invoke(mnemonic: string, operands: unknown[]): CallExpr {
     undefined,
     mnemonic,
   );
-  (instruction as any).opex = { operands };
+  instruction.opex = { operands };
   const statement = mapHermesInstruction(instruction, {}) as AssignmentNode;
   const call = statement.value;
   if (!(call instanceof CallExpr)) {

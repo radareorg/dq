@@ -262,6 +262,7 @@ export class DisassemblyParser {
   private memoryOperand(operand: DecodedOperand): IRMemoryRef | undefined {
     const base = this.registerOperand(operand.base);
     const index = this.registerOperand(operand.index);
+    if (operand.index !== undefined && !index) return undefined;
     const offset = this.numericValue(operand.disp ?? operand.offset) ?? 0;
     let scale = this.numericValue(operand.scale) ?? 1;
     // ARM64 spells the index scaling as a shift ("[x1, x12, lsl 3]"); a left

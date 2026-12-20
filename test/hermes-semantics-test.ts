@@ -18,6 +18,7 @@ import {
   MemberAccessExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import type { DecodedOperand } from "../src/r2/RadareInterface.ts";
 import { IRInstruction, IROpcode } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import {
@@ -30,7 +31,10 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-function instruction(mnemonic: string, operands: any[]): IRInstruction {
+function instruction(
+  mnemonic: string,
+  operands: DecodedOperand[],
+): IRInstruction {
   const inst = new IRInstruction(
     0x1000,
     0x1004,
@@ -40,7 +44,7 @@ function instruction(mnemonic: string, operands: any[]): IRInstruction {
     undefined,
     mnemonic,
   );
-  (inst as any).opex = { operands };
+  inst.opex = { operands };
   return inst;
 }
 
@@ -48,7 +52,7 @@ function addressedInstruction(
   addr: number,
   endAddr: number,
   mnemonic: string,
-  operands: any[],
+  operands: DecodedOperand[],
 ): IRInstruction {
   const inst = instruction(mnemonic, operands);
   inst.addr = addr;
@@ -73,7 +77,7 @@ const context = {
     },
     getNameAt: (address: number) =>
       address === 0x4000 ? "sym.worker_0x4000" : null,
-  } as any,
+  },
 };
 
 {
@@ -112,7 +116,7 @@ const context = {
     { type: "imm", value: 10 },
     { type: "reg", value: "r1" },
   ]);
-  (dispatch as any).jump = 0x1110;
+  dispatch.jump = 0x1110;
   const completion = addressedInstruction(
     0x1110,
     0x1111,
@@ -277,13 +281,14 @@ const context = {
     { type: "reg", value: "r1" },
     { type: "reg", value: "r2" },
   ]);
-  (branch as any).jump = 0x1100;
+  branch.jump = 0x1100;
   const mapped = mapHermesInstruction(branch, context) as IfNode;
   assert(
     "strict conditional jumps retain their target and comparison",
     mapped.condition instanceof BinaryExpr &&
       mapped.condition.op === BinaryOperator.StrictEq &&
-      (mapped.thenBlock.statements[0] as any).target === 0x1100,
+      mapped.thenBlock.statements[0] instanceof GotoNode &&
+      mapped.thenBlock.statements[0].target === 0x1100,
   );
 }
 
@@ -371,6 +376,33 @@ const context = {
     ]),
   );
   const block = new BlockNode(range, [setup, guard, loop]);
+  const setupArgs = (setup.expr as CallExpr).args;
+  const nextArgs = (next.expr as CallExpr).args;
+  setupArgs[1] = new CallExpr(range, "makeObject", []);
+  nextArgs[2] = new CallExpr(range, "makeObject", []);
+  recoverHermesForIn(block);
+  assert(
+    "equal-looking calls do not identify a shared property cursor",
+    block.statements[0] === setup,
+  );
+  setupArgs[1] = new VarRefExpr(range, "object");
+  nextArgs[2] = new VarRefExpr(range, "object");
+  nextArgs[4] = new VarRefExpr(range, "other");
+  recoverHermesForIn(block);
+  assert(
+    "the iterator state must agree beyond the cursor and object",
+    block.statements[0] === setup,
+  );
+  nextArgs[4] = new VarRefExpr(range, "r7");
+  const carried = loop.body.statements[0] as AssignmentNode;
+  const target = carried.target;
+  carried.target = new VarRefExpr(range, "r10");
+  recoverHermesForIn(block);
+  assert(
+    "overwriting the cursor invalidates the iterator protocol",
+    block.statements[0] === setup,
+  );
+  carried.target = target;
   recoverHermesForIn(block);
   const recovered = block.statements[0] as LoopNode;
   assert(
