@@ -3622,3 +3622,9 @@ Remove the reflective expression walk from register input recovery. Skip
 only proven cancelling subexpressions, so sibling address and data inputs
 still count. Entry input inference kills only unconditional covering writes.
 Xtensa, packet and register definition checks pass.
+
+### Honor frozen address bases
+
+When reaching definitions freezes a memory base, resolve it at its read
+address. A frozen entry input cannot acquire a later constant. Reject
+invalid offsets and nonnumeric bases before querying metadata.

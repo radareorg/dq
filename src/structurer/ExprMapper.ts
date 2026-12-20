@@ -1410,33 +1410,35 @@ export class ExprMapper {
         ? mr.offset
         : undefined;
     }
-    const base = this.constantRegisterValueBefore(mr.base.name);
-    if (base === undefined) return undefined;
+    const src = this.baseDefinition(mr.base)?.src;
+    if (!(src instanceof ConstantExpression)) return;
+    const value = src.constant.value;
+    if (typeof value !== "number" && typeof value !== "bigint") return;
+    const base = Number(value);
     const absolute = base + mr.offset;
-    if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
+    if (
+      !Number.isSafeInteger(base) || base < 0 ||
+      !Number.isSafeInteger(mr.offset) ||
+      !Number.isSafeInteger(absolute) || absolute < 0
+    ) return;
     return absolute;
   }
 
-  private constantRegisterValueBefore(regName: string): number | undefined {
-    const before = this.ctx.currentInstruction;
+  private baseDefinition(base: IRRegister) {
+    if (base.entry) return;
     const insts = this.ctx.currentInsts;
-    // Without a program point, a backward scan from the end grabs a def
-    // from an arbitrary later path (e.g. mapping a loop-init expression
-    // resolved x0=arg1 to a spurious reloc constant). Only resolve when
-    // the current instruction is known.
-    if (!before) return undefined;
-    const src = registerDefinitionBefore(
+    const before = base.readAt !== undefined
+      ? insts.findIndex((inst) => inst.addr === base.readAt)
+      : this.ctx.currentInstruction &&
+        insts.indexOf(this.ctx.currentInstruction);
+    if (before === undefined || before < 0) return;
+    return registerDefinitionBefore(
       insts,
-      insts.indexOf(before),
-      regName,
+      before,
+      base.name,
       this.archModel(),
       { preserved: true, blocks: this.ctx.instructionBlocks },
-    )?.src;
-    if (!(src instanceof ConstantExpression)) return;
-    const value = src.constant.value;
-    if (typeof value === "bigint" && value < 0n) return;
-    const number = Number(value);
-    return Number.isSafeInteger(number) ? number : undefined;
+    );
   }
 
   /**

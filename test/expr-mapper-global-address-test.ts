@@ -90,6 +90,23 @@ function assert(name: string, ok: boolean): void {
       new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, bits)),
       write,
     );
+  const frozen = new IRRegister("x9", 64);
+  frozen.readAt = 8;
+  const frozenLoad = () =>
+    mapper.mapExpr(
+      new MemoryExpression(new IRMemoryRef(frozen, 8, undefined, 1, 64)),
+    );
+  const early = frozenLoad();
+  assert(
+    "a frozen base resolves at its own read",
+    early instanceof ConstExpr && early.value === "selector24",
+  );
+  frozen.readAt = undefined;
+  frozen.entry = true;
+  assert(
+    "entry values ignore later constants",
+    !(frozenLoad() instanceof ConstExpr),
+  );
   const selector = read();
   assert(
     "selector uses the reaching base",
