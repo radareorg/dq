@@ -18,19 +18,21 @@ import {
   type ValaBindings,
   valaBuiltinTypeName,
   valaCTypeIdentity,
+  type ValaType,
+  valaTypeName,
 } from "./ValaBindings.ts";
 
-export function valaStringType(type: unknown): boolean {
-  return /^string\??$/.test(String((type as any)?.name ?? type ?? ""));
+export function valaStringType(type: ValaType): boolean {
+  return /^string\??$/.test(valaTypeName(type));
 }
-function charPointer(type: unknown): boolean {
+function charPointer(type: ValaType): boolean {
   return /^(?:gchar|char)\*$/.test(
-    valaCTypeIdentity(String((type as any)?.name ?? type ?? "")),
+    valaCTypeIdentity(valaTypeName(type)),
   );
 }
 const zero = (value: ExprNode): boolean =>
   value instanceof ConstExpr &&
-  (value.value === 0 || (value.value as unknown) === 0n);
+  (value.value === 0 || value.value === 0n);
 
 /** Source operations whose GLib ABI roles are explicit; no C-name prefix inference. */
 export function recoverValaSemantics(
@@ -67,7 +69,7 @@ export function recoverValaSemantics(
       value instanceof VarRefExpr &&
       charPointer(originalParameterTypes.get(value.name))
     ) stringReads.add(value);
-    return new CastExpr(value.addrRange, stringType as any, value);
+    return new CastExpr(value.addrRange, stringType, value);
   };
   rewriteExpressions(fn.body, (node) => {
     if (
@@ -105,13 +107,11 @@ export function recoverValaSemantics(
       binding.instanceIndex !== 0
     ) return node;
     const receiver = node.args[0];
-    const type = String(
-      receiver.typeInfo?.name ?? (receiver instanceof VarRefExpr
-        ? originalParameterTypes.get(receiver.name)?.name
-        : "") ??
-        "",
-    );
-    const identity = valaCTypeIdentity(type);
+    const type = receiver.typeInfo ??
+      (receiver instanceof VarRefExpr
+        ? originalParameterTypes.get(receiver.name)
+        : undefined);
+    const identity = valaCTypeIdentity(type?.name ?? "");
     if (
       identity !== binding.ownerCType + "*" &&
       identity.replace(/\?$/, "") !== binding.owner
@@ -149,7 +149,7 @@ export function recoverValaSemantics(
                   /^(?:NULL|null)$/.test(value.name)));
         }
         if (parameter.type === "bool" && value instanceof ConstExpr) {
-          return ![0, 1, 0n, 1n, false, true].includes(value.value as any);
+          return !zero(value) && value.value !== 1 && value.value !== 1n;
         }
         if (
           value instanceof ConstExpr &&
@@ -171,10 +171,7 @@ export function recoverValaSemantics(
             BigInt(expected.bits - (expected.unsigned ? 0 : 1));
           return integer < minimum || integer >= maximum;
         }
-        const type = value instanceof VarRefExpr
-          ? originalParameterTypes.get(value.name) ?? value.typeInfo
-          : value.typeInfo;
-        const name = String(type?.name ?? "");
+        const name = sourceType?.name ?? "";
         if (
           valaCTypeIdentity(name) === valaCTypeIdentity(parameter.cType)
         ) {
@@ -224,7 +221,7 @@ export function recoverValaSemantics(
       }
     });
     if (!seen || otherUse) continue;
-    parameter.type = nullableString as any;
+    parameter.type = nullableString;
     rewriteExpressions(fn.body, (node) => {
       if (
         node instanceof CastExpr && node.expr instanceof VarRefExpr &&

@@ -25,6 +25,8 @@ import {
   type ValaBindings,
   valaBuiltinTypeName,
   valaCTypeIdentity,
+  type ValaType,
+  valaTypeName,
 } from "../semantics/ValaBindings.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { renderCallCallee } from "./codegen.ts";
@@ -45,12 +47,8 @@ export class ValaCodeGenerator extends CCodeGenerator {
   override generatePreamble(): string {
     return "using GLib;";
   }
-  sourceType(type: unknown): string {
-    const name = String(
-      type && typeof type === "object" && "name" in type
-        ? type.name
-        : type ?? "void",
-    ).trim();
+  sourceType(type: ValaType): string {
+    const name = valaTypeName(type);
     const object = this.bindings?.objectTypes.get(valaCTypeIdentity(name));
     if (object) return object + "?";
     if (/^string\??$/.test(name)) return name;

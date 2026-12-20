@@ -9,6 +9,11 @@ export interface ValaMethodBinding {
   parameters: Array<{ name: string; cType: string; type: string }>;
   returnType: string;
 }
+export type ValaType = string | { name: string } | undefined;
+export function valaTypeName(type: ValaType): string {
+  return (typeof type === "string" ? type : type?.name ?? "void").trim();
+}
+
 export interface ValaBindings {
   methods: ReadonlyMap<string, ValaMethodBinding>;
   objectTypes: ReadonlyMap<string, string>;
