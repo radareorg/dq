@@ -14,6 +14,7 @@ import {
   ExprStmtNode,
   FunctionNode,
   VariableDeclNode,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { variableWrite } from "../ast/AstTraversal.ts";
 import { cSourceType } from "./CSourceTypes.ts";
@@ -187,6 +188,48 @@ export function jvmConstructorCall(
   const invocation = call as CallExpr;
   const method = parseJavaMethodDescriptor(invocation.func);
   return method?.name === "<init>" ? { call: invocation, method } : undefined;
+}
+
+/** One block's split DEX new-instance / invoke-direct instructions.
+ * Flush unmatched allocations on register reuse and at the end of the block. */
+export class JvmAllocations {
+  private pending = new Map<string, JVMAllocationWrite>();
+
+  constructor(
+    private emit: (
+      write: JVMAllocationWrite,
+      init?: JVMConstructorCall,
+    ) => void,
+  ) {}
+
+  consume(stmt: AstNode): boolean {
+    const write = jvmAllocationWrite(stmt);
+    if (write) {
+      this.finish(write.name);
+      if (write.allocation.constructed || write.allocation.arrayLiteral) {
+        return false;
+      }
+      this.pending.set(write.name, write);
+      return true;
+    }
+    const overwrite = variableWrite(stmt);
+    if (overwrite) this.finish(overwrite.name);
+    const init = jvmConstructorCall(stmt);
+    const receiver = init?.call.args[0];
+    return receiver instanceof VarRefExpr && this.finish(receiver.name, init);
+  }
+
+  private finish(name: string, init?: JVMConstructorCall): boolean {
+    const write = this.pending.get(name);
+    if (!write) return false;
+    this.pending.delete(name);
+    this.emit(write, init);
+    return true;
+  }
+
+  flush(): void {
+    for (const name of this.pending.keys()) this.finish(name);
+  }
 }
 
 export function hasMethodFlag(name: string, flag: string): boolean {

@@ -1,4 +1,5 @@
 // Shared JVM rendering must retain each language's literals, types and locals.
+import { JvmAllocations } from "../src/semantics/JavaTypes.ts";
 import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
 import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import {
@@ -183,5 +184,38 @@ for (
     column === 2
       ? "void mix(long p1, int arg1)"
       : "open fun mix(p1: Long, arg1: Int)",
+  );
+}
+
+{
+  const emitted: string[] = [];
+  const pending = new JvmAllocations(({ name }, init) => {
+    emitted.push(name + (init ? "(init)" : "()"));
+  });
+  const allocate = (name: string) => {
+    const call = new CallExpr(range, "__new_instance", []);
+    call.allocationType = "Lexample/Box;";
+    return new AssignmentNode(range, ref(name), call);
+  };
+  const init = (name: string) =>
+    new ExprStmtNode(
+      range,
+      new CallExpr(range, "Lexample/Box.method.<init>()V", [ref(name)]),
+    );
+  pending.consume(allocate("v0"));
+  pending.consume(allocate("v1"));
+  pending.consume(init("v1"));
+  pending.consume(new AssignmentNode(range, ref("v0"), literal(1)));
+  equal(
+    "overwritten allocation cannot take a later constructor",
+    String(pending.consume(init("v0"))),
+    "false",
+  );
+  pending.consume(allocate("v2"));
+  pending.flush();
+  equal(
+    "paired and unmatched allocations emit once",
+    emitted.join(" "),
+    "v1(init) v0() v2()",
   );
 }

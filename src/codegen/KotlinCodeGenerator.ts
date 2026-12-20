@@ -57,8 +57,7 @@ import {
   hasMethodFlag,
   isStaticCall,
   type JavaMethodDescriptor,
-  jvmAllocationWrite,
-  jvmConstructorCall,
+  JvmAllocations,
   logicalArgs,
   methodNameFromFlag,
   methodOwnerFromFlag,
@@ -446,70 +445,31 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   ): string {
     let out = "";
     const statements = block.statements;
-    const pending = new Map<
-      string,
-      { statement: AssignmentNode | VariableDeclNode; allocation: CallExpr }
-    >();
-    const pendingName = (
-      entry: { statement: AssignmentNode | VariableDeclNode },
-    ): string =>
-      entry.statement.kind === AstKind.VariableDecl
-        ? (entry.statement as VariableDeclNode).name
-        : this.varName((entry.statement as AssignmentNode).target)!;
-    const flush = (name?: string) => {
-      const entries = name
-        ? [pending.get(name)].filter(Boolean)
-        : [...pending.values()];
-      for (const allocated of entries) {
-        const text = this.generateAllocationStatement(
-          allocated!.statement,
-          allocated!.allocation,
-          indentLevel,
-        );
-        if (text) out += text + "\n";
-        pending.delete(pendingName(allocated!));
+    const pending = new JvmAllocations(({ statement, allocation }, init) => {
+      let expression: string | undefined;
+      if (init) {
+        if (options.staticInit && /\$Companion$/.test(init.method.owner)) {
+          return;
+        }
+        const descriptors = init.method.parameterDescriptors;
+        const args = logicalArgs(init.call, init.method).args.map((arg, i) =>
+          this.generateTyped(arg, this.sourceType(descriptors[i]))
+        ).join(", ");
+        expression = `${
+          this.typeReference(allocation.allocationType!)
+        }(${args})`;
       }
-    };
+      const text = this.generateAllocationStatement(
+        statement,
+        allocation,
+        indentLevel,
+        expression,
+      );
+      if (text) out += text + "\n";
+    });
     for (let index = 0; index < statements.length; index++) {
       const stmt = statements[index];
-
-      const allocation = jvmAllocationWrite(stmt);
-      if (
-        allocation && !allocation.allocation.arrayLiteral &&
-        !allocation.allocation.constructed
-      ) {
-        flush(allocation.name);
-        pending.set(allocation.name, allocation);
-        continue;
-      }
-      const constructor = jvmConstructorCall(stmt);
-      if (constructor) {
-        const receiverName = this.varName(constructor.call.args[0]);
-        const allocated = receiverName ? pending.get(receiverName) : undefined;
-        if (allocated) {
-          pending.delete(receiverName!);
-          if (
-            options.staticInit && /\$Companion$/.test(constructor.method.owner)
-          ) continue;
-          const descriptors = constructor.method.parameterDescriptors;
-          const args = logicalArgs(constructor.call, constructor.method)
-            .args
-            .map((arg, i) =>
-              this.generateTyped(arg, this.sourceType(descriptors[i]))
-            ).join(", ");
-          const expression = `${
-            this.typeReference(allocated.allocation.allocationType!)
-          }(${args})`;
-          const text = this.generateAllocationStatement(
-            allocated.statement,
-            allocated.allocation,
-            indentLevel,
-            expression,
-          );
-          if (text) out += text + "\n";
-          continue;
-        }
-      }
+      if (pending.consume(stmt)) continue;
       if (options.staticInit && this.isStaticSetup(stmt)) continue;
 
       // Iterator loops consume the `it = x.iterator()` statement before them.
@@ -564,7 +524,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       );
       if (text !== undefined) out += text + "\n";
     }
-    flush();
+    pending.flush();
     return out;
   }
 

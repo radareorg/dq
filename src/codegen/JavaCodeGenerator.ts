@@ -44,8 +44,7 @@ import {
   type JavaMethodDescriptor,
   javaSimpleClassName,
   javaSourceType,
-  jvmAllocationWrite,
-  jvmConstructorCall,
+  JvmAllocations,
   jvmFunctionLayout,
   logicalArgs,
   methodNameFromFlag,
@@ -127,60 +126,22 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   public generateBlock(block: BlockNode, indentLevel: number): string {
     let out = "";
-    const pending = new Map<
-      string,
-      { statement: AssignmentNode | VariableDeclNode; allocation: CallExpr }
-    >();
-    for (const stmt of block.statements) {
-      const allocation = jvmAllocationWrite(stmt);
-      if (allocation) {
-        const previous = pending.get(allocation.name);
-        if (previous) {
-          out += this.generateAllocationStatement(
-            previous.statement,
-            previous.allocation,
-            indentLevel,
-          ) + "\n";
-        }
-        pending.set(allocation.name, {
-          statement: allocation.statement,
-          allocation: allocation.allocation,
-        });
-        continue;
-      }
-
-      const constructor = jvmConstructorCall(stmt);
-      if (constructor) {
-        const receiver = constructor.call.args[0];
-        const receiverName = receiver?.kind === AstKind.VarRef
-          ? (receiver as VarRefExpr).name
-          : undefined;
-        const allocated = receiverName ? pending.get(receiverName) : undefined;
-        if (allocated) {
-          const expression = this.generateMethodCall(
-            constructor.call,
-            constructor.method,
-          );
-          out += this.generateAllocationStatement(
-            allocated.statement,
-            allocated.allocation,
-            indentLevel,
-            expression,
-          ) + "\n";
-          pending.delete(receiverName!);
-          continue;
-        }
-      }
-
-      out += this.generateStatement(stmt, indentLevel) + "\n";
-    }
-    for (const allocated of pending.values()) {
+    const pending = new JvmAllocations(({ statement, allocation }, init) => {
+      const expression = init &&
+        this.generateMethodCall(init.call, init.method);
       out += this.generateAllocationStatement(
-        allocated.statement,
-        allocated.allocation,
+        statement,
+        allocation,
         indentLevel,
+        expression,
       ) + "\n";
+    });
+    for (const stmt of block.statements) {
+      if (!pending.consume(stmt)) {
+        out += this.generateStatement(stmt, indentLevel) + "\n";
+      }
     }
+    pending.flush();
     return out;
   }
 
