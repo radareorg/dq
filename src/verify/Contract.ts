@@ -9,6 +9,7 @@ import {
 
 export interface Contract {
   bits: 32 | 64;
+  abi?: "aapcs64";
   memory?: string[];
   requires?: string[];
   expects?: string[];
@@ -69,7 +70,7 @@ function expression(
     throw Error("expected a short expression");
   }
   const tokens = text.match(
-    /0x[\da-fA-F]+|\d+|(?:in\.)?[xwm]\d+|s?[<>]=?|==|!=|&&|\|\||\S/g,
+    /0x[\da-fA-F]+|\d+|(?:in\.)?(?:[xwm]\d+|sp)|s?[<>]=?|==|!=|&&|\|\||\S/g,
   ) ?? [];
   let pos = 0;
   function parse(level = 0): string {
@@ -103,6 +104,7 @@ function expression(
     const old = token.startsWith("in.");
     const name = old ? token.slice(3) : token;
     const values = old ? initial : current;
+    if (name === "sp" && bits === 64) return values[31];
     if (/^m(0|[1-9]\d*)$/.test(name)) {
       const term = values[32 + Number(name.slice(1))];
       if (!term) throw Error("undeclared memory cell " + name);
@@ -135,7 +137,16 @@ export function queries(
     !Array.isArray(expects) || !Array.isArray(independent) ||
     !Array.isArray(at) ||
     Object.keys(c).some((k) =>
-      !["bits", "requires", "expects", "returns", "independent", "at", "memory"]
+      ![
+        "bits",
+        "requires",
+        "expects",
+        "returns",
+        "independent",
+        "at",
+        "memory",
+        "abi",
+      ]
         .includes(
           k,
         )
@@ -143,10 +154,11 @@ export function queries(
   ) throw Error("invalid contract");
   if (
     !expects.length && c.returns === undefined && !independent.length &&
-    !at.length
+    !at.length && c.abi === undefined
   ) {
     throw Error("no obligations");
   }
+  if (c.abi !== undefined && c.abi !== "aapcs64") throw Error("invalid ABI");
   const memory = c.memory === undefined ? [] : c.memory;
   if (
     !Array.isArray(memory) || memory.length > 16 ||
@@ -154,13 +166,14 @@ export function queries(
   ) throw Error("expected up to 16 memory cells in a 64-bit single-run check");
   const inputs = [...registers, "sp", ...memory.map((_, i) => "m" + i)];
   const bounds: Bounds = {
-    cells: memory.map((text) => expression(text, bits, registers)),
+    cells: memory.map((text) => expression(text, bits, [...registers, "sp"])),
     violations: [],
   };
   const defs = [
     "(set-logic QF_BV)",
     ...inputs.map((x) => `(declare-const ${x} (_ BitVec 64))`),
   ];
+  if (c.abi) defs.push(`(assert (= (bvand sp ${bv(15, 64)}) ${bv(0, 64)}))`);
   for (const [i, cell] of bounds.cells.entries()) {
     defs.push(`(assert (= (bvand ${cell} ${bv(7, 64)}) ${bv(0, 64)}))`);
     for (let j = 0; j < i; j++) {
@@ -205,7 +218,7 @@ export function queries(
         ...defs,
         `(assert ${disjoin(bounds.violations)})`,
       ]),
-      requireUnsat: "access outside declared memory",
+      requireUnsat: "access outside declared memory or misaligned SP",
     });
   }
   for (const [pc, visits] of sites) {
@@ -238,6 +251,15 @@ export function queries(
   }
   function obligation(label: string, predicate: string) {
     result.push(query(label, [...defs, `(assert (not ${predicate}))`]));
+  }
+  if (c.abi) {
+    const preserved = inputs.slice(19, 32).map((name, i) =>
+      `(= ${name} ${output[19 + i]})`
+    );
+    obligation(
+      "preserve x19-x29, return address and sp",
+      preserved.reduce((a, b) => `(and ${a} ${b})`),
+    );
   }
   if (c.returns !== undefined) {
     obligation(

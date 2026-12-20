@@ -120,6 +120,7 @@ export function execute(
         ((word & mask) >>> 0) === value;
       const a = read(rn), b = read(rm);
       let result: string | undefined;
+      let writesSP = false;
       if (matches(0xfc000000, 0x14000000)) { // B imm26
         pc += ((word << 6) >> 6) * 4;
         continue;
@@ -143,23 +144,30 @@ export function execute(
         const immediate = !!(word & 0x10000000),
           sub = !!(word & 0x40000000),
           flags = !!(word & 0x20000000);
-        if (immediate && (rn === 31 || (!flags && rd === 31))) {
-          throw Error("SP operand" + where);
-        }
+        writesSP = immediate && !flags && rd === 31;
+        const lhs = immediate && rn === 31 ? view(state.regs[31], bits) : a;
         const rhs = immediate
           ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), bits)
           : b;
         if (flags) {
           if (!sub || rd !== 31) throw Error("unsupported flags" + where);
-          state.cmp = [a, rhs];
-        } else result = `(${sub ? "bvsub" : "bvadd"} ${a} ${rhs})`;
+          state.cmp = [lhs, rhs];
+        } else result = `(${sub ? "bvsub" : "bvadd"} ${lhs} ${rhs})`;
       } else if (matches(0x1fe0fc00, 0x0a000000)) {
         const op = ["bvand", "bvor", "bvxor"][(word >>> 29) & 3];
         if (!op) throw Error("unsupported flags" + where);
         result = `(${op} ${a} ${b})`;
       } else if (matches(0xff800000, 0xf9000000) && bounds?.cells.length) {
-        if (rn === 31) throw Error("SP operand" + where);
-        const address = `(bvadd ${a} ${bv(((word >>> 10) & 4095) * 8, 64)})`;
+        if (rn === 31) {
+          bounds.violations.push(
+            `(and ${state.guard} (distinct (bvand ${state.regs[31]} ${
+              bv(15, 64)
+            }) ${bv(0, 64)}))`,
+          );
+        }
+        const address = `(bvadd ${state.regs[rn]} ${
+          bv(((word >>> 10) & 4095) * 8, 64)
+        })`;
         const load = !!(word & 0x400000);
         const value = memoryAccess(
           bounds,
@@ -180,7 +188,7 @@ export function execute(
       } else if (word !== 0xd503201f) {
         throw Error("unsupported instruction" + where);
       }
-      if (result && rd !== 31) {
+      if (result && (rd !== 31 || writesSP)) {
         const value = bits === 32 ? `((_ zero_extend 32) ${result})` : result;
         state.regs[rd] = define(value);
         if (snapshot) snapshot.after = [...state.regs];

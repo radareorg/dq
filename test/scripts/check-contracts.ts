@@ -142,9 +142,9 @@ await check(
 await check(
   "SP",
   "hex://e0030091c0035fd6",
-  { bits: 64, returns: "x0" },
-  2,
-  "SP operand",
+  { bits: 64, returns: "sp" },
+  0,
+  "PROVED returns",
 );
 
 const abs = "hex://1f0000714a000054e003004bc0035fd6";
@@ -285,4 +285,25 @@ await check(
   { bits: 64, memory: ["x0"], expects: ["m0 == in.m0"] },
   1,
   "REFUTED",
+);
+await check(
+  "ABI stack save",
+  "hex://ff4300d1f30300f9f30300aaf30340f9ff430091c0035fd6",
+  { bits: 64, memory: ["sp - 16"], abi: "aapcs64", expects: ["m0 == in.x19"] },
+  0,
+  "PROVED preserve",
+);
+await check(
+  "ABI stack imbalance",
+  "hex://ff4300d1c0035fd6",
+  { bits: 64, abi: "aapcs64" },
+  1,
+  "REFUTED preserve",
+);
+await check(
+  "ABI clobber",
+  "hex://f30300aac0035fd6",
+  { bits: 32, abi: "aapcs64" },
+  1,
+  "REFUTED preserve",
 );
