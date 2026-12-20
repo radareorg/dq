@@ -160,8 +160,12 @@ A had a custom calling convention. B had no explicit convention.
 
 The [value representation RFC](astrfc.md#migration) compares the current
 fixed-point pass, demand-driven block summaries and pruned register SSA.
-Keep the existing pass until a comparison on the same lifted functions
-shows which approach improves recovery. FACTS-1 uses the existing CFG independently of this choice.
+The [first comparison](value-trial.md) found the same tuple recovery with
+local scans, indexed writes and demanded block arguments. Indexing paid
+off for repeated distant reads. Keep the current pass until a production
+consumer benefits. Count net lines removed after adapters and fallback
+paths, and report experiment code separately. FACTS-1 uses the existing CFG
+independently of this choice.
 
 Four independent concepts should exist.
 

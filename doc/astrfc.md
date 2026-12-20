@@ -46,10 +46,12 @@ Ordered instructions + CFG + scoped facts
 
 1. FACTS-1 landed against today's IR. A fact names a program point and
    storage, so importing one never depends on a particular value numbering.
-2. Establish the baseline and record a lost argument pair in a real function.
-3. Try block summaries first, then pruned register SSA on the same fixtures.
-   Apply the [adoption criteria](#adoption-and-stop-conditions) before
-   replacing any production query.
+2. The [first offline trial](value-trial.md) found a lost constant pair
+   in a compiled caller. The source still passed both arguments correctly.
+3. Reusing the local scan, indexing writes and building demanded block
+   arguments all answered the same 15 join-sensitive reads. Repeated distant
+   reads favored indexing. Keep the existing pass until a real consumer
+   meets the [adoption criteria](#adoption-and-stop-conditions).
 4. Hold the selected analysis fixed while testing deferred interpretations.
 5. Try bounded local equality saturation only where direct simplification
    rules still depend on their execution order. Count the rules it replaces.
@@ -543,11 +545,11 @@ with the same effects. Keep region selection in the structurer.
 
 ## Migration
 
-**Proposed first change.** Add a test fixture for the two-argument diamond
-and trace which existing queries lose the pair. Record the expected result,
-what the baseline returns and which recovery decision would change. If no
-consumer needs the extra information, stop there. A synthetic example
-demonstrates a limitation. Adoption also requires a real function.
+**First trial completed.** The [ARM64 fixture](../test/value-trial/pair.c)
+lost the pair in the call snapshot and retained it in predecessor exits.
+The [measurements and source round trip](value-trial.md) separate this
+query limitation from return-tail duplication. No production query changed.
+The remainder of this section describes the broader adoption tests.
 
 ### How much of the function needs a value graph?
 
