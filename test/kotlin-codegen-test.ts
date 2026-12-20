@@ -638,6 +638,25 @@ assert(
       text,
     );
   }
+  const malformed = new KotlinCodeGenerator().generateFunction(
+    fn("static.run", ["x"], [
+      new ExprStmtNode(
+        range,
+        call("__monitor_enter", [
+          new VarRefExpr(range, "x"),
+          call("effect", [], "static"),
+        ], "static"),
+      ),
+      monitor("exit", "x"),
+    ], "void"),
+  );
+  assert(
+    "unknown monitor layouts keep every input and both operations",
+    !malformed.includes("synchronized(") &&
+      /^ +monitorEnter\(x, effect\(\)\)$/m.test(malformed) &&
+      /^ +monitorExit\(x\)$/m.test(malformed),
+    malformed,
+  );
   const render = (args: ExprNode[]) =>
     new KotlinCodeGenerator().generateExpression(
       call(

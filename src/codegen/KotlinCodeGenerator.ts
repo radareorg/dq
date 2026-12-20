@@ -652,13 +652,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       case AstKind.ExprStmt: {
         const expression = (node as ExprStmtNode).expr as ExprNode;
         const text = this.generateExpression(expression);
-        if (expression.kind === AstKind.Call) {
-          const func = (expression as CallExpr).func;
-          if (func === "__monitor_enter" || func === "__monitor_exit") {
-            return `${pad}// ${text}`;
-          }
-          return `${pad}${text}`;
-        }
+        if (expression instanceof CallExpr) return `${pad}${text}`;
         return `${pad}// ${this.singleLineComment(text)}`;
       }
       case AstKind.Assignment: {
@@ -1872,9 +1866,14 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
           (args[0] as ConstExpr)?.value ?? "?"
         } has not been initialized")`;
       case "__monitor_enter":
-        return `monitorEnter(${this.generateExpression(args[0])})`;
-      case "__monitor_exit":
-        return `monitorExit(${this.generateExpression(args[0])})`;
+      case "__monitor_exit": {
+        const name = n.func === "__monitor_enter"
+          ? "monitorEnter"
+          : "monitorExit";
+        return `${name}(${
+          args.map((arg) => this.generateExpression(arg)).join(", ")
+        })`;
+      }
       case "__const_string":
         return `/* string @ ${this.generateExpression(args[0])} */ ""`;
       case "__fill_array_data":

@@ -483,7 +483,8 @@ export function monitorRegion(list: AstNode[], start: number) {
   const monitor = (node: AstNode | undefined, name: string) => {
     if (
       node instanceof ExprStmtNode && node.expr instanceof CallExpr &&
-      node.expr.func === name
+      node.expr.func === name && node.expr.args.length === 1 &&
+      !node.expr.callee && !node.expr.receiver
     ) return node.expr.args[0];
   };
   const lock = monitor(list[start], "__monitor_enter");
