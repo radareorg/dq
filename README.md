@@ -584,6 +584,8 @@ package with `pdql`. Run `make test-roundtrip ROUNDTRIP=go` for the
 
 ## Documentation
 
+- [Architecture diagrams](doc/architecture.md) - plugin entry points, input
+  architectures, analysis passes, script hooks and output renderers
 - [doc/cplusplus.md](doc/cplusplus.md) - C++ method recovery, exceptions,
   templates, streams and round-trip tests
 - [doc/firmware.md](doc/firmware.md) - STM8 firmware lifting and SVD device
