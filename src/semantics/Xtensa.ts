@@ -17,6 +17,7 @@ import type {
   InstructionInfo,
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
+import { readLiteralWord } from "../r2/AddressRange.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 
 export function isXtensa(arch: ArchModel): boolean {
@@ -248,12 +249,8 @@ export function liftXtensaInstruction(
     }
     const address = (Math.floor((op.addr + 3) / 4) * 4 +
       ((bytes[1] | bytes[2] << 8) - 0x10000) * 4) >>> 0;
-    const data = r2.readBytes?.(address, 4);
-    if (data?.length === 4 && r2.getByteOrder?.() === "little") {
-      const value = data.reduce(
-        (value, byte, index) => value + byte * 2 ** (8 * index),
-        0,
-      );
+    const value = readLiteralWord(r2, address, "little");
+    if (value !== undefined) {
       inst.opcode = IROpcode.Assign;
       return [new AssignExpression(register(literal[1]), constant(value))];
     }

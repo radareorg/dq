@@ -624,6 +624,35 @@ export function implicitUnitStep(
   }
 }
 
+/** ARM literal loads carry an exact pool address. Other PC-relative loads
+ * may reference mutable globals. */
+export function literalPoolAddress(
+  op: InstructionInfo,
+  arch: ArchModel,
+): number | undefined {
+  if (
+    typeof op.ptr === "number" &&
+    op.opex?.operands?.some((operand) =>
+      operand.type === "mem" && arch.isProgramCounter(operand.base)
+    ) &&
+    arch.registerBitWidth("r0") === 32 && arch.registerBitWidth("pc") === 32 &&
+    arch.isRegister("cpsr")
+  ) return op.ptr;
+}
+
+export function branchRegister(
+  inst: IRInstruction,
+  arch: ArchModel,
+): IRRegister | undefined {
+  const [reg] = inst.operands;
+  if (
+    inst.operands.length === 1 && reg instanceof IRRegister &&
+    (inst.opType === "rjmp" ||
+      /^(?:br|bx|jr|jmp)$/.test(inst.mnemonic ?? "")) &&
+    arch.isRegister(reg.name)
+  ) return reg;
+}
+
 /** A decoded memory operand used as an address, without reading its contents. */
 export function addressOperand(inst: IRInstruction): IRMemoryRef | undefined {
   if (!isAddressCalculation(inst)) return;

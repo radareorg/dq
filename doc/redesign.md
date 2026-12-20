@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — LIFT-1 and REGION-1. Isolate literal-pool decoding and clean up repeated return recovery.
+**Next up** — REGION-1. Combine return cleanup and keep the two distinct region boundaries explicit.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -471,7 +471,7 @@ evidence required to retire it.
   synchronization separately. Preserve the active path when a call is skipped.
   - [x] **SIMT-3a** Keep direct and indirect calls inside the decoded execution and target predicates.
   - [x] **SIMT-3b** Keep the exit guard and the skipped path in the CFG, leaving lane termination opaque.
-- [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
+- [x] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
   - [x] **LIFT-1a** Replace `InstructionMapper.zeroedRegister` with a typed
@@ -3063,3 +3063,7 @@ InstructionMapper now uses comparison inputs, typed calls, address operands and 
 ### Upstream verification · Capture and skipped edges
 
 CFabric 2e664a9b fixes mutable captures in TypeScript object methods. The original reaching definitions test from 9c9a53b now matches Deno in both native modes. The full CFabric TypeScript suite passes. Keep the simpler direct search result in r2dq. Radare2 b58174780f reports conditional indirect calls and their skipped edge. All 25 SASS and PTX tests pass. Live pdq preserves the call through r2 and continues after it.
+
+### LIFT-1 · Keep decoder proofs separate from literal reads
+
+A PC-relative address alone does not prove a constant. The instruction adapter checks the profile and PC operand, then lifting matches the exact address and a 32-bit read. Xtensa retains its own L32R proof. Both use the same checked word reader and integer semantics. Short, malformed or unknown-endian reads remain memory. Register jumps use the register operation class or the decoder fallback. ARM32, Xtensa, address validation, mapper, packet and SIMT tests pass. IRBuilder still selects target-specific adapters. A dispatcher abstraction would only move those selections elsewhere.

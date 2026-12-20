@@ -313,3 +313,13 @@ assert(
   "short reads do not fabricate literal values",
   literalLoad("little", [0x78]) instanceof MemoryExpression,
 );
+assert(
+  "out-of-range bytes cannot turn into a plausible pool value",
+  literalLoad("big", [0, 0, 0, 256]) instanceof MemoryExpression,
+);
+const highWord = literalLoad("little", [0xff, 0xff, 0xff, 0xff]);
+assert(
+  "a literal word retains all 32 bits",
+  highWord instanceof ConstantExpression &&
+    highWord.constant.value === 0xffffffff,
+);

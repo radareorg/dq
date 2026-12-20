@@ -45,7 +45,12 @@ import {
   liftStm8Instruction,
   liftStm8Multiply,
 } from "../semantics/Stm8.ts";
-import { isBreakpointMnemonic } from "../arch/Instructions.ts";
+import { readLiteralWord } from "../r2/AddressRange.ts";
+import {
+  branchRegister,
+  isBreakpointMnemonic,
+  literalPoolAddress,
+} from "../arch/Instructions.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // src/analysis/IRBuilder.ts
@@ -99,6 +104,7 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
@@ -136,12 +142,6 @@ import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
 import { pruneNonReturningCalls } from "./FunctionSummary.ts";
-
-function isArm32(arch: ArchModel): boolean {
-  return arch.registerBitWidth("r0") === 32 &&
-    arch.registerBitWidth("pc") === 32 &&
-    arch.isRegister("cpsr");
-}
 
 export class IRBuilder {
   private log = new Logger("IRBuilder");
@@ -627,7 +627,6 @@ export class IRBuilder {
       );
     xtensaLoops?.prepare(fn);
     const sparc = isSparc32(this.arch);
-    const arm32 = isArm32(this.arch);
     const arm64 = this.arch.registerBitWidth("x0") === 64;
     const bpf = this.arch.isBpf();
     const v850 = isV850(this.arch);
@@ -867,43 +866,21 @@ export class IRBuilder {
                 effect.dst instanceof RegisterExpression &&
                 this.arch.isZeroRegister(effect.dst.register.name))
             );
-            // ARM literal loads read a constant pool through PC, rather than
-            // mutable application memory. Use the decoder's exact pool address.
-            if (
-              arm32 && typeof insInfo.ptr === "number" &&
-              insInfo.opex?.operands?.some((op) =>
-                op.type === "mem" && this.arch.isProgramCounter(op.base)
-              )
-            ) {
-              const order = this.r2.getByteOrder?.();
-              if (order) {
-                for (const effect of exprs) {
-                  this.rewriteReads(effect, (child) => {
-                    if (
-                      !(child instanceof MemoryExpression)
-                    ) return undefined;
-                    const mr = child.memref;
-                    const width = mr.sizeUnit === "bytes"
-                      ? mr.size
-                      : (mr.size ?? 0) / 8;
-                    if (
-                      mr.base || mr.index || mr.offset !== insInfo.ptr ||
-                      width !== 4
-                    ) return undefined;
-                    const bytes = this.r2.readBytes?.(mr.offset, 4);
-                    if (!bytes || bytes.length !== 4) {
-                      return undefined;
-                    }
-                    const ordered = order === "little"
-                      ? bytes.slice().reverse()
-                      : bytes;
-                    const value = ordered.reduce(
-                      (value, byte) => value * 256 + byte,
-                      0,
-                    );
+            const pool = literalPoolAddress(insInfo, this.arch);
+            if (pool !== undefined) {
+              for (const effect of exprs) {
+                this.rewriteReads(effect, (child) => {
+                  if (!(child instanceof MemoryExpression)) return;
+                  const mr = child.memref;
+                  if (
+                    mr.base || mr.index || mr.offset !== pool ||
+                    memoryBitWidth(mr) !== 32
+                  ) return;
+                  const value = readLiteralWord(this.r2, pool);
+                  if (value !== undefined) {
                     return new ConstantExpression(new IRConstant(value, 32));
-                  }, () => {});
-                }
+                  }
+                }, () => {});
               }
             }
             const expr = exprs.length > 0 ? exprs[exprs.length - 1] : undefined;
@@ -1003,10 +980,8 @@ export class IRBuilder {
           const opaque = inst.expr;
           const pc = this.arch.programCounterName();
           const bits = this.arch.registerBitWidth(pc) || 64;
-          const reg = inst.operands[0];
-          const target = reg instanceof IRRegister &&
-              /^(?:br|bx|jr|jmp)$/.test(inst.mnemonic ?? "") &&
-              inst.operands.length === 1 && this.arch.isRegister(reg.name)
+          const reg = branchRegister(inst, this.arch);
+          const target = reg
             ? new RegisterExpression(reg)
             : new UnknownValueExpression("branch target", inst.addr);
           const transfer = inst.jump !== undefined
