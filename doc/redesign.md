@@ -3141,3 +3141,7 @@ Carry the existing Swift and native signature union on parameter types. Require 
 ### LANG-2 · Require exhaustive Kotlin when expressions
 
 An assignment before a partial switch vanished on the unmatched path when the renderer folded the next return into a when-expression. Require a default or a proved exhaustive switch, a final arm and one shared destination on every non-throwing path. The renderer reports whether it consumed a return directly. Remove the dynamic renderer flag and output prefix check. Tests cover partial and complete switches and an unrelated return. Both focused suites and all 20 Kotlin integration cases pass.
+
+### TYPES-1 · Share JVM expression facts
+
+Declare the existing optional metadata only on the nodes that own it. No wrapper or extra runtime fields are needed. Both renderers and the idiom passes now read the same typed facts. The resolved constructor method already contains the parameter descriptors, so remove the second copy. Dalvik fixtures use real IR registers. Six focused suites, 20 Kotlin and four Java integration cases pass.

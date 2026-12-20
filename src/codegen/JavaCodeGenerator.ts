@@ -410,7 +410,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   private isBooleanExpression(expr: ExprNode): boolean {
     return isBooleanShaped(expr) ||
-      this.sourceType((expr.typeInfo as any)?.name) === "boolean";
+      this.sourceType(expr.typeInfo?.name) === "boolean";
   }
 
   protected generateBinary(n: BinaryExpr): string {
@@ -460,7 +460,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   private isReferenceExpression(expr: ExprNode): boolean {
     const type = this.valueType(expr) ??
-      this.sourceType((expr.typeInfo as any)?.name);
+      this.sourceType(expr.typeInfo?.name);
     if (!type) return false;
     if (expr.kind === AstKind.VarRef) {
       const known = this.current.get((expr as VarRefExpr).name)?.type;
@@ -483,7 +483,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const args = n.args;
     switch (n.func) {
       case "__compare": {
-        const type = String((n as any).compareType || "long");
+        const type = String(n.compareType || "long");
         const box = type === "float"
           ? "Float"
           : type === "double"
@@ -514,7 +514,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
   protected generateAllocation(call: CallExpr): string {
     const descriptor = call.allocationType!;
     const args = call.args.map((arg) => this.generateExpression(arg));
-    if ((call as any).arrayLiteral) {
+    if (call.arrayLiteral) {
       const type = this.sourceType(descriptor);
       const element = descriptor.replace(/^\[/, "");
       const typed = call.args.map((arg) => {
@@ -528,7 +528,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       });
       return `new ${type}{${typed.join(", ")}}`;
     }
-    if ((call as any).constructed) {
+    if (call.constructed) {
       return `new ${this.sourceType(descriptor)}(${args.join(", ")})`;
     }
     if (descriptor.startsWith("[")) {

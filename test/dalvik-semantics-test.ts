@@ -14,6 +14,8 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  type IRExpression,
+  IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
@@ -217,8 +219,12 @@ function assert(name: string, ok: boolean): void {
   const range: [number, number] = [0x10, 0x14];
   const ctx = {
     range,
-    mapOperand: (operand: any) =>
-      new VarRefExpr(range, (operand as RegisterExpression).register.name),
+    mapOperand: (operand: IRExpression) => {
+      if (!(operand instanceof RegisterExpression)) {
+        throw new Error("expected register");
+      }
+      return new VarRefExpr(range, operand.register.name);
+    },
     stringAt: (ptr: number) => (ptr === 0x1a42 ? "zero" : undefined),
   };
   const text = dalvikOpaqueToAst(
@@ -232,7 +238,7 @@ function assert(name: string, ok: boolean): void {
   );
   const test = dalvikOpaqueToAst(
     new OpaqueValueExpression("instance-of", "Lcom/example/sample/Point;", [
-      new RegisterExpression({ name: "v6", size: 32 } as any),
+      new RegisterExpression(new IRRegister("v6", 32)),
     ]),
     ctx,
   );
@@ -243,15 +249,15 @@ function assert(name: string, ok: boolean): void {
   );
   const literal = dalvikOpaqueToAst(
     new OpaqueValueExpression("filled-new-array", "[I", [
-      new RegisterExpression({ name: "v2", size: 32 } as any),
-      new RegisterExpression({ name: "v3", size: 32 } as any),
+      new RegisterExpression(new IRRegister("v2", 32)),
+      new RegisterExpression(new IRRegister("v3", 32)),
     ]),
     ctx,
   );
   assert(
     "filled-new-array is an array literal allocation",
     literal instanceof CallExpr && literal.allocationType === "[I" &&
-      (literal as any).arrayLiteral === true && literal.args.length === 2 &&
+      literal.arrayLiteral === true && literal.args.length === 2 &&
       literal.kind === AstKind.Call,
   );
 }

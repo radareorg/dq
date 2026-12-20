@@ -21,7 +21,9 @@ import {
   ExprNode,
   ExprStmtNode,
   FunctionNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   MemberAccessExpr,
   ReturnNode,
   UnaryExpr,
@@ -131,11 +133,16 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
 function kotlinTraceFor(
   fn: FunctionNode,
 ): ((pass: string) => void) | undefined {
+  const host: {
+    Deno?: { env?: { get?(name: string): string | undefined } };
+    process?: { env?: Record<string, string | undefined> };
+    r2?: { cmd?(command: string): string };
+  } = globalThis;
   let wanted: string | undefined;
   try {
-    wanted = (globalThis as any).Deno?.env?.get?.("REFLOW_KOTLIN_TRACE") ??
-      (globalThis as any).process?.env?.REFLOW_KOTLIN_TRACE ??
-      (globalThis as any).r2?.cmd?.("%REFLOW_KOTLIN_TRACE")?.trim();
+    wanted = host.Deno?.env?.get?.("REFLOW_KOTLIN_TRACE") ??
+      host.process?.env?.REFLOW_KOTLIN_TRACE ??
+      host.r2?.cmd?.("%REFLOW_KOTLIN_TRACE")?.trim();
   } catch {
     wanted = undefined;
   }
@@ -170,10 +177,9 @@ export function recoverKotlinIdioms(
   if (receiverRegister) {
     rewriteExpressions(fn.body, (expr) => {
       if (
-        expr.kind === AstKind.VarRef &&
-        (expr as VarRefExpr).name === receiverRegister
+        expr instanceof VarRefExpr && expr.name === receiverRegister
       ) {
-        (expr as any).isThis = true;
+        expr.isThis = true;
       }
       return expr;
     });
@@ -351,8 +357,8 @@ function foldConditionalAssignments(fn: FunctionNode): void {
       );
       conditional.typeInfo = (thenAssign.value as ExprNode).typeInfo ??
         (elseAssign.value as ExprNode).typeInfo;
-      conditional.javaType = (thenAssign.value as any).javaType ??
-        (elseAssign.value as any).javaType;
+      conditional.javaType = thenAssign.value.javaType ??
+        elseAssign.value.javaType;
       if (anyReturn) {
         list.splice(index, 2, new ReturnNode(node.addrRange, conditional));
       } else {
@@ -542,21 +548,21 @@ function safeCastOf(conditional: ConditionalExpr): ExprNode | undefined {
   if (test.op !== BinaryOperator.InstanceOf) return undefined;
   const subject = varName(test.left);
   if (!subject || !isNullConstant(whenFalse)) return undefined;
-  const typeName = (test.right as any).typeName ??
-    (test.right as VarRefExpr).name;
+  if (!(test.right instanceof VarRefExpr)) return undefined;
+  const typeName = test.right.typeName ?? test.right.name;
   if (whenTrue.kind === AstKind.VarRef && varName(whenTrue) === subject) {
     const cast = new CastExpr(
       conditional.addrRange,
-      { name: javaSourceType(typeName) } as any,
+      { name: javaSourceType(typeName) },
       whenTrue,
     );
-    (cast as any).safeCast = true;
+    cast.safeCast = true;
     return cast;
   }
   if (whenTrue.kind !== AstKind.Cast) return undefined;
   const cast = whenTrue as CastExpr;
   if (varName(cast.expr) !== subject) return undefined;
-  (cast as any).safeCast = true;
+  cast.safeCast = true;
   return cast;
 }
 
@@ -564,9 +570,8 @@ function safeCastOf(conditional: ConditionalExpr): ExprNode | undefined {
 function mayBeNull(node: AstNode | undefined): boolean {
   if (!node) return false;
   if (isNullConstant(node)) return true;
-  if ((node as any).safeCast) return true;
-  if (node.kind === AstKind.Cast && isNullConstant((node as CastExpr).expr)) {
-    return true;
+  if (node instanceof CastExpr) {
+    return !!node.safeCast || isNullConstant(node.expr);
   }
   if (node.kind === AstKind.Conditional) {
     return mayBeNull((node as ConditionalExpr).whenTrue) ||
@@ -575,8 +580,8 @@ function mayBeNull(node: AstNode | undefined): boolean {
   if (node.kind === AstKind.Call && (node as CallExpr).func === "__elvis") {
     return mayBeNull((node as CallExpr).args[1]);
   }
-  if ((node as any).safeCall) return true;
-  return false;
+  return (node instanceof CallExpr || node instanceof MemberAccessExpr) &&
+    !!node.safeCall;
 }
 
 /** Receiver of a call or member access when it is a plain variable. */
@@ -591,10 +596,6 @@ function receiverName(node: ExprNode): string | undefined {
     return varName(call.args[0]);
   }
   return undefined;
-}
-
-function markSafeCall(node: ExprNode): void {
-  (node as any).safeCall = true;
 }
 
 /**
@@ -624,8 +625,11 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
       elvis.javaType = conditional.javaType;
       return elvis;
     }
-    if (receiverName(present) === test.name) {
-      markSafeCall(present);
+    if (
+      (present instanceof CallExpr || present instanceof MemberAccessExpr) &&
+      receiverName(present) === test.name
+    ) {
+      present.safeCall = true;
       if (absentIsNull) return present;
       const elvis = new CallExpr(range, "__elvis", [present, absent]);
       elvis.typeInfo = conditional.typeInfo;
@@ -645,18 +649,18 @@ function simplifyCompanions(fn: FunctionNode): void {
     if (expr.kind !== AstKind.MemberAccess) return expr;
     if (parent?.kind === AstKind.Assignment && key === "target") return expr;
     const access = expr as MemberAccessExpr;
-    if (!(access as any).staticField) return expr;
+    if (!access.staticField) return expr;
     const owner = access.object;
-    if (owner.kind !== AstKind.VarRef) return expr;
+    if (!(owner instanceof VarRefExpr)) return expr;
     if (access.member === "Companion" || access.member === "INSTANCE") {
       const singleton = new VarRefExpr(
         access.addrRange,
-        (owner as VarRefExpr).name,
+        owner.name,
         access.typeInfo,
       );
-      (singleton as any).staticOwner = (owner as any).staticOwner;
+      singleton.staticOwner = owner.staticOwner;
       singleton.javaType = access.javaType;
-      (singleton as any).singleton = true;
+      singleton.singleton = true;
       return singleton;
     }
     return expr;
@@ -668,7 +672,7 @@ function simplifyCompanions(fn: FunctionNode): void {
 // -----------------------------------------------------------------------------
 
 function isGotoTo(node: AstNode | undefined, label: string): boolean {
-  return node?.kind === AstKind.Goto && (node as any).label === label;
+  return node instanceof GotoNode && node.label === label;
 }
 
 function containsGotoTo(node: AstNode, label: string): boolean {
@@ -690,8 +694,10 @@ function structureSkipGotos(fn: FunctionNode): void {
       for (let index = 0; index + 1 < list.length; index++) {
         const outer = list[index];
         const label = list[index + 1];
-        if (outer.kind !== AstKind.If || label.kind !== AstKind.Label) continue;
-        const name = (label as any).name as string;
+        if (outer.kind !== AstKind.If || !(label instanceof LabelNode)) {
+          continue;
+        }
+        const name = label.name;
         const arms: BlockNode[] = [(outer as IfNode).thenBlock];
         if ((outer as IfNode).elseBlock) {
           arms.push((outer as IfNode).elseBlock!);
@@ -1070,8 +1076,8 @@ function foldAllocations(fn: FunctionNode): void {
         construct.allocationType = allocation.allocationType;
         construct.typeInfo = allocation.typeInfo;
         construct.javaType = allocation.javaType;
-        (construct as any).constructed = method;
-        (construct as any).constructorDescriptors = method.parameterDescriptors;
+        construct.constructed = method;
+
         const replacement = new AssignmentNode(
           candidate.addrRange,
           new VarRefExpr(stmt.addrRange, name),
@@ -1098,7 +1104,7 @@ function dropSelfCasts(
     const target = cast.toType?.name;
     if (target !== method.owner) return expr;
     const inner = cast.expr as ExprNode;
-    if (inner.kind === AstKind.VarRef && (inner as any).isThis) return inner;
+    if (inner instanceof VarRefExpr && inner.isThis) return inner;
     return expr;
   });
 }

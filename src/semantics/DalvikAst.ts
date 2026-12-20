@@ -91,7 +91,7 @@ function allocation(
 ): CallExpr {
   const call = new CallExpr(range, name, args);
   call.allocationType = descriptor;
-  if (arrayLiteral) (call as any).arrayLiteral = true;
+  if (arrayLiteral) call.arrayLiteral = true;
   return annotate(call, descriptor);
 }
 
@@ -101,9 +101,9 @@ function fieldAccess(
   field: DalvikFieldRef,
 ): MemberAccessExpr {
   const owner = object ?? new VarRefExpr(range, javaSourceType(field.owner));
-  if (!object) (owner as any).staticOwner = field.owner;
+  if (!object && owner instanceof VarRefExpr) owner.staticOwner = field.owner;
   const access = new MemberAccessExpr(range, owner, field.name);
-  if (!object) (access as any).staticField = true;
+  if (!object) access.staticField = true;
   return annotate(access, field.descriptor);
 }
 
@@ -146,9 +146,7 @@ export function dalvikOpaqueToAst(
         range,
         "__array_literal",
         arrayDescriptor,
-        values.map((value) =>
-          annotate(new ConstExpr(range, value as any), element)
-        ),
+        values.map((value) => annotate(new ConstExpr(range, value), element)),
         true,
       );
     }
@@ -172,7 +170,7 @@ export function dalvikOpaqueToAst(
     }
     case "instance-of": {
       const type = new VarRefExpr(range, javaSourceType(expr.descriptor));
-      (type as any).typeName = expr.descriptor;
+      type.typeName = expr.descriptor;
       return annotate(
         new BinaryExpr(range, BinaryOperator.InstanceOf, operand(0), type),
         "Z",
@@ -187,13 +185,13 @@ export function dalvikOpaqueToAst(
         ? primitiveDescriptor(expr.descriptor)
         : expr.descriptor;
       return annotate(
-        new CastExpr(range, { name: sourceType } as any, operand(0)),
+        new CastExpr(range, { name: sourceType }, operand(0)),
         resultType,
       );
     }
     case "cmp": {
       const call = new CallExpr(range, "__compare", [operand(0), operand(1)]);
-      (call as any).compareType = expr.descriptor.split(":")[0];
+      call.compareType = expr.descriptor.split(":")[0];
       return annotate(call, "I");
     }
     case "array-length":

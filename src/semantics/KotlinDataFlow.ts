@@ -156,7 +156,7 @@ export function isPureValue(node: AstNode | undefined): boolean {
   if (!node) return true;
   if (node instanceof CallExpr) {
     return (
-      node.func === "__new_array" || (node as any).arrayLiteral ||
+      node.func === "__new_array" || node.arrayLiteral ||
       node.func === "__string_template"
     ) && node.args.every(isPureValue);
   }
@@ -186,7 +186,7 @@ export function readIsFirstEffect(
         if (!found) blocked = true;
         return;
       case AstKind.MemberAccess:
-        if ((current as any).staticField) {
+        if ((current as MemberAccessExpr).staticField) {
           blocked = true;
           return;
         }
@@ -362,7 +362,7 @@ export function foldCopies(
       const source = varName(copied);
       if (
         !name || !source || name === source || protectedNames.has(name) ||
-        (copied as any).isThis
+        copied instanceof VarRefExpr && copied.isThis
       ) continue;
       const stable = countWritesOf(fn.body, source) ===
         (protectedNames.has(source) ? 0 : 1);
@@ -429,7 +429,7 @@ export function reuseCastLocals(fn: FunctionNode): void {
         rewriteExpressions(target, (expr) => {
           if (!(expr instanceof CastExpr)) return expr;
           return expr.toType?.name === type && varName(expr.expr) === source &&
-              !(expr as any).safeCast
+              !expr.safeCast
             ? new VarRefExpr(expr.addrRange, name, expr.typeInfo)
             : expr;
         });

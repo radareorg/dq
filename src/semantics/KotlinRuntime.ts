@@ -273,9 +273,8 @@ function foldStringBuilderAt(
   const consumed = [start];
   let alias = builder;
   let initialized = false;
-  if ((construction as any).constructed) {
-    const descriptors: string[] =
-      (construction as any).constructorDescriptors ?? [];
+  if (construction.constructed) {
+    const descriptors: string[] = construction.constructed.parameterDescriptors;
     if (
       construction.args.length === 1 && descriptors[0] === "Ljava/lang/String;"
     ) parts.push(construction.args[0]);
@@ -409,7 +408,7 @@ export function foldArrayLiterals(fn: FunctionNode): void {
       literal.allocationType = allocation.allocationType;
       literal.typeInfo = allocation.typeInfo;
       literal.javaType = allocation.javaType;
-      (literal as any).arrayLiteral = true;
+      literal.arrayLiteral = true;
       if (stmt instanceof AssignmentNode) stmt.value = literal;
       else (stmt as VariableDeclNode).initializer = literal;
       list.splice(start + 1, length);
@@ -450,7 +449,7 @@ export function foldPropertyAccess(fn: FunctionNode): void {
       const name = setter[1][0].toLowerCase() + setter[1].slice(1);
       const target = new MemberAccessExpr(stmt.addrRange, receiver, name);
       annotateType(target, method.parameterDescriptors[0]);
-      (target as any).propertyAccess = true;
+      target.propertyAccess = true;
       list[index] = new AssignmentNode(stmt.addrRange, target, args[0]);
     }
   }
@@ -464,7 +463,7 @@ export function foldPropertyAccess(fn: FunctionNode): void {
     if (!receiver || args.length) return expr;
     const access = new MemberAccessExpr(expr.addrRange, receiver, name);
     annotateType(access, method.returnDescriptor);
-    (access as any).propertyAccess = true;
+    access.propertyAccess = true;
     return access;
   });
 }

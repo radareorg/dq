@@ -670,6 +670,11 @@ export class EnumConstExpr extends ExprNode {
 }
 
 export class VarRefExpr extends ExprNode {
+  /** Original JVM descriptor for an instanceof test or a static field owner. */
+  declare typeName?: string;
+  declare staticOwner?: string;
+  declare singleton?: boolean;
+  declare isThis?: boolean;
   readonly kind = AstKind.VarRef;
   declare typeReference?: boolean;
   constructor(
@@ -685,6 +690,9 @@ export class VarRefExpr extends ExprNode {
 }
 
 export class MemberAccessExpr extends ExprNode {
+  declare staticField?: boolean;
+  declare propertyAccess?: boolean;
+  declare safeCall?: boolean;
   readonly kind = AstKind.MemberAccess;
   constructor(
     addrRange: AddrRange,
@@ -753,6 +761,12 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  declare safeCall?: boolean;
+  declare arrayLiteral?: boolean;
+  declare compareType?: string;
+  /** Resolved JVM constructor, including parameter descriptors. */
+  declare constructed?:
+    import("../semantics/JavaTypes.ts").JavaMethodDescriptor;
   /** Original CIL return or allocation type exposed to hooks. */
   declare csharpType?: string;
   /** Synchronous Swift error output bound at this call site. */
@@ -823,6 +837,8 @@ export class CallExpr extends ExprNode {
 }
 
 export class CastExpr extends ExprNode {
+  /** A failed source cast yields null. */
+  declare safeCast?: boolean;
   /** Conversion introduced to preserve a machine register write. */
   registerTruncation = false;
   readonly kind = AstKind.Cast;

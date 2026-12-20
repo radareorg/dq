@@ -474,8 +474,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
 
       const allocation = jvmAllocationWrite(stmt);
       if (
-        allocation && !(allocation.allocation as any).arrayLiteral &&
-        !(allocation.allocation as any).constructed
+        allocation && !allocation.allocation.arrayLiteral &&
+        !allocation.allocation.constructed
       ) {
         flush(allocation.name);
         pending.set(allocation.name, allocation);
@@ -616,8 +616,9 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     const subject = binary?.op === BinaryOperator.InstanceOf
       ? this.varName(binary.left)
       : undefined;
-    const type = binary?.op === BinaryOperator.InstanceOf
-      ? (binary.right as any).typeName
+    const type = binary?.op === BinaryOperator.InstanceOf &&
+        binary.right instanceof VarRefExpr
+      ? binary.right.typeName
       : undefined;
     if (!subject || !type) return render();
     const previous = this.smartCasts.get(subject);
@@ -785,13 +786,13 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private isStaticSetup(stmt: AstNode): boolean {
     if (stmt.kind === AstKind.Assignment) {
       const target = (stmt as AssignmentNode).target;
-      if (target.kind === AstKind.MemberAccess && (target as any).staticField) {
+      if (target instanceof MemberAccessExpr && target.staticField) {
         const member = (target as MemberAccessExpr).member;
         if (["Companion", "INSTANCE", "$ENTRIES", "$VALUES"].includes(member)) {
           return true;
         }
       }
-      if (target.kind === AstKind.VarRef && (target as any).singleton) {
+      if (target instanceof VarRefExpr && target.singleton) {
         return true;
       }
     }
@@ -1084,7 +1085,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (!node) return true;
     if (node instanceof CallExpr) {
       return node.func === "__new_array" ||
-        (node as any).arrayLiteral === true;
+        node.arrayLiteral === true;
     }
     return node.kind !== AstKind.Deref &&
       astChildren(node).every((child) => this.isPure(child));
@@ -1992,13 +1993,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       }
       return alias;
     }
-    if ((n as any).typeName) return this.typeReference((n as any).typeName);
-    if ((n as any).staticOwner) {
-      return this.typeReference((n as any).staticOwner);
-    }
-    if ((n as any).singleton) {
-      return this.typeReference((n as any).staticOwner ?? n.name);
-    }
+    const type = n.typeName ?? n.staticOwner;
+    if (type || n.singleton) return this.typeReference(type ?? n.name);
     if (this.families.has(n.name)) return this.localName(n.name);
     return this.symbolReference(n.name);
   }
@@ -2015,12 +2011,14 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   protected override generateMemberAccess(n: MemberAccessExpr): string {
     const member = kotlinIdentifier(n.member);
     const objectText = this.generateExpression(n.object);
-    const safe = (n as any).safeCall ? "?." : ".";
-    if ((n as any).staticField) {
+    const safe = n.safeCall ? "?." : ".";
+    if (n.staticField) {
       if (n.member === "INSTANCE" || n.member === "Companion") {
         return objectText;
       }
-      const owner = (n.object as any).staticOwner;
+      const owner = n.object instanceof VarRefExpr
+        ? n.object.staticOwner
+        : undefined;
       if (
         owner &&
         this.sourceType(owner) ===
@@ -2332,7 +2330,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     }
     if (leftType?.endsWith("?")) return true;
     if (leftType) return !this.isScalarType(leftType) && leftType !== "Any";
-    const info = left.typeInfo as any;
+    const info = left.typeInfo;
     return !!(info?.isPointer || info?.isArray);
   }
 
@@ -2404,7 +2402,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (scalar && scalar !== "Boolean") {
       return `${this.parenthesize(inner)}.to${scalar}()`;
     }
-    if ((n as any).safeCast) {
+    if (n.safeCast) {
       return `${this.parenthesize(inner)} as? ${
         this.typeText(n.toType?.name || "Any")
       }`;
@@ -2495,8 +2493,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
 
   protected generateAllocation(call: CallExpr): string {
     const descriptor = call.allocationType!;
-    if ((call as any).constructed) {
-      const descriptors: string[] = (call as any).constructorDescriptors ?? [];
+    if (call.constructed) {
+      const descriptors: string[] = call.constructed.parameterDescriptors;
       const args = call.args.map((arg, index) =>
         this.generateTyped(arg, this.sourceType(descriptors[index]))
       );
@@ -2506,7 +2504,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const suffix = lambda ? " /* lambda */" : "";
       return `${this.typeReference(descriptor)}(${args.join(", ")})${suffix}`;
     }
-    if ((call as any).arrayLiteral) {
+    if (call.arrayLiteral) {
       const element = descriptor.replace(/^\[/, "");
       const scalar = kotlinScalarType(this.sourceType(element));
       const typed = call.args.map((arg) =>
@@ -2543,7 +2541,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       method,
       isStatic,
     );
-    const safe = (call as any).safeCall ? "?." : ".";
+    const safe = call.safeCall ? "?." : ".";
     let argTexts = logical.map((arg, index) =>
       this.generateTyped(
         arg,
@@ -2695,8 +2693,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       return argTexts.join(", ");
     }
     const value = logical[last];
-    const literal = value?.kind === AstKind.Call && (value as any).arrayLiteral
-      ? value as CallExpr
+    const literal = value instanceof CallExpr && value.arrayLiteral
+      ? value
       : undefined;
     if (!literal) return argTexts.join(", ");
     const element = literal.allocationType!.replace(/^\[/, "");
