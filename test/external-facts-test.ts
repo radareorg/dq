@@ -3,7 +3,10 @@ import { readFactDocument } from "../src/r2/FactDocument.ts";
 import { sampleText } from "../src/analysis/ExternalFacts.ts";
 import { testClient } from "./harness/client.ts";
 import { analysisOptions } from "../src/utils/Config.ts";
-import { annotateObservations } from "../src/analysis/ExternalFacts.ts";
+import {
+  annotateMemory,
+  annotateObservations,
+} from "../src/analysis/ExternalFacts.ts";
 import {
   BlockNode,
   CallExpr,
@@ -16,7 +19,9 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
+  MemoryExpression,
 } from "../src/ir/IR.ts";
 
 function check(ok: unknown, name: string) {
@@ -193,4 +198,44 @@ check(
     fn.factNotes.some((n) => n.includes("conflicts with static value")) &&
     regs.get("x0") === known,
   "contradictions leave proofs intact",
+);
+
+const dump = {
+  ...target,
+  kind: "memory",
+  session: "break1",
+  name: "object",
+  bytes: "01020304",
+};
+const memory = read(dump).memory!;
+check(
+  memory?.[0].bytes[3] === 4 &&
+    read({ ...dump, bytes: "001" }).errors.length === 1 &&
+    read({ ...dump, strength: "assumption" }).errors.length === 1,
+  "only complete observed bytes",
+);
+const access = new IRFunction("lookup", 4096);
+const load = new MemoryExpression(new IRMemoryRef(undefined, 4201));
+const instruction = new IRInstruction(4096, 4100, IROpcode.Assign, [], load);
+access.createBlock(4096).addInstruction(instruction);
+annotateMemory(
+  access,
+  memory,
+  testClient({ readReadOnlyBytes: () => undefined }),
+);
+check(
+  access.factNotes[0].includes("observed object[4]") &&
+    instruction.expr === load && !load.memref.symbol,
+  "interior pointer names a capture without changing the load",
+);
+const immutable = [4, 3, 2, 1];
+annotateMemory(
+  access,
+  memory,
+  testClient({ readReadOnlyBytes: () => immutable }),
+);
+check(
+  access.factNotes[1].includes("conflicts with read-only bytes") &&
+    immutable[0] === 4 && instruction.expr === load,
+  "immutable bytes win",
 );

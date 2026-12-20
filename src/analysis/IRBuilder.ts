@@ -88,6 +88,7 @@ import {
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
 import {
+  annotateMemory,
   assumptionNote,
   type EntryAssumption,
   entryViews,
@@ -1113,6 +1114,7 @@ export class IRBuilder {
 
     // Post-process the IR to resolve memory references and control flow
     this.resolveFixedRegisterReads(fn);
+    if (this.facts.memory) annotateMemory(fn, this.facts.memory, this.r2);
     if (arm64 && this.arch.arm.vfp && !managedInstructions && !go) {
       recoverArm64ObjectiveC(
         fn,

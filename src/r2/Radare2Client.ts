@@ -3435,6 +3435,7 @@ export class Radare2Client implements Radare2Interface {
         );
         facts.entries.push(...document.entries);
         facts.samples = document.samples;
+        facts.memory = document.memory;
         facts.errors = document.errors;
       } catch {
         facts.errors.push("/* reflow: cannot read analysis.facts */");

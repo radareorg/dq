@@ -3,7 +3,13 @@ import type { IRFunction } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import { type AstNode, CallExpr, SwitchNode } from "../ast/HighLevelAST.ts";
-import { ConstantExpression, IROpcode } from "../ir/IR.ts";
+import {
+  ConstantExpression,
+  instructionExprs,
+  IROpcode,
+  MemoryExpression,
+  someIRExpression,
+} from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import type { Snapshot } from "../passes/DefinitionState.ts";
 
@@ -18,6 +24,7 @@ export interface ExternalFacts {
   entries: EntryAssumption[];
   errors: string[];
   samples?: Observation[];
+  memory?: MemorySample[];
 }
 
 export function entryViews(
@@ -194,5 +201,60 @@ export function annotateObservations(
       ) note += " conflicts with static value";
     }
     fn.factNotes.push(note);
+  }
+}
+
+export interface MemorySample extends Sample {
+  at: number;
+  bytes: number[];
+  name: string;
+}
+
+/** Check the original access before optimization can fold immutable storage.
+ * Never install a dump as loader bytes, a symbol or a reaching definition. */
+export function annotateMemory(
+  fn: IRFunction,
+  memory: MemorySample[],
+  host: Radare2Interface,
+) {
+  const captures = memory.filter((m) => m.fn === fn.addr);
+  if (!captures.length) return;
+  const instructions = new Map(
+    [...fn.basicBlocks.values()].flatMap((b) =>
+      b.instructions.map((i) => [i.addr, i] as const)
+    ),
+  );
+  for (const sample of captures) {
+    const { at, bytes, name } = sample;
+    const inst = instructions.get(at);
+    const start = Number(sample.value);
+    const inside = (addr?: number) =>
+      addr !== undefined && addr >= start && addr - start < bytes.length;
+    const matches = inst &&
+      (inside(inst.ptr) || instructionExprs(inst).some((e) =>
+        someIRExpression(e, (x) =>
+          x instanceof MemoryExpression && !x.memref.base && !x.memref.index &&
+          inside(x.memref.offset))
+      ) ||
+        fn.samples?.some((s) =>
+          s.kind === "register" && s.scope === "before" && s.at === at &&
+          s.source === sample.source && s.bits === sample.bits &&
+          inside(Number(s.value))
+        ));
+    if (!matches) {
+      fn.diagnostics.push(
+        "/* reflow: unmatched memory sample at 0x" + at.toString(16) + " */",
+      );
+      continue;
+    }
+    const fixed = host.readReadOnlyBytes?.(start, bytes.length);
+    const conflict = fixed?.some((b, i) =>
+      b !== bytes[i]
+    );
+    fn.factNotes.push(
+      `observed ${name}[${bytes.length}] before 0x${at.toString(16)} at ${
+        sampleText(sample)
+      }` + (conflict ? " conflicts with read-only bytes" : ""),
+    );
   }
 }

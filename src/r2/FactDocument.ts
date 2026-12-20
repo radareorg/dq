@@ -104,6 +104,31 @@ export function readFactDocument(
         throw Error("missing runtime base");
       }
       const sample = { fn, source: origin, bits, raw, value };
+      if (kind === "memory") {
+        fields(row, [...common, "at", "bytes", "name"]);
+        if (
+          strength !== "observation" || !session || scope !== "before" ||
+          bits !== image.bits ||
+          typeof row.bytes !== "string" ||
+          !/^(?:[a-fA-F0-9]{2}){1,4096}$/.test(row.bytes) ||
+          typeof row.name !== "string" || !/^[\w.:-]{1,80}$/.test(row.name)
+        ) throw Error("invalid memory capture");
+        const bytes = row.bytes.match(/../g).map((b: string) =>
+          parseInt(b, 16)
+        );
+        const end = Number(value) + bytes.length - 1;
+        if (
+          !Number.isSafeInteger(end) || BigInt(end) >= 1n << BigInt(bits) ||
+          row.base !== undefined && !image.mapped(end)
+        ) throw Error("invalid memory range");
+        (result.memory ??= []).push({
+          ...sample,
+          at: Number(integer(row.at, 53)),
+          bytes,
+          name: row.name,
+        });
+        continue;
+      }
       if (kind === "call" || kind === "switch") {
         fields(row, [...common, "at", "case"]);
         if (

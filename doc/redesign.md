@@ -815,7 +815,7 @@ evidence required to retire it.
     recovery without removing unobserved paths. Test a call with two
     observed targets, a jump table with one observed case and an
     observation that contradicts a proven constant.
-  - [ ] **FACTS-1f** Treat memory dumps as observations of one moment.
+  - [x] **FACTS-1f** Treat memory dumps as observations of one moment.
     Use them to name the object a pointer reaches, never to replace a
     load. Bytes from non-writable sections stay proven.
 
