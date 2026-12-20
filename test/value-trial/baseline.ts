@@ -20,9 +20,12 @@ export function tuple(s: Snapshot | undefined, names: string[]) {
     ? values.map((v) => v.constant.value).join(",")
     : undefined;
 }
-export function baseline(fn: IRFunction) {
+export function baseline(fn: IRFunction, captureExits = true) {
   const exits = new Map<number, Snapshot>();
-  const snapshots = new ReachingDefsPass(arch).analyze(fn, exits);
+  const snapshots = new ReachingDefsPass(arch).analyze(
+    fn,
+    captureExits ? exits : undefined,
+  );
   const read: Reader = ({ block, before, names }) => {
     const value = tuple(snapshots.get(block.instructions[before].addr), names);
     return value === undefined ? [] : [value];
