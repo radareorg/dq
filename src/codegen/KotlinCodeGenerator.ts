@@ -9,7 +9,7 @@
 // The body is rendered twice: the first pass learns which locals are read,
 // the second drops pure writes to locals nobody reads.
 
-import { withoutCasts } from "../semantics/JvmLoops.ts";
+import { jvmRanges, withoutCasts } from "../semantics/JvmLoops.ts";
 import { renderCallCallee } from "./codegen.ts";
 import {
   JvmCodeGenerator,
@@ -53,7 +53,7 @@ import {
   returnGuardChain,
 } from "../ast/BranchPatterns.ts";
 import { hasLoopContinue, statementSequence } from "../ast/AstTraversal.ts";
-import { isPureValue } from "../semantics/KotlinDataFlow.ts";
+import { deadAfter, isPureValue } from "../semantics/KotlinDataFlow.ts";
 import {
   hasMethodFlag,
   isStaticCall,
@@ -129,6 +129,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   //  Functions
   // ---------------------------------------------------------------------------
 
+  private ranges?: ReturnType<typeof jvmRanges>;
   private prepared?: ReturnType<typeof prepareKotlinFunction>;
 
   prepareFunction(fn: FunctionNode): void {
@@ -156,6 +157,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       parameterRegisters,
       facts,
     } = this.prepared!;
+    this.ranges = jvmRanges(fn, deadAfter);
     this.facts = facts;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
     this.referencedTypes.clear();
@@ -1060,7 +1062,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private rangeLoop(
     n: LoopNode,
   ): { header: string; body: BlockNode } | undefined {
-    const range = this.prepared?.ranges.get(n);
+    const range = this.ranges?.get(n);
     if (!range) return;
     const { variable, step, bound, op } = range;
     const start = this.generateExpression(range.start);
@@ -1069,31 +1071,20 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     this.current.set(variable, info);
     this.loopVariables.add(info.name);
     const name = info.name;
-    let header: string | undefined;
-    if (step > 0) {
-      if (
-        op === BinaryOperator.Lt || op === BinaryOperator.Ne
-      ) {
-        header = `${name} in ${start} until ${this.generateExpression(bound)}`;
-      } else if (op === BinaryOperator.Le) {
-        header = `${name} in ${start}..${this.generateExpression(bound)}`;
-      }
-      if (header && step !== 1) header += ` step ${step}`;
-    } else {
-      if (op === BinaryOperator.Ge) {
-        header = `${name} in ${start} downTo ${this.generateExpression(bound)}`;
-      } else if (op === BinaryOperator.Gt) {
-        const boundValue = bound.kind === AstKind.Const
-          ? (bound as ConstExpr).value
-          : undefined;
-        const lowered = typeof boundValue === "number"
-          ? String(boundValue + 1)
-          : `${this.generateExpression(bound)} + 1`;
-        header = `${name} in ${start} downTo ${lowered}`;
-      }
-      if (header && step !== -1) header += ` step ${-step}`;
-    }
-    if (!header) return undefined;
+    const operator = step < 0
+      ? " downTo "
+      : op === BinaryOperator.Le
+      ? ".."
+      : " until ";
+    const end = op !== BinaryOperator.Gt
+      ? this.generateExpression(bound)
+      : bound instanceof ConstExpr && typeof bound.value === "number"
+      ? String(bound.value + 1)
+      : `${this.generateExpression(bound)} + 1`;
+    const stride = Math.abs(step);
+    const header = `${name} in ${start}${operator}${end}${
+      stride === 1 ? "" : ` step ${stride}`
+    }`;
     return { header, body: n.body };
   }
 

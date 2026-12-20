@@ -190,7 +190,7 @@ function recoverArrayLoop(
   ) return;
   const { bound, variable } = range;
   const array = arraySource(bound, list, index);
-  if (!array || array.name === variable) return;
+  if (!array || array.name === variable || !dead(variable)) return;
   // A store to a[i] must stay indexed. Only lift a single read, before
   // any other statement can modify the array or its cached length.
   const first = loop.body.statements[0];
@@ -221,14 +221,44 @@ function recoverArrayLoop(
   if (access) liftElement(loop, array, access, names, dead);
 }
 
-/** Recover for-in nodes and return the remaining counted ranges. The caller supplies its liveness check and
- * any names introduced outside the AST. */
+/** Read final loop bounds after jump cleanup and mutable beforeRender hooks.
+ * Never cache a bound across edits to the same loop object. */
+export function jvmRanges(fn: FunctionNode, deadAfter: DeadAfter) {
+  const ranges = new Map<LoopNode, CountedLoop>();
+  for (const list of statementLists(fn)) {
+    list.forEach((loop, index) => {
+      if (!(loop instanceof LoopNode) || loop.loopType !== LoopType.For) return;
+      const range = countedLoop(loop);
+      if (!range || !deadAfter(fn, list, index, range.variable)) return;
+      const { bound, step, op, variable } = range;
+      if (
+        !(bound instanceof ConstExpr || bound instanceof VarRefExpr ||
+          bound instanceof MemberAccessExpr && bound.member === "length" &&
+            bound.object instanceof VarRefExpr)
+      ) return;
+      const base = bound instanceof MemberAccessExpr ? bound.object : bound;
+      if (
+        base instanceof VarRefExpr &&
+        (base.name === variable ||
+          someAst(loop.body, (node) => variableWrite(node)?.name === base.name))
+      ) return;
+      if (
+        step > 0
+          ? op !== BinaryOperator.Lt && op !== BinaryOperator.Le
+          : op !== BinaryOperator.Gt && op !== BinaryOperator.Ge
+      ) return;
+      ranges.set(loop, range);
+    });
+  }
+  return ranges;
+}
+
+/** Recover for-in nodes before local analysis. */
 export function recoverJvmLoops(
   fn: FunctionNode,
   deadAfter: DeadAfter,
   reserved: Iterable<string> = [],
 ) {
-  const ranges = new Map<LoopNode, CountedLoop>();
   const names = new Set(reserved);
   walkAst(fn, (node) => {
     if (node instanceof VarRefExpr || node instanceof VariableDeclNode) {
@@ -242,17 +272,7 @@ export function recoverJvmLoops(
       const dead = (name: string) => deadAfter(fn, list, i, name);
       if (loop.loopType === LoopType.For) {
         const range = countedLoop(loop);
-        if (!range || !dead(range.variable)) continue;
-        const { bound } = range;
-        if (
-          bound instanceof VarRefExpr && (bound.name === range.variable ||
-            someAst(
-              loop.body,
-              (node) => variableWrite(node)?.name === bound.name,
-            ))
-        ) continue;
-        recoverArrayLoop(loop, range, list, i, names, dead);
-        if (loop.loopType === LoopType.For) ranges.set(loop, range);
+        if (range) recoverArrayLoop(loop, range, list, i, names, dead);
         continue;
       }
       if (i === 0 || loop.loopType !== LoopType.While) {
@@ -291,5 +311,4 @@ export function recoverJvmLoops(
       i--;
     }
   }
-  return ranges;
 }

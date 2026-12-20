@@ -92,7 +92,7 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
     parameterRegisters,
     receiverRegister,
   );
-  const ranges = recoverJvmLoops(fn, deadAfter, [
+  recoverJvmLoops(fn, deadAfter, [
     ...parameterRegisters,
     ...facts.parameterNames.values(),
   ]);
@@ -100,7 +100,6 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
     fn,
     body: fn.body,
     ...layout,
-    ranges,
     facts,
   };
 }

@@ -51,8 +51,8 @@ reverses what kotlinc lowers into plain JVM bytecode.
 5. **Optional loop recovery** (`src/semantics/JvmLoops.ts`)
    - `prepareKotlinFunction` runs `recoverJvmLoops` after idiom recovery and
      before collecting locals. The pass replaces matched iterator and array
-     loops with `LoopType.ForIn` nodes. It returns a map keyed by the remaining
-     counted loops so both rendering passes use the same bounds and strides.
+     loops with `LoopType.ForIn` nodes. After jump cleanup and script hooks,
+     `jvmRanges` reads the final bounds and strides for both rendering passes.
    - Callers supply a liveness check and reserved names. An index read after
      the loop must survive. A store to `xs[i]` must keep its index. Java leaves
      this pass disabled to preserve ordinary counted loops.

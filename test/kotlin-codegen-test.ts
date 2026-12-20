@@ -1,4 +1,4 @@
-import { recoverJvmLoops } from "../src/semantics/JvmLoops.ts";
+import { jvmRanges, recoverJvmLoops } from "../src/semantics/JvmLoops.ts";
 import { deadAfter } from "../src/semantics/KotlinDataFlow.ts";
 import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 // Focused tests for the Kotlin renderer (`pdqe.lang=kotlin`) and the idiom
@@ -511,7 +511,8 @@ assert(
       loop,
       ...(mode === "live" ? [new ReturnNode(range, ref("i"))] : []),
     ]);
-    const ranges = recoverJvmLoops(ast, deadAfter);
+    recoverJvmLoops(ast, deadAfter);
+    const ranges = jvmRanges(ast, deadAfter);
     if (mode === "live") {
       assert("live index stays outside a range", !ranges.has(loop));
     }
@@ -569,5 +570,42 @@ assert(
     /outer@ while[\s\S]*do \{[\s\S]*continue[\s\S]*break@outer[\s\S]*while \(false\)[\s\S]*advance\(i\)/
       .test(text),
     text,
+  );
+}
+
+{
+  const i = new VarRefExpr(range, "i");
+  const condition = new BinaryExpr(
+    range,
+    BinaryOperator.Lt,
+    i,
+    new VarRefExpr(range, "old"),
+  );
+  const loop = new LoopNode(
+    range,
+    LoopType.For,
+    new AssignmentNode(range, i, new ConstExpr(range, 0)),
+    condition,
+    new AssignmentNode(
+      range,
+      i,
+      new BinaryExpr(range, BinaryOperator.Add, i, new ConstExpr(range, 1)),
+    ),
+    new BlockNode(range, [new ExprStmtNode(range, call("use", [i], "static"))]),
+  );
+  const ast = fn("static.run", [], [loop], "void");
+  const generator = new KotlinCodeGenerator();
+  generator.prepareFunction(ast);
+  condition.right = new VarRefExpr(range, "updated");
+  const text = generator.generateFunction(ast);
+  assert(
+    "range uses the final bound after an in-place hook edit",
+    text.includes("until updated"),
+    text,
+  );
+  condition.right = call("bound", [], "static");
+  assert(
+    "effectful bounds stay in the loop test",
+    generator.generateFunction(ast).includes("while (i < bound())"),
   );
 }
