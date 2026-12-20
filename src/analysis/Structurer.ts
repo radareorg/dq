@@ -161,6 +161,7 @@ export class Structurer {
     this.callArgRecovery = new CallArgRecovery(r2, arch);
     this.loopSynthesizer = new LoopSynthesizer(arch);
     this.exprMapper = new ExprMapper({
+      instructionBlocks: this.currentInstructionBlocks,
       r2,
       currentInsts: this.currentInsts,
       localVarMap: new StackSlotNameMap(),

@@ -3552,3 +3552,10 @@ Two consecutive string pointers gave every nonzero index the second string,
 even for stores. Drop the mapper's table sampling and conditional expansion.
 A future fold needs an immutable table, a proven element layout and bounds
 for every reachable index. Only loads qualify.
+
+### Resolve selectors at the load
+
+Use the same reaching definition and block boundary for selector slots and
+global addresses. Scanned arguments carry their defining instruction.
+A missing point, clobber, partial read or store cannot justify substituting
+a selector string. Hardware register metadata takes precedence.

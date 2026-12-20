@@ -152,6 +152,7 @@ export class CallSiteAnalyzer {
 
   analyze(): Map<number, CallSiteFact> {
     // Each run owns its result. An instruction may be skipped on a later pass.
+    this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
     this.entryReads = undefined;
     this.writes = registerWriteIndex(
       this.ctx.currentInsts,
@@ -226,22 +227,16 @@ export class CallSiteAnalyzer {
           arch: this.ctx.callArgRecovery.archModel(),
           fact,
           machineArgs: fact.args,
-          mapExpr: (expression, at) => {
-            this.ctx.exprMapper.updateContext({ currentInstruction: at });
-            try {
-              return this.ctx.exprMapper.mapExpr(expression);
-            } finally {
-              this.ctx.exprMapper.updateContext({ currentInstruction: inst });
-            }
-          },
-          mapOperand: (operand, at) => {
-            this.ctx.exprMapper.updateContext({ currentInstruction: at });
-            try {
-              return this.ctx.exprMapper.mapOperand(operand);
-            } finally {
-              this.ctx.exprMapper.updateContext({ currentInstruction: inst });
-            }
-          },
+          mapExpr: (expression, at) =>
+            this.ctx.exprMapper.atInstruction(
+              at,
+              () => this.ctx.exprMapper.mapExpr(expression),
+            ),
+          mapOperand: (operand, at) =>
+            this.ctx.exprMapper.atInstruction(
+              at,
+              () => this.ctx.exprMapper.mapOperand(operand),
+            ),
         };
         fact.callable = recoverSwiftCallable(callableContext, inst) ??
           recoverNativeCallable(callableContext, inst);
@@ -287,9 +282,10 @@ export class CallSiteAnalyzer {
         // This is the actual sampled machine value, not an optional source
         // callable simplification. Display operands may name overwritten
         // registers and must never replace it after a delay slot.
-        this.ctx.exprMapper.updateContext({ currentInstruction: inst });
-        fact.returnValue.callee = this.ctx.exprMapper.mapExpr(
-          inst.sampledCallee,
+        const callee = inst.sampledCallee;
+        fact.returnValue.callee = this.ctx.exprMapper.atInstruction(
+          inst,
+          () => this.ctx.exprMapper.mapExpr(callee),
         );
       }
       if (fact.returnStorage) {
@@ -1073,7 +1069,11 @@ export class CallSiteAnalyzer {
       insts: this.ctx.currentInsts,
       callIdx,
       paramTypes,
-      mapExpr: (expr, suppress) => this.mapArgExpr(expr, suppress),
+      mapExpr: (expr, suppress, at) =>
+        this.ctx.exprMapper.atInstruction(
+          at,
+          () => this.mapArgExpr(expr, suppress),
+        ),
       mapOperand: (op, suppress) => this.mapArgOperand(op, suppress),
     };
     if (recovery.usesStackArguments(callInst)) {

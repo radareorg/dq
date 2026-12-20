@@ -41,7 +41,11 @@ export interface ArgumentScan {
   insts: IRInstruction[];
   callIdx: number;
   paramTypes?: (string | undefined)[];
-  mapExpr(expr: IRExpression, suppressString?: boolean): ExprNode;
+  mapExpr(
+    expr: IRExpression,
+    suppressString?: boolean,
+    at?: IRInstruction,
+  ): ExprNode;
   mapOperand(op: IROperand, suppressString?: boolean): ExprNode;
 }
 
@@ -541,7 +545,7 @@ export class CallArgRecovery {
               found.set(
                 rname,
                 stack
-                  ? scan.mapExpr(src, suppressString)
+                  ? scan.mapExpr(src, suppressString, prev)
                   : scan.mapOperand(address, suppressString),
               );
             } else if (this.readsRedefinedBefore(src, insts, j, callIdx)) {
@@ -552,7 +556,7 @@ export class CallArgRecovery {
               // point and temporary folding substitutes it.
               found.set(rname, scan.mapOperand(dst.register));
             } else {
-              found.set(rname, scan.mapExpr(src, suppressString));
+              found.set(rname, scan.mapExpr(src, suppressString, prev));
             }
             if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) {
               break scan;

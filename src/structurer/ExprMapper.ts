@@ -82,6 +82,7 @@ export interface ExprMapperContext {
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
+  instructionBlocks?: ReadonlyMap<number, number>;
   stackSnapshots?: ReadonlyMap<
     number,
     { regs: ReadonlyMap<string, IRExpression | null> }
@@ -104,7 +105,6 @@ export interface ExprMapperContext {
 export class ExprMapper {
   private log = new Logger("ExprMapper");
   private strNameCache: Map<string, string> | null = null;
-  private constantBases?: Map<string, { addr: number; value: number } | null>;
   private ctx: ExprMapperContext;
   private fallbackArch?: ArchModel;
   /**
@@ -130,11 +130,17 @@ export class ExprMapper {
    * Update the context (called when processing a new function)
    */
   updateContext(ctx: Partial<ExprMapperContext>): void {
-    // A new function's instruction list invalidates per-function caches.
-    if (ctx.currentInsts && ctx.currentInsts !== this.ctx.currentInsts) {
-      this.constantBases = undefined;
-    }
     Object.assign(this.ctx, ctx);
+  }
+
+  atInstruction<T>(at: IRInstruction | undefined, map: () => T): T {
+    const previous = this.ctx.currentInstruction;
+    this.ctx.currentInstruction = at;
+    try {
+      return map();
+    } finally {
+      this.ctx.currentInstruction = previous;
+    }
   }
 
   /** Map IRExpression to AST ExprNode. */
@@ -537,9 +543,6 @@ export class ExprMapper {
         this.log.debug("suppressed: " + e);
       }
 
-      const selector = this.objectiveCSelectorForMemoryRef(mr);
-      if (selector) return new ConstExpr(range, selector, mr.typeInfo);
-
       const absolute = this.absoluteAddressForMemoryRef(mr);
       if (absolute !== undefined) {
         const bits = mr.sizeUnit === "bytes"
@@ -555,6 +558,14 @@ export class ExprMapper {
           );
           memory.hardwareRegister = hardware;
           return memory;
+        }
+        if (
+          !write && mr.base &&
+          (!bits ||
+            bits === this.archModel().pointerSizeForRegister(mr.base.name) * 8)
+        ) {
+          const selector = this.ctx.r2?.getObjCSelectorAt?.(absolute);
+          if (selector) return new ConstExpr(range, selector, mr.typeInfo);
         }
         const global = this.globalMemory(mr, absolute, range);
         if (global) return global;
@@ -1395,72 +1406,15 @@ export class ExprMapper {
     // x86 rip-relative operands arrive already resolved to an absolute
     // address with no base register.
     if (!mr.base) {
-      return typeof mr.offset === "number" && mr.offset > 0
+      return Number.isSafeInteger(mr.offset) && mr.offset > 0
         ? mr.offset
         : undefined;
     }
     const base = this.constantRegisterValueBefore(mr.base.name);
     if (base === undefined) return undefined;
-    const absolute = base + (mr.offset || 0);
+    const absolute = base + mr.offset;
     if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
     return absolute;
-  }
-
-  /**
-   * Selector slots are immutable metadata, so a function-wide constant base
-   * is safe when expression mapping has no current program point (as during
-   * call-site snapshot recovery). Other memory references retain the stricter
-   * point-sensitive address rule above.
-   */
-  private objectiveCSelectorForMemoryRef(
-    mr: IRMemoryRef,
-  ): string | undefined {
-    if (!mr.base || mr.index) return undefined;
-    const base = this.constantRegisterValueBefore(mr.base.name) ??
-      this.lastConstantRegisterValue(mr.base.name);
-    if (base === undefined) return undefined;
-    const absolute = base + (mr.offset || 0);
-    if (!Number.isSafeInteger(absolute) || absolute < 0) return undefined;
-    return this.ctx.r2?.getObjCSelectorAt?.(absolute);
-  }
-
-  /**
-   * The value of the LAST constant assignment to a register in program
-   * order, when the register is NEVER assigned a non-constant. Sound
-   * flow-insensitively for a table base set once (adrp+add folds to a
-   * single constant here; the adrp's intermediate constant is superseded
-   * by the folded result). Used when no program point is available.
-   */
-  private lastConstantRegisterValue(regName: string): number | undefined {
-    this.constantBases ??= this.indexConstantBases();
-    return this.constantBases.get(regName)?.value;
-  }
-
-  // Selector and table lookups ask about many bases in the same function.
-  // A nonconstant write disqualifies that register even after a later constant.
-  private indexConstantBases() {
-    const bases = new Map<string, { addr: number; value: number } | null>();
-    for (const inst of this.ctx.currentInsts) {
-      if (instructionHasStateBarrier(inst)) {
-        bases.clear();
-        break;
-      }
-      if (!(inst.expr instanceof AssignExpression)) continue;
-      const { dst, src } = inst.expr;
-      if (!(dst instanceof RegisterExpression)) continue;
-      const name = dst.register.name;
-      const last = bases.get(name);
-      if (last === null) continue;
-      const value = src instanceof ConstantExpression
-        ? Number(src.constant.value)
-        : NaN;
-      if (!Number.isSafeInteger(value)) {
-        bases.set(name, null);
-      } else if (inst.addr > (last?.addr ?? -1)) {
-        bases.set(name, { addr: inst.addr, value });
-      }
-    }
-    return bases;
   }
 
   private constantRegisterValueBefore(regName: string): number | undefined {
@@ -1476,7 +1430,7 @@ export class ExprMapper {
       insts.indexOf(before),
       regName,
       this.archModel(),
-      { preserved: true },
+      { preserved: true, blocks: this.ctx.instructionBlocks },
     )?.src;
     if (!(src instanceof ConstantExpression)) return;
     const value = src.constant.value;

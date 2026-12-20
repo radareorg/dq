@@ -79,21 +79,52 @@ function assert(name: string, ok: boolean): void {
     table.mapExpr(indexed, true) instanceof MemExpr,
   );
   const mapper = new ExprMapper({
-    r2: { getObjCSelectorAt: (addr: number) => "selector" + addr } as any,
-    currentInsts: [assign(8, 24), assign(4, 16)],
+    r2: testClient({ getObjCSelectorAt: (addr) => "selector" + addr }),
+    currentInsts: [assign(4, 16), assign(8, 24), use],
+    currentInstruction: use,
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => [],
   });
-  const read = () =>
+  const read = (write = false, bits = 64) =>
     mapper.mapExpr(
-      new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, 64)),
+      new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, bits)),
+      write,
     );
   const selector = read();
   assert(
-    "selector bases follow address order",
+    "selector uses the reaching base",
     selector instanceof ConstExpr && selector.value === "selector32",
   );
-  mapper.updateContext({ currentInsts: [assign(4), assign(8, 24)] });
+  assert(
+    "selector stores keep a destination",
+    !(read(true) instanceof ConstExpr),
+  );
+  assert(
+    "partial selector reads stay memory",
+    !(read(false, 8) instanceof ConstExpr),
+  );
+  mapper.updateContext({ currentInstruction: undefined });
+  assert(
+    "missing program point cannot prove a base",
+    !(read() instanceof ConstExpr),
+  );
+  mapper.updateContext({
+    currentInstruction: use,
+    currentInsts: [use, assign(16, 24)],
+  });
+  assert("future definitions are invisible", !(read() instanceof ConstExpr));
+  mapper.updateContext({
+    currentInsts: [assign(8, 24), use],
+    instructionBlocks: new Map([[8, 4], [12, 12]]),
+  });
+  assert(
+    "a predecessor alone cannot prove a base at a join",
+    !(read() instanceof ConstExpr),
+  );
+  mapper.updateContext({
+    instructionBlocks: undefined,
+    currentInsts: [assign(4, 24), assign(8), use],
+  });
   assert(
     "an ambiguous base in the next function stays unresolved",
     !(read() instanceof ConstExpr),
