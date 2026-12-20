@@ -1,3 +1,7 @@
+import {
+  dalvikArguments,
+  parseJavaMethodDescriptor,
+} from "../src/semantics/JavaTypes.ts";
 // Shared JVM rendering must retain each language's literals, types and locals.
 import { JvmAllocations } from "../src/semantics/JavaTypes.ts";
 import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
@@ -218,4 +222,35 @@ for (
     emitted.join(" "),
     "v1(init) v0() v2()",
   );
+}
+
+{
+  const raw = "Lexample/Box.method.mix(JDI)V";
+  const method = parseJavaMethodDescriptor(raw)!;
+  const words = ["self", "lo", "hi", "d", "high", "count"];
+  equal(
+    "Dalvik words map to logical arguments",
+    dalvikArguments(words, method, false).join(),
+    "self,lo,d,count",
+  );
+  equal(
+    "incomplete register lists stay visible",
+    dalvikArguments(words.slice(1), method, false).join(),
+    words.slice(1).join(),
+  );
+  const stack = new CallExpr(range, raw, [
+    ref("wide"),
+    ref("number"),
+    ref("count"),
+  ]);
+  stack.callKind = "invoke-static";
+  for (
+    const generator of [new KotlinCodeGenerator(), new JavaCodeGenerator()]
+  ) {
+    equal(
+      "JVM stack retains arguments after wide values",
+      generator.generateExpression(stack).split("(").at(-1)!,
+      "wide, number, count)",
+    );
+  }
 }

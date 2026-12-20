@@ -1,3 +1,7 @@
+import {
+  dalvikArguments,
+  parseJavaMethodDescriptor,
+} from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import { registerDefinitionBefore } from "./RegisterInputs.ts";
 import { recoverSolanaRustCall } from "../semantics/Solana.ts";
@@ -581,8 +585,17 @@ export class CallSiteAnalyzer {
     }
     const explicitRegisters = callInst.explicitCallArgRegisters;
     if (Array.isArray(explicitRegisters)) {
+      const target = this.callTargetName(callInst);
+      const method = parseJavaMethodDescriptor(target);
+      const registers = method && callInst.mnemonic
+        ? dalvikArguments(
+          explicitRegisters,
+          method,
+          callInst.mnemonic.includes("static"),
+        )
+        : explicitRegisters;
       const recovered: RecoveredArgs = {
-        args: explicitRegisters.map((register: string) =>
+        args: registers.map((register: string) =>
           new VarRefExpr(
             [callInst.addr, callInst.endAddr],
             register,
@@ -591,7 +604,6 @@ export class CallSiteAnalyzer {
         confidence: "high",
         provenance: ["instruction-operands"],
       };
-      const target = this.callTargetName(callInst);
       return this.decorateJNIArgs(
         target,
         this.decorateCoreFoundationArgs(target, recovered),

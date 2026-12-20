@@ -120,6 +120,7 @@ import {
 import { jniDispatchCallInfo, jniTypeInfo } from "../semantics/JNI.ts";
 import {
   javaSourceType,
+  logicalArgs,
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 import {
@@ -2696,20 +2697,11 @@ export class InstructionMapper {
         const retType = this.parseCType(java.returnType);
         if (retType) this.setCallReturnType(callNode, retType);
         callNode.javaType = java.returnType;
-        // A non-static Dalvik invoke has an explicit receiver before the JVM
-        // descriptor parameters. Preserve the complete register list; only
-        // add types where the descriptor establishes an exact correspondence.
-        const kind = String(callNode.callKind || "").toLowerCase();
-        const offset = kind.includes("static") ? 0 : 1;
-        for (
-          let index = 0;
-          index < java.parameterTypes.length &&
-          index + offset < callNode.args.length;
-          index++
-        ) {
-          const type = this.parseCType(java.parameterTypes[index]);
-          if (type) callNode.args[index + offset].typeInfo = type;
-        }
+        const { args } = logicalArgs(callNode, java);
+        java.parameterTypes.forEach((name, index) => {
+          const type = this.parseCType(name);
+          if (type && args[index]) args[index].typeInfo = type;
+        });
         return;
       }
 

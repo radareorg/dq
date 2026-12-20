@@ -91,7 +91,7 @@ function areRegisters(...registers: string[]): boolean {
   return registers.every((register) => REGISTER.test(register));
 }
 
-function parseRegisterList(text: string): string[] | undefined {
+export function parseRegisterList(text: string): string[] | undefined {
   const match = text.match(/^\{([^}]*)\}$/);
   if (!match) return undefined;
   const body = match[1].trim();

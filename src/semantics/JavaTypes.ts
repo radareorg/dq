@@ -40,6 +40,8 @@ export interface JavaMethodDescriptor {
   owner: string;
   name: string;
   parameterDescriptors: string[];
+  parameterSlots: number[];
+  slotCount: number;
   parameterTypes: string[];
   returnDescriptor: string;
   returnType: string;
@@ -82,12 +84,20 @@ export function parseJavaMethodDescriptor(
 
   const parameterDescriptors = method.parameters.map((type) => type.descriptor);
   const returnDescriptor = method.result.descriptor;
+  let slotCount = 0;
+  const parameterSlots = method.parameters.map((type) => {
+    const start = slotCount;
+    slotCount += type.parameterUnits;
+    return start;
+  });
   return {
     owner: javaSourceType(
       ownerDescriptor.endsWith(";") ? ownerDescriptor : `${ownerDescriptor};`,
     ),
     name,
     parameterDescriptors,
+    parameterSlots,
+    slotCount,
     parameterTypes: parameterDescriptors.map(javaSourceType),
     returnDescriptor,
     returnType: javaSourceType(returnDescriptor),
@@ -107,21 +117,9 @@ export function jvmFunctionLayout(fn: FunctionNode, rawMethod = fn.name) {
   if (method && !isStatic && !isClassInit && machineParams.length > 0) {
     receiverRegister = machineParams.shift()!.name;
   }
-  const parameterRegisters: string[] = [];
-  if (method) {
-    let slot = 0;
-    for (const descriptor of method.parameterDescriptors) {
-      parameterRegisters.push(
-        machineParams[slot]?.name || `arg${parameterRegisters.length}`,
-      );
-      slot += descriptor === "J" || descriptor === "D" ? 2 : 1;
-    }
-  } else {
-    for (const param of machineParams) {
-      parameterRegisters.push(param.name || `arg${parameterRegisters.length}`);
-    }
-  }
-
+  const parameterRegisters =
+    (method?.parameterSlots ?? machineParams.map((_, i) => i))
+      .map((slot, index) => machineParams[slot]?.name || `arg${index}`);
   return {
     method,
     isStatic,
@@ -143,23 +141,31 @@ export function isStaticCall(
     : call.args.length === method.parameterTypes.length;
 }
 
-/** Logical JVM arguments after receiver and wide-register slots are removed. */
+/** Only Dalvik supplies register words. JVM stack calls already carry values. */
+export function dalvikArguments<T>(
+  words: T[],
+  method: JavaMethodDescriptor,
+  isStatic: boolean,
+): T[] {
+  const offset = isStatic ? 0 : 1;
+  if (
+    words.length !== method.slotCount + offset ||
+    method.slotCount === method.parameterSlots.length
+  ) return words;
+  return [
+    ...words.slice(0, offset),
+    ...method.parameterSlots.map((slot) => words[slot + offset]),
+  ];
+}
+
 export function logicalArgs(
   call: CallExpr,
   method: JavaMethodDescriptor,
   isStatic = isStaticCall(call, method),
 ): { receiver?: ExprNode; args: ExprNode[] } {
-  const raw = [...call.args];
-  const receiver = method.name === "<init>" || !isStatic
-    ? raw.shift()
-    : undefined;
-  const args: ExprNode[] = [];
-  for (const descriptor of method.parameterDescriptors) {
-    const value = raw.shift();
-    if (value) args.push(value);
-    if (descriptor === "J" || descriptor === "D") raw.shift();
-  }
-  return { receiver, args: [...args, ...raw] };
+  return method.name === "<init>" || !isStatic
+    ? { receiver: call.args[0], args: call.args.slice(1) }
+    : { args: call.args };
 }
 
 /** Non-array allocation assigned to a plain variable or declaration. */

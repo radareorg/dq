@@ -27,6 +27,7 @@ import {
   normalizeMnemonic,
   opcodeFromOperationType,
 } from "../arch/Instructions.ts";
+import { parseRegisterList } from "../semantics/DalvikParser.ts";
 import { parseCSharpMethodSignature } from "../semantics/CSharpTypes.ts";
 
 const operandBytes: Record<string, number> = {
@@ -134,12 +135,9 @@ export class DisassemblyParser {
     inst.disasm = disasm;
     if (typeof opJson.bytes === "string") inst.bytes = opJson.bytes;
     inst.displayOperands = displayOperands;
-    const explicitCallArgs = this.explicitCallRegisters(
-      mnemonic,
-      fallbackParts.operands,
-    );
-    if (explicitCallArgs) {
-      inst.explicitCallArgRegisters = explicitCallArgs;
+    if (mnemonic.startsWith("invoke-")) {
+      const list = fallbackParts.operands.match(/^\s*(\{[^}]*\})/);
+      if (list) inst.explicitCallArgRegisters = parseRegisterList(list[1]);
     }
     const javaCallTarget = this.javaCallTarget(
       mnemonic,
@@ -363,39 +361,6 @@ export class DisassemblyParser {
         }
         return this.registerOperand(tok) ?? new IRRegister(tok, 64);
       });
-  }
-
-  /**
-   * Dalvik invokes carry their argument registers in the instruction itself,
-   * independent of a platform calling convention. Preserve that authoritative
-   * ordered list for call-site analysis. Both `{v0, v2}` and the `/range`
-   * spelling `{v0 .. v4}` are accepted.
-   */
-  private explicitCallRegisters(
-    mnemonic: string,
-    operands: string,
-  ): string[] | undefined {
-    if (!/^invoke-/.test(mnemonic)) return undefined;
-    const match = operands.match(/^\s*\{([^}]*)\}/);
-    if (!match) return undefined;
-    const body = match[1].trim();
-    if (!body) return [];
-
-    const range = body.match(/^([vp])(\d+)\s*\.\.\s*\1(\d+)$/i);
-    if (range) {
-      const start = Number(range[2]);
-      const end = Number(range[3]);
-      if (end < start || end - start > 255) return undefined;
-      return Array.from(
-        { length: end - start + 1 },
-        (_, index) => `${range[1]}${start + index}`,
-      );
-    }
-
-    const registers = body.split(",").map((value) => value.trim());
-    return registers.every((value) => /^[vp]\d+$/i.test(value))
-      ? registers
-      : undefined;
   }
 
   /** Exact descriptor embedded in a Dalvik invoke, including interface calls. */
