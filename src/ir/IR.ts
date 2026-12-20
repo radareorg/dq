@@ -927,6 +927,19 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
   });
 }
 
+export function someExpressionRegisterWrite(
+  expr: IRExpression,
+  test: (name: string) => boolean,
+): boolean {
+  return someIRExpression(expr, (node) => {
+    if (!(node instanceof AssignExpression)) return false;
+    const dst = node.dst instanceof RegisterExpression
+      ? node.dst.register
+      : node.dst;
+    return dst instanceof IRRegister && test(dst.name);
+  });
+}
+
 /** Possible writes invalidate replay even if only one guarded arm writes.
  * A possible write alone cannot kill an incoming value for liveness. */
 export function someRegisterWrite(
@@ -937,13 +950,7 @@ export function someRegisterWrite(
   const effects = instructionExprs(inst);
   for (let i = start; i < effects.length; i++) {
     if (
-      someIRExpression(effects[i], (node) => {
-        if (!(node instanceof AssignExpression)) return false;
-        const dst = node.dst instanceof RegisterExpression
-          ? node.dst.register
-          : node.dst;
-        return dst instanceof IRRegister && test(dst.name);
-      })
+      someExpressionRegisterWrite(effects[i], test)
     ) return true;
   }
   if (

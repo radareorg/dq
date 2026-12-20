@@ -1,6 +1,5 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
-  AssignExpression,
   ConditionalEffectExpression,
   instructionExprs,
   instructionHasStateBarrier,
@@ -10,8 +9,7 @@ import {
   type IRInstruction,
   IROpcode,
   IRRegister,
-  RegisterExpression,
-  walkIRExpression,
+  someExpressionRegisterWrite,
 } from "../ir/IR.ts";
 
 /** An entry assumption is usable only if every path preserves its storage.
@@ -55,14 +53,9 @@ export function visitEntryReads(
         // A guarded sequence may write a register before a later nested read.
         const guarded = effect instanceof ConditionalEffectExpression;
         if (rewrite && !guarded) visit?.(effect, live, inst, false);
-        walkIRExpression(effect, {
-          visitExpression(expr) {
-            if (!(expr instanceof AssignExpression)) return;
-            const dst = expr.dst instanceof RegisterExpression
-              ? expr.dst.register
-              : expr.dst;
-            if (dst instanceof IRRegister) kill(dst.name, live, arch);
-          },
+        someExpressionRegisterWrite(effect, (name) => {
+          kill(name, live, arch);
+          return false;
         });
         if (rewrite && guarded) visit?.(effect, live, inst, false);
       }

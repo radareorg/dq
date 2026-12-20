@@ -1834,3 +1834,20 @@ for (const guarded of ["producer", "consumer", "both"]) {
     );
   }
 }
+
+{
+  const update = assignReg(8, "x0", numberConst(3));
+  update.expr = new ConditionalEffectExpression(
+    new RegisterExpression(reg("x2")),
+    [update.expr!],
+  );
+  const arg = analyzer([
+    assignReg(4, "x0", numberConst(7)),
+    update,
+    call(12, "getenv"),
+  ]).analyze().get(12)?.args[0];
+  assert(
+    "guarded argument writes hide older unconditional definitions",
+    arg instanceof VarRefExpr && arg.name === "x0",
+  );
+}

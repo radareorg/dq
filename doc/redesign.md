@@ -3576,3 +3576,9 @@ including guarded updates, conversions, opaque state and call clobbers.
 Instruction mapping uses the same write query for later effects of a
 producer. A possible write blocks replay even when it cannot kill a live
 input on every path.
+
+### Retain path-dependent arguments
+
+If a guarded arm writes an argument, a scan must keep the register at the
+join. An older constant describes only the skipped path. Entry liveness
+and argument recovery now use the same nested write traversal.

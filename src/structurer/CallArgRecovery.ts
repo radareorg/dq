@@ -5,6 +5,7 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   hasFixedBaseOffset,
   instructionExprs,
@@ -18,6 +19,7 @@ import {
   operandLiteral,
   operandName,
   RegisterExpression,
+  someExpressionRegisterWrite,
   storeReference,
 } from "../ir/IR.ts";
 import {
@@ -493,7 +495,7 @@ export class CallArgRecovery {
 
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
-      if (instructionHasStateBarrier(prev)) break;
+      if (prev.unlifted?.length || instructionHasStateBarrier(prev)) break;
       if (
         options.stopAtCall &&
         (prev.opcode === IROpcode.Call || prev.isCall())
@@ -514,7 +516,28 @@ export class CallArgRecovery {
         continue;
       }
 
-      for (const effect of instructionExprs(prev).slice().reverse()) {
+      const effects = instructionExprs(prev);
+      for (let i = effects.length - 1; i >= 0; i--) {
+        const effect = effects[i];
+        if (effect instanceof ConditionalEffectExpression) {
+          // Neither arm alone supplies the argument at the join.
+          someExpressionRegisterWrite(effect, (written) => {
+            for (const name of argRegNames) {
+              if (
+                this.arch.overlappingRegisters(name).has(written) &&
+                !this.getFoundRegister(found, name) &&
+                !selectedByMove.includes(name)
+              ) {
+                found.set(
+                  name,
+                  new VarRefExpr([prev.addr, prev.endAddr], name),
+                );
+              }
+            }
+            return false;
+          });
+          continue;
+        }
         if (!(effect instanceof AssignExpression)) continue;
         const dst = effect.dst;
         const src = effect.src;
@@ -570,7 +593,7 @@ export class CallArgRecovery {
       // Handle operands-based assignments
       if (
         prev.opcode === IROpcode.Assign &&
-        !(prev.expr instanceof AssignExpression) &&
+        !effects.length &&
         prev.operands.length >= 2
       ) {
         const name = operandName(prev.operands[0]);
