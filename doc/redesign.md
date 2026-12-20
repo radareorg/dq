@@ -792,9 +792,9 @@ change starts with a failing example or redundant code that can be removed.
 | 2 · Done | Go, Hermes, ARM VFP, Swift ABI, Dalvik cleanup and C++ selectors use typed operands. | Keep reads, storage and copied effects distinct. Test matching text with conflicting provenance, widths and targets. |
 | 3 · In progress | Struct rows now have one decoded layout per metadata snapshot. `Radare2Interface`, `Radare2Client` and `MetadataContext` still expose raw register and symbol metadata through `any`. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
 | 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
-| 5 | `AstTraversal` maintains separate child and writable slot walks. Handwritten walks have already missed catch clauses and mutated frozen metadata. | Compare visit order for read and rewrite walks on nested handlers, composite fields and switch guards. Reuse the child definitions and remove untyped parent access without allocating a new tree. |
+| 5 · Done | Read walks, writable slots and statement lists share one structural child enumerator. | Keep [traversal tests](../test/ast-traversal-test.ts) for guards, composite fields, nested handlers, shared tuples and edits to pending slots. |
 | 6 | `Simt.transferGuard` uses true for unconditional execution while `IRInstruction.conditionalCall` uses true for a missing predicate. | Test unconditional, guarded and unknown calls through lifting and argument recovery. Make the unknown case explicit at the boundary before extending lane semantics. |
-| 7 · In progress | Renderer audit. Share effects, JVM slots, managed call layouts, loop control flow, local facts and Vala types. | Check Kotlin monitor and default calls, post-hook invalidation and Swift runtime recovery independently. Keep language syntax in the generators. |
+| 7 · Done | The renderer audit moved shared effects, JVM slots, managed call layouts, loop control, local facts, Vala names and Swift witness analysis into reusable components. | Recheck [stage dependencies](#renderer-audit--stage-dependencies) when a hook, target layout or recovery pass changes. |
 
 ## 10. Decision log
 
@@ -3283,6 +3283,28 @@ skips, 60 round trips, 336 rebuilt program runs and the runtime checks.
 Go runtime and aggregate tests passed on Darwin ARM64 and Linux AMD64.
 CFabric plugin loading and native parity passed. All 773 lines of the
 local bundle's /bin/ls output matched the previous series byte for byte.
+
+### Renderer audit · Stage dependencies
+
+| When | Required evidence and lifetime |
+| --- | --- |
+| Decode a call | Dalvik register lists count words. JVM stack entries count arguments. Convert once at the register boundary. CIL and C# share the receiver rule for constructors. Keep extra inputs unless IL2CPP evidence and the signature identify a hidden null slot. |
+| Prepare the AST | Recover Kotlin names and idioms before iterator loops. Reserve the recovered names. Run these mutations once per prepared function and body, before jump cleanup and `beforeRender`. |
+| Analyze the final body | Recompute JVM ranges and local facts after edits. A changed bound or a live induction variable can invalidate a range. A replacement function or body requires fresh preparation. |
+| Resolve Swift runtime values | Use the target pointer width and statement order. The current witness layout requires 64 bits. Fork the environment for nested bodies, discard writes at joins and invalidate loop writes before entry. Keep unproven loads explicit. |
+| Emit source | Select syntax from the resulting facts. Kotlin needs the same lock at release and a proven default argument layout. Keep unmatched monitor operations and ambiguous default calls visible. Vala bindings and rendering share scalar names. |
+
+Walk structural fields in one order. The mutable walker records parent
+slots and rereads them before visiting. This preserves replacements made
+by earlier callbacks and excludes children appended after scheduling.
+A second read scan is needed only for tuple targets that can share an
+array with earlier operands. The traversal regression covers a switch
+guard and a composite field inside a catch clause.
+
+Two C++ handlers can have identical clauses and different bodies.
+Match a shared pad by its address as well as its clauses. The regression
+in [exception synthesis](../test/exception-synthesizer-test.ts) uses one
+owner, a region sharing its handler and a third region with another pad.
 
 ### Renderer audit · Effects, arguments and identity
 
