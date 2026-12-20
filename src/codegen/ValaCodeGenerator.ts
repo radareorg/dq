@@ -23,46 +23,12 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { normalizeRuntimeSymbolName } from "../semantics/RuntimeSymbol.ts";
 import {
   type ValaBindings,
+  valaBuiltinTypeName,
   valaCTypeIdentity,
 } from "../semantics/ValaBindings.ts";
 import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { renderCallCallee } from "./codegen.ts";
 
-const TYPES: Record<string, string> = {
-  gboolean: "bool",
-  _Bool: "bool",
-  gchar: "char",
-  guchar: "uchar",
-  gint: "int",
-  guint: "uint",
-  gint8: "int8",
-  guint8: "uint8",
-  gint16: "int16",
-  guint16: "uint16",
-  gint32: "int32",
-  guint32: "uint32",
-  gint64: "int64",
-  guint64: "uint64",
-  glong: "long",
-  gulong: "ulong",
-  gfloat: "float",
-  gdouble: "double",
-  gsize: "size_t",
-  gssize: "ssize_t",
-  int8_t: "int8",
-  uint8_t: "uint8",
-  int16_t: "int16",
-  uint16_t: "uint16",
-  int32_t: "int32",
-  uint32_t: "uint32",
-  int64_t: "int64",
-  uint64_t: "uint64",
-  "unsigned int": "uint",
-  "unsigned long": "ulong",
-  "unsigned char": "uchar",
-  gpointer: "void*",
-  gconstpointer: "void*",
-};
 const KEYWORDS = new Set(
   "abstract as async base bool break case catch char class const construct continue default delegate delete do double dynamic else ensures enum errordomain extern false finally fixed float for foreach get if in inline int interface internal is lock long namespace new null out override owned params private protected public ref requires return set short signal sizeof size_t ssize_t static string struct switch this throw throws true try typeof uint ulong unichar unowned ushort using value var virtual void volatile weak while yield"
     .split(" "),
@@ -80,7 +46,11 @@ export class ValaCodeGenerator extends CCodeGenerator {
     return "using GLib;";
   }
   sourceType(type: unknown): string {
-    const name = String((type as any)?.name ?? type ?? "void").trim();
+    const name = String(
+      type && typeof type === "object" && "name" in type
+        ? type.name
+        : type ?? "void",
+    ).trim();
     const object = this.bindings?.objectTypes.get(valaCTypeIdentity(name));
     if (object) return object + "?";
     if (/^string\??$/.test(name)) return name;
@@ -89,13 +59,9 @@ export class ValaCodeGenerator extends CCodeGenerator {
       " ",
     ).trim();
     const pointer = /^(.*?)\s*(\*+)$/.exec(clean.replace(/\s*\*\s*/g, "*"));
-    const scalar = (name: string) =>
-      typeof TYPES[name] === "string" ? TYPES[name] : name;
-    return typeof TYPES[clean] === "string"
-      ? TYPES[clean]
-      : pointer
-      ? scalar(pointer[1]) + pointer[2]
-      : clean;
+    return pointer
+      ? valaBuiltinTypeName(pointer[1]) + pointer[2]
+      : valaBuiltinTypeName(clean);
   }
   protected override cIdentifier(name: string): string {
     const normalized = super.cIdentifier(name);

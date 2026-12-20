@@ -114,8 +114,28 @@ const SCALARS: Record<string, string> = {
   gdouble: "double",
   utf8: "string",
 };
+// C aliases extend the GIR vocabulary only for native type spellings.
+const NATIVE_TYPES: Record<string, string> = {
+  ...SCALARS,
+  _Bool: "bool",
+  gchar: "char",
+  guchar: "uchar",
+  int8_t: "int8",
+  uint8_t: "uint8",
+  int16_t: "int16",
+  uint16_t: "uint16",
+  int32_t: "int32",
+  uint32_t: "uint32",
+  int64_t: "int64",
+  uint64_t: "uint64",
+  "unsigned int": "uint",
+  "unsigned long": "ulong",
+  "unsigned char": "uchar",
+  gpointer: "void*",
+  gconstpointer: "void*",
+};
 export function valaBuiltinTypeName(name: string): string {
-  return typeof SCALARS[name] === "string" ? SCALARS[name] : name;
+  return typeof NATIVE_TYPES[name] === "string" ? NATIVE_TYPES[name] : name;
 }
 export function valaCTypeIdentity(type: string): string {
   return type.replace(/\b(?:const|volatile|struct)\b/g, "").replace(/\s/g, "");

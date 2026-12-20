@@ -121,7 +121,7 @@ export function recoverValaSemantics(
     const shape = (name: string) => {
       const normalized = valaBuiltinTypeName(name);
       const result = parseCTypeShape(
-        valaBuiltinTypeName(name).replace(/^uint$/, "unsigned int").replace(
+        normalized.replace(/^uint$/, "unsigned int").replace(
           /^ulong$/,
           "unsigned long",
         ).replace(/^uchar$/, "unsigned char").replace(
