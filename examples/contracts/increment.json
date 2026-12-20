@@ -1,0 +1,7 @@
+{
+  "bits": 32,
+  "requires": ["w0 < 100"],
+  "returns": "w0 + 1",
+  "expects": ["w0 > in.w0"],
+  "independent": [{ "source": "w1", "sink": "w0" }]
+}

@@ -1,0 +1,9 @@
+{
+  "bits": 32,
+  "expects": [
+    "w0 s>= in.w0",
+    "w0 s>= in.w1",
+    "w0 == in.w0 || w0 == in.w1"
+  ],
+  "independent": [{ "source": "w2", "sink": "w0" }]
+}

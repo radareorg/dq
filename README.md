@@ -10,6 +10,18 @@ reference handling and control flow operations.
 
 --pancake
 
+## Assembly contracts
+
+Check preconditions, return values, postconditions and register independence
+on small AArch64 functions with Deno, radare2 and Z3.
+
+```sh
+src/verify/main.ts hex://00040011c0035fd6 0 examples/contracts/increment.json
+```
+
+See [Assembly contracts](doc/contracts.md) for the instruction subset,
+counterexamples and replayable SMT queries.
+
 ## Installation
 
 To compile this plugin you need r2frida-compile (`r2pm -ci r2frida`). Then you

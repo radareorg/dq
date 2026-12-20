@@ -48,6 +48,10 @@ fmt indent:
 test:
 	$(MAKE) -C test
 
+.PHONY: test-contracts
+test-contracts:
+	deno run --check --allow-read --allow-run test/scripts/check-contracts.ts
+
 test-roundtrip: all
 	$(MAKE) -C test roundtrip
 
