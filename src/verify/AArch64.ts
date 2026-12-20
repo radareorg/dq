@@ -40,7 +40,18 @@ export interface LoopChecks {
   excess: string[];
 }
 
+interface Frame {
+  target: number;
+  resume: number;
+  before: string[];
+  seen: Set<number>;
+}
+export interface CallChecks {
+  visits: Map<number, Snapshot[]>;
+  badLinks: string[];
+}
 interface State {
+  frames: Frame[];
   counts: Map<number, number>;
   depth: number;
   regs: string[];
@@ -84,6 +95,7 @@ export function execute(
   sites?: ReadonlyMap<number, Snapshot[]>,
   bounds?: Bounds,
   loops?: LoopChecks,
+  calls?: CallChecks,
 ) {
   const exits: State[] = [];
   let steps = 0;
@@ -128,6 +140,22 @@ export function execute(
         if (word !== 0xd65f03c0) snapshot.after = snapshot.before;
       }
       if (word === 0xd65f03c0) {
+        const frame = state.frames.pop();
+        if (frame && calls) {
+          calls.badLinks.push(
+            `(and ${state.guard} (distinct ${state.regs[30]} ${
+              bv(frame.resume, 64)
+            }))`,
+          );
+          calls.visits.get(frame.target)!.push({
+            guard: state.guard,
+            before: frame.before,
+            after: [...state.regs],
+          });
+          pc = frame.resume;
+          seen = new Set(frame.seen);
+          continue;
+        }
         exits.push(state);
         return;
       }
@@ -140,6 +168,27 @@ export function execute(
       const a = read(rn), b = read(rm);
       let result: string | undefined;
       let writesSP = false;
+      if (matches(0xfc000000, 0x94000000)) {
+        const target = pc + ((word << 6) >> 6) * 4;
+        if (!calls?.visits.has(target)) {
+          throw Error("undeclared direct call" + where);
+        }
+        if (
+          state.frames.length >= 8 || target === entry ||
+          state.frames.some((f) => f.target === target)
+        ) throw Error("recursive or deep call" + where);
+        state.regs[30] = bv(pc + 4, 64);
+        if (snapshot) snapshot.after = [...state.regs];
+        state.frames.push({
+          target,
+          resume: pc + 4,
+          before: [...state.regs],
+          seen,
+        });
+        seen = new Set();
+        pc = target;
+        continue;
+      }
       if (matches(0xfc000000, 0x14000000)) { // B imm26
         pc += ((word << 6) >> 6) * 4;
         continue;
@@ -154,6 +203,7 @@ export function execute(
         walk(target, {
           ...state,
           counts: new Map(state.counts),
+          frames: [...state.frames],
           regs: [...state.regs],
           guard: `(and ${state.guard} ${take})`,
         }, new Set(seen));
@@ -218,7 +268,7 @@ export function execute(
   }
   walk(
     entry,
-    { counts: new Map(), depth: 0, regs: [...regs], guard: "true" },
+    { frames: [], counts: new Map(), depth: 0, regs: [...regs], guard: "true" },
     new Set(),
   );
   if (!exits.length) throw Error("no terminating path");

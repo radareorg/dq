@@ -37,9 +37,12 @@ function load(file: string, address: string) {
       throw Error("expected little-endian AArch64");
     }
   }
-  const [fn] = r2("s " + entry + ";af;agfj");
-  if (fn?.addr !== entry) throw Error("no function at requested address");
-  return { code: instructions(fn), entry };
+  function readFunction(entry: number) {
+    const [fn] = r2("s " + entry + ";af;agfj");
+    if (fn?.addr !== entry) throw Error("no function at requested address");
+    return instructions(fn);
+  }
+  return { code: readFunction(entry), entry, readFunction };
 }
 
 async function solve(query: Query): Promise<Record<string, string> | null> {
@@ -79,8 +82,8 @@ async function main() {
   const contract = JSON.parse(
     spec.trimStart().startsWith("{") ? spec : await Deno.readTextFile(spec),
   );
-  const { code, entry } = load(file, address);
-  const checks = queries(code, entry, contract);
+  const { code, entry, readFunction } = load(file, address);
+  const checks = queries(code, entry, contract, readFunction);
   if (exportSmt) {
     for (const q of checks) {
       console.log(exportQuery(q));

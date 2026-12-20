@@ -1,6 +1,7 @@
 import { type Bounds, disjoin } from "./Memory.ts";
 import {
   bv,
+  type CallChecks,
   execute,
   inputs as registers,
   type LoopChecks,
@@ -10,6 +11,12 @@ import {
 
 export interface Contract {
   bits: 32 | 64;
+  calls?: {
+    address: string | number;
+    requires?: string[];
+    returns?: string;
+    expects?: string[];
+  }[];
   abi?: "aapcs64";
   loops?: {
     address: number | string;
@@ -136,6 +143,7 @@ export function queries(
   code: ReadonlyMap<number, number>,
   entry: number,
   c: Contract,
+  loadCallee?: (address: number) => ReadonlyMap<number, number>,
 ): Query[] {
   const {
     bits,
@@ -144,11 +152,12 @@ export function queries(
     independent = [],
     at: points = [],
     loops = [],
+    calls = [],
   } = c;
   if (
     ![32, 64].includes(bits) || !Array.isArray(requires) ||
     !Array.isArray(expects) || !Array.isArray(independent) ||
-    !Array.isArray(points) || !Array.isArray(loops) ||
+    !Array.isArray(points) || !Array.isArray(loops) || !Array.isArray(calls) ||
     Object.keys(c).some((k) =>
       ![
         "bits",
@@ -160,12 +169,43 @@ export function queries(
         "memory",
         "abi",
         "loops",
+        "calls",
       ]
         .includes(
           k,
         )
     )
   ) throw Error("invalid contract");
+  const program = new Map(code);
+  const callChecks: CallChecks = { visits: new Map(), badLinks: [] };
+  if (calls.length && (independent.length || calls.length > 16)) {
+    throw Error("expected at most 16 callees in a single-run check");
+  }
+  for (const call of calls) {
+    const { address, requires = [], expects = [], returns } = call;
+    const target = Number(address);
+    if (
+      Object.keys(call).some((k) =>
+        !["address", "requires", "expects", "returns"].includes(k)
+      ) ||
+      !(typeof address === "number" ||
+        (typeof address === "string" &&
+          /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(address))) ||
+      !Number.isSafeInteger(target) || target < 0 || target % 4 ||
+      callChecks.visits.has(target) ||
+      !Array.isArray(requires) || !Array.isArray(expects) ||
+      (!requires.length && !expects.length && returns === undefined)
+    ) throw Error("invalid callee contract");
+    callChecks.visits.set(target, []);
+    if (loadCallee) {
+      for (const [pc, word] of loadCallee(target)) {
+        if (program.has(pc) && program.get(pc) !== word) {
+          throw Error("conflicting instruction bytes");
+        }
+        program.set(pc, word);
+      }
+    }
+  }
   const loopChecks: LoopChecks = { limits: new Map(), excess: [] };
   const at = [...points];
   for (const loop of loops) {
@@ -180,7 +220,7 @@ export function queries(
   }
   if (
     !expects.length && c.returns === undefined && !independent.length &&
-    !at.length && c.abi === undefined
+    !at.length && !calls.length && c.abi === undefined
   ) {
     throw Error("no obligations");
   }
@@ -228,7 +268,7 @@ export function queries(
     sites.set(Number(address), []);
   }
   const output = execute(
-    code,
+    program,
     entry,
     inputs,
     "v",
@@ -236,6 +276,7 @@ export function queries(
     sites,
     bounds,
     loopChecks,
+    callChecks,
   );
   const assumptions = (initial: string[]) =>
     requires.map((s) => `(assert ${expression(s, bits, initial)})`);
@@ -264,6 +305,59 @@ export function queries(
       ]),
       requireUnsat: "access outside declared memory or misaligned SP",
     });
+  }
+  if (callChecks.badLinks.length) {
+    result.push({
+      ...query("callee return addresses", [
+        ...defs,
+        `(assert ${disjoin(callChecks.badLinks)})`,
+      ]),
+      requireUnsat: "callee may return to a different address",
+    });
+  }
+  if (calls.length) {
+    obligation("restore caller return address", `(= x30 ${output[30]})`);
+  }
+  for (const call of calls) {
+    const target = Number(call.address);
+    const visits = callChecks.visits.get(target)!;
+    const label = "call 0x" + target.toString(16);
+    if (!visits.length) throw Error("no completed " + label);
+    result.push({
+      ...query("reachable " + label, [
+        ...defs,
+        `(assert ${disjoin(visits.map((v) => v.guard))})`,
+      ]),
+      requireSat: "unreachable " + label,
+    });
+    function checkCall(property: string, predicate: (v: Snapshot) => string) {
+      const violations = visits.map((v) =>
+        `(and ${v.guard} (not ${predicate(v)}))`
+      );
+      result.push(
+        query(label + " " + property, [
+          ...defs,
+          `(assert ${disjoin(violations)})`,
+        ]),
+      );
+    }
+    for (const text of call.requires ?? []) {
+      checkCall("requires " + text, (v) => expression(text, bits, v.before));
+    }
+    for (const text of call.expects ?? []) {
+      checkCall(
+        "expects " + text,
+        (v) => expression(text, bits, v.before, v.after!),
+      );
+    }
+    const value = call.returns;
+    if (value !== undefined) {
+      checkCall(
+        "returns " + value,
+        (v) =>
+          `(= ${view(v.after![0], bits)} ${expression(value, bits, v.before)})`,
+      );
+    }
   }
   for (const [pc, visits] of sites) {
     const label = "0x" + pc.toString(16);

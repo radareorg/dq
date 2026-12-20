@@ -48,7 +48,18 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     if (fn?.addr !== entry) {
       throw Error("seek to the function entry and run af");
     }
-    const checks = queries(instructions(fn), entry, JSON.parse(input));
+    const checks = queries(
+      instructions(fn),
+      entry,
+      JSON.parse(input),
+      (address) => {
+        const [callee] = r2.cmdj("agfj @ " + address);
+        if (callee?.addr !== address) {
+          throw Error("analyze callee at " + address + " with af");
+        }
+        return instructions(callee);
+      },
+    );
     if (mode === "*") return r2.log(checks.map(exportQuery).join("\n"));
     const run = (q: Query) => readModel(q, solve(r2, q.smt));
     for (const q of checks) {

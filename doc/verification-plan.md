@@ -9,7 +9,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Memory and pointer contracts for aligned 64-bit cells
 - [x] Stack and callee-saved registers
 - [x] Loop invariants and termination under proved finite visit bounds
-- [ ] Interprocedural contracts
+- [x] Interprocedural contracts for direct AArch64 calls
 - [ ] Shared integer semantics and a second architecture
 - [ ] Automatic contract inference
 - [ ] Decompiler equivalence
@@ -57,3 +57,22 @@ Only an unsatisfiable answer allows the proof to proceed. Increasing the
 precondition to five gives INCONCLUSIVE. Bounds are 1–64 per header per
 execution. Existing path and instruction limits apply. This is exhaustive
 bounded verification, with no induction over arbitrary iteration counts.
+
+## Calls
+
+For `hex://e9031eaa03000094fe0309aac0035fd600040011c0035fd6`, check
+
+```json
+{"bits":32,"requires":["w0 < 10"],"returns":"w0 + 1",
+ "calls":[{"address":16,"requires":["w0 < 10"],"returns":"w0 + 1"}]}
+```
+
+Declare each direct BL target by its absolute address. Analyze each callee
+with `af @ address` before using the plugin. The CLI reads each body itself.
+The checker executes actual callee instructions with the caller's state.
+Callee requirements are obligations on the caller. Callee `in.` values and
+return expressions use the state immediately after BL. Every reached return
+must go back to the recorded continuation. The outer link is checked too.
+These are contextual proofs for the specified caller. The limits are 16
+declared targets, eight nested calls and no recursion or indirect calls.
+Register independence with calls is unsupported.

@@ -338,3 +338,40 @@ await check(
   1,
   "REFUTED at 0x4",
 );
+const caller = "hex://e9031eaa03000094fe0309aac0035fd600040011c0035fd6";
+const helper = { address: 16, requires: ["w0 < 10"], returns: "w0 + 1" };
+await check(
+  "callee return",
+  caller,
+  { bits: 32, requires: ["w0 < 10"], calls: [helper], returns: "w0 + 1" },
+  0,
+  "PROVED call 0x10 returns",
+);
+await check(
+  "callee precondition",
+  caller,
+  { bits: 32, calls: [helper] },
+  1,
+  "REFUTED call 0x10 requires",
+);
+await check(
+  "callee false summary",
+  caller,
+  { bits: 32, calls: [{ address: 16, returns: "w0" }] },
+  1,
+  "REFUTED call 0x10 returns",
+);
+await check(
+  "callee undeclared",
+  caller,
+  { bits: 32, returns: "w0" },
+  2,
+  "undeclared direct call",
+);
+await check(
+  "callee bad link",
+  "hex://e9031eaa03000094fe0309aac0035fd61e0080d2c0035fd6",
+  { bits: 32, calls: [helper] },
+  2,
+  "different address",
+);
