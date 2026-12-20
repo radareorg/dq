@@ -230,6 +230,15 @@ export class ExprMapper {
           expr.constant.typeInfo,
         );
       }
+      if (expr.constant.enumHint) {
+        const { member, type } = expr.constant.enumHint;
+        return new EnumConstExpr(
+          range,
+          member,
+          undefined,
+          this.ctx.r2?.parseCType?.("enum " + type),
+        );
+      }
       if (expr.constant.integerFormat) {
         const literal = new ConstExpr(
           range,

@@ -235,6 +235,13 @@ export interface DecodedOperandDetails {
 
 export type VariableReference = string | { base?: string; offset?: number };
 
+export interface AnalysisHint {
+  enum?: string;
+  nword?: number;
+  ret?: number;
+  stackframe?: number;
+}
+
 export interface VariableAccess {
   source: "afvxj" | "axvj";
   reads: string[];
@@ -637,6 +644,7 @@ export interface Radare2Interface {
    * @param addr Function start address.
    */
   getFunctionVars(addr: number): FunctionVariableInfo[];
+  getAnalysisHints?(): ReadonlyMap<number, AnalysisHint>;
   /** Variable reads and writes by instruction address (afvxj or axvj). */
   getVariableAccesses?(addr: number): ReadonlyMap<number, VariableAccess>;
 

@@ -120,6 +120,7 @@ import {
   parseCPlusPlusSignature,
 } from "../semantics/CPlusPlusTypes.ts";
 import {
+  type AnalysisHint,
   type AnalyzedBlockInfo,
   type AnalyzedFunctionInfo,
   type AnalyzedSignature,
@@ -3497,6 +3498,36 @@ export class Radare2Client implements Radare2Interface {
       this.getExternalFacts().entries,
     );
     return new Map([...views].map(([name, view]) => [name, view.value]));
+  }
+
+  getAnalysisHints(): ReadonlyMap<number, AnalysisHint> {
+    if (this.cache.hints) return this.cache.hints;
+    const hints = new Map<number, AnalysisHint>();
+    this.cache.hints = hints;
+    try {
+      const rows: unknown = this.cmdJson("ahj");
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (!isAddress(row?.addr)) continue;
+          const hint: AnalysisHint = {};
+          if (
+            typeof row.enum === "string" && /^[A-Za-z_]\w*$/.test(row.enum) &&
+            (row.nword === undefined || isAddress(row.nword))
+          ) {
+            hint.enum = row.enum;
+            hint.nword = row.nword ?? 0;
+          }
+          if (Number.isSafeInteger(row.ret)) hint.ret = row.ret;
+          if (isAddress(row.stackframe)) hint.stackframe = row.stackframe;
+          if (
+            hint.enum || hint.ret !== undefined || hint.stackframe !== undefined
+          ) hints.set(row.addr, hint);
+        }
+      }
+    } catch (e) {
+      this.log.debug(`ahj unavailable: ${e}`);
+    }
+    return hints;
   }
 
   getVariableAccesses(addr: number): ReadonlyMap<number, VariableAccess> {

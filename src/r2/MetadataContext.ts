@@ -11,6 +11,7 @@ import type {
   CPlusPlusFunctionFact,
 } from "../semantics/CPlusPlusTypes.ts";
 import type {
+  AnalysisHint,
   AnalyzedFunctionInfo,
   AnalyzedSignature,
   EsilFunctionAccess,
@@ -172,6 +173,7 @@ class MetadataCache {
   dartPoolBase: number | undefined = undefined;
   dartSigs: Map<number, string> | null = null;
   json = new Map<string, any>();
+  hints?: Map<number, AnalysisHint>;
   variableAccesses = new Map<number, Map<number, VariableAccess>>();
   functionVars = new Map<number, FunctionVariableInfo[]>();
   stringByName = new Map<string, string | undefined>();

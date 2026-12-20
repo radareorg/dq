@@ -102,6 +102,7 @@ export class IRRegister implements IROperand {
 
 /** Constant operand */
 export class IRConstant implements IROperand {
+  enumHint?: { type: string; member: string };
   asciiString?: string;
   doubleValue?: number;
   public integerFormat?: import("./IntegerFormat.ts").IntegerFormat;

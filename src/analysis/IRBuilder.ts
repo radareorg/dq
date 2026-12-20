@@ -1253,15 +1253,32 @@ export class IRBuilder {
         mr.hardwareRegister = this.r2.getHardwareRegisterAt?.(address, bits);
       },
     });
+    const hints = this.r2.getAnalysisHints?.();
     const nativeOps = new Map(
       cfg.blocks.flatMap((block) =>
-        block.ops.filter((op) => op.immbase).map((op) => [op.addr, op] as const)
+        block.ops.filter((op) => op.immbase || hints?.has(op.addr)).map((op) =>
+          [op.addr, op] as const
+        )
       ),
     );
     if (nativeOps.size) {
       for (const block of fn.basicBlocks.values()) {
         for (const inst of block.instructions) {
-          this.attachIntegerFormat(inst, nativeOps.get(inst.addr));
+          const op = nativeOps.get(inst.addr);
+          if (!op) continue;
+          const hint = hints?.get(inst.addr);
+          if (hint?.ret !== undefined || hint?.stackframe !== undefined) {
+            const where = " at 0x" + inst.addr.toString(16);
+            if (hint.ret !== undefined) {
+              fn.factNotes.push("r2 return hint" + where + " = " + hint.ret);
+            }
+            if (hint.stackframe !== undefined) {
+              fn.factNotes.push(
+                "r2 frame hint" + where + " = " + hint.stackframe + " bytes",
+              );
+            }
+          }
+          this.attachIntegerFormat(inst, op, hint);
         }
       }
     }
@@ -1269,9 +1286,16 @@ export class IRBuilder {
     return fn;
   }
 
-  private attachIntegerFormat(inst: IRInstruction, op?: InstructionInfo): void {
-    const base = op?.immbase;
-    if (!op || base === undefined || ![2, 8, 10, 11, 16, 32].includes(base)) {
+  private attachIntegerFormat(
+    inst: IRInstruction,
+    op: InstructionInfo,
+    hint?: import("../r2/RadareInterface.ts").AnalysisHint,
+  ): void {
+    const base = op.immbase;
+    if (
+      !hint?.enum &&
+      (base === undefined || ![2, 8, 10, 11, 16, 32].includes(base))
+    ) {
       return;
     }
     const operands = op.opex?.operands;
@@ -1282,7 +1306,7 @@ export class IRBuilder {
       if (operand.type === "mem" && operand.disp) return [operand];
       return [];
     });
-    const immediate = numeric[op.nword ?? 0];
+    const immediate = numeric[hint?.nword ?? op.nword ?? 0];
     if (immediate?.type !== "imm") return;
     const destination = operands[0];
     const bits =
@@ -1295,6 +1319,19 @@ export class IRBuilder {
     ) return;
     const value = exactInteger(immediate.value);
     if (value === undefined) return;
+    let enumHint: IRConstant["enumHint"];
+    if (hint?.enum) {
+      const members = this.r2.getEnumsJson()?.[hint.enum];
+      if (!members || typeof members !== "object") return;
+      const matches = Object.entries(members).filter(([name, v]) =>
+        /^[A-Za-z_]\w*$/.test(name) && typeof v === "number" &&
+        Number.isSafeInteger(v) &&
+        BigInt(v) === value
+      );
+      if (matches.length !== 1) return;
+      enumHint = { type: hint.enum, member: matches[0][0] };
+    }
+    const candidates = new Set<IRConstant>();
     for (
       const effect of inst.exprs?.length
         ? inst.exprs
@@ -1309,11 +1346,18 @@ export class IRBuilder {
             constant !== undefined &&
             BigInt.asUintN(bits, constant) === BigInt.asUintN(bits, value)
           ) {
-            child.constant.integerFormat = { base, bits };
+            if (enumHint) candidates.add(child.constant);
+            else if (base !== undefined) {
+              child.constant.integerFormat = { base, bits };
+            }
           }
         }
         return undefined;
       }, () => {});
+    }
+    // A repeated literal can also be a shift count or another operand.
+    if (enumHint && candidates.size === 1) {
+      for (const constant of candidates) constant.enumHint = enumHint;
     }
   }
 
