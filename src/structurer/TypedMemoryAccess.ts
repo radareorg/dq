@@ -89,7 +89,9 @@ export function structLayoutsFrom(list: unknown): StructLayouts {
         typeof field?.name !== "string" || !field.name ||
         typeof field.type !== "string"
       ) continue;
-      const offset = fieldBytes(field.offset), size = fieldBytes(field.size);
+      const offset = fieldBytes(field.offset);
+      // Offset-only headers can prove ABI roles but cover no memory access.
+      const size = field.size === undefined ? 0 : fieldBytes(field.size);
       if (offset === undefined || size === undefined) continue;
       fields.push({ name: field.name, type: field.type, offset, size });
     }

@@ -2,6 +2,9 @@
 // Typed callsite facts recovered before AST instruction mapping.
 
 import { CallExpr, ExprNode } from "../ast/HighLevelAST.ts";
+import type { TypeMetadata } from "../ir/IRTypes.ts";
+import type { NativeCallableSignature } from "../semantics/CallableNative.ts";
+import type { SwiftCallableSignature } from "../semantics/SwiftFunctionTypes.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 
@@ -19,14 +22,14 @@ export type CallSiteProvenance =
   | "entry-parameter"
   | "signature";
 
+type CallableSignature = NativeCallableSignature | SwiftCallableSignature;
+export interface CallableParameterType extends TypeMetadata {
+  callable?: CallableSignature;
+}
+
 /** A proved source invocation, separate from its original machine arguments. */
 export interface CallableCallFact {
-  abi:
-    | "swift-thick"
-    | "objc-block"
-    | "vala-delegate"
-    | "cpp-callable"
-    | "function-pointer";
+  abi: CallableSignature["abi"] | "cpp-callable";
   callee: ExprNode;
   /** Machine code/context retained as evidence, never invented captures. */
   code?: ExprNode;

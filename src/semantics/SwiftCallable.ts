@@ -15,20 +15,23 @@ import {
   UnaryOpExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import type { CallableCallFact } from "../structurer/CallSiteFact.ts";
+import type {
+  CallableCallFact,
+  CallableParameterType,
+} from "../structurer/CallSiteFact.ts";
 import {
   type SwiftCallableSignature,
   swiftCallableType,
 } from "./SwiftFunctionTypes.ts";
 
-const scalarName = (type: any): string =>
+const scalarName = (type: CallableParameterType | undefined): string =>
   String(type?.name || "").replace(/^const\s+|\s+const$/g, "").replace(
     /^Swift\./,
     "",
   );
 
 function signature(
-  type: any,
+  type: CallableParameterType | undefined,
   bits: number,
 ): SwiftCallableSignature | undefined {
   return type?.callable?.abi === "swift-thick"
@@ -51,13 +54,9 @@ export function recoverSwiftCallable(
       signature(parameter.type, bits)
     )
   ) return undefined;
-  const commands = ctx.r2 as unknown as {
-    cmd?: (command: string) => string;
-  } | undefined;
-  const self = ctx.r2?.getSwiftSelfRegister?.() ??
-    String(commands?.cmd?.("k anal/cc/cc.swift.self") || "").trim();
+  const self = ctx.r2?.getSwiftSelfRegister?.();
   if (
-    !ctx.arch.isRegister(target) || !ctx.arch.isRegister(self) ||
+    !self || !ctx.arch.isRegister(self) ||
     ctx.arch.registerBank(target) !== "gpr" ||
     ctx.arch.registerBank(self) !== "gpr"
   ) return undefined;
@@ -72,24 +71,31 @@ export function recoverSwiftCallable(
     ctx.arch.sameRegister(value.register.name, register);
   // CTypeParser leaves Swift builtin sizes unknown (zero). Their exact source
   // spelling still proves the ABI width; conflicting concrete sizes do not.
-  const scalar = (type: any): boolean =>
-    !type?.isPointer && !type?.isArray &&
+  const scalar = (
+    type: CallableParameterType | undefined,
+  ): boolean =>
+    typeof type?.size === "number" && !type.isPointer && !type.isArray &&
     ((scalarName(type) === "Bool" && [0, 8].includes(type.size)) ||
       (["Int", "UInt"].includes(scalarName(type)) &&
         [0, bits].includes(type.size)));
   let word = 0;
   const candidates: Array<
-    { name: string; type: any; signature: SwiftCallableSignature }
+    {
+      name: string;
+      type: CallableParameterType;
+      signature: SwiftCallableSignature;
+    }
   > = [];
   for (const parameter of ctx.currentFunctionParams || []) {
+    if (!parameter.type) return undefined;
     const fn = signature(parameter.type, bits);
     const words = fn
       ? 2
       : scalar(parameter.type)
       ? 1
       : bits === 64 && scalarName(parameter.type) === "String" &&
-          !parameter.type?.isPointer && !parameter.type?.isArray &&
-          [0, 128].includes(parameter.type?.size)
+          !parameter.type.isPointer && !parameter.type.isArray &&
+          (parameter.type.size === 0 || parameter.type.size === 128)
       ? 2
       : undefined;
     if (words === undefined || word + words > registers.length) {
@@ -147,7 +153,8 @@ export function recoverSwiftCallable(
         ctx.arch,
         registers,
       );
-      return !!parameter && scalar(parameter.type) &&
+      return typeof parameter?.type?.size === "number" &&
+        scalar(parameter.type) &&
         scalarName(parameter.type) === scalarName(type) &&
         parameter.type.size <= value.register.size;
     }

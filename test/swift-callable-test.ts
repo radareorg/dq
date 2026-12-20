@@ -73,7 +73,7 @@ function fixture(bits = 64) {
   ];
   const r2: any = {
     getRegisterProfile: () => profile,
-    cmd: (command: string) => command === "k anal/cc/cc.swift.self" ? "p9" : "",
+    getSwiftSelfRegister: () => "p9",
   };
   const call = new IRInstruction(100, 104, IROpcode.Call, [
     register("p1").register,

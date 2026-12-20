@@ -19,7 +19,8 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
-import { UnaryOperator } from "../ir/IRTypes.ts";
+import { type TypeMetadata, UnaryOperator } from "../ir/IRTypes.ts";
+import { structLayoutsFrom } from "../structurer/TypedMemoryAccess.ts";
 import type { CallableCallFact } from "../structurer/CallSiteFact.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
 import { splitTopLevel } from "../utils/DelimitedText.ts";
@@ -43,8 +44,11 @@ function pointerBits(ctx: Context): number | undefined {
   return bits === 32 || bits === 64 ? bits : undefined;
 }
 
-function aliasDeclaration(type: unknown, ctx: Context): string | undefined {
-  let text = typeof type === "string" ? type : (type as any)?.name;
+function aliasDeclaration(
+  type: TypeMetadata | string | undefined,
+  ctx: Context,
+): string | undefined {
+  let text = typeof type === "string" ? type : type?.name;
   const seen = new Set<string>();
   while (typeof text === "string") {
     const name =
@@ -112,14 +116,11 @@ function signature(
   parameter: Parameter,
   ctx: Context,
 ): NativeCallableSignature | undefined {
-  const supplied = parameter.type?.callable as
-    | NativeCallableSignature
-    | undefined;
+  const supplied = parameter.type?.callable;
   if (
     supplied &&
-    ["objc-block", "vala-delegate", "function-pointer"].includes(
-      supplied.abi,
-    ) &&
+    (supplied.abi === "objc-block" || supplied.abi === "vala-delegate" ||
+      supplied.abi === "function-pointer") &&
     supplied.resultType instanceof TypeInfo &&
     Array.isArray(supplied.parameterTypes) &&
     supplied.parameterTypes.every((type) => type instanceof TypeInfo)
@@ -132,12 +133,12 @@ function signature(
   // Clang's block typedef points to a full anonymous ABI header. Its source
   // __FuncPtr signature omits the implicit block argument used by invoke.
   const pointee = /^(?:struct\s+)?([A-Za-z_]\w*)\s*\*$/.exec(declaration)?.[1];
-  const structs = ctx.r2?.getStructsJson?.();
-  const fields = Array.isArray(structs)
-    ? structs.find((item: any) => item?.name === pointee)?.fields
-    : undefined;
   const bits = pointerBits(ctx);
-  if (!pointee || !Array.isArray(fields) || !bits) return undefined;
+  if (!pointee || !bits) return undefined;
+  const layouts = ctx.r2?.getStructLayouts?.() ??
+    structLayoutsFrom(ctx.r2?.getStructsJson?.());
+  const fields = layouts.get(pointee);
+  if (!fields) return undefined;
   const bytes = bits / 8;
   for (
     const [name, offset] of [
@@ -149,29 +150,27 @@ function signature(
     ] as const
   ) {
     if (
-      !fields.some((field: any) =>
-        field.name === name && field.offset === offset
-      )
+      !fields.some((field) => field.name === name && field.offset === offset)
     ) {
       return undefined;
     }
   }
-  const invoke = fields.find((field: any) => field.name === "__FuncPtr");
+  const invoke = fields.find((field) => field.name === "__FuncPtr");
   for (const name of ["__isa", "__descriptor"]) {
-    const field = fields.find((item: any) => item.name === name);
-    if (!nativeType(String(field?.type ?? ""), ctx)?.isPointer) {
+    const field = fields.find((item) => item.name === name);
+    if (!nativeType(field?.type ?? "", ctx)?.isPointer) {
       return undefined;
     }
   }
   for (const name of ["__flags", "__reserved"]) {
-    const field = fields.find((item: any) => item.name === name);
-    const type = nativeType(String(field?.type ?? ""), ctx);
+    const field = fields.find((item) => item.name === name);
+    const type = nativeType(field?.type ?? "", ctx);
     const category = type && parseCTypeShape(type.name)?.scalar?.category;
     if (!type || type.isPointer || type.size !== 32 || category !== "integer") {
       return undefined;
     }
   }
-  const parsed = signatureFromDeclaration(String(invoke?.type ?? ""), ctx);
+  const parsed = signatureFromDeclaration(invoke?.type ?? "", ctx);
   return parsed ? { ...parsed, abi: "objc-block" } : undefined;
 }
 

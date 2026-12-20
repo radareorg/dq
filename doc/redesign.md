@@ -3133,3 +3133,7 @@ The old property walker tried to assign through a frozen call argumentStorage ar
 ### TYPES-1 · Read operand and control-flow facts directly
 
 The delayed transfer pass already has typed offsets, switch cases, edges and ESIL. JNI now reads the call target and operandName, so a display string alone cannot identify a register. The JNI test uses an ArchModel built from a synthetic profile and checks that a printable impostor stays unresolved. Delayed control flow, SPARC, MIPS and JNI tests pass.
+
+### TYPES-1 · Preserve callable evidence through analysis
+
+Carry the existing Swift and native signature union on parameter types. Require a known scalar width or the parser's explicit zero marker. Swift reads the self register from the metadata client. Native block validation uses the shared layout decoder. An omitted size permits an offset and type check on a header but cannot establish a memory range. Callable, Swift, metadata and typed memory tests pass. No explicit any remains under src/analysis.

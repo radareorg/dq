@@ -21,6 +21,7 @@ import {
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import type {
   CallableCallFact,
+  CallableParameterType,
   CallSiteFact,
 } from "../structurer/CallSiteFact.ts";
 import type { CallSiteSnapshot } from "./CallSiteAnalyzer.ts";
@@ -34,7 +35,9 @@ export interface CallableRecoveryContext {
   instructionBlocks?: ReadonlyMap<number, number>;
   basicBlocks?: ReadonlyMap<number, IRBasicBlock>;
   currentFunctionName?: string;
-  currentFunctionParams?: ReadonlyArray<LocatedFunctionParameter<any>>;
+  currentFunctionParams?: ReadonlyArray<
+    LocatedFunctionParameter<CallableParameterType>
+  >;
   argSnapshots?: ReadonlyMap<number, CallSiteSnapshot>;
   fact: Readonly<CallSiteFact>;
   machineArgs: readonly ExprNode[];
