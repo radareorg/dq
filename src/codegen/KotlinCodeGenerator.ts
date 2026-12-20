@@ -47,6 +47,11 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
+import {
+  commonSwitchAssignment,
+  elseIfChain,
+  returnGuardChain,
+} from "../ast/BranchPatterns.ts";
 import { astChildren } from "../ast/AstTraversal.ts";
 import {
   hasMethodFlag,
@@ -473,14 +478,14 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         }
       }
 
-      const guards = this.guardChain(statements, index);
+      const guards = returnGuardChain(statements, index);
       if (guards) {
         out += this.generateGuardWhen(guards.chain, guards.tail, indentLevel) +
           "\n";
         index = guards.end;
         continue;
       }
-      const when = this.whenChain(stmt);
+      const when = elseIfChain(stmt);
       if (when) {
         out += this.generateWhenChain(when, indentLevel) + "\n";
         continue;
@@ -503,45 +508,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     }
     pending.flush();
     return out;
-  }
-
-  /**
-   * Two or more `if (c) { ...; return A }` guards followed by a final
-   * return form one `return when { c -> A; ...; else -> Z }`.
-   */
-  private guardChain(
-    statements: AstNode[],
-    start: number,
-  ): { chain: IfNode[]; tail: AstNode[]; end: number } | undefined {
-    const chain: IfNode[] = [];
-    let index = start;
-    while (index < statements.length) {
-      const stmt = statements[index];
-      if (stmt.kind !== AstKind.If || (stmt as IfNode).elseBlock) break;
-      const last = (stmt as IfNode).thenBlock.statements.slice(-1)[0];
-      if (
-        !(last?.kind === AstKind.Return && (last as ReturnNode).expr) &&
-        last?.kind !== AstKind.Throw
-      ) break;
-      chain.push(stmt as IfNode);
-      index++;
-    }
-    if (chain.length < 2) return undefined;
-    // The tail must end the list with a return.
-    const tail = statements.slice(index);
-    const tailLast = tail[tail.length - 1];
-    if (
-      !(tailLast?.kind === AstKind.Return && (tailLast as ReturnNode).expr) &&
-      tailLast?.kind !== AstKind.Throw
-    ) {
-      return undefined;
-    }
-    if (
-      tail.some((stmt) =>
-        stmt.kind === AstKind.Label || stmt.kind === AstKind.Goto
-      )
-    ) return undefined;
-    return { chain, tail, end: statements.length - 1 };
   }
 
   /** Casts made redundant by a smart cast in the current `is` arm. */
@@ -570,47 +536,11 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   }
 
   private generateGuardWhen(
-    chainIn: IfNode[],
-    tailIn: AstNode[],
+    chain: IfNode[],
+    tail: AstNode[],
     indentLevel: number,
   ): string {
     const pad = this.pad(indentLevel);
-    let chain = chainIn;
-    let tail = tailIn;
-    // `if (!c) { X }; Y` as the final guard reads better as `c -> Y; else -> X`
-    // when X is a throw or the tail is a single value.
-    const last = chain[chain.length - 1];
-    const lastBody = last.thenBlock.statements;
-    const positive = this.positiveCondition(last.condition as ExprNode);
-    if (
-      positive &&
-      (lastBody.length === 1 && lastBody[0].kind === AstKind.Throw ||
-        tail.length === 1)
-    ) {
-      const flipped = new IfNode(
-        last.addrRange,
-        positive,
-        new BlockNode(last.addrRange, tail),
-      );
-      chain = [...chain.slice(0, -1), flipped];
-      tail = lastBody;
-    }
-    // A final `return if (c) A else B` continues the chain as two arms.
-    for (let guard = 0; guard < 8; guard++) {
-      if (tail.length !== 1 || tail[0].kind !== AstKind.Return) break;
-      const value = (tail[0] as ReturnNode).expr;
-      if (value?.kind !== AstKind.Conditional) break;
-      const conditional = value as ConditionalExpr;
-      const arm = new IfNode(
-        tail[0].addrRange,
-        conditional.condition,
-        new BlockNode(tail[0].addrRange, [
-          new ReturnNode(tail[0].addrRange, conditional.whenTrue),
-        ]),
-      );
-      chain = [...chain, arm];
-      tail = [new ReturnNode(tail[0].addrRange, conditional.whenFalse)];
-    }
     const subject = this.whenSubject(chain);
     const snapshot = new Map(this.current);
     let out = subject
@@ -630,51 +560,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     out += this.valueArm("else", tail, indentLevel + 1);
     this.current = snapshot;
     return out + `${pad}}`;
-  }
-
-  /** `!(a == b)` / `a != b` as `a == b`, else undefined. */
-  private positiveCondition(condition: ExprNode): ExprNode | undefined {
-    if (
-      condition.kind === AstKind.Unary &&
-      String((condition as UnaryExpr).op) === "!"
-    ) {
-      const inner = (condition as UnaryExpr).operand as ExprNode;
-      if (
-        inner.kind === AstKind.Binary &&
-        (inner as BinaryExpr).op === BinaryOperator.Eq
-      ) return inner;
-      return undefined;
-    }
-    if (condition.kind !== AstKind.Binary) return undefined;
-    const binary = condition as BinaryExpr;
-    if (binary.op === BinaryOperator.Ne) {
-      const positive = new BinaryExpr(
-        binary.addrRange,
-        BinaryOperator.Eq,
-        binary.left as ExprNode,
-        binary.right as ExprNode,
-        binary.typeInfo,
-      );
-      positive.javaType = binary.javaType;
-      return positive;
-    }
-    if (binary.op === BinaryOperator.LogAnd) {
-      // !(a || b) spelled as (!a && !b).
-      const left = this.positiveCondition(binary.left as ExprNode);
-      const right = this.positiveCondition(binary.right as ExprNode);
-      if (left && right) {
-        const positive = new BinaryExpr(
-          binary.addrRange,
-          BinaryOperator.LogOr,
-          left,
-          right,
-          binary.typeInfo,
-        );
-        positive.javaType = "boolean";
-        return positive;
-      }
-    }
-    return undefined;
   }
 
   /** A when-arm whose last statement's value is the arm's value. */
@@ -1225,7 +1110,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       { finals: Map<string, LocalInfo>; fallsThrough: boolean }
     > = [];
     // `x = E` in every arm followed by `return x` is a when-expression.
-    const assignment = this.switchAssignsOne(n);
+    const assignment = commonSwitchAssignment(n);
     const assigned = assignment?.name;
     let result = "";
     const consumesReturn = assigned !== undefined &&
@@ -1289,49 +1174,9 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     return { text: result + `${pad}}`, consumesReturn };
   }
 
-  /** A when-expression needs a value on every non-throwing path. */
-  private switchAssignsOne(
-    n: SwitchNode,
-  ): { name: string; value: ExprNode } | undefined {
-    if (
-      !n.exhaustive && !n.cases.some((branch) => branch.label === "default")
-    ) return undefined;
-    if (!n.cases.at(-1)?.body.statements.length) return undefined;
-    let first: { name: string; value: ExprNode } | undefined;
-    for (const branch of n.cases) {
-      const body = branch.body.statements;
-      if (!body.length) continue; // Shared label.
-      if (
-        body.length > 2 || (body.length === 2 && body[1].kind !== AstKind.Break)
-      ) return undefined;
-      if (body[0].kind === AstKind.Throw) continue;
-      if (body[0].kind !== AstKind.Assignment) return undefined;
-      const write = body[0] as AssignmentNode;
-      const name = this.varName(write.target);
-      if (!name || (first && name !== first.name)) return undefined;
-      first ??= { name, value: write.value as ExprNode };
-    }
-    return first;
-  }
-
   private generateCase(branch: SwitchCase, indentLevel: number): string {
     const label = branch.label === "default" ? "else" : String(branch.label);
     return this.whenArm(label, branch.body, indentLevel).replace(/\n$/, "");
-  }
-
-  /** An if/else-if chain with at least two tests reads as `when`. */
-  private whenChain(stmt: AstNode): IfNode[] | undefined {
-    if (stmt.kind !== AstKind.If) return undefined;
-    const chain: IfNode[] = [];
-    let node: IfNode | undefined = stmt as IfNode;
-    while (node) {
-      chain.push(node);
-      const only: AstNode | undefined = node.elseBlock?.statements.length === 1
-        ? node.elseBlock.statements[0]
-        : undefined;
-      node = only?.kind === AstKind.If ? only as IfNode : undefined;
-    }
-    return chain.length >= 2 ? chain : undefined;
   }
 
   private generateWhenChain(chain: IfNode[], indentLevel: number): string {
