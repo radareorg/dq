@@ -303,7 +303,7 @@ export function localVarFactFromR2(
   }
 
   const kind = variableKind(v);
-  const type = typeInfoFromR2(v.type, namedTypeSizes);
+  const type = typeInfoFromCType(v.type, namedTypeSizes);
   const storage = storageFromR2Ref(v.ref, type, arch);
 
   return {
@@ -742,13 +742,6 @@ function findPriorRegisterAssignment(
     return inst.opcode === IROpcode.Assign &&
       hasOperandName(target) && names.has(target.name);
   });
-}
-
-export function typeInfoFromR2(
-  typeText: unknown,
-  namedTypeSizes?: ReadonlyMap<string, number>,
-): TypeInfo | undefined {
-  return typeInfoFromCType(typeText, namedTypeSizes);
 }
 
 function variableKind(v: FunctionVariableInfo): "arg" | "local" {

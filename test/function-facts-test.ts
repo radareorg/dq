@@ -1,10 +1,10 @@
 // test/function-facts-test.ts
 // Focused tests for radare2 variable metadata import.
 
+import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
 import {
   buildFunctionFacts,
   buildLocalVarFacts,
-  typeInfoFromR2,
 } from "../src/analysis/FunctionFacts.ts";
 import {
   AssignExpression,
@@ -77,7 +77,7 @@ assert(
     savedArg.storage.baseRole === "frame",
 );
 
-const charPtrPtr = typeInfoFromR2("char **");
+const charPtrPtr = typeInfoFromCType("char **");
 assert("pointer type is parsed", charPtrPtr?.isPointer === true);
 assert(
   "nested pointer type is parsed",

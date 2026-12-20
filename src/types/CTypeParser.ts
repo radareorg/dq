@@ -206,8 +206,10 @@ export function signatureType(
     : undefined;
   const name = record?.name ?? type;
   if (typeof name !== "string") return;
-  const parsed = resolve?.(name) ??
-    typeInfoFromCType(name, undefined, pointerBits);
+  // Counting stars would turn long (*)(long) into long ()(long) *.
+  const parsed = /\(\s*[*^]+\s*\)\s*\(/.test(name)
+    ? new TypeInfo(name.trim(), pointerBits, true)
+    : resolve?.(name) ?? typeInfoFromCType(name, undefined, pointerBits);
   if (!parsed || !record) return parsed;
   const result = Object.assign(new TypeInfo(parsed.name, parsed.size), parsed);
   const shape = shapes.get(parsed);

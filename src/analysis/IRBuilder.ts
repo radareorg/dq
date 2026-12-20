@@ -87,12 +87,12 @@ import {
   liftSparcInstruction,
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
-import { buildLocalVarFacts, typeInfoFromR2 } from "./FunctionFacts.ts";
+import { buildLocalVarFacts } from "./FunctionFacts.ts";
 import {
   namedTypeSizesFrom,
   structLayoutsFrom,
 } from "../types/StructLayout.ts";
-import { typeInfoFromCType } from "../types/CTypeParser.ts";
+import { signatureType, typeInfoFromCType } from "../types/CTypeParser.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -485,7 +485,7 @@ export class IRBuilder {
     fn.localVarFacts = buildLocalVarFacts(vars, this.typeSizes(), this.arch);
     const varRefMap = new Map<string, VariableReference>();
     for (const v of vars) {
-      const t = typeInfoFromR2(v.type, this.typeSizes()) ??
+      const t = typeInfoFromCType(v.type, this.typeSizes()) ??
         TypeInfo.integer(32);
       if (
         v.kind === "arg" && (!interrupt || signature?.reflowExactSignature ||
@@ -1367,23 +1367,15 @@ export class IRBuilder {
 
   /** Preserve JNI typedef semantics before falling back to ordinary C types. */
   private signatureTypeInfo(type: unknown): TypeInfo | undefined {
-    if (this.sourceLanguage === "go" && typeof type === "string") {
-      const go = goScalarType(type, this.arch.stackSlotSize() * 8);
-      if (go) return go;
-    }
-    if (this.sourceLanguage === "rust" && typeof type === "string") {
-      const rust = rustScalarType(type, this.arch.stackSlotSize() * 8);
-      if (rust) return rust;
-    }
-    // Parenthesized code-pointer declarators cannot be reconstructed by
-    // counting stars: that changes long (*)(long) into long ()(long) *.
-    if (typeof type === "string" && /\(\s*[*^]+\s*\)\s*\(/.test(type)) {
-      return new TypeInfo(type.trim(), this.arch.stackSlotSize() * 8, true);
-    }
-    return jniTypeInfo(type, this.arch.stackSlotSize() * 8, this.typeSizes()) ??
-      (typeof type === "string"
-        ? typeInfoFromCType(type, this.typeSizes())
-        : undefined);
+    const bits = this.arch.stackSlotSize() * 8;
+    return signatureType(type, bits, (name) => {
+      const scalar = this.sourceLanguage === "go"
+        ? goScalarType(name, bits)
+        : this.sourceLanguage === "rust"
+        ? rustScalarType(name, bits)
+        : undefined;
+      return scalar ?? jniTypeInfo(name, bits, this.typeSizes());
+    });
   }
 
   /**

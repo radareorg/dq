@@ -1,6 +1,7 @@
 import { TypeInfo } from "../src/ir/IR.ts";
 import {
   parseCTypeShape,
+  signatureType,
   typeInfoFromCType,
   typeShape,
 } from "../src/types/CTypeParser.ts";
@@ -94,6 +95,12 @@ assert(
     typeShape(
         typeInfoFromCType("long *", new Map([["long", 32], ["void *", 64]])),
       )?.scalar?.bits === 32,
+);
+const callback = signatureType("long (*)(long)", 32);
+assert(
+  "function pointer signatures retain the declarator",
+  callback?.name === "long (*)(long)" && callback.size === 32 &&
+    callback.isPointer,
 );
 const byte = TypeInfo.integer(8);
 assert(
