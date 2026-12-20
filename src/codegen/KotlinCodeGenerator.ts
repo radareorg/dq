@@ -547,13 +547,13 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         continue;
       }
       if (stmt.kind === AstKind.Switch) {
-        (this as any).consumedFollower = undefined;
-        out += this.generateSwitch(
+        const rendered = this.generateSwitch(
           stmt as SwitchNode,
           indentLevel,
-          statements[index + 1],
-        ) + "\n";
-        if ((this as any).consumedFollower === statements[index + 1]) index++;
+          next,
+        );
+        out += rendered.text + "\n";
+        if (rendered.consumesReturn) index++;
         continue;
       }
       const text = this.renderStatement(
@@ -930,7 +930,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         return text;
       }
       case AstKind.Switch:
-        return this.generateSwitch(node as SwitchNode, indentLevel);
+        return this.generateSwitch(node as SwitchNode, indentLevel).text;
       case AstKind.SwitchCase:
         return this.generateCase(node as SwitchCase, indentLevel);
       case AstKind.Try:
@@ -1552,7 +1552,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     n: SwitchNode,
     indentLevel: number,
     follower?: AstNode,
-  ): string {
+  ): { text: string; consumesReturn: boolean } {
     const pad = this.pad(indentLevel);
     const subject = this.generateExpression(n.expr as ExprNode);
     const snapshot = new Map(this.current);
@@ -1560,17 +1560,18 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       { finals: Map<string, LocalInfo>; fallsThrough: boolean }
     > = [];
     // `x = E` in every arm followed by `return x` is a when-expression.
-    const assigned = this.switchAssignsOne(n);
+    const assignment = this.switchAssignsOne(n);
+    const assigned = assignment?.name;
     let result = "";
-    if (
-      assigned && follower?.kind === AstKind.Return &&
-      this.varName((follower as ReturnNode).expr) === assigned
-    ) {
+    const consumesReturn = assigned !== undefined &&
+      follower?.kind === AstKind.Return &&
+      this.varName((follower as ReturnNode).expr) === assigned;
+    if (consumesReturn) {
       result = `${pad}return when (${subject}) {\n`;
     } else if (assigned) {
       const info = this.familyFor(
         assigned,
-        this.valueType(this.switchArmValue(n.cases[0])),
+        this.valueType(assignment?.value),
         false,
       );
       const keyword = info.declared ? "" : info.writes > 1 ? "var " : "val ";
@@ -1591,20 +1592,12 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const body = branch.body.statements.filter((stmt) =>
         stmt.kind !== AstKind.Break
       );
-      if (assigned) {
-        const value = this.switchArmValue(branch);
-        if (value) {
-          const info = this.familyFor(assigned, this.valueType(value), false);
-          result += `${this.pad(indentLevel + 1)}${head} -> ${
-            this.generateTyped(value, info.type)
-          }\n`;
-        } else {
-          result += this.whenArm(
-            head,
-            new BlockNode(branch.body.addrRange, body),
-            indentLevel + 1,
-          );
-        }
+      if (assigned && body[0]?.kind === AstKind.Assignment) {
+        const value = (body[0] as AssignmentNode).value as ExprNode;
+        const info = this.familyFor(assigned, this.valueType(value), false);
+        result += `${this.pad(indentLevel + 1)}${head} -> ${
+          this.generateTyped(value, info.type)
+        }\n`;
       } else {
         result += this.whenArm(
           head,
@@ -1623,49 +1616,37 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (assigned) {
       const info = this.familyFor(
         assigned,
-        this.valueType(this.switchArmValue(n.cases[0])),
+        this.valueType(assignment?.value),
         false,
       );
       this.current.set(assigned, info);
-      (this as any).consumedFollower = result.startsWith(`${pad}return`)
-        ? follower
-        : undefined;
     }
-    return result + `${pad}}`;
+    return { text: result + `${pad}}`, consumesReturn };
   }
 
-  /** Register every non-throwing arm assigns exactly once (then breaks). */
-  private switchAssignsOne(n: SwitchNode): string | undefined {
-    let name: string | undefined;
+  /** A when-expression needs a value on every non-throwing path. */
+  private switchAssignsOne(
+    n: SwitchNode,
+  ): { name: string; value: ExprNode } | undefined {
+    if (
+      !n.exhaustive && !n.cases.some((branch) => branch.label === "default")
+    ) return undefined;
+    if (!n.cases.at(-1)?.body.statements.length) return undefined;
+    let first: { name: string; value: ExprNode } | undefined;
     for (const branch of n.cases) {
-      const body = branch.body.statements.filter((stmt) =>
-        stmt.kind !== AstKind.Break
-      );
-      if (body.length === 0) continue;
-      if (body.length === 1 && body[0].kind === AstKind.Throw) continue;
-      if (body.length === 1 && body[0].kind === AstKind.Assignment) {
-        const target = this.varName((body[0] as AssignmentNode).target);
-        if (!target) return undefined;
-        if (name && name !== target) return undefined;
-        name = target;
-        continue;
-      }
-      return undefined;
+      const body = branch.body.statements;
+      if (!body.length) continue; // Shared label.
+      if (
+        body.length > 2 || (body.length === 2 && body[1].kind !== AstKind.Break)
+      ) return undefined;
+      if (body[0].kind === AstKind.Throw) continue;
+      if (body[0].kind !== AstKind.Assignment) return undefined;
+      const write = body[0] as AssignmentNode;
+      const name = this.varName(write.target);
+      if (!name || (first && name !== first.name)) return undefined;
+      first ??= { name, value: write.value as ExprNode };
     }
-    return name;
-  }
-
-  private switchArmValue(branch: SwitchCase): ExprNode | undefined {
-    const body = branch.body.statements.filter((stmt) =>
-      stmt.kind !== AstKind.Break
-    );
-    if (body.length === 1 && body[0].kind === AstKind.Assignment) {
-      return (body[0] as AssignmentNode).value as ExprNode;
-    }
-    if (body.length === 1 && body[0].kind === AstKind.Throw) {
-      return undefined;
-    }
-    return undefined;
+    return first;
   }
 
   private generateCase(branch: SwitchCase, indentLevel: number): string {

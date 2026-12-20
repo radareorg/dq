@@ -7,17 +7,21 @@ import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import {
   AssignmentNode,
+  type AstNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
+  type ExprNode,
   ExprStmtNode,
   FunctionNode,
   IfNode,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { Config } from "../src/utils/Config.ts";
 
@@ -27,14 +31,24 @@ function assert(name: string, ok: boolean, text?: string): void {
 }
 
 const range: [number, number] = [0x1000, 0x1010];
-const typed = (node: any, javaType: string, bits = 32, reference = false) => {
+const typed = <T extends ExprNode>(
+  node: T,
+  javaType: string,
+  bits = 32,
+  reference = false,
+) => {
   node.typeInfo = new TypeInfo(javaType, bits, reference, false);
   node.javaType = javaType;
   return node;
 };
 const str = (text: string) =>
   typed(new ConstExpr(range, text), "java.lang.String", 32, true);
-const call = (func: string, args: any[], kind: string, javaType?: string) => {
+const call = (
+  func: string,
+  args: ExprNode[],
+  kind: string,
+  javaType?: string,
+) => {
   const node = new CallExpr(range, func, args);
   node.callKind = kind;
   if (javaType) typed(node, javaType, 32, /[A-Z.]/.test(javaType));
@@ -43,7 +57,7 @@ const call = (func: string, args: any[], kind: string, javaType?: string) => {
 const fn = (
   rawName: string,
   params: string[],
-  body: any[],
+  body: AstNode[],
   ret = "int32_t",
 ): FunctionNode =>
   new FunctionNode(
@@ -51,9 +65,10 @@ const fn = (
     rawName,
     {
       name: rawName,
+      kind: TypeKind.Function,
       returnType: { name: ret },
       parameters: params.map((name) => ({ name, type: { name: "int32_t" } })),
-    } as any,
+    },
     new BlockNode(range, body),
   );
 
@@ -358,5 +373,46 @@ assert(
     text.startsWith("constructor(v1: Int) {") && !text.includes("return") &&
       !text.includes("super"),
     text,
+  );
+}
+
+{
+  const render = (name: string, fallback: boolean, returned: string) => {
+    const variable = (id: string) => new VarRefExpr(range, id);
+    const write = (value: number) =>
+      new AssignmentNode(range, variable(name), new ConstExpr(range, value));
+    const arm = (label: string | number, value: number) =>
+      new SwitchCase(range, label, new BlockNode(range, [write(value)]));
+    return new KotlinCodeGenerator(true, () => "LExample;.method.choose(I)I")
+      .generateFunction(
+        fn("LExample;.method.choose(I)I", ["self", "v1"], [
+          write(3),
+          new SwitchNode(range, variable("v1"), [
+            arm(0, 4),
+            ...(fallback ? [arm("default", 5)] : []),
+          ]),
+          new ReturnNode(range, variable(returned)),
+        ]),
+      );
+  };
+  const partial = render("v0", false, "v0");
+  assert(
+    "a partial switch preserves the incoming value on unmatched paths",
+    !partial.includes("return when") && partial.includes("= 3") &&
+      partial.includes("= 4") && partial.includes("return v0"),
+    partial,
+  );
+  const complete = render("v0", true, "v0");
+  assert(
+    "only a matching return folds into an exhaustive switch",
+    complete.includes("return when (v1)") && complete.includes("else -> 5") &&
+      !complete.includes("return v0"),
+    complete,
+  );
+  const unrelated = render("returnCode", true, "v1");
+  assert(
+    "an unrelated return survives the switch",
+    unrelated.includes("return v1"),
+    unrelated,
   );
 }

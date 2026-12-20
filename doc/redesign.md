@@ -3137,3 +3137,7 @@ The delayed transfer pass already has typed offsets, switch cases, edges and ESI
 ### TYPES-1 · Preserve callable evidence through analysis
 
 Carry the existing Swift and native signature union on parameter types. Require a known scalar width or the parser's explicit zero marker. Swift reads the self register from the metadata client. Native block validation uses the shared layout decoder. An omitted size permits an offset and type check on a header but cannot establish a memory range. Callable, Swift, metadata and typed memory tests pass. No explicit any remains under src/analysis.
+
+### LANG-2 · Require exhaustive Kotlin when expressions
+
+An assignment before a partial switch vanished on the unmatched path when the renderer folded the next return into a when-expression. Require a default or a proved exhaustive switch, a final arm and one shared destination on every non-throwing path. The renderer reports whether it consumed a return directly. Remove the dynamic renderer flag and output prefix check. Tests cover partial and complete switches and an unrelated return. Both focused suites and all 20 Kotlin integration cases pass.
