@@ -41,7 +41,7 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-const int32 = TypeInfo.integer(32) as any;
+const int32 = TypeInfo.integer(32);
 
 // Source-aware managed lifters can know a member type even without a native
 // struct layout for its receiver.
@@ -133,10 +133,33 @@ assert(
   fn.typeInfo?.name === "char *",
 );
 
+{
+  const call = new CallExpr([0, 4], "readPointer", []);
+  const caller = new FunctionNode([0, 4], "caller", {
+    name: "caller",
+    returnType: int32,
+    parameters: [],
+  }, new BlockNode([0, 4], [new ReturnNode([0, 4], call)]));
+  new TypePropagator({
+    pointerBits: 32,
+    getFunctionType: () => ({
+      returnType: { name: "char *" },
+      args: [{ type: { name: "long", size: 32, signed: false } }],
+    }),
+  }).propagate(caller);
+  assert(
+    "object-shaped call results carry the target pointer width and pointee",
+    call.typeInfo instanceof TypeInfo && call.typeInfo.size === 32 &&
+      call.typeInfo.underlyingType?.name === "char" &&
+      call.parameterTypes?.[0]?.size === 32 &&
+      call.parameterTypes[0].signed === false,
+  );
+}
+
 // A declared (afvj-fact) type is authoritative: assignments of int32-typed
 // values must not overwrite it.
 const u64 = typeInfoFromCType("uint64_t")!;
-const nDecl = new VariableDeclNode([0x200, 0x204], "n", u64 as any, undefined);
+const nDecl = new VariableDeclNode([0x200, 0x204], "n", u64, undefined);
 const nRef = new VarRefExpr([0x204, 0x208], "n");
 const nRet = new VarRefExpr([0x208, 0x20c], "n");
 const fn2 = new FunctionNode(
@@ -182,7 +205,7 @@ new TypePropagator({}).propagate(fn3);
 assert("comparison expression is boolean", cmp.typeInfo?.name === "bool");
 assert(
   "function returning a comparison is typed bool",
-  (fn3.signature as any).returnType?.name === "bool",
+  fn3.signature.returnType?.name === "bool",
 );
 
 // Bitwise `&` stays integer; logical `!` is boolean.
@@ -213,7 +236,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const weakDecl = new VariableDeclNode(
     [0, 0],
     "flag",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new BinaryExpr(
       [0, 0],
       BinaryOperator.Lt,
@@ -221,11 +244,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       new VarRefExpr([0, 0], "b"),
     ),
   );
-  (weakDecl as any).weakType = true;
+  weakDecl.weakType = true;
   const strongDecl = new VariableDeclNode(
     [0, 0],
     "kept",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new BinaryExpr(
       [0, 0],
       BinaryOperator.Lt,
@@ -268,10 +291,10 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
     const decl = new VariableDeclNode(
       [0, 0],
       "x21",
-      TypeInfo.integer(64) as any,
+      TypeInfo.integer(64),
       lit,
     );
-    (decl as any).weakType = true;
+    decl.weakType = true;
     new TypePropagator({
       inferLiteralType: swift ? inferSwiftLiteralType : undefined,
     }).propagate(
@@ -306,7 +329,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const atCall = new VarRefExpr([0, 0], "arg1");
   const weakParameter = {
     name: "arg1",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
     weakType: true,
   };
   const typedFunction = new FunctionNode(
@@ -340,7 +363,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   assert(
     "callee parameter type backpropagates to a weak function parameter",
     weakParameter.type.name === "CFStringRef" &&
-      (weakParameter.type as TypeInfo).isPointer,
+      weakParameter.type.isPointer,
   );
   assert(
     "type constraints apply to parameter uses before and at the call",
@@ -350,7 +373,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 
   const strongParameter = {
     name: "source",
-    type: typeInfoFromCType("char *") as any,
+    type: typeInfoFromCType("char *")!,
   };
   const strongFunction = new FunctionNode(
     [0, 4],
@@ -380,11 +403,11 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 
   const strongInteger = {
     name: "handle",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
   };
   const strongVoidPointer = {
     name: "opaque",
-    type: typeInfoFromCType("void *") as any,
+    type: typeInfoFromCType("void *")!,
   };
   const strongTypesFunction = new FunctionNode(
     [0, 8],
@@ -425,7 +448,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const inferMutableString = (reverse: boolean): string => {
     const parameter = {
       name: "arg1",
-      type: TypeInfo.integer(64) as any,
+      type: TypeInfo.integer(64),
       weakType: true,
     };
     const calls = [
@@ -473,7 +496,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   };
   const aliasedArg = {
     name: "arg1",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
     weakType: true,
   };
   const aliasClobberFn = new FunctionNode(
@@ -515,20 +538,20 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 
   const reachableArg = {
     name: "reachable_arg",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
     weakType: true,
   };
   const unreachableArg = {
     name: "unreachable_arg",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
     weakType: true,
   };
   const gotoRegister = new VariableDeclNode(
     [0, 0],
     "x0",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
   );
-  (gotoRegister as any).weakType = true;
+  gotoRegister.weakType = true;
   const gotoConstraintFn = new FunctionNode(
     [0, 24],
     "goto_constraint_barrier",
@@ -572,10 +595,10 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const resultDecl = new VariableDeclNode(
     [8, 12],
     "result",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
     new VarRefExpr([8, 12], "x0"),
   );
-  (resultDecl as any).weakType = true;
+  resultDecl.weakType = true;
   const returnAliasFn = new FunctionNode(
     [0, 12],
     "return_alias_clobber",
@@ -612,21 +635,21 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
 {
   const arg2 = {
     name: "arg2",
-    type: TypeInfo.integer(64) as any,
+    type: TypeInfo.integer(64),
     weakType: true,
   };
   const saved = new VariableDeclNode(
     [0, 0],
     "saved_flag",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
   );
-  (saved as any).weakType = true;
+  saved.weakType = true;
   const temporary = new VariableDeclNode(
     [0, 0],
     "x9",
-    TypeInfo.integer(64) as any,
+    TypeInfo.integer(64),
   );
-  (temporary as any).weakType = true;
+  temporary.weakType = true;
   const fn = new FunctionNode(
     [0, 16],
     "writes_flag",
@@ -800,7 +823,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
         new VariableDeclNode(
           [0, 0],
           "loop_value",
-          voidPointer as any,
+          voidPointer,
         ),
         new LoopNode(
           [0, 12],
@@ -971,7 +994,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const storage = new VariableDeclNode(
     [0, 0],
     "storage",
-    voidPointer as any,
+    voidPointer,
   );
   const returned = new VarRefExpr([4, 8], "storage");
   const fn = new FunctionNode(
@@ -1006,7 +1029,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const overwrittenStorage = new VariableDeclNode(
     [0, 0],
     "overwritten",
-    voidPointer as any,
+    voidPointer,
   );
   const overwrittenReturn = new VarRefExpr([8, 12], "overwritten");
   const overwrittenFn = new FunctionNode(
@@ -1041,7 +1064,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const sequentialStorage = new VariableDeclNode(
     [0, 0],
     "allocated",
-    voidPointer as any,
+    voidPointer,
   );
   const sequentialReturn = new VarRefExpr([8, 12], "allocated");
   const sequentialFn = new FunctionNode(
@@ -1076,7 +1099,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const joinedStorage = new VariableDeclNode(
     [0, 0],
     "joined",
-    voidPointer as any,
+    voidPointer,
   );
   const joinLabel = new LabelNode([16, 16], "join_result");
   const joinedReturn = new VarRefExpr([16, 20], "joined");
@@ -1120,7 +1143,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const nestedStorage = new VariableDeclNode(
     [0, 0],
     "nested",
-    voidPointer as any,
+    voidPointer,
   );
   const nestedReturn = new VarRefExpr([4, 8], "nested");
   const nestedFn = new FunctionNode(
@@ -1154,12 +1177,12 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
   const firstStorage = new VariableDeclNode(
     [0, 0],
     "first_storage",
-    voidPointer as any,
+    voidPointer,
   );
   const copiedStorage = new VariableDeclNode(
     [0, 0],
     "copied_storage",
-    voidPointer as any,
+    voidPointer,
   );
   const copiedReturn = new VarRefExpr([8, 12], "copied_storage");
   const copiedFn = new FunctionNode(
@@ -1205,7 +1228,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       new VariableDeclNode(
         [0, 4],
         "initialized",
-        voidPointer as any,
+        voidPointer,
         new VarRefExpr([0, 4], "text", charPointer),
       ),
       new ReturnNode([4, 8], initializedReturn),
@@ -1230,7 +1253,7 @@ assert("logical not is boolean", notExpr.typeInfo?.name === "bool");
       new VariableDeclNode(
         [0, 0],
         "nullable_storage",
-        voidPointer as any,
+        voidPointer,
       ),
       new AssignmentNode(
         [0, 4],

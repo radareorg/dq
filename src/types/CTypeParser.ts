@@ -194,6 +194,38 @@ export function typeInfoFromCType(
   return type;
 }
 
+/** Decode external signature records once, preserving resolver-owned values. */
+export function signatureType(
+  type: unknown,
+  pointerBits: number,
+  resolve?: (name: string) => TypeInfo | undefined,
+): TypeInfo | undefined {
+  if (type instanceof TypeInfo) return type;
+  const record = type && typeof type === "object" && "name" in type
+    ? type
+    : undefined;
+  const name = record?.name ?? type;
+  if (typeof name !== "string") return;
+  const parsed = resolve?.(name) ??
+    typeInfoFromCType(name, undefined, pointerBits);
+  if (!parsed || !record) return parsed;
+  const result = Object.assign(new TypeInfo(parsed.name, parsed.size), parsed);
+  const shape = shapes.get(parsed);
+  if (shape) shapes.set(result, shape);
+  if (
+    "size" in record && typeof record.size === "number" &&
+    Number.isSafeInteger(record.size) && record.size > 0
+  ) result.size = record.size;
+  if ("signed" in record && typeof record.signed === "boolean") {
+    result.signed = record.signed;
+  }
+  if ("isPointer" in record && record.isPointer === true) {
+    result.isPointer = true;
+  }
+  if ("isArray" in record && record.isArray === true) result.isArray = true;
+  return result;
+}
+
 const NO_SIZES: ReadonlyMap<string, number> = new Map();
 
 /** A byte stride needs a complete, byte-aligned target width. */

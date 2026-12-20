@@ -47,7 +47,7 @@ import {
 import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
+import { signatureType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 
@@ -244,7 +244,7 @@ export class TypePropagator {
       if (
         declaration && this.typeSize(declaration.typeInfo) < 64 && name &&
         this.isRegister(name) && this.weakVars.has(name) &&
-        value && this.isPointerType(value.typeInfo)
+        value?.typeInfo?.isPointer
       ) {
         declaration.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
       }
@@ -533,10 +533,8 @@ export class TypePropagator {
     if (
       expr instanceof BinaryExpr && expr.integer &&
       [BinaryOperator.Add, BinaryOperator.Sub].includes(expr.op) &&
-      this.isPointerType(expected) &&
-      !this.isPointerType(
-        this.knownExpressionTypeAtUse(expr.right, block, index),
-      )
+      expected.isPointer &&
+      !this.knownExpressionTypeAtUse(expr.right, block, index)?.isPointer
     ) {
       expr.address = { bits: this.pointerBits(), unit: "bytes" };
       return this.constrainValueAtUse(expr.left, expected, block, index, seen);
@@ -710,7 +708,7 @@ export class TypePropagator {
         constraints = new Map();
         this.variableConstraints.set(name, constraints);
       }
-      const key = `${expected.name}|${this.isPointerType(expected)}`;
+      const key = `${expected.name}|${expected.isPointer}`;
       addedConstraint = !constraints.has(key);
       constraints.set(key, expected);
       replacement = this.resolveVariableConstraints(constraints) ?? expected;
@@ -753,28 +751,13 @@ export class TypePropagator {
   }
 
   private isVoidPointer(type: TypeInfo | undefined): boolean {
-    return this.isPointerType(type) && /^void\s*\*/.test(type?.name || "");
-  }
-
-  private voidPointer(): TypeInfo {
-    return new TypeInfo(
-      "void *",
-      this.pointerBits(),
-      true,
-      false,
-      undefined,
-      new TypeInfo("void", 0),
-    );
+    return !!type?.isPointer && /^void\s*\*/.test(type.name);
   }
 
   private conflictingPointer(): TypeInfo {
-    const type = this.voidPointer();
+    const type = this.pointerTo(undefined);
     type.conflictingPointerTypes = true;
     return type;
-  }
-
-  private isConflictingPointer(type: TypeInfo | undefined): boolean {
-    return !!type?.conflictingPointerTypes;
   }
 
   private inferBlock(
@@ -1066,7 +1049,7 @@ export class TypePropagator {
             this.currentMemoryFacts.set(
               key,
               previous && previous !== NULL_POINTER_FACT &&
-                this.isPointerType(previous)
+                previous.isPointer
                 ? previous
                 : NULL_POINTER_FACT,
             );
@@ -1100,8 +1083,8 @@ export class TypePropagator {
         // A lifted pointer must fit the host when the recovered C is compiled;
         // its target register width remains an independent machine fact.
         if (
-          node.weakType && this.isPointerType(initType) &&
-          !this.isPointerType(node.typeInfo)
+          node.weakType && initType?.isPointer &&
+          !node.typeInfo.isPointer
         ) {
           node.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
           this.varTypes.set(node.name, node.typeInfo);
@@ -1156,7 +1139,7 @@ export class TypePropagator {
         !this.declaredVars.has(expr.name) || this.isVoidPointer(declared);
       const usableEvidence = acceptsFlowFact && evidence &&
         evidence !== NULL_POINTER_FACT &&
-        (!this.isVoidPointer(declared) || this.isPointerType(evidence));
+        (!this.isVoidPointer(declared) || evidence?.isPointer);
       const t = usableEvidence
         ? evidence
         : declared ?? expr.typeInfo ?? TypeInfo.integer(32);
@@ -1173,7 +1156,7 @@ export class TypePropagator {
     if (expr instanceof ArrayAccessExpr) {
       const arrT = this.inferExpr(expr.array);
       this.inferExpr(expr.index);
-      if (this.isPointerType(arrT) || arrT.isArray) {
+      if (arrT.isPointer || arrT.isArray) {
         expr.typeInfo = arrT.underlyingType || TypeInfo.integer(8);
         return expr.typeInfo;
       }
@@ -1189,9 +1172,7 @@ export class TypePropagator {
         ? undefined
         : fact) ||
         original ||
-        (this.isPointerType(pointerType)
-          ? pointerType.underlyingType
-          : undefined);
+        (pointerType.isPointer ? pointerType.underlyingType : undefined);
       return expr.typeInfo = pointee ?? TypeInfo.integer(32);
     }
     if (expr instanceof UnaryExpr) {
@@ -1249,8 +1230,8 @@ export class TypePropagator {
       if (
         expr.integer &&
         [BinaryOperator.Add, BinaryOperator.Sub].includes(expr.op) &&
-        (this.isPointerType(lt) ||
-          expr.op === BinaryOperator.Add && this.isPointerType(rt))
+        (lt.isPointer ||
+          expr.op === BinaryOperator.Add && rt.isPointer)
       ) {
         expr.address = { bits: this.pointerBits(), unit: "bytes" };
       }
@@ -1260,9 +1241,9 @@ export class TypePropagator {
         return expr.typeInfo = TypeInfo.boolean();
       }
       let res: TypeInfo;
-      if (this.isPointerType(lt)) {
+      if (lt.isPointer) {
         res = lt;
-      } else if (this.isPointerType(rt)) {
+      } else if (rt.isPointer) {
         res = rt;
       } else if (lt?.name && lt.name === rt?.name) {
         res = lt;
@@ -1440,24 +1421,12 @@ export class TypePropagator {
   }
 
   private parseType(type: unknown): TypeInfo | undefined {
-    if (type && typeof type === "object") {
-      if ("name" in type && typeof type.name === "string") {
-        return type as TypeInfo;
-      }
-      return;
-    }
-    return this.options.parseType?.(type) ?? typeInfoFromCType(type);
+    return signatureType(type, this.pointerBits(), this.options.parseType);
   }
 
   private isBooleanType(t: TypeInfo | undefined): boolean {
     return t?.name === "bool" || t?.name === "Bool" ||
       t?.name === "Boolean" || t?.name === "int1_t";
-  }
-
-  private isPointerType(
-    t: TypeInfo | undefined,
-  ): t is TypeInfo & { isPointer: true } {
-    return t?.isPointer === true;
   }
 
   private typeSize(t: TypeInfo | undefined): number {
@@ -1509,7 +1478,7 @@ export class TypePropagator {
     const fact = isNull
       ? NULL_POINTER_FACT
       : this.isVoidPointer(declared)
-      ? this.isPointerType(valueType) ? valueType : declared
+      ? valueType?.isPointer ? valueType : declared
       : valueType;
     if (fact) this.currentValueFacts.set(name, fact);
   }
@@ -1613,7 +1582,7 @@ export class TypePropagator {
       if (first !== undefined && states.every((s) => s.get(name) === first)) {
         if (
           first === NULL_POINTER_FACT ||
-          (!this.isBooleanType(first) && !this.isConflictingPointer(first))
+          (!this.isBooleanType(first) && !first?.conflictingPointerTypes)
         ) {
           merged.set(name, first);
           continue;
@@ -1849,8 +1818,8 @@ export class TypePropagator {
         ) continue;
         const type = this.declarations.get(node.expr.name)?.typeInfo;
         if (
-          type && this.isPointerType(type) && !this.isVoidPointer(type) &&
-          !this.isConflictingPointer(type)
+          type?.isPointer && !this.isVoidPointer(type) &&
+          !type?.conflictingPointerTypes
         ) nullableSlots.set(node.expr.name, type);
       }
     }
@@ -1906,15 +1875,12 @@ export class TypePropagator {
     let allBoolean = true;
     for (const type of types) {
       if (type == null) continue;
-      if (this.isConflictingPointer(type)) return this.conflictingPointer();
-      if (this.isPointerType(type)) {
+      if (type?.conflictingPointerTypes) return this.conflictingPointer();
+      if (type.isPointer) {
         if (bestScalar !== undefined) return this.conflictingPointer();
         firstPointer ??= type;
         if (this.isVoidPointer(type)) continue;
-        (concretePointers ??= new Map()).set(
-          `${type.name}|${!!type.isPointer}`,
-          type,
-        );
+        (concretePointers ??= new Map()).set(type.name, type);
         continue;
       }
       if (firstPointer !== undefined) return this.conflictingPointer();
