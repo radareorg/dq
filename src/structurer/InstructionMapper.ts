@@ -398,7 +398,16 @@ export class InstructionMapper {
     if (inst.opcode === IROpcode.Call) {
       const folded = this.mapDalvikInvoke(inst, range, bb, idx);
       if (folded) return folded;
-      return this.mapDirectCall(inst, range);
+      const call = new ExprStmtNode(range, this.mapCallExpr(inst, range));
+      if (!inst.conditionalCall) return call;
+      const guard = inst.conditionalCall === true
+        ? new UnknownValueExpression("call condition", inst.addr)
+        : inst.conditionalCall;
+      return new IfNode(
+        range,
+        this.ctx.exprMapper.mapExpr(guard),
+        new BlockNode(range, [call]),
+      );
     }
 
     if (inst.opcode === IROpcode.Cmov && instructionExprs(inst).length <= 1) {
@@ -424,11 +433,6 @@ export class InstructionMapper {
     // Assignment (may be PC-assign call)
     if (inst.expr instanceof AssignExpression) {
       return this.mapAssignment(inst, range);
-    }
-
-    // Call via isCall()
-    if (inst.isCall()) {
-      return this.mapCallInstruction(inst, range);
     }
 
     // Fallback: wrap expression as statement
@@ -1161,13 +1165,6 @@ export class InstructionMapper {
       );
     }
     return result as ExprNode;
-  }
-
-  private mapDirectCall(
-    inst: IRInstruction,
-    range: AddrRange,
-  ): ExprStmtNode {
-    return new ExprStmtNode(range, this.mapCallExpr(inst, range));
   }
 
   /**
@@ -2632,13 +2629,6 @@ export class InstructionMapper {
       } args=${args.length}`,
     );
     return new ExprStmtNode(range, callNode);
-  }
-
-  private mapCallInstruction(
-    inst: IRInstruction,
-    range: AddrRange,
-  ): ExprStmtNode {
-    return new ExprStmtNode(range, this.mapCallExpr(inst, range));
   }
 
   private annotateCallWithType(

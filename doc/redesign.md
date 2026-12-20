@@ -469,6 +469,7 @@ evidence required to retire it.
     a branch or data operation. Check a predicate overwritten after use.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
+  - [x] **SIMT-3a** Keep direct and indirect calls inside the decoded execution and target predicates.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -3044,3 +3045,7 @@ Restored tail branches belong with ARM64 frame decoding. Replace formatted compa
 ### FLOW-1 · Return traversal results directly
 
 The saved-load diamond passed under Deno but failed under CFabric with and without optimization. In an isolated build mayAlias returned true for the overlapping store while a boolean set in a visitor method remained false outside the callback. Return a match directly via someIRExpression, sharing traversal with walkIRExpression. Applied the same rule to saved source values, released stack reads, byte-swap liveness and result writes. Six focused suites pass and test-cfabric-defs now matches Deno in both native modes. Include this native target whenever changing saved-load validity.
+
+### SIMT-3a · Preserve the call guard through mapping
+
+The register form can arrive as rcall without a fallthrough edge. Capture the guard on the call itself so summary consumers can still see that it may be skipped. Use an unknown guard for missing facts. The mapper emits one call on the guarded path. Verified direct and register SM110 output followed by a live assignment, plus disabled, missing and unconditional predicate cases in focused tests. Device execution remains unverified.

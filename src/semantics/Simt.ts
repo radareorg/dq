@@ -5,7 +5,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   IRConstant,
-  type IRExpression,
+  IRExpression,
   type IRInstruction,
   IROpcode,
   IRRegister,
@@ -16,7 +16,10 @@ import {
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { hasInstructionBytes, isAddress } from "../r2/AddressRange.ts";
-import type { InstructionInfo } from "../r2/RadareInterface.ts";
+import type {
+  DecodedOperandDetails,
+  InstructionInfo,
+} from "../r2/RadareInterface.ts";
 
 function predicate(
   name: string | undefined,
@@ -46,6 +49,14 @@ export function simtBranchCondition(
     op.jump === undefined || !isAddress(op.jump) ||
     op.fail !== op.addr + op.size
   ) return;
+  const condition = transferGuard(simt, arch);
+  return condition instanceof IRExpression ? condition : undefined;
+}
+
+function transferGuard(
+  simt: NonNullable<DecodedOperandDetails["simt"]>,
+  arch: ArchModel,
+) {
   let condition: IRExpression | undefined;
   for (const name of [simt.predicate, simt.target_predicate]) {
     const test = predicate(name, arch);
@@ -55,23 +66,28 @@ export function simtBranchCondition(
       ? new BinaryOpExpression(BinaryOperator.LogAnd, condition, test)
       : test;
   }
-  return condition;
+  return condition ?? true;
 }
 
 const word = integerSemantics(32);
 
 /** The SM110 decoder omits the execution guard from data instructions'
  * display text. Use only forms whose participation is per thread. */
-export function liftSimtData(
+export function liftSimtEffects(
   op: InstructionInfo,
   arch: ArchModel,
   inst: IRInstruction,
 ): void {
   const simt = op.opex?.simt;
-  if (
-    !simt || op.opex?.packet || op.size !== 16 || !hasInstructionBytes(op) ||
-    simt.target_predicate !== undefined
-  ) return;
+  if (!simt || op.opex?.packet) return;
+  const complete = op.size === 16 && hasInstructionBytes(op);
+  if (inst.isCall()) {
+    // Register calls can be predicated even when r2 supplies no fail edge.
+    const guard = complete ? transferGuard(simt, arch) : undefined;
+    if (guard !== true) inst.conditionalCall = guard ?? true;
+    return;
+  }
+  if (!complete || simt.target_predicate !== undefined) return;
   const bytes = op.bytes!.match(/../g)!.map((hex) => parseInt(hex, 16));
   // Scheduling starts at bit 105. The decoder prints the same ISETP
   // modifiers for other encodings. Require NE.U32.AND P0, PT, Rn, imm, PT

@@ -14,7 +14,7 @@ import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
-import { liftSimtData, simtBranchCondition } from "../semantics/Simt.ts";
+import { liftSimtEffects, simtBranchCondition } from "../semantics/Simt.ts";
 import { opaquePacket } from "./InstructionPacket.ts";
 import {
   inputRegisterPrefix,
@@ -1029,7 +1029,7 @@ export class IRBuilder {
         }
 
         if (inst.opex?.simt && !inst.expr && !insInfo.esil?.trim()) {
-          liftSimtData(insInfo, this.arch, inst);
+          liftSimtEffects(insInfo, this.arch, inst);
         }
 
         // A decoded native operation with no semantics must not allow old
@@ -1327,6 +1327,7 @@ export class IRBuilder {
       return;
     }
     if (inst.opcode !== IROpcode.Call) return;
+    inst.conditionalCall = op.type === "ccall" || op.type === "uccall";
     const callRef = Array.isArray(op?.refs)
       ? op.refs.find((ref) =>
         String(ref?.type || "").toUpperCase() === "CALL" &&
@@ -1363,7 +1364,6 @@ export class IRBuilder {
       this.r2.getNameAt?.(targetAddr);
     if (target) inst.callTarget = target;
     inst.callTargetAddr = targetAddr;
-    inst.conditionalCall = op.type === "ccall";
   }
 
   /** Parse afsj's return type; null leaves it available for inference. */

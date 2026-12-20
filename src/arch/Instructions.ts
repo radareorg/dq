@@ -392,6 +392,7 @@ export function opcodeFromOperationType(
     case "call":
     case "rcall":
     case "ucall":
+    case "uccall":
     case "ccall":
       return IROpcode.Call;
     case "ret":

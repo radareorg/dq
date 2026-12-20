@@ -1,3 +1,5 @@
+import { CallExpr, ExprStmtNode, IfNode } from "../src/ast/HighLevelAST.ts";
+import { mapperFor } from "./fixtures/instruction-mapper.ts";
 import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
@@ -78,7 +80,7 @@ function lift(
     getFunctionAt: () => ({ addr: op.addr, size: 16, name: "kernel" }),
     getRegisterProfile: () => ({
       alias_info: [{ role_str: "PC", reg: "pc" }],
-      reg_info: ["pc", "r5", "p0", "p1", "r0"].map((name, i) => ({
+      reg_info: ["pc", "r5", "p0", "p1", "r0", "r2"].map((name, i) => ({
         name,
         size: name.startsWith("p") && name !== "pc" ? 1 : 32,
         offset: name === "r0" ? 0 : i * 32,
@@ -352,3 +354,52 @@ for (
     "keep conflicting or uniform writes opaque",
   );
 }
+
+const callOp = {
+  bytes: "44092400000000000000c00300ea0f00",
+  type: "ccall",
+  opcode: "call 0xf0",
+  jump: 0xf0,
+};
+const callArch = ArchModel.fromRegisterProfile({
+  reg_info: [{ name: "p0", size: 1, offset: 64 }, {
+    name: "r2",
+    size: 32,
+    offset: 0,
+  }],
+});
+for (const type of ["ccall", "rcall", "uccall"]) {
+  const call = lift(
+    direct,
+    type === "ccall" ? callOp : {
+      type,
+      bytes: "4403dc02fcffffffffffc30300ea3f00",
+      opcode: "call r2",
+      jump: undefined,
+      fail: type === "rcall" ? undefined : 0x60,
+    },
+  );
+  const mapped = mapperFor(callArch, [call]).mapInstruction(call);
+  check(
+    call.conditionalCall instanceof RegisterExpression &&
+      mapped instanceof IfNode && mapped.condition.toString() === "p0" &&
+      mapped.thenBlock.statements.length === 1 && !mapped.elseBlock &&
+      mapped.thenBlock.statements[0] instanceof ExprStmtNode &&
+      mapped.thenBlock.statements[0].expr instanceof CallExpr,
+    type +
+      " executes once on participating lanes and falls through on skipped lanes",
+  );
+}
+check(
+  lift({ predicate: "p0" }, callOp).conditionalCall === true,
+  "missing target predicate keeps the call conditional",
+);
+check(
+  !lift({ predicate: "pt", target_predicate: "pt" }, {
+    ...callOp,
+    type: "call",
+    bytes: "44792400000000000000c00300ea0f00",
+    fail: undefined,
+  }).conditionalCall,
+  "always enabled call remains unconditional",
+);

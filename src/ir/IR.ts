@@ -475,7 +475,9 @@ export class IRInstruction {
   callSummary?: FunctionSummary;
   /** Separate synchronous Swift error result defined by this invocation. */
   swiftErrorResult?: { storage: string; type?: string };
-  conditionalCall?: boolean;
+  /** A predicate guards this call. True means the decoder reported a
+   * conditional call but did not supply its condition. */
+  conditionalCall?: boolean | IRExpression;
   tailCall?: boolean;
   /** A verified thunk passes through all of its incoming parameter slots. */
   forwardsEntryArguments?: boolean;
