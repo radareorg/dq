@@ -92,8 +92,12 @@ try {
         `af;${fixture.setup};afs ${fixture.signature};pdqe.export=false > /dev/null;pdq`,
         binary,
       ]);
+      // Entry assumptions name the resolved register in a header comment.
+      const executable = code.replace(/\/\*[\s\S]*?\*\//g, "");
       if (
-        /unknown_effect|18446744073684451328|\bgp\b|\btp\b|\bs0\b/.test(code)
+        /unknown_effect|18446744073684451328|\bgp\b|\btp\b|\bs0\b/.test(
+          executable,
+        )
       ) throw Error(`${name}: unresolved fixed register\n${code}`);
       const stem = `${directory}/${name}`;
       await Deno.writeTextFile(
