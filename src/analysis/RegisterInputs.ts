@@ -129,7 +129,11 @@ export function registerInputFacts(
           ) {
             read(expr.src);
             const reg = canonical(expr.dst.register.name);
-            if (reg && arch.registerWriteDefines(expr.dst.register.name, reg)) {
+            // Scalar ESIL alone cannot prove that every active lane wrote.
+            if (
+              !op.opex?.simt && reg &&
+              arch.registerWriteDefines(expr.dst.register.name, reg)
+            ) {
               writes.add(reg);
             }
           } else if (expr instanceof AssignExpression) {
@@ -169,6 +173,7 @@ export function registerInputFacts(
           if (
             !op.esil?.trim() || !lift?.complete || !lift.effects.length ||
             lift.effects.some(expressionHasStateBarrier) || op.opex?.packet ||
+            op.opex?.simt ||
             call || storage ||
             (opcode === IROpcode.Ret && op !== b.ops.at(-1)) ||
             opcode === IROpcode.Jmp ||

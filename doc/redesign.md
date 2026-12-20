@@ -3606,3 +3606,12 @@ groups. Keep delayed transfers, multi-cycle NOPs and operand accesses
 outside E1 opaque, including the high half of a pair. The packet suite
 checks contradictory metadata. PACKET-3a and 3b still need observed
 visibility cycles and next PCs for both branch outcomes.
+
+### SIMT-2 and SIMT-3 · Preserve guards with conflicting scalar ESIL
+
+A scalar assignment could bypass the SIMT adapter, deleting a call guard
+or replacing an opaque memory access. Route structured SIMT instructions
+through the adapter first. Scalar writes cannot kill an entry value on
+all lanes. Tests inject contradictory scalar effects into a call, load
+and unknown operations. These tests establish conservative lifting only.
+Fault behavior, post-transfer masks and barrier release remain unverified.

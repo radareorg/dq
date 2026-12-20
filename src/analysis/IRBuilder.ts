@@ -770,6 +770,14 @@ export class IRBuilder {
             inst.unlifted,
             insInfo.esil,
           );
+        } else if (inst.opex?.simt) {
+          // Scalar ESIL cannot establish lane participation. The adapter
+          // owns guards and opaque operations. Jumps use the CFG below.
+          if (!inst.isJump()) liftSimtEffects(insInfo, this.arch, inst);
+          if (
+            !inst.expr && !inst.isCall() && !inst.isJump() &&
+            !inst.isReturn() && inst.opcode !== IROpcode.Nop
+          ) inst.markUnimplemented();
         } else if (amdEffect) {
           inst.expr = amdEffect;
           if (
@@ -1039,10 +1047,6 @@ export class IRBuilder {
           if (opaque) inst.exprs = [opaque, inst.expr];
         }
 
-        if (inst.opex?.simt && !inst.expr && !insInfo.esil?.trim()) {
-          liftSimtEffects(insInfo, this.arch, inst);
-        }
-
         // A decoded native operation with no semantics must not allow old
         // register or memory values to propagate through it. Managed targets
         // and architecture-specific adapters can supply their own semantics.
@@ -1050,10 +1054,9 @@ export class IRBuilder {
           !managedInstructions && !inst.expr && !insInfo.esil?.trim() &&
           sparcEffects === undefined && !delayLift &&
           inst.opcode !== IROpcode.Nop &&
-          (inst.opex?.simt && !inst.isCall() && !inst.isReturn() &&
-              !inst.isJump() ||
-            /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
-              .test(String(insInfo.type ?? "")))
+          !inst.opex?.simt &&
+          /^(?:unk|unknown|load|store|mov|add|sub|mul|div|mod|and|or|xor|shl|shr|sar|not|neg|xchg|push|pop|trap)$/i
+            .test(String(insInfo.type ?? ""))
         ) {
           inst.markUnimplemented();
         }

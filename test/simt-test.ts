@@ -429,3 +429,39 @@ for (const type of ["trap", "ctrap"]) {
     type + " preserves an opaque exit only on participating lanes",
   );
 }
+
+{
+  // Deliberately conflicting scalar effects cannot erase thread guards.
+  const esil = "5,r2,=";
+  const call = lift(direct, { ...callOp, esil });
+  check(
+    call.conditionalCall instanceof RegisterExpression && !call.expr,
+    "scalar ESIL cannot bypass a guarded call",
+  );
+  const load = lift({ predicate: "p0", space: "global" }, {
+    type: "load",
+    bytes: "81090002040000002419100c00e21f00",
+    jump: undefined,
+    fail: undefined,
+    esil,
+  });
+  check(
+    instructionHasStateBarrier(load) &&
+      load.expr instanceof ConditionalEffectExpression,
+    "unverified device memory remains guarded and opaque",
+  );
+  for (const opcode of ["bar.sync", "vote", "shfl"]) {
+    const unknown = lift({ predicate: "p0" }, {
+      type: "unk",
+      opcode,
+      bytes: "00".repeat(16),
+      jump: undefined,
+      fail: undefined,
+      esil,
+    });
+    check(
+      instructionHasStateBarrier(unknown),
+      opcode + " text alone cannot establish lane participation",
+    );
+  }
+}
