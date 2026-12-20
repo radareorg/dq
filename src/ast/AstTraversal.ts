@@ -423,13 +423,15 @@ export function containsCall(
 /** Calls and device accesses must not be duplicated or removed as pure values. */
 export function containsObservableEffect(
   root: AstNode | readonly AstNode[] | undefined,
+  pureCall = (call: CallExpr) =>
+    call.callKind === "pure-intrinsic" || !!call.functionSummary?.effects,
+  observeLoads = false,
 ): boolean {
   return someAst(
     root,
     (node) =>
-      node instanceof CallExpr && node.callKind !== "pure-intrinsic" &&
-        !node.functionSummary?.effects ||
-      node instanceof MemExpr && !!node.hardwareRegister,
+      node instanceof CallExpr && !pureCall(node) ||
+      node instanceof MemExpr && (observeLoads || !!node.hardwareRegister),
   );
 }
 

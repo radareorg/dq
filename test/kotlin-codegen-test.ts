@@ -519,3 +519,25 @@ assert(
     );
   }
 }
+
+{
+  const array = call(
+    "__array_literal",
+    [call("produce", [], "static")],
+    "static",
+  );
+  array.arrayLiteral = true;
+  array.allocationType = "[I";
+  const text = new KotlinCodeGenerator().generateFunction(
+    fn("static.effects", [], [
+      new AssignmentNode(range, new VarRefExpr(range, "v1"), array),
+      new ExprStmtNode(range, call("after", [], "static")),
+    ], "void"),
+  );
+  assert(
+    "discarded array keeps element effects once",
+    text.split("produce()").length === 2 &&
+      text.indexOf("produce()") < text.indexOf("after()"),
+    text,
+  );
+}

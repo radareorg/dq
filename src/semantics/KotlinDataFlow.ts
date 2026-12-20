@@ -26,6 +26,7 @@ import {
 import {
   astChildren,
   childStatementLists,
+  containsObservableEffect,
   countAst,
   replaceVariableReads,
   rewriteExpressions,
@@ -153,14 +154,13 @@ export function countReads(node: AstNode, name: string): number {
 
 /** True for values without side effects (no calls, loads, or constructions). */
 export function isPureValue(node: AstNode | undefined): boolean {
-  if (!node) return true;
-  if (node instanceof CallExpr) {
-    return (
-      node.func === "__new_array" || node.arrayLiteral ||
-      node.func === "__string_template"
-    ) && node.args.every(isPureValue);
-  }
-  return node.kind !== AstKind.Deref && astChildren(node).every(isPureValue);
+  return !containsObservableEffect(
+    node,
+    (call) =>
+      call.func === "__new_array" || call.arrayLiteral === true ||
+      call.func === "__string_template",
+    true,
+  );
 }
 
 /**

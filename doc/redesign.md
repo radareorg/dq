@@ -794,6 +794,7 @@ change starts with a failing example or redundant code that can be removed.
 | 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
 | 5 | `AstTraversal` maintains separate child and writable slot walks. Handwritten walks have already missed catch clauses and mutated frozen metadata. | Compare visit order for read and rewrite walks on nested handlers, composite fields and switch guards. Reuse the child definitions and remove untyped parent access without allocating a new tree. |
 | 6 | `Simt.transferGuard` uses true for unconditional execution while `IRInstruction.conditionalCall` uses true for a missing predicate. | Test unconditional, guarded and unknown calls through lifting and argument recovery. Make the unknown case explicit at the boundary before extending lane semantics. |
+| 7 · In progress | Renderer audit. Share effects, JVM slots, managed call layouts, loop control flow, local facts and Vala types. | Check Kotlin monitor and default calls, post-hook invalidation and Swift runtime recovery independently. Keep language syntax in the generators. |
 
 ## 10. Decision log
 

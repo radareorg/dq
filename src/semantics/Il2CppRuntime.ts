@@ -27,6 +27,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  containsObservableEffect,
   forEachStatementList,
   replaceVariableReads,
   rewriteExpressions,
@@ -111,7 +112,7 @@ function isGuardBody(flag: string, statements: AstNode[]): boolean {
 
 /** Initializer values with no observable effect when dropped. */
 function isPureValue(node: AstNode | undefined): boolean {
-  return !!node && !someAst(node, (child) => child.kind === AstKind.Call);
+  return !!node && !containsObservableEffect(node, () => false);
 }
 
 /** Delete pure writes of variables that nothing reads anymore. */

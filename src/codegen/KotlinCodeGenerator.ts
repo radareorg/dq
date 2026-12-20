@@ -52,7 +52,7 @@ import {
   elseIfChain,
   returnGuardChain,
 } from "../ast/BranchPatterns.ts";
-import { astChildren } from "../ast/AstTraversal.ts";
+import { isPureValue } from "../semantics/KotlinDataFlow.ts";
 import {
   hasMethodFlag,
   isStaticCall,
@@ -828,7 +828,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     const previous = this.current.get(register);
     this.current.set(register, info);
     if (
-      this.pass === 2 && !this.readNames.has(info.name) && this.isPure(value)
+      this.pass === 2 && !this.readNames.has(info.name) && isPureValue(value)
     ) {
       return undefined;
     }
@@ -882,16 +882,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       default:
         return undefined;
     }
-  }
-
-  private isPure(node: AstNode | undefined): boolean {
-    if (!node) return true;
-    if (node instanceof CallExpr) {
-      return node.func === "__new_array" ||
-        node.arrayLiteral === true;
-    }
-    return node.kind !== AstKind.Deref &&
-      astChildren(node).every((child) => this.isPure(child));
   }
 
   /** `val x: String? = null` needs the type; `val x = 7` does not. */

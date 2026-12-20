@@ -59,6 +59,7 @@ import {
   dropSelfUpcasts,
   foldCopies,
   inlineSingleUseTemporaries,
+  isPureValue,
   type RegisterTypeTable,
   reuseCastLocals,
   substituteRegionConstants,
@@ -965,12 +966,17 @@ function dropPureStatements(fn: FunctionNode): void {
   for (const list of lists) {
     for (let index = 0; index < list.length; index++) {
       const stmt = list[index];
-      if (stmt.kind !== AstKind.ExprStmt) continue;
-      const method = callMethod((stmt as ExprStmtNode).expr);
+      if (!(stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr)) {
+        continue;
+      }
+      const method = callMethod(stmt.expr);
       if (!method) continue;
       const pure = /^java\.lang\.(?:Double|Float)$/.test(method.owner) &&
         /^(?:isNaN|isInfinite|compare)$/.test(method.name);
-      if (pure) {
+      if (
+        pure &&
+        stmt.expr.args.every(isPureValue)
+      ) {
         list.splice(index, 1);
         index--;
       }
