@@ -431,20 +431,26 @@ export class ExprMapper {
     if (expr instanceof MemoryExpression) {
       // Build an address expression from IRMemoryRef {base, index, scale, offset}
       const mr = expr.memref;
-      if (mr.symbol) {
-        if (!mr.base && !mr.index && mr.addressMask === undefined) {
-          const global = this.globalMemory(mr, mr.offset, range);
-          if (global) return global;
-        }
+      if (
+        (mr.symbol || mr.hardwareRegister) && !mr.base && !mr.index &&
+        mr.addressMask === undefined
+      ) {
+        const global = !mr.hardwareRegister &&
+          this.globalMemory(mr, mr.offset, range);
+        if (global) return global;
         const memory = new MemExpr(
           range,
           new ConstExpr(range, mr.offset),
           this.memoryValueType(mr),
         );
+        memory.hardwareRegister = mr.hardwareRegister;
         memory.symbol = mr.symbol;
         return memory;
       }
-      if (mr.addressMask !== undefined || mr.indexSignedBits !== undefined) {
+      if (
+        mr.addressMask !== undefined || mr.indexSignedBits !== undefined ||
+        mr.hardwareRegister
+      ) {
         let address: IRExpression = mr.base
           ? new RegisterExpression(mr.base)
           : new ConstantExpression(new IRConstant(0, 64));
@@ -548,8 +554,7 @@ export class ExprMapper {
         const bits = mr.sizeUnit === "bytes"
           ? (mr.size ?? 0) * 8
           : mr.size ?? 0;
-        const hardware = mr.hardwareRegister ??
-          this.ctx.r2?.getHardwareRegisterAt?.(absolute, bits);
+        const hardware = this.ctx.r2?.getHardwareRegisterAt?.(absolute, bits);
         if (hardware) {
           const memory = new MemExpr(
             range,

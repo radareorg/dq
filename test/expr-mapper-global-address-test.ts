@@ -78,6 +78,24 @@ function assert(name: string, ok: boolean): void {
     "indexed stores retain their destination",
     table.mapExpr(indexed, true) instanceof MemExpr,
   );
+  indexed.memref.symbol = "table";
+  const dynamic = table.mapExpr(indexed);
+  assert(
+    "a symbol cannot erase a dynamic address",
+    dynamic instanceof MemExpr && dynamic.expr instanceof BinaryExpr,
+  );
+  indexed.memref.hardwareRegister = {
+    name: "STATUS",
+    address: 0x40000,
+    bits: 64,
+    fields: [],
+  };
+  const device = table.mapExpr(indexed);
+  assert(
+    "a dynamic device read keeps its effect",
+    device instanceof MemExpr &&
+      device.hardwareRegister === indexed.memref.hardwareRegister,
+  );
   const mapper = new ExprMapper({
     r2: testClient({ getObjCSelectorAt: (addr) => "selector" + addr }),
     currentInsts: [assign(4, 16), assign(8, 24), use],

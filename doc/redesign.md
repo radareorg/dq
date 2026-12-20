@@ -3628,3 +3628,9 @@ Xtensa, packet and register definition checks pass.
 When reaching definitions freezes a memory base, resolve it at its read
 address. A frozen entry input cannot acquire a later constant. Reject
 invalid offsets and nonnumeric bases before querying metadata.
+
+### Carry device effects through address mapping
+
+Fixed symbols apply only to fixed addresses. Keep base, index and mask
+for dynamic references and preserve device metadata even when an access
+also has a symbol or its address cannot be folded.
