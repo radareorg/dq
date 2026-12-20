@@ -307,3 +307,34 @@ await check(
   1,
   "REFUTED preserve",
 );
+const countdown = "hex://6000003400040051e0ffff35c0035fd6";
+const counter = {
+  address: 4,
+  maxVisits: 4,
+  invariant: ["w0 > 0", "w0 <= in.w0"],
+};
+await check(
+  "loop terminates",
+  countdown,
+  { bits: 32, requires: ["w0 <= 4"], loops: [counter], returns: "0" },
+  0,
+  "PROVED returns 0",
+);
+await check(
+  "loop bound fails",
+  countdown,
+  { bits: 32, requires: ["w0 <= 5"], loops: [counter], returns: "0" },
+  2,
+  "loop visit bound exceeded",
+);
+await check(
+  "loop invariant fails later",
+  countdown,
+  {
+    bits: 32,
+    requires: ["w0 == 4"],
+    loops: [{ ...counter, invariant: ["w0 == 4"] }],
+  },
+  1,
+  "REFUTED at 0x4",
+);

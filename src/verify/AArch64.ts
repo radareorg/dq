@@ -35,7 +35,14 @@ export interface Snapshot {
   after?: string[];
 }
 
+export interface LoopChecks {
+  limits: Map<number, number>;
+  excess: string[];
+}
+
 interface State {
+  counts: Map<number, number>;
+  depth: number;
   regs: string[];
   guard: string;
   // Operands of the last CMP. Other flag writers are unsupported.
@@ -76,6 +83,7 @@ export function execute(
   definitions: string[],
   sites?: ReadonlyMap<number, Snapshot[]>,
   bounds?: Bounds,
+  loops?: LoopChecks,
 ) {
   const exits: State[] = [];
   let steps = 0;
@@ -88,8 +96,19 @@ export function execute(
   function walk(pc: number, state: State, seen: Set<number>) {
     while (true) {
       const where = " at 0x" + pc.toString(16);
+      const limit = loops?.limits.get(pc);
+      if (limit !== undefined && loops) {
+        const count = state.counts.get(pc) ?? 0;
+        if (count >= limit) {
+          // Every cut edge is a proof obligation, never an assumed exit.
+          loops.excess.push(state.guard);
+          return;
+        }
+        state.counts.set(pc, count + 1);
+        seen.clear();
+      }
       if (seen.has(pc)) throw Error("loop" + where);
-      if (++steps > 2048 || seen.size >= 256 || exits.length >= 128) {
+      if (++steps > 2048 || state.depth++ >= 256 || exits.length >= 128) {
         throw Error("execution limit" + where);
       }
       seen.add(pc);
@@ -134,6 +153,7 @@ export function execute(
         const target = pc + ((word << 8) >> 13) * 4;
         walk(target, {
           ...state,
+          counts: new Map(state.counts),
           regs: [...state.regs],
           guard: `(and ${state.guard} ${take})`,
         }, new Set(seen));
@@ -196,7 +216,12 @@ export function execute(
       pc += 4;
     }
   }
-  walk(entry, { regs: [...regs], guard: "true" }, new Set());
+  walk(
+    entry,
+    { counts: new Map(), depth: 0, regs: [...regs], guard: "true" },
+    new Set(),
+  );
+  if (!exits.length) throw Error("no terminating path");
   return regs.map((_, i) =>
     exits.slice(1).reduce(
       (v, e) => `(ite ${e.guard} ${e.regs[i]} ${v})`,

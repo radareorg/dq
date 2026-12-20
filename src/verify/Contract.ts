@@ -3,6 +3,7 @@ import {
   bv,
   execute,
   inputs as registers,
+  type LoopChecks,
   type Snapshot,
   view,
 } from "./AArch64.ts";
@@ -10,6 +11,11 @@ import {
 export interface Contract {
   bits: 32 | 64;
   abi?: "aapcs64";
+  loops?: {
+    address: number | string;
+    maxVisits: number;
+    invariant: string[];
+  }[];
   memory?: string[];
   requires?: string[];
   expects?: string[];
@@ -131,11 +137,18 @@ export function queries(
   entry: number,
   c: Contract,
 ): Query[] {
-  const { bits, requires = [], expects = [], independent = [], at = [] } = c;
+  const {
+    bits,
+    requires = [],
+    expects = [],
+    independent = [],
+    at: points = [],
+    loops = [],
+  } = c;
   if (
     ![32, 64].includes(bits) || !Array.isArray(requires) ||
     !Array.isArray(expects) || !Array.isArray(independent) ||
-    !Array.isArray(at) ||
+    !Array.isArray(points) || !Array.isArray(loops) ||
     Object.keys(c).some((k) =>
       ![
         "bits",
@@ -146,12 +159,25 @@ export function queries(
         "at",
         "memory",
         "abi",
+        "loops",
       ]
         .includes(
           k,
         )
     )
   ) throw Error("invalid contract");
+  const loopChecks: LoopChecks = { limits: new Map(), excess: [] };
+  const at = [...points];
+  for (const loop of loops) {
+    const { address, maxVisits, invariant } = loop;
+    if (
+      Object.keys(loop).length !== 3 || !Number.isInteger(maxVisits) ||
+      maxVisits < 1 || maxVisits > 64 || !Array.isArray(invariant) ||
+      !invariant.length || loopChecks.limits.has(Number(address))
+    ) throw Error("invalid loop contract");
+    loopChecks.limits.set(Number(address), maxVisits);
+    at.push({ address, before: invariant });
+  }
   if (
     !expects.length && c.returns === undefined && !independent.length &&
     !at.length && c.abi === undefined
@@ -201,7 +227,16 @@ export function queries(
     }
     sites.set(Number(address), []);
   }
-  const output = execute(code, entry, inputs, "v", defs, sites, bounds);
+  const output = execute(
+    code,
+    entry,
+    inputs,
+    "v",
+    defs,
+    sites,
+    bounds,
+    loopChecks,
+  );
   const assumptions = (initial: string[]) =>
     requires.map((s) => `(assert ${expression(s, bits, initial)})`);
   defs.push(...assumptions(inputs));
@@ -212,6 +247,15 @@ export function queries(
     ...query("requires", defs),
     requireSat: "unsatisfiable requires",
   }];
+  if (loopChecks.excess.length) {
+    result.push({
+      ...query("loop visit bound", [
+        ...defs,
+        `(assert ${disjoin(loopChecks.excess)})`,
+      ]),
+      requireUnsat: "loop visit bound exceeded",
+    });
+  }
   if (bounds.violations.length) {
     result.push({
       ...query("memory coverage", [
@@ -286,7 +330,16 @@ export function queries(
       `(declare-const other (_ BitVec ${bits}))`,
       ...assumptions(second),
     ];
-    const alternate = execute(code, entry, second, "u", lines);
+    const alternate = execute(
+      code,
+      entry,
+      second,
+      "u",
+      lines,
+      undefined,
+      undefined,
+      { limits: loopChecks.limits, excess: [] },
+    );
     lines.push(
       `(assert (distinct ${view(output[sink], bits)} ${
         view(alternate[sink], bits)

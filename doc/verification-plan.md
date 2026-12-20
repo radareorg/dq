@@ -8,7 +8,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] JavaScript and full CFabric plugin commands
 - [x] Memory and pointer contracts for aligned 64-bit cells
 - [x] Stack and callee-saved registers
-- [ ] Loop invariants and termination
+- [x] Loop invariants and termination under proved finite visit bounds
 - [ ] Interprocedural contracts
 - [ ] Shared integer semantics and a second architecture
 - [ ] Automatic contract inference
@@ -38,3 +38,22 @@ metadata and platform-specific X18 rules. Use `sp` and `in.sp` in 64-bit
 expressions. For a 16-byte frame with a saved register at its bottom,
 declare `"memory":["sp - 16"]`. SP-based accesses require 16-byte SP
 alignment. Immediate ADD/SUB support SP. Paired saves are unsupported.
+
+## Loops
+
+For a countdown with a zero guard, a decrement at 4 and a back edge
+while nonzero, check the following contract against
+`hex://6000003400040051e0ffff35c0035fd6` at address 0.
+
+```json
+{"bits":32,"requires":["w0 <= 4"],"loops":[
+  {"address":4,"maxVisits":4,"invariant":["w0 > 0","w0 <= in.w0"]}
+],"returns":"0"}
+```
+
+The invariant holds before every reachable visit, including the first.
+The checker asks whether any permitted input can exceed the visit bound.
+Only an unsatisfiable answer allows the proof to proceed. Increasing the
+precondition to five gives INCONCLUSIVE. Bounds are 1–64 per header per
+execution. Existing path and instruction limits apply. This is exhaustive
+bounded verification, with no induction over arbitrary iteration counts.
