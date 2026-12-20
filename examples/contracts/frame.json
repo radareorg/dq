@@ -1,0 +1,8 @@
+{
+  "bits": 64,
+  "abi": "aapcs64",
+  "memory": ["sp - 16", "sp - 8"],
+  "calls": [{ "address": "0x14", "returns": "x0 + 1" }],
+  "returns": "x0 + 1",
+  "expects": ["m0 == in.x29", "m1 == in.x30"]
+}

@@ -1,0 +1,8 @@
+{
+  "bits": 32,
+  "requires": ["w0 <= 4"],
+  "loops": [
+    { "address": 4, "maxVisits": 4, "invariant": ["w0 > 0", "w0 <= in.w0"] }
+  ],
+  "returns": "0"
+}

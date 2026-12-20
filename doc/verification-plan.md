@@ -15,6 +15,25 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Automatic return contract inference for arithmetic leaves
 - [x] Decompiler equivalence for single modular integer return expressions
 
+## Try the combined checks
+
+After [selecting radius2](contracts.md#build-and-select-radius2), run
+these from the repository root.
+
+```sh
+src/verify/main.ts hex://fd7bbfa9fd03009103000094fd7bc1a8c0035fd600040091c0035fd6 0 examples/contracts/frame.json
+src/verify/main.ts hex://6000003400040051e0ffff35c0035fd6 0 examples/contracts/countdown.json
+src/verify/main.ts hex://1305150067800000 0 examples/contracts/rv64.json
+```
+
+The [frame example](../examples/contracts/frame.json) saves X29 and X30,
+calls an increment helper at 0x14, then restores the frame and returns.
+It checks both saved words, the helper, the caller's result and preserved
+registers. In r2 use `af;af @ 0x14;pdqv examples/contracts/frame.json`.
+The [countdown](../examples/contracts/countdown.json) checks every visit
+to the decrement. The [RV64 example](../examples/contracts/rv64.json)
+also checks that X11 cannot affect the return value.
+
 ## Memory
 
 In a 64-bit contract, declare `"memory":["x0","x1 + 8"]`. Each expression

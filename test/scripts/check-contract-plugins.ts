@@ -5,13 +5,13 @@ const inc = "examples/contracts/increment.json";
 for (
   const host of [["-i", bundle], ...(library ? [["-c", "L " + library]] : [])]
 ) {
-  const run = (command: string, bytes = "00040011c0035fd6") => {
+  const run = (command: string, bytes = "00040011c0035fd6", arch = "arm") => {
     const result = new Deno.Command(r2, {
       args: [
         "-NN",
         "-q",
         "-a",
-        "arm",
+        arch,
         "-b",
         "64",
         ...host,
@@ -38,6 +38,30 @@ for (
   if (!changed.includes("REFUTED decompiled 32-bit AST returns (w0 + 2)")) {
     throw Error(changed);
   }
+  const frame = run(
+    "af @ 0x14;pdqv examples/contracts/frame.json",
+    "fd7bbfa9fd03009103000094fd7bc1a8c0035fd600040091c0035fd6",
+  );
+  if (
+    !frame.includes("PROVED call 0x14") || !frame.includes("PROVED preserve") ||
+    !frame.includes("PROVED expects m1")
+  ) throw Error(frame);
+  const countdown = run(
+    "pdqv examples/contracts/countdown.json",
+    "6000003400040051e0ffff35c0035fd6",
+  );
+  if (
+    !countdown.includes("PROVED at 0x4 before") ||
+    !countdown.includes("PROVED returns 0")
+  ) throw Error(countdown);
+  const rv = run(
+    "pdqv examples/contracts/rv64.json",
+    "1305150067800000",
+    "riscv",
+  );
+  if (
+    !rv.includes("PROVED returns x10 + 1") || !rv.includes("PROVED independent")
+  ) throw Error(rv);
   const raw = JSON.parse(run("pdqvs examples/contracts/wrap.smt2"));
   if (raw.status !== "sat" || raw.model.x !== "0xff") {
     throw Error("missing wrap model");

@@ -1,0 +1,6 @@
+{
+  "arch": "rv64",
+  "bits": 64,
+  "returns": "x10 + 1",
+  "independent": [{ "source": "x11", "sink": "x10" }]
+}
