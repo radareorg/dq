@@ -42,40 +42,70 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-for (const priorDefinition of [false, true]) {
+{
   const range: [number, number] = [0x1000, 0x1004];
   const register = () => new VarRefExpr(range, "r6");
   const arch = ArchModel.fromRegisterProfile({
     alias_info: [{ role_str: "A0", reg: "r6" }],
     reg_info: [{ name: "r6", size: 32, offset: 0, type_str: "gpr" }],
   });
-  const statements: AstNode[] = [
-    ...(priorDefinition
-      ? [new AssignmentNode(range, register(), new ConstExpr(range, 5))]
-      : []),
-    new IfNode(
-      range,
-      new VarRefExpr(range, "condition"),
-      new BlockNode(range, [
-        new AssignmentNode(range, register(), new ConstExpr(range, 7)),
-      ]),
-    ),
-    new ReturnNode(range, register()),
-  ];
-  new AstFixup().renameInputRegisters(statements, [{
-    name: "input",
-    storage: "r6",
-    type: TypeInfo.integer(32),
-  }], arch);
-  const first = statements[0];
-  const capturesInput = first instanceof AssignmentNode &&
-    first.value instanceof VarRefExpr && first.value.name === "input";
-  assert(
-    priorDefinition
-      ? "conditional writes retain a prior definition without recapturing the parameter"
-      : "conditional writes initialize storage for the untouched input path",
-    capturesInput !== priorDefinition,
+  const address = new AssignmentNode(
+    range,
+    register(),
+    new ConstExpr(range, 5),
   );
+  const store = new AssignmentNode(range, register(), new ConstExpr(range, 7));
+  store.indirectStore = true;
+  const indirect = [address, store];
+  const fixup = new AstFixup();
+  fixup.removeUnreadRegisterAssignments(indirect, arch);
+  fixup.removeOverwrittenRegisterAssignments(indirect, arch);
+  assert(
+    "by-reference stores read the address and survive register cleanup",
+    indirect.length === 2,
+  );
+  assert(
+    "backward liveness keeps the address of a by-reference store",
+    new PrologueEpilogueFilter(arch).reduceToMeaningful(indirect).length === 2,
+  );
+  const load = new MemExpr(range, register());
+  load.hardwareRegister = { name: "STATUS", address: 5, bits: 32, fields: [] };
+  assert(
+    "a standalone device read is observable",
+    new PrologueEpilogueFilter(arch).reduceToMeaningful([
+      address,
+      new ExprStmtNode(range, load),
+    ]).length === 2,
+  );
+  for (const priorDefinition of [false, true]) {
+    const statements: AstNode[] = [
+      ...(priorDefinition
+        ? [new AssignmentNode(range, register(), new ConstExpr(range, 5))]
+        : []),
+      new IfNode(
+        range,
+        new VarRefExpr(range, "condition"),
+        new BlockNode(range, [
+          new AssignmentNode(range, register(), new ConstExpr(range, 7)),
+        ]),
+      ),
+      new ReturnNode(range, register()),
+    ];
+    new AstFixup().renameInputRegisters(statements, [{
+      name: "input",
+      storage: "r6",
+      type: TypeInfo.integer(32),
+    }], arch);
+    const first = statements[0];
+    const capturesInput = first instanceof AssignmentNode &&
+      first.value instanceof VarRefExpr && first.value.name === "input";
+    assert(
+      priorDefinition
+        ? "conditional writes retain a prior definition without recapturing the parameter"
+        : "conditional writes initialize storage for the untouched input path",
+      capturesInput !== priorDefinition,
+    );
+  }
 }
 
 {

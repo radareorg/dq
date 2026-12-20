@@ -3582,3 +3582,10 @@ input on every path.
 If a guarded arm writes an argument, a scan must keep the register at the
 join. An older constant describes only the skipped path. Entry liveness
 and argument recovery now use the same nested write traversal.
+
+### Protect indirect stores and device reads in AST cleanup
+
+A variable-shaped by-reference store consumes its address. Treat it as
+observable and exclude it from ordinary register writes, branch folding
+and substitution. Standalone device reads also survive reduction. Opaque
+and system calls remain observable regardless of a purity hint.

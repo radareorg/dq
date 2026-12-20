@@ -155,8 +155,8 @@ export class AstFixup {
           !(second.target instanceof VarRefExpr) ||
           arch.argumentIndex(first.target.name) < 0 ||
           !arch.sameRegister(first.target.name, second.target.name) ||
-          containsObservableEffect(first.value) ||
-          containsObservableEffect(second.value)
+          containsObservableEffect(first) ||
+          containsObservableEffect(second)
         ) {
           continue;
         }
@@ -342,6 +342,10 @@ export class AstFixup {
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
           assignment.value = substitute(assignment.value);
+          if (assignment.indirectStore) {
+            values.clear();
+            continue;
+          }
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
@@ -464,7 +468,7 @@ export class AstFixup {
         if (
           !(stmt instanceof AssignmentNode ||
             stmt instanceof VariableDeclNode) ||
-          containsObservableEffect(stmt) || containsStateBarrier(stmt)
+          containsObservableEffect(stmt)
         ) {
           overwritten.clear();
           continue;
@@ -641,6 +645,10 @@ export class AstFixup {
           const assignment = stmt as AssignmentNode;
           assignment.value = substitute(assignment.value);
           const target = assignment.target;
+          if (assignment.indirectStore) {
+            finishStatement();
+            continue;
+          }
           if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
             // A pure parameter reference (directly, or an argument register
             // that resolves to one) is stable; anything else clobbers.
@@ -873,7 +881,7 @@ export class AstFixup {
       if (!(assignment.target instanceof VarRefExpr)) continue;
       const name = assignment.target.name;
       if (
-        !arch.isRegister(name) || containsObservableEffect(assignment.value)
+        !arch.isRegister(name) || containsObservableEffect(assignment)
       ) {
         continue;
       }

@@ -326,12 +326,13 @@ export function someAst(
 export function containsStateBarrier(
   root: AstNode | readonly AstNode[] | undefined,
 ): boolean {
-  return someAst(
-    root,
-    (node) =>
-      node instanceof CallExpr &&
-      (node.callKind === "opaque-effect" || node.callKind === "system-effect"),
-  );
+  return someAst(root, isStateBarrier);
+}
+
+function isStateBarrier(node: AstNode): boolean {
+  return node instanceof CallExpr &&
+    (node.callKind === "opaque-effect" || node.callKind === "system-effect" ||
+      node.machineClobbers === "all");
 }
 
 export function isExpressionNode(node: AstNode): node is ExprNode {
@@ -391,7 +392,8 @@ export function containsObservableEffect(
   return someAst(
     root,
     (node) =>
-      node instanceof CallExpr && !pureCall(node) ||
+      node instanceof CallExpr && (isStateBarrier(node) || !pureCall(node)) ||
+      node instanceof AssignmentNode && !!node.indirectStore ||
       node instanceof MemExpr && (observeLoads || !!node.hardwareRegister),
   );
 }
@@ -435,7 +437,10 @@ export interface VariableWrite {
 
 /** Plain local/register write represented by an assignment or declaration. */
 export function variableWrite(node: AstNode): VariableWrite | undefined {
-  if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
+  if (
+    node instanceof AssignmentNode && !node.indirectStore &&
+    node.target instanceof VarRefExpr
+  ) {
     return { name: node.target.name, value: node.value };
   }
   return node instanceof VariableDeclNode
@@ -457,7 +462,8 @@ export function variableReads(
   walkAst(root, (node, parent, key) => {
     if (
       node instanceof VarRefExpr && (!name || node.name === name) &&
-      !(parent instanceof AssignmentNode && key === "target") &&
+      !(parent instanceof AssignmentNode && key === "target" &&
+        !parent.indirectStore) &&
       !(parent && tupleTargets.has(parent))
     ) {
       reads.push(node);
@@ -475,7 +481,8 @@ export function variableReadNames(
   const read = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
     if (
       node instanceof VarRefExpr &&
-      !(parent instanceof AssignmentNode && key === "target") &&
+      !(parent instanceof AssignmentNode && key === "target" &&
+        !parent.indirectStore) &&
       !(parent && tupleTargets?.has(parent))
     ) names.add(node.name);
   };

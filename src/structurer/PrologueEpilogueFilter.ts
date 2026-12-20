@@ -2046,14 +2046,11 @@ export class PrologueEpilogueFilter {
     const targetName = this.assignmentTargetName(assignment);
     if (targetName) this.killWrite(targetName, live);
 
-    if (assignment.target.kind !== AstKind.VarRef) {
-      this.collectReadNames(assignment.target, live);
-    }
-    this.collectReadNames(assignment.value, live);
+    this.collectReadNames(assignment, live);
   }
 
   private assignmentTargetName(assignment: AssignmentNode): string | undefined {
-    return assignment.target instanceof VarRefExpr
+    return !assignment.indirectStore && assignment.target instanceof VarRefExpr
       ? assignment.target.name
       : undefined;
   }
@@ -2061,7 +2058,8 @@ export class PrologueEpilogueFilter {
   private isMeaningfulStatement(stmt: AstNode): boolean {
     if (stmt.kind === AstKind.ExprStmt) {
       const expr = (stmt as ExprStmtNode).expr;
-      return !!expr && expr.kind === AstKind.Call;
+      return !!expr &&
+        (expr.kind === AstKind.Call || containsObservableEffect(expr));
     }
     return (
       stmt.kind === AstKind.Return ||
@@ -2320,14 +2318,9 @@ export class PrologueEpilogueFilter {
       for (const stmt of list) {
         if (stmt.kind === AstKind.Assignment) {
           const a = stmt as AssignmentNode;
-          const self = a.target.kind === AstKind.VarRef
-            ? (a.target as VarRefExpr).name
-            : undefined;
+          const self = this.assignmentTargetName(a);
           const here = new Set<string>();
-          this.collectReadNames(a.value, here);
-          if (a.target.kind !== AstKind.VarRef) {
-            this.collectReadNames(a.target, here);
-          }
+          this.collectReadNames(a, here);
           const consumesPriorTarget = containsObservableEffect(a.value);
           for (const n of here) {
             if (n !== self || consumesPriorTarget) reads.add(n);
