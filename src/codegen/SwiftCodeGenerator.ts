@@ -48,15 +48,13 @@ import {
 import { swiftSourceType } from "../semantics/SwiftTypes.ts";
 import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
 import {
-  swiftMetadataAccessorType,
-  swiftMetadataCacheType,
-  swiftValueWitnessField,
+  swiftMetadataCallType,
+  swiftRuntimeValues,
 } from "../semantics/SwiftRuntime.ts";
 import {
   hasLoopContinue,
   statementSequence,
   statementTerminates,
-  walkAst,
 } from "../ast/AstTraversal.ts";
 import {
   functionAttributeNotes,
@@ -73,11 +71,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
   private continueLabel: string | undefined;
   /** True while rendering a function whose return type is Bool. */
   private returnIsBool = false;
-  /** Variables holding type metadata (from `T.metadataAccessor`). */
-  private metadataVars = new Map<string, string>();
-  /** Variables holding a value witness table: name -> described type. */
-  private witnessVars = new Map<string, string>();
-  private witnessFunctions = new Map<string, string>();
+  private runtime?: ReturnType<typeof swiftRuntimeValues>;
   /** True while rendering a `Bool?` function: 0/1/2 are false/true/nil. */
   private returnIsOptionalBool = false;
 
@@ -86,6 +80,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
     private humanizeSymbols = true,
     readonly recompile = false,
     private mangledName?: (address: number) => string | undefined,
+    private pointerBits = 64,
   ) {}
 
   private module?: string;
@@ -115,9 +110,6 @@ export class SwiftCodeGenerator implements CodeGenerator {
 
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
-    this.metadataVars.clear();
-    this.witnessVars.clear();
-    this.witnessFunctions.clear();
     const free = this.freeFunction(fn.addrRange[0]);
     this.module = free?.path[0];
     const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
@@ -239,153 +231,24 @@ export class SwiftCodeGenerator implements CodeGenerator {
       : out;
   }
 
-  private forgetRuntimeValue(name: string): void {
-    this.metadataVars.delete(name);
-    this.witnessVars.delete(name);
-    this.witnessFunctions.delete(name);
-  }
-
-  private writtenName(node: AstNode): string | undefined {
-    if (node instanceof VariableDeclNode) return node.name;
-    if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
-      return node.target.name;
-    }
-  }
-
-  // Read the RHS in the incoming environment, including r = *(r + offset).
-  // Only install the new definition once this statement has been rendered.
-  private defineRuntimeValue(stmt: AstNode, name: string): void {
-    const value =
-      (stmt instanceof VariableDeclNode
-        ? stmt.initializer
-        : (stmt as AssignmentNode).value) as ExprNode | undefined;
-    const metadata = value && this.metadataOf(value);
-    const witness = value && this.witnessTableOf(value);
-    const address = value && this.derefAddress(value);
-    let fn = value instanceof VarRefExpr
-      ? this.witnessFunctions.get(value.name)
-      : undefined;
-    if (address && address[1] >= 0 && (address[1] < 64 || address[1] >= 88)) {
-      const type = this.witnessTableOf(address[0]);
-      const field = swiftValueWitnessField(address[1]);
-      if (type && field) fn = `valueWitnesses(${type}.self).${field}`;
-    }
-    this.forgetRuntimeValue(name);
-    if (metadata) this.metadataVars.set(name, metadata);
-    if (witness) this.witnessVars.set(name, witness);
-    if (fn) this.witnessFunctions.set(name, fn);
-  }
-
-  /** Type whose metadata `expr` evaluates to. */
-  private metadataOf(expr: ExprNode): string | undefined {
-    if (expr.kind === AstKind.Call) {
-      const call = expr as CallExpr;
-      return call.callee ? undefined : this.metadataCallType(call);
-    }
-    if (expr.kind === AstKind.VarRef) {
-      return this.metadataVars.get((expr as VarRefExpr).name);
-    }
-    return undefined;
-  }
-
-  /** Type returned by a metadata accessor or mangled-name instantiation. */
-  private metadataCallType(call: CallExpr): string | undefined {
-    const accessor = swiftMetadataAccessorType(call.func);
-    if (accessor) return accessor;
-    if (!/instantiateConcreteTypeFromMangledName/.test(call.func)) {
-      return undefined;
-    }
-    let cache = call.args[0];
-    if (
-      cache?.kind === AstKind.Unary && String((cache as UnaryExpr).op) === "&"
-    ) cache = (cache as UnaryExpr).operand as ExprNode;
-    return cache?.kind === AstKind.VarRef
-      ? swiftMetadataCacheType((cache as VarRefExpr).name)
-      : undefined;
-  }
-
-  /** `*(metadata - 8)` is the value witness table of the metadata's type. */
-  private witnessTableOf(expr: ExprNode): string | undefined {
-    if (expr.kind === AstKind.VarRef) {
-      return this.witnessVars.get((expr as VarRefExpr).name);
-    }
-    const address = this.derefAddress(expr);
-    if (!address) return undefined;
-    const [base, offset] = address;
-    return offset === -8 ? this.metadataOf(base) : undefined;
-  }
-
-  /** `(base + offset)` of a dereference, or undefined. */
-  private derefAddress(expr: ExprNode): [ExprNode, number] | undefined {
-    let inner: ExprNode | undefined;
-    if (expr.kind === AstKind.Deref) inner = (expr as MemExpr).expr;
-    else if (
-      expr.kind === AstKind.Unary && String((expr as UnaryExpr).op) === "*"
-    ) inner = (expr as UnaryExpr).operand as ExprNode;
-    if (!inner) return undefined;
-    if (inner.kind !== AstKind.Binary) return [inner, 0];
-    const b = inner as BinaryExpr;
-    const sign = String(b.op) === "+" ? 1 : String(b.op) === "-" ? -1 : 0;
-    if (!sign || b.right.kind !== AstKind.Const) return undefined;
-    const value = Number((b.right as ConstExpr).value);
-    return Number.isSafeInteger(value)
-      ? [b.left as ExprNode, sign * value]
-      : undefined;
-  }
-
-  /** Swift spelling of a metadata or value-witness load, if it is one. */
-  private runtimeLoad(expr: ExprNode): string | undefined {
-    const address = this.derefAddress(expr);
-    if (!address) return undefined;
-    const [base, offset] = address;
-    const type = offset === -8 ? this.metadataOf(base) : undefined;
-    if (type) return `valueWitnesses(${type}.self)`;
-    if (base.kind === AstKind.VarRef) {
-      const name = (base as VarRefExpr).name;
-      const field = this.witnessVars.has(name)
-        ? swiftValueWitnessField(offset)
-        : undefined;
-      if (field) return `${name}.${field}`;
-    }
-    return undefined;
+  private runtimeLoad(expr: ExprNode) {
+    const value = this.runtime?.get(expr);
+    if (!value) return;
+    const table = `valueWitnesses(${value.type}.self)`;
+    if (value.kind === "table") return table;
+    if ("field" in value) return `${value.base ?? table}.${value.field}`;
   }
 
   public generateBlock(block: BlockNode, indentLevel: number): string {
-    const outer = [this.metadataVars, this.witnessVars, this.witnessFunctions];
-    this.metadataVars = new Map(this.metadataVars);
-    this.witnessVars = new Map(this.witnessVars);
-    this.witnessFunctions = new Map(this.witnessFunctions);
-    let out = "";
-    for (const stmt of block.statements) {
-      if (
-        stmt instanceof IfNode || stmt instanceof LoopNode ||
-        stmt instanceof SwitchNode || stmt instanceof TryNode ||
-        stmt instanceof BlockNode
-      ) {
-        const writes = new Set<string>();
-        walkAst(stmt, (n) => {
-          const name = this.writtenName(n);
-          if (name) writes.add(name);
-        });
-        // Back edges can reach the first read, and a join can see either arm.
-        if (stmt instanceof LoopNode) {
-          for (const name of writes) this.forgetRuntimeValue(name);
-        }
-        out += this.generateStatement(stmt, indentLevel) + "\n";
-        for (const name of writes) this.forgetRuntimeValue(name);
-      } else {
-        out += this.generateStatement(stmt, indentLevel) + "\n";
-        const name = this.writtenName(stmt);
-        if (name) this.defineRuntimeValue(stmt, name);
-        if (stmt instanceof LabelNode || stmt instanceof GotoNode) {
-          this.metadataVars.clear();
-          this.witnessVars.clear();
-          this.witnessFunctions.clear();
-        }
-      }
+    const outer = this.runtime;
+    this.runtime ??= swiftRuntimeValues(block, this.pointerBits);
+    try {
+      return block.statements.map((stmt) =>
+        this.generateStatement(stmt, indentLevel) + "\n"
+      ).join("");
+    } finally {
+      this.runtime = outer;
     }
-    [this.metadataVars, this.witnessVars, this.witnessFunctions] = outer;
-    return out;
   }
 
   public generateStatement(node: AstNode, indentLevel: number): string {
@@ -859,11 +722,13 @@ export class SwiftCodeGenerator implements CodeGenerator {
         // A register call target is an indirect dispatch through a loaded
         // function pointer; mark it as a call through the pointer.
         if (isRegisterCallTarget(n.func)) {
-          const witness = this.witnessFunctions.get(n.func);
-          return witness ? `${witness}(${args})` : `(*${n.func})(${args})`;
+          const witness = this.runtime?.get(n);
+          return witness?.kind === "function"
+            ? `valueWitnesses(${witness.type}.self).${witness.field}(${args})`
+            : `(*${n.func})(${args})`;
         }
         // Metadata accessors take a request and return `T.self`.
-        const metadata = this.metadataCallType(n);
+        const metadata = swiftMetadataCallType(n);
         if (metadata) return `${metadata}.self`;
         if (n.branchTargets?.length) {
           const targets = n.branchTargets.map((target) =>

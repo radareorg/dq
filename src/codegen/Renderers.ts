@@ -115,6 +115,7 @@ const RENDERERS: Record<
     client: Radare2Client,
     options: AnalysisOptions,
     bindings?: ValaBindings,
+    pointerBits?: number,
   ) => CodeGenerator
 > = {
   c: (humanize, client, options) =>
@@ -125,11 +126,12 @@ const RENDERERS: Record<
     ),
   objc: (humanize) => new ObjectiveCCodeGenerator(humanize),
   python: () => new PythonCodeGenerator(),
-  swift: (humanize, client, options) =>
+  swift: (humanize, client, options, _bindings, pointerBits) =>
     new SwiftCodeGenerator(
       humanize,
       options.recompile,
       client.getMangledName?.bind(client),
+      pointerBits,
     ),
   go: (humanize, _client, options) =>
     new GoCodeGenerator(humanize, options.recompile),
@@ -172,6 +174,7 @@ export function createRenderer(
   client: Radare2Client,
   bindings?: ValaBindings,
   options = analysisOptions(language),
+  pointerBits?: number,
 ): CodeGenerator {
   const lang = normalizeLanguage(language);
   const humanize = options.humanize ??
@@ -196,7 +199,13 @@ export function createRenderer(
       `Unknown language '${language}', falling back to C`,
     );
   }
-  const renderer = (create ?? RENDERERS.c)(humanize, client, options, bindings);
+  const renderer = (create ?? RENDERERS.c)(
+    humanize,
+    client,
+    options,
+    bindings,
+    pointerBits,
+  );
   renderer.includes = options.includes;
   if (renderer instanceof CCodeGenerator) renderer.casts = options.casts;
   if (

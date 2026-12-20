@@ -7,13 +7,20 @@ import {
   BlockNode,
   CallExpr,
   ConstExpr,
+  ExprNode,
   ExprStmtNode,
   FunctionNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import {
+  BinaryOperator,
+  type FunctionType,
+  TypeKind,
+} from "../src/ir/IRTypes.ts";
 import {
   swiftMetadataAccessorType,
   swiftMetadataCacheType,
@@ -53,12 +60,12 @@ assertEq(
 );
 
 const r: [number, number] = [0, 0];
-const int = { name: "Int64", size: 64 } as any;
-const add = (l: any, v: number) =>
-  new BinaryExpr(r, BinaryOperator.Add, l, new ConstExpr(r, v as any));
+const int = { name: "Int64", size: 64 };
+const add = (l: ExprNode, v: number) =>
+  new BinaryExpr(r, BinaryOperator.Add, l, new ConstExpr(r, v));
 const accessor = () =>
   new CallExpr(r, "Foundation.Calendar.metadataAccessor", [
-    new ConstExpr(r, 0 as any),
+    new ConstExpr(r, 0),
   ]);
 const body = new BlockNode(r, [
   new VariableDeclNode(r, "x0", int, accessor()),
@@ -76,12 +83,12 @@ const body = new BlockNode(r, [
   ),
   new ExprStmtNode(r, new MemExpr(r, add(accessor(), -8))),
 ]);
-const sig = {
-  kind: 0,
+const sig: FunctionType = {
+  kind: TypeKind.Function,
   name: "f",
   returnType: { name: "Void", size: 0 },
   parameters: [],
-} as any;
+};
 const text = new SwiftCodeGenerator().generateFunction(
   new FunctionNode(r, "f", sig, body),
 );
@@ -136,4 +143,32 @@ assertEq(
   "conflicting definitions are killed at the join",
   rendered.includes("(*x19)()"),
   true,
+);
+
+assertEq(
+  "32-bit targets do not assume 64-bit witness offsets",
+  new SwiftCodeGenerator(true, false, undefined, 32).generateFunction(
+    new FunctionNode(r, "f", sig, body),
+  ).includes("valueWitnesses("),
+  false,
+);
+
+const repeated = new LoopNode(
+  r,
+  LoopType.While,
+  undefined,
+  new ConstExpr(r, 1),
+  undefined,
+  new BlockNode(r, [invoke(), overwrite]),
+);
+const loopBody = new BlockNode(r, [
+  ...body.statements.slice(0, 5),
+  repeated,
+  invoke(),
+]);
+const loopText = new SwiftCodeGenerator().generateBlock(loopBody, 0);
+assertEq(
+  "loop writes invalidate witnesses before the first read and after exit",
+  loopText.match(/\(\*x19\)\(\)/g)?.length,
+  2,
 );

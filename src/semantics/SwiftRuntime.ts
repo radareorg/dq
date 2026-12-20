@@ -2,6 +2,29 @@
 // describe compiler/runtime plumbing, not Swift source syntax or rendering.
 
 import {
+  AstNode,
+  BinaryExpr,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprNode,
+  GotoNode,
+  LabelNode,
+  LoopNode,
+  MemExpr,
+  TupleAssignmentNode,
+  UnaryExpr,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import {
+  childStatementLists,
+  localFacts,
+  storeAddressExpression,
+  variableWrite,
+  walkAst,
+} from "../ast/AstTraversal.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import {
   arcOperandRegister,
   normalizeRuntimeSymbolName,
 } from "./RuntimeSymbol.ts";
@@ -130,4 +153,95 @@ export function swiftMetadataCacheType(name: string): string | undefined {
   if (!type || /[\s(]/.test(type)) return undefined;
   const parts = type.split(".");
   return parts.length > 1 ? parts.slice(1).join(".") : parts[0];
+}
+
+export function swiftMetadataCallType(call: CallExpr) {
+  if (call.callee) return;
+  const accessor = swiftMetadataAccessorType(call.func);
+  if (accessor) return accessor;
+  if (!call.func.includes("instantiateConcreteTypeFromMangledName")) return;
+  let cache = call.args[0];
+  if (cache instanceof UnaryExpr && cache.op === UnaryOperator.AddressOf) {
+    cache = cache.operand;
+  }
+  if (cache instanceof VarRefExpr) return swiftMetadataCacheType(cache.name);
+}
+
+type RuntimeValue =
+  | { kind: "metadata" | "table"; type: string }
+  | { kind: "field" | "function"; type: string; field: string; base?: string };
+
+/** Resolve witness loads in the incoming environment. A branch may kill
+ * a binding at a join, and loop writes also invalidate it on entry. */
+export function swiftRuntimeValues(body: BlockNode, pointerBits: number) {
+  const facts = new Map<AstNode, RuntimeValue>();
+  if (pointerBits !== 64) return facts;
+  function scan(list: AstNode[], env: Map<string, RuntimeValue>) {
+    const get = (node: AstNode) =>
+      node instanceof VarRefExpr ? env.get(node.name) : facts.get(node);
+    const visit = (node: AstNode) => {
+      if (node instanceof CallExpr && !node.callee) {
+        const type = swiftMetadataCallType(node);
+        const fn = env.get(node.func);
+        if (type) facts.set(node, { kind: "metadata", type });
+        else if (fn?.kind === "function") facts.set(node, fn);
+        return;
+      }
+      if (
+        !(node instanceof MemExpr || node instanceof UnaryExpr) ||
+        (node instanceof MemExpr && node.hardwareRegister)
+      ) return;
+      let base = storeAddressExpression(node);
+      if (!base) return;
+      let offset = 0;
+      if (base instanceof BinaryExpr) {
+        if (
+          !(base.right instanceof ConstExpr) ||
+          typeof base.right.value === "string" ||
+          (base.op !== BinaryOperator.Add && base.op !== BinaryOperator.Sub)
+        ) return;
+        offset = Number(base.right.value) *
+          (base.op === BinaryOperator.Sub ? -1 : 1);
+        base = base.left;
+      }
+      const source = get(base);
+      if (source?.kind === "metadata" && offset === -8) {
+        facts.set(node, { kind: "table", type: source.type });
+      }
+      if (source?.kind === "table") {
+        const field = swiftValueWitnessField(offset);
+        if (field) {
+          facts.set(node, {
+            kind: offset < 64 || offset >= 88 ? "function" : "field",
+            type: source.type,
+            field,
+            base: base instanceof VarRefExpr ? base.name : undefined,
+          });
+        }
+      }
+    };
+    for (const stmt of list) {
+      if (stmt instanceof LabelNode || stmt instanceof GotoNode) env.clear();
+      const children = childStatementLists(stmt);
+      const writes = children.length || stmt instanceof TupleAssignmentNode
+        ? localFacts(stmt)
+        : undefined;
+      const kill = (name: string) => env.delete(name);
+      const invalidate = () => {
+        writes?.assigned.forEach(kill);
+        writes?.declarations.forEach((_, name) => kill(name));
+      };
+      if (stmt instanceof LoopNode) invalidate();
+      walkAst(stmt, visit, "post", "statement");
+      for (const child of children) scan(child, new Map(env));
+      invalidate();
+      const write = variableWrite(stmt);
+      if (!write) continue;
+      const value = write.value && get(write.value);
+      if (value) env.set(write.name, value);
+      else env.delete(write.name);
+    }
+  }
+  scan(body.statements, new Map());
+  return facts;
 }
