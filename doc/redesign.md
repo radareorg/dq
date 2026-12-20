@@ -3115,3 +3115,9 @@ Two SM110 calls gated by p0 and !p0 and the same target predicate exposed a cros
 Use the packet contract in radare2 doc/vliw.md. A live KVX swap exchanged r0 and r1 and pdq returned the second argument. The GNU C6x fixture 11bd41202afe8307 exposed a b0 guard, a five-cycle delay and a b15 write at cycle one. The big-endian C64x fixture 0041bd10 exposed the same branch target and delay. Both parents reported modeled false. Each produced one opaque effect and preserved the target. Neither observation establishes cycle-by-cycle execution.
 
 The [SM110 runtime fixture](../test/scripts/check-address-semantics.ts) supplies the initial active mask and counts opaque effects. The native and JavaScript plugins agreed on both guarded calls and the guarded exit. This verifies predicate placement. No independent device or cycle-accurate emulator traces were available for the five remaining checks. Record the input bytes, initial state and observed state at each relevant cycle or instruction before changing a fallback.
+
+### Series verification · 91a6c7d to 8178ef8
+
+A clean export of 8178ef8 passed make and make test with Hermes enabled. All 263 unit files, 233 integration cases, 60 round trips, 336 rebuilt program runs and the runtime suites passed. No integration cases were skipped. The CFabric plugin and both native parity modes passed. The SASS and PTX suites in radare2 passed all 25 cases, and make test-ts passed in CFabric.
+
+The series removed 329 net production lines and added 1,532 net test lines. Deno no-explicit-any diagnostics went from 483 to 337 in src and from 600 to 561 in tests. Follow remaining uses when modifying those paths. The trace requirements above remain open.
