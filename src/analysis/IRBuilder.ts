@@ -1945,6 +1945,7 @@ export class IRBuilder {
 
   private postProcessIR(fn: IRFunction): void {
     const resolveString = (constant: IRConstant) => {
+      if (constant.size === 1) return;
       const address = Number(constant.value);
       if (!Number.isSafeInteger(address) || address < 0) return;
       const text = this.r2.getStringAt?.(address)?.string;
@@ -2061,10 +2062,18 @@ export class IRBuilder {
                   constRegs.delete(alias);
                 }
                 if (folded !== undefined) {
-                  constRegs.set(rname, folded);
-                  const bits = effect.src.integer?.bits ?? 64;
-                  const value = this.foldedConstantValue(folded, bits);
-                  const c = new IRConstant(value, bits);
+                  // Comparison inputs can be full words while the destination
+                  // holds a single bit. Its true value is 1, never signed -1.
+                  const predicate = effect.dst.register.size === 1;
+                  const bits = predicate ? 1 : effect.src.integer?.bits ?? 64;
+                  const stored = predicate ? folded & 1n : folded;
+                  constRegs.set(rname, stored);
+                  const c = predicate
+                    ? new IRConstant(Number(stored), 1, TypeInfo.boolean())
+                    : new IRConstant(
+                      this.foldedConstantValue(stored, bits),
+                      bits,
+                    );
                   resolveString(c);
                   if (c.resolvedString === undefined) {
                     if (this.arch.isFloatRegister(rname)) {

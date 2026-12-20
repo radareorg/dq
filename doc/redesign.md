@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — SIMT-2e. Make folded predicate values independent of address metadata.
+**Next up** — LIFT-1 and REGION-1. Retire repeated predicate decoding and isolate cleanup from region construction.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -459,7 +459,7 @@ evidence required to retire it.
   modeling barriers, votes or shuffles.
   - [x] **SIMT-2a** Lift a full-width SM110 immediate move. Test both
     polarities, disabled writes, discarded results and conflicting roles.
-  - [ ] **SIMT-2e** Check the type of a folded predicate when a low address also resolves as text.
+  - [x] **SIMT-2e** Check the type of a folded predicate when a low address also resolves as text.
   - [x] **SIMT-2b** Keep the guard on opaque loads and stores. Preserve
     the address space and uniform input without inventing a pointer.
   - [ ] **SIMT-2c** Verify width, address calculation and fault behavior
@@ -3004,3 +3004,7 @@ IRBuilder's last three explicit any casts hid an optional method already present
 ### SIMT-2d · Recover a per-thread predicate
 
 Verified the sm_110 ptxas backward-branch sample with aoj and drpj. ISETP.NE.U32.AND with P0, discarded second result and PT combining input compares a 32-bit register against an immediate. Match the control bits because r2 prints the same modifiers for other forms. Bind the comparison to a one-bit register, with the same guard as MOV. Keep changed compare modes, other combiners and ambiguous profiles opaque. Tested both branch snapshots around a predicate overwrite, a disabled path and conflicting facts. SIMT, packet and reaching definitions pass. A separate generated-C probe exposed a folded true becoming a string at address 1, now tracked in SIMT-2e.
+
+### SIMT-2e · Keep the result width separate from input width
+
+The live SM110 probe rendered a true predicate as a string and a pointer because the folded value inherited its operands' width. A one-bit store now keeps the low bit in both the register map and the IR and skips address lookup. A synthetic profile reproduced the query for address 1 before the fix. The generated code now uses a boolean and a numeric condition. Four focused suites and the build pass.
