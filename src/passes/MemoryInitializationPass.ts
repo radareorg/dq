@@ -18,7 +18,7 @@ import { childStatementLists } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
-import { CTypeShape, parseCTypeShape } from "../types/CTypeParser.ts";
+import { CTypeShape, typeShape } from "../types/CTypeParser.ts";
 
 interface Write {
   index: number;
@@ -89,7 +89,7 @@ export class MemoryInitializationPass {
         const location = address(statement.target.expr);
         const integer = value(statement.value);
         const bits = Number(statement.target.typeInfo?.size);
-        const type = parseCTypeShape(statement.target.typeInfo?.name);
+        const type = typeShape(statement.target.typeInfo);
         if (
           location && integer !== undefined && !type?.pointerDepth &&
           ["integer", "character"].includes(type?.scalar?.category || "") &&
@@ -153,7 +153,7 @@ export class MemoryInitializationPass {
         : undefined;
       if (name && (!source || this.pure(source))) {
         if (statement instanceof VariableDeclNode) {
-          types.set(name, parseCTypeShape(statement.typeInfo.name));
+          types.set(name, typeShape(statement.typeInfo));
         }
         if (writes.some((store) => store.base.name === name)) flush();
         for (const [alias, location] of aliases) {

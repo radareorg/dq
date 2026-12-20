@@ -7,7 +7,7 @@ import {
   MemExpr,
   UnaryExpr,
 } from "../ast/HighLevelAST.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 
 /** C lowering for machine bit vectors; never relies on signed overflow. */
 export class IntegerC {
@@ -42,7 +42,7 @@ export class IntegerC {
     ) {
       return this.render(expression);
     }
-    const shape = parseCTypeShape(expression.typeInfo?.name);
+    const shape = typeShape(expression.typeInfo);
     let value = this.render(expression);
     const storageBits = expression.integer?.bits ?? shape?.scalar?.bits;
     // A signed source-level parameter can occupy an unsigned register view.

@@ -37,8 +37,23 @@ for (
   for (const name of spellings.split("|")) SCALAR_WIDTHS.set(name, bits);
 }
 
+// Only syntax is shared between binaries. Bound retention of user-provided names.
+const spellings = new Map<string, CTypeShape>();
+
 export function parseCTypeShape(typeText: unknown): CTypeShape | undefined {
   if (typeof typeText !== "string") return undefined;
+  const cached = spellings.get(typeText);
+  if (cached) return cached;
+  const shape = parseSpelling(typeText);
+  if (shape) {
+    if (shape.scalar) Object.freeze(shape.scalar);
+    if (spellings.size >= 512) spellings.clear();
+    spellings.set(typeText, Object.freeze(shape));
+  }
+  return shape;
+}
+
+function parseSpelling(typeText: string): CTypeShape | undefined {
   const text = typeText.trim().replace(/\s+/g, " ");
   if (!text) return undefined;
   const pointerDepth = (text.match(/\*/g) || []).length;
@@ -119,6 +134,31 @@ export function cScalarBits(
   return sizes?.get(base) ?? SCALAR_WIDTHS.get(base);
 }
 
+// Keep original qualifiers with the value even when its display name is
+// canonicalized. A weak key also works for frozen types and recursive graphs.
+const shapes = new WeakMap<TypeInfo, CTypeShape>();
+
+export function typeShape(type?: TypeInfo | string): CTypeShape | undefined {
+  if (typeof type === "string") return parseCTypeShape(type);
+  if (!type) return;
+  let shape = shapes.get(type);
+  if (!shape) {
+    shape = parseCTypeShape(type.name);
+    if (!shape) return;
+    shapes.set(type, shape);
+  }
+  // Width and signedness can be refined after parsing. A pointer's size
+  // describes its storage, never the scalar it points to.
+  const scalar = shape.scalar;
+  if (!scalar || shape.pointerDepth || type.isPointer || type.isArray) {
+    return shape;
+  }
+  const bits = type.size || scalar.bits;
+  const unsigned = type.signed === undefined ? scalar.unsigned : !type.signed;
+  if (bits === scalar.bits && unsigned === scalar.unsigned) return shape;
+  return { ...shape, scalar: { ...scalar, bits, unsigned } };
+}
+
 export function typeInfoFromCType(
   typeText: unknown,
   namedTypeSizes?: ReadonlyMap<string, number>,
@@ -134,11 +174,23 @@ export function typeInfoFromCType(
     name || "void",
     cScalarBits(name, namedTypeSizes, pointerBits) ?? 0,
   );
+  // The target may override a scalar width or leave it unknown. Never
+  // substitute the standalone parser's host-independent default in that case.
+  const scalar = shape.scalar;
+  const resolved = scalar && type.size !== scalar.bits
+    ? Object.freeze({
+      ...shape,
+      scalar: type.size
+        ? Object.freeze({ ...scalar, bits: type.size })
+        : undefined,
+    })
+    : shape;
   for (let i = 0; i < shape.pointerDepth; i++) {
     // Preserve r2's spelling ("char *", "char **").
     const spelling = type.name + (i ? "*" : " *");
     type = new TypeInfo(spelling, pointerBits, true, false, undefined, type);
   }
+  shapes.set(type, resolved);
   return type;
 }
 

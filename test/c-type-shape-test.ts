@@ -2,6 +2,7 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import {
   parseCTypeShape,
   typeInfoFromCType,
+  typeShape,
 } from "../src/types/CTypeParser.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -64,6 +65,36 @@ assert(
     typeInfoFromCType("long", incomplete)?.size === 0,
 );
 
+const narrow = typeInfoFromCType(
+  "const unsigned long",
+  new Map([["long", 32]]),
+)!;
+const wide = typeInfoFromCType("const unsigned long", new Map([["long", 64]]))!;
+assert(
+  "one spelling preserves independent target widths and original qualifiers",
+  typeShape(narrow)?.scalar?.bits === 32 &&
+    typeShape(wide)?.scalar?.bits === 64 &&
+    typeShape(narrow)?.constPointee === true &&
+    typeShape(nested)?.scalar?.bits === 8,
+);
+assert(
+  "parsed type shapes are reused",
+  typeShape(narrow) === typeShape(narrow) &&
+    parseCTypeShape("int") === parseCTypeShape("int"),
+);
+narrow.signed = true;
+assert(
+  "explicit signedness overrides the spelling without changing other targets",
+  !typeShape(narrow)?.scalar?.unsigned &&
+    typeShape(wide)?.scalar?.unsigned === true,
+);
+assert(
+  "unknown target widths stay unknown in analysis",
+  !typeShape(typeInfoFromCType("long", incomplete))?.scalar &&
+    typeShape(
+        typeInfoFromCType("long *", new Map([["long", 32], ["void *", 64]])),
+      )?.scalar?.bits === 32,
+);
 const byte = TypeInfo.integer(8);
 assert(
   "a pointer never inherits the width of its pointee",

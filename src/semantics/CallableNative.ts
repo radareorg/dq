@@ -22,7 +22,7 @@ import {
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import { structLayoutsFrom } from "../types/StructLayout.ts";
 import type { CallableCallFact } from "../structurer/CallSiteFact.ts";
-import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
+import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { splitTopLevel } from "../utils/DelimitedText.ts";
 
 /** Frontends/bindings can supply roles that a C function-pointer type omits. */
@@ -165,7 +165,7 @@ function signature(
   for (const name of ["__flags", "__reserved"]) {
     const field = fields.find((item) => item.name === name);
     const type = nativeType(field?.type ?? "", ctx);
-    const category = type && parseCTypeShape(type.name)?.scalar?.category;
+    const category = typeShape(type)?.scalar?.category;
     if (!type || type.isPointer || type.size !== 32 || category !== "integer") {
       return undefined;
     }
@@ -305,8 +305,8 @@ function expression(
           source.name.replace(/\s/g, "") !== expected.name.replace(/\s/g, "")
         ) return undefined;
       } else {
-        const sourceCategory = parseCTypeShape(source.name)?.scalar?.category;
-        const expectedCategory = parseCTypeShape(expected.name)?.scalar
+        const sourceCategory = typeShape(source)?.scalar?.category;
+        const expectedCategory = typeShape(expected)?.scalar
           ?.category;
         if (
           !sourceCategory || sourceCategory === "floating" ||
@@ -314,7 +314,7 @@ function expression(
         ) return undefined;
       }
     } else if (value instanceof ConstantExpression) {
-      const shape = parseCTypeShape(expected.name)?.scalar;
+      const shape = typeShape(expected)?.scalar;
       const integer = exactInteger(value.constant.value);
       if (
         expected.isPointer || !shape || shape.category !== "integer" ||
@@ -324,7 +324,7 @@ function expression(
         const source = nativeType(value.constant.typeInfo.name, ctx);
         if (
           !source ||
-          parseCTypeShape(source.name)?.scalar?.category !== "integer"
+          typeShape(source)?.scalar?.category !== "integer"
         ) return undefined;
       }
       const minimum = shape.unsigned ? 0n : -(1n << BigInt(expected.size - 1));
@@ -365,7 +365,7 @@ function sameEntry(
 function scalarArguments(types: readonly TypeInfo[], ctx: Context): boolean {
   const bits = pointerBits(ctx);
   return !!bits && types.every((type) => {
-    const category = parseCTypeShape(type.name)?.scalar?.category;
+    const category = typeShape(type)?.scalar?.category;
     return type.size > 0 && type.size <= bits &&
       (type.isPointer || (category !== undefined && category !== "floating"));
   });

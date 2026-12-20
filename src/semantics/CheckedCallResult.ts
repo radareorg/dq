@@ -32,7 +32,7 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import { sameRegisterRead } from "../ir/Storage.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 
 /** A narrower write may zero-extend, but it cannot supply a wider pointer. */
 function coversView(
@@ -232,7 +232,7 @@ export function recoverCheckedCallResults(
       const argument = checkedArgument(next, reg, user, arch);
       if (!argument) continue;
       const type = user.parameterTypes[0];
-      const shape = parseCTypeShape(type?.name);
+      const shape = typeShape(type);
       if (
         !type || !shape ||
         (shape.pointerDepth ? arch.stackSlotSize() * 8 : shape.scalar?.bits) !==

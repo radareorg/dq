@@ -47,7 +47,7 @@ import {
 import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
+import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 
@@ -1340,17 +1340,17 @@ export class TypePropagator {
       type.isPointer || type.isArray ||
       expr.asciiComment || expr.doubleValue !== undefined
     ) return expr;
-    const shape = parseCTypeShape(type.name);
+    const shape = typeShape(type);
     const scalar = shape?.scalar;
     if (
       shape?.pointerDepth || shape?.arraySuffix ||
       !scalar || !["integer", "character"].includes(scalar.category)
     ) return expr;
-    const bits = type.size || scalar.bits;
+    const bits = scalar.bits;
     const value = exactInteger(expr.value as number | bigint);
     if (!value && value !== 0n) return expr;
     if (!Number.isInteger(bits) || bits < 1 || bits > 64) return expr;
-    const unsigned = type.signed === false || scalar.unsigned === true;
+    const unsigned = scalar.unsigned === true;
     const converted = unsigned
       ? BigInt.asUintN(bits, value)
       : BigInt.asIntN(bits, value);

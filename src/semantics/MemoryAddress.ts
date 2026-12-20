@@ -6,7 +6,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { TypeInfo } from "../ir/IR.ts";
 
@@ -22,7 +22,7 @@ export function indexedByteAddress(
   const sum = stripAddress(expression);
   if (!(sum instanceof BinaryExpr) || sum.op !== BinaryOperator.Add) return;
   const pointer = (node: ExprNode) =>
-    node.address || parseCTypeShape(node.typeInfo?.name)?.pointerDepth;
+    node.address || typeShape(node.typeInfo)?.pointerDepth;
   const base = pointer(sum.left)
     ? sum.left
     : pointer(sum.right)
@@ -67,7 +67,7 @@ export function indexedByteAddress(
     index = masked;
   } else if (
     index instanceof VarRefExpr && index.integer && !index.integer.signed &&
-    !parseCTypeShape(index.typeInfo?.name)?.scalar?.unsigned
+    !typeShape(index.typeInfo)?.scalar?.unsigned
   ) {
     // A signed source parameter may carry an unsigned machine register view.
     index = new CastExpr(

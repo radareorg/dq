@@ -1,5 +1,5 @@
 import type { TypeInfo } from "../ir/IR.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import {
   AssignmentNode,
@@ -23,8 +23,9 @@ import type { Radare2Interface } from "../r2/RadareInterface.ts";
 const uncast = (e: ExprNode): ExprNode =>
   e instanceof CastExpr ? uncast(e.expr) : e;
 const unsignedType = (type?: TypeInfo) =>
-  type?.signed === false ||
-  parseCTypeShape(type?.name ?? "")?.scalar?.unsigned === true;
+  type?.signed === undefined
+    ? typeShape(type)?.scalar?.unsigned === true
+    : !type.signed;
 const same = (a: ExprNode, b: ExprNode) =>
   uncast(a) instanceof VarRefExpr && uncast(b) instanceof VarRefExpr &&
   (uncast(a) as VarRefExpr).name === (uncast(b) as VarRefExpr).name;

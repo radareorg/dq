@@ -76,7 +76,7 @@ import {
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 
-import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
+import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "../analysis/FunctionAttributes.ts";
 import { type AnalysisOptions, GlobalConfig } from "../utils/Config.ts";
@@ -882,7 +882,7 @@ export class InstructionMapper {
         // A profile can name the full physical result register even when the
         // signature proves a narrow scalar result (int in x0, read as w0).
         const arch = this.ctx.callArgRecovery.archModel();
-        const category = parseCTypeShape(call.typeInfo?.name)?.scalar?.category;
+        const category = typeShape(call.typeInfo)?.scalar?.category;
         const bank = readRegister && arch.registerBank(readRegister);
         const typedView = readRegister && storage &&
           arch.sameRegister(storage, readRegister) && call.typeInfo &&

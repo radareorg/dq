@@ -29,10 +29,10 @@ import { exactInteger } from "../ir/ConstantFolding.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 
 function scalar(type?: TypeInfo) {
-  const shape = parseCTypeShape(type?.name);
+  const shape = typeShape(type);
   if (
     !shape || shape.pointerDepth || shape.arraySuffix ||
     !["boolean", "integer"].includes(shape.scalar?.category ?? "")

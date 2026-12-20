@@ -23,7 +23,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { localFacts, walkAst } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { parseCTypeShape, typeShape } from "../types/CTypeParser.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
 import {
@@ -80,7 +80,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       this.currentFunction && !this.currentFunction.owner &&
       sourceParameters[0]?.name === "this"
     ) {
-      const owner = parseCTypeShape(sourceParameters[0].type.name);
+      const owner = typeShape(sourceParameters[0].type);
       if (owner?.pointerDepth === 1) {
         this.currentFunction = {
           ...this.currentFunction,
@@ -246,7 +246,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     return super.renderStatement(node, indentLevel);
   }
 
-  protected override storageTypeName(node: VarRefExpr): string | undefined {
+  protected override storageType(node: VarRefExpr): string | undefined {
     return this.variableTypes.get(this.aliases.get(node.name) || node.name);
   }
 
@@ -262,7 +262,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     if (node instanceof VarRefExpr && type) {
       const name = this.aliases.get(node.name) || node.name;
       const source = this.variableTypes.get(name);
-      const target = parseCTypeShape(type.name);
+      const target = typeShape(type);
       if (
         source && /[&*]\s*$/.test(source) && !target?.pointerDepth &&
         (target?.scalar?.category === "integer" || type.name === "uintptr_t")

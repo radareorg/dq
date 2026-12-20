@@ -21,7 +21,7 @@ import {
   formatMemoryMappedInteger,
 } from "../ir/IntegerFormat.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { typeShape } from "../types/CTypeParser.ts";
 import {
   constantByteAddress,
   indexedByteAddress,
@@ -327,7 +327,7 @@ export class CCodeGenerator implements CodeGenerator {
           n.expr.whenTrue instanceof ConstExpr && n.expr.whenTrue.value === 1 &&
           n.expr.whenFalse instanceof ConstExpr && n.expr.whenFalse.value === 0
         ) {
-          const type = parseCTypeShape(this.currentReturnType?.name);
+          const type = typeShape(this.currentReturnType);
           if (
             type?.pointerDepth === 0 &&
             (type.scalar?.category === "integer" ||
@@ -658,7 +658,7 @@ ${pad}}`;
       case AstKind.Cast: {
         const n = node as CastExpr;
         if (
-          !this.showCasts() && !parseCTypeShape(n.toType.name)?.pointerDepth ||
+          !this.showCasts() && !typeShape(n.toType)?.pointerDepth ||
           n.registerTruncation && n.address
         ) {
           return this.generateExpression(n.expr, indentLevel);
@@ -737,12 +737,12 @@ ${pad}}`;
     }
   }
 
-  protected storageTypeName(node: VarRefExpr): string | undefined {
-    return this.storageTypes.get(node.name)?.name;
+  protected storageType(node: VarRefExpr): TypeInfo | string | undefined {
+    return this.storageTypes.get(node.name);
   }
 
   protected hasIntegerStorage(node: VarRefExpr): boolean {
-    const shape = parseCTypeShape(this.storageTypeName(node));
+    const shape = typeShape(this.storageType(node));
     return shape?.pointerDepth === 0 && shape.scalar?.category === "integer";
   }
 
@@ -751,9 +751,9 @@ ${pad}}`;
   protected generateAccessBase(node: ExprNode, indent: number): string {
     if (
       node instanceof VarRefExpr && node.typeInfo &&
-      parseCTypeShape(node.typeInfo.name)?.pointerDepth &&
+      typeShape(node.typeInfo)?.pointerDepth &&
       (this.hasIntegerStorage(node) ||
-        this.recompile && this.storageTypeName(node) === "void *")
+        this.recompile && typeShape(this.storageType(node))?.text === "void *")
     ) {
       const cast = new CastExpr(node.addrRange, node.typeInfo, node);
       return `(${this.generateExpression(cast, indent)})`;
@@ -771,11 +771,11 @@ ${pad}}`;
     indent: number,
   ): string {
     const targetName = type?.name;
-    const target = parseCTypeShape(targetName);
-    const source = parseCTypeShape(
+    const target = typeShape(type);
+    const source = typeShape(
       this.recompile && node instanceof VarRefExpr
-        ? this.storageTypeName(node) ?? node.typeInfo?.name
-        : node.typeInfo?.name,
+        ? this.storageType(node) ?? node.typeInfo
+        : node.typeInfo,
     );
     // A W-register write truncates to 32 bits. When the destination
     // consumes precisely that width, its signedness determines the literal.
@@ -849,7 +849,7 @@ ${pad}}`;
     const storage = node instanceof VarRefExpr
       ? this.storageTypes.get(node.name)
       : undefined;
-    const shape = parseCTypeShape(storage?.name);
+    const shape = typeShape(storage);
     const scalar = shape?.scalar;
     if (
       this.showCasts() && shape?.pointerDepth === 0 &&
@@ -881,7 +881,7 @@ ${pad}}`;
       }ULL)`;
     }
     const type = expected ?? node.typeInfo;
-    const shape = parseCTypeShape(type?.name);
+    const shape = typeShape(type);
     if (shape?.scalar?.category === "floating") {
       return undefined;
     }
@@ -1055,7 +1055,7 @@ ${pad}}`;
         : undefined;
     const widthOf = (expression: any): number | undefined => {
       const width = expression?.integer?.bits ??
-        parseCTypeShape(expression?.typeInfo?.name)?.scalar?.bits;
+        typeShape(expression?.typeInfo)?.scalar?.bits;
       return typeof width === "number" && width > 0 && width <= 64
         ? width
         : undefined;
