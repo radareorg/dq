@@ -115,6 +115,10 @@ export function fixture(kind: string, reverse = false): Trial {
     emit(4, "x0", "x2");
     emit(4, "x1", "x3");
     read(4, result);
+  } else if (kind === "distant") {
+    emit(1, "x0", 11);
+    for (let i = 0; i < 127; i++) emit(1, "x1", i);
+    for (let i = 0; i < 128; i++) read(1, ["11"], ["x0"], IROpcode.Cmp);
   } else if (kind === "long" || kind === "leaf") {
     const count = kind === "leaf" ? 1 : 64;
     for (let i = 0; i < count; i++) {
@@ -165,6 +169,7 @@ export function fixture(kind: string, reverse = false): Trial {
 export const kinds = [
   "leaf",
   "long",
+  "distant",
   "diamond",
   "bridge",
   "rewrite",

@@ -50,11 +50,18 @@ function stats([first, ...warm]: number[][]) {
   return [first[2], sorted(0)[5], sorted(1)[5], total[5], total[9]].map(us);
 }
 output("fixture engine queries firstRun build50 query50 total50 total90 (us)");
-for (const kind of ["capture", "leaf", "diamond", "bridge", "swap", "long"]) {
+const focus = (globalThis as unknown as { trialCase?: string }).trialCase;
+for (
+  const kind of focus
+    ? [focus]
+    : ["capture", "leaf", "diamond", "bridge", "swap", "long", "distant"]
+) {
   const make = () => kind === "capture" ? capture() : fixture(kind);
   const n = make().queries.length;
   for (const limit of new Set([1, n])) {
-    const rows = Object.entries(engines).map(([name, build]) => ({
+    const rows = Object.entries(engines).filter(([name]) =>
+      kind !== "distant" || ["S", "L", "B", "C"].includes(name)
+    ).map(([name, build]) => ({
       name,
       build,
       samples: [] as number[][],
