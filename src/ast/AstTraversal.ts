@@ -1,3 +1,4 @@
+import { UnaryOperator } from "../ir/IRTypes.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -13,6 +14,7 @@ import {
   MemExpr,
   SwitchNode,
   TryNode,
+  TupleAssignmentNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -456,6 +458,30 @@ export function storeAddressExpression(target: ExprNode): ExprNode | undefined {
     : undefined;
 }
 
+/** Local names needed by declaration, alias and mutability policies.
+ * Initializers establish storage. Only subsequent writes require mutability. */
+export function localFacts(body: BlockNode) {
+  const declarations = new Map<string, VariableDeclNode>();
+  const referenced = new Set<string>(),
+    assigned = new Set<string>(),
+    addressTaken = new Set<string>();
+  const assign = (target: AstNode) => {
+    if (target instanceof VarRefExpr) assigned.add(target.name);
+  };
+  walkAst(body, (node, _parent, key) => {
+    if (node instanceof VariableDeclNode) declarations.set(node.name, node);
+    if (node instanceof VarRefExpr) referenced.add(node.name);
+    if (node instanceof AssignmentNode) assign(node.target);
+    if (node instanceof TupleAssignmentNode) node.targets.forEach(assign);
+    if (key === "iterationVariable") assign(node);
+    if (
+      node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf &&
+      node.operand instanceof VarRefExpr
+    ) addressTaken.add(node.operand.name);
+  });
+  return { declarations, referenced, assigned, addressTaken };
+}
+
 export interface VariableWrite {
   name: string;
   value?: AstNode;
@@ -479,7 +505,7 @@ export function variableReads(
   const tupleTargets = new Set<object>();
   walkAst(root, (node) => {
     if (node.kind === AstKind.TupleAssignment) {
-      tupleTargets.add((node as any).targets);
+      tupleTargets.add((node as TupleAssignmentNode).targets);
     }
   });
   walkAst(root, (node, parent, key) => {
@@ -518,7 +544,9 @@ export function variableReadNames(
           ) names.add((node as VarRefExpr).name);
         } else if (collectTargets) {
           if (node.kind === AstKind.TupleAssignment) {
-            (tupleTargets ??= new Set()).add((node as any).targets);
+            (tupleTargets ??= new Set()).add(
+              (node as TupleAssignmentNode).targets,
+            );
           } else if (visitCall && node.kind === AstKind.Call) {
             visitCall(node as CallExpr);
           }
@@ -561,7 +589,7 @@ export function replaceVariableReads(
   const tupleTargets = new Set<object>();
   walkAst(root, (node) => {
     if (node.kind === AstKind.TupleAssignment) {
-      tupleTargets.add((node as any).targets);
+      tupleTargets.add((node as TupleAssignmentNode).targets);
     }
   });
   return rewriteExpressions(

@@ -4,6 +4,7 @@ import {
   containsCall,
   countAst,
   forEachStatementList,
+  localFacts,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -50,7 +51,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, TypeKind, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -72,7 +73,7 @@ const expressions = [
   new UnaryExpr(range, UnaryOperator.LogicalNot, variable),
   new BinaryExpr(range, BinaryOperator.Add, variable, constant),
   call,
-  new CastExpr(range, { name: "int" } as any, variable),
+  new CastExpr(range, { name: "int" }, variable),
   new MemExpr(range, variable),
   new ConditionalExpr(range, variable, constant, variable),
 ];
@@ -88,12 +89,17 @@ const protectedRegion = new TryNode(
   [{ kind: "catch", body: new BlockNode(range) }],
 );
 const body = new BlockNode(range, [
-  new VariableDeclNode(range, "v", { name: "int" } as any, constant),
+  new VariableDeclNode(range, "v", { name: "int" }, constant),
   new TupleAssignmentNode(range, [variable], call),
   new ExprStmtNode(range, new TupleExpr(range, [variable])),
   new ExprStmtNode(
     range,
-    new CompositeExpr(range, { name: "Pair" } as any, [{
+    new CompositeExpr(range, {
+      name: "Pair",
+      size: 64,
+      isPointer: false,
+      isArray: false,
+    }, [{
       name: "value",
       value: variable,
     }]),
@@ -112,7 +118,12 @@ const body = new BlockNode(range, [
   new SwitchNode(range, variable, [switchCase]),
   protectedRegion,
 ]);
-const fn = new FunctionNode(range, "f", {} as any, body);
+const fn = new FunctionNode(range, "f", {
+  kind: TypeKind.Function,
+  name: "f",
+  returnType: { name: "void" },
+  parameters: [],
+}, body);
 const program = new ProgramNode(range, [fn]);
 
 const visited = new Set<AstKind>();
@@ -127,7 +138,7 @@ assert(
 const dispatched = new Set<AstKind>();
 const visitor = Object.fromEntries(kinds.map((kind) => [
   `visit${kind === AstKind.Deref ? "Mem" : AstKind[kind]}`,
-  function (this: unknown, node: any) {
+  function (this: unknown, node: AstNode) {
     assert("visitor method retains its receiver", this === visitor);
     dispatched.add(node.kind);
   },
@@ -173,7 +184,11 @@ for (const order of ["pre", "post"] as const) {
 }
 
 const metadataCall = new CallExpr(range, "metadata", []);
-const carrier = new ConstExpr(range, 0, metadataCall);
+const carrier = new ConstExpr(
+  range,
+  0,
+  Object.assign({ name: "int" }, { metadataCall }),
+);
 assert(
   "metadata fields are excluded from structural queries",
   !someAst(carrier, (node) => node.kind === AstKind.Call),
@@ -362,3 +377,19 @@ assert(
   [...readNames].join(",") === "source" &&
     seenCalls.length === 1 && seenCalls[0] === sharedTargetCall,
 );
+
+{
+  const body = new BlockNode(range, [
+    new TupleAssignmentNode(
+      range,
+      [new VarRefExpr(range, "output")],
+      new VarRefExpr(range, "input"),
+    ),
+  ]);
+  const facts = localFacts(body);
+  assert(
+    "tuple stores distinguish assigned locals from reads",
+    facts.assigned.has("output") && !facts.assigned.has("input") &&
+      facts.referenced.has("input"),
+  );
+}

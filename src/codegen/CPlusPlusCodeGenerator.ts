@@ -16,12 +16,11 @@ import {
   ReturnNode,
   ThrowNode,
   TryNode,
-  TupleAssignmentNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { localFacts, walkAst } from "../ast/AstTraversal.ts";
 import {
   BinaryOperator,
   FunctionType,
@@ -76,20 +75,8 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     this.aliases.clear();
     this.variableTypes.clear();
     this.entryRegisters.clear();
-    this.needsStorage.clear();
-    // Copies of the receiver and references are only aliases while the
-    // slot is immutable. Registers in particular are often reused.
-    const retain = (target: AstNode) => {
-      if (target instanceof VarRefExpr) this.needsStorage.add(target.name);
-    };
-    walkAst(fn.body, (node, _parent, key) => {
-      if (node instanceof AssignmentNode) retain(node.target);
-      if (node instanceof TupleAssignmentNode) node.targets.forEach(retain);
-      if (node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf) {
-        retain(node.operand);
-      }
-      if (key === "iterationVariable") retain(node);
-    });
+    const { assigned, addressTaken } = localFacts(fn.body);
+    this.needsStorage = new Set([...assigned, ...addressTaken]);
 
     const machineParameters = [...(sig.parameters || [])];
     const sourceParameters = [...machineParameters];
@@ -113,7 +100,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       const receiver = sourceParameters.shift();
       if (receiver) {
         this.aliases.set(receiver.name, "this");
-        const storage = (receiver as any).storage;
+        const storage = receiver.storage;
         if (typeof storage === "string") {
           this.entryRegisters.set(storage, {
             name: "this",
@@ -136,7 +123,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       this.aliases.set(parameter.name, name);
       // Entry-value reads already carry parameter names in the AST. ABI
       // registers can be reused later and must retain their own names.
-      const storage = (parameter as any).storage;
+      const storage = parameter.storage;
       if (typeof storage === "string") {
         this.entryRegisters.set(storage, { name, type });
       }
@@ -311,7 +298,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
       return `(${operand(node.left)} ${node.op} ${operand(node.right)})`;
     }
     if (node instanceof MemExpr && !node.hardwareRegister) {
-      const bits = (node.typeInfo as any)?.size;
+      const bits = node.typeInfo?.size;
       const elementType = node.typeInfo?.name === "float" ||
           node.typeInfo?.name === "double"
         ? node.typeInfo.name
@@ -333,7 +320,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
           shape?.scalar?.bits === bits
         ) return `*(${this.generateExpression(node.expr, indentLevel)})`;
       }
-      if ([8, 16, 32, 64].includes(bits)) {
+      if (bits && [8, 16, 32, 64].includes(bits)) {
         const address = constantByteAddress(node.expr);
         if (address && address.offset % (bits / 8) === 0) {
           const name = this.aliases.get(address.base.name) || address.base.name;
@@ -635,10 +622,12 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     node: ExprNode | undefined,
   ): number | undefined {
     if (!node) return undefined;
-    const typeBits = (type: any): number | undefined => {
+    const typeBits = (type?: TypeMetadata): number | undefined => {
       if (!type || type.isPointer || type.isArray) return undefined;
       const name = String(type.name ?? "");
-      const width = Number(type.bits ?? type.size ?? 0);
+      const width = Number(
+        ("bits" in type ? type.bits : undefined) ?? type.size ?? 0,
+      );
       if (
         !/^u?int[0-9]+_t$/.test(name) && name !== "int" && name !== "bool"
       ) {
@@ -648,7 +637,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         ? width
         : undefined;
     };
-    const own = typeBits((node as any).typeInfo);
+    const own = typeBits(node.typeInfo);
     if (own !== undefined) return own;
     switch (node.kind) {
       case AstKind.Const: {
@@ -665,16 +654,16 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
         return match ? Number(match[1]) : undefined;
       }
       case AstKind.Binary: {
-        const left = this.integerExpressionBits((node as any).left);
-        const right = this.integerExpressionBits((node as any).right);
+        const left = this.integerExpressionBits((node as BinaryExpr).left);
+        const right = this.integerExpressionBits((node as BinaryExpr).right);
         return left !== undefined && right !== undefined
           ? Math.max(left, right)
           : undefined;
       }
       case AstKind.Unary:
-        return this.integerExpressionBits((node as any).operand);
+        return this.integerExpressionBits((node as UnaryExpr).operand);
       case AstKind.Cast:
-        return this.integerExpressionBits((node as any).expr);
+        return this.integerExpressionBits((node as CastExpr).expr);
       default:
         return undefined;
     }

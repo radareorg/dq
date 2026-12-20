@@ -32,8 +32,8 @@ import {
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasLoopContinue,
+  localFacts,
   statementSequence,
-  walkAst,
 } from "../ast/AstTraversal.ts";
 import {
   rustIdentifier,
@@ -73,15 +73,10 @@ export class RustCodeGenerator implements CodeGenerator {
       this.variableTypes.set(p.name, rustSourceType(p.type.name));
     }
     this.returnsBool = ret === "bool";
-    const assigned = new Set<string>();
-    walkAst(fn.body, (node) => {
-      if (node instanceof VariableDeclNode) {
-        this.variableTypes.set(node.name, rustSourceType(node.typeDesc?.name));
-      }
-      if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
-        assigned.add(node.target.name);
-      }
-    });
+    const { assigned, declarations } = localFacts(fn.body);
+    for (const node of declarations.values()) {
+      this.variableTypes.set(node.name, rustSourceType(node.typeDesc.name));
+    }
     const parameters = sig.parameters.map((p) =>
       `${assigned.has(p.name) ? "mut " : ""}${rustIdentifier(p.name)}: ${
         rustSourceType(p.type.name)

@@ -35,7 +35,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
-import { variableReadNames, walkAst } from "../ast/AstTraversal.ts";
+import { localFacts, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
   goSourceType,
@@ -128,19 +128,15 @@ export class GoCodeGenerator implements CodeGenerator {
       fn.signature.returnTypes?.map((t) => this.sourceType(t.name)) ??
         (this.returnType ? [this.returnType] : []);
     this.types.clear();
-    this.reserved.clear();
     for (const p of fn.signature.parameters) {
       this.types.set(p.name, this.sourceType(p.type.name));
     }
     // Go forbids jumping over local declarations. Hoist storage, preserving each initializer's execution point.
-    const declarations = new Map<string, VariableDeclNode>();
-    walkAst(fn.body, (n) => {
-      if (n instanceof VarRefExpr) this.reserved.add(n.name);
-      if (n instanceof VariableDeclNode) {
-        declarations.set(n.name, n);
-        this.types.set(n.name, this.sourceType(n.typeDesc?.name));
-      }
-    });
+    const { declarations, referenced } = localFacts(fn.body);
+    this.reserved = referenced;
+    for (const n of declarations.values()) {
+      this.types.set(n.name, this.sourceType(n.typeDesc.name));
+    }
     const parameters = fn.signature.parameters.map((p) =>
       `${goIdentifier(p.name)} ${this.sourceType(p.type.name)}`
     ).join(", ");

@@ -31,7 +31,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { storeAddressExpression, walkAst } from "../ast/AstTraversal.ts";
+import {
+  localFacts,
+  storeAddressExpression,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   BinaryOperator,
   type FunctionParameter,
@@ -160,14 +164,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
 
     // A parameter's ABI register is only its name while it still holds the
     // argument; native code (unlike CIL's a0..aN) reuses it as a scratch.
-    const reassigned = new Set<string>();
-    walkAst(fn.body, (node) => {
-      if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
-        reassigned.add(node.target.name);
-      } else if (node instanceof VariableDeclNode && node.initializer) {
-        reassigned.add(node.name);
-      }
-    });
+    const { assigned: reassigned, declarations } = localFacts(fn.body);
+    for (const local of declarations.values()) {
+      if (local.initializer) reassigned.add(local.name);
+    }
     const storageOf = (parameter?: FunctionParameter): string | undefined => {
       const storage = parameter?.storage;
       return typeof storage === "string" && !reassigned.has(storage)

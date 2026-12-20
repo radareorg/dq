@@ -18,10 +18,9 @@ import {
   MemberAccessExpr,
   MemExpr,
   UnaryExpr,
-  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { astChildren } from "../ast/AstTraversal.ts";
+import { astChildren, variableWrite } from "../ast/AstTraversal.ts";
 import {
   javaIdentifier,
   type JavaMethodDescriptor,
@@ -192,15 +191,10 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
    * untyped variable. Untyped literals (`0`, `1`) join the scalar family.
    */
   protected collectLocals(body: BlockNode): void {
-    const writes: Array<
-      {
-        register: string;
-        type?: string;
-        constant: boolean;
-        value?: unknown;
-        topLevel: boolean;
-      }
-    > = [];
+    const byRegister = new Map<
+      string,
+      { type?: string; constant: boolean; value?: unknown; topLevel: boolean }[]
+    >();
     // Statement lists that write / read each register, for hoisting.
     const writeLists = new Map<string, Set<AstNode[]>>();
     const readLists = new Map<string, Set<AstNode[]>>();
@@ -215,72 +209,51 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       map.set(register, set);
     };
     const visit = (
-      node: any,
+      node: AstNode,
       topLevel: boolean,
       list: AstNode[],
-      isTarget = false,
     ): void => {
-      if (!node || typeof node !== "object") return;
-      if (Array.isArray(node)) {
-        for (const item of node) visit(item, topLevel, list);
-        return;
-      }
-      if (node.kind === AstKind.Block) {
-        const statements = (node as BlockNode).statements;
+      if (node instanceof BlockNode) {
+        const statements = node.statements;
         if (!parentList.has(statements)) parentList.set(statements, list);
         for (const item of statements) visit(item, topLevel, statements);
         return;
       }
-      if (node.kind === AstKind.VarRef && !isTarget) {
-        const register = (node as VarRefExpr).name;
-        if (this.families.has(register) || !this.parameterNames.has(register)) {
-          record(readLists, register, list);
-        }
+      if (node instanceof VarRefExpr) {
+        if (
+          this.families.has(node.name) || !this.parameterNames.has(node.name)
+        ) record(readLists, node.name, list);
+        return;
       }
-      if (
-        node.kind === AstKind.Assignment && node.target?.kind === AstKind.VarRef
-      ) {
-        const register = (node.target as VarRefExpr).name;
-        const paramType = this.parameterNames.has(register)
+      const write = variableWrite(node);
+      if (write) {
+        const { name: register, value } = write;
+        if (!value) return;
+        const type = this.valueType(value);
+        const constant = this.isUntypedConstant(value);
+        const param = this.parameterNames.has(register);
+        const paramType = param
           ? this.families.get(register)?.[0]?.type
           : undefined;
-        const written = this.valueType(node.value);
-        // A parameter register reused for a value of another type is a new
-        // local; same-typed writes are plain reassignments of the parameter.
-        const reusesParameter = paramType !== undefined &&
-          written !== undefined &&
-          written.replace(/\?$/, "") !== paramType.replace(/\?$/, "") &&
-          !this.isUntypedConstant(node.value);
-        if (!this.parameterNames.has(register) || reusesParameter) {
+        // A register recycled for another type needs its own local family.
+        if (
+          !param ||
+          (node instanceof AssignmentNode && paramType !== undefined &&
+            type !== undefined &&
+            type.replace(/\?$/, "") !== paramType.replace(/\?$/, "") &&
+            !constant)
+        ) {
           record(writeLists, register, list);
+          const writes = byRegister.get(register) ?? [];
+          byRegister.set(register, writes);
           writes.push({
-            register,
-            type: this.valueType(node.value),
-            constant: this.isUntypedConstant(node.value),
-            value: node.value?.kind === AstKind.Const
-              ? (node.value as ConstExpr).value
-              : undefined,
+            type,
+            constant,
+            value: value instanceof ConstExpr ? value.value : undefined,
             topLevel,
           });
         }
-        visit(node.value, topLevel, list);
-        return;
-      } else if (node.kind === AstKind.VariableDecl) {
-        const declaration = node as VariableDeclNode;
-        const init = declaration.initializer as ExprNode | undefined;
-        if (!this.parameterNames.has(declaration.name) && init) {
-          record(writeLists, declaration.name, list);
-          writes.push({
-            register: declaration.name,
-            type: this.valueType(init),
-            constant: this.isUntypedConstant(init),
-            value: init.kind === AstKind.Const
-              ? (init as ConstExpr).value
-              : undefined,
-            topLevel,
-          });
-        }
-        visit(init, topLevel, list);
+        visit(value, topLevel, list);
         return;
       }
       const nested = node.kind === AstKind.If || node.kind === AstKind.Loop ||
@@ -290,7 +263,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       }
     };
     parentList.set(body.statements, undefined);
-    visit(body.statements, true, body.statements);
+    visit(body, true, body.statements);
     const descends = (
       list: AstNode[] | undefined,
       ancestor: AstNode[],
@@ -310,12 +283,6 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       if (escapes) this.hoisted.add(register);
     }
 
-    const byRegister = new Map<string, Array<typeof writes[number]>>();
-    for (const write of writes) {
-      const list = byRegister.get(write.register) ?? [];
-      list.push(write);
-      byRegister.set(write.register, list);
-    }
     for (const [register, list] of byRegister) {
       if (this.parameterNames.has(register)) {
         // Extra families after the parameter's own.
