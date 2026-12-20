@@ -790,10 +790,10 @@ change starts with a failing example or redundant code that can be removed.
 | --- | --- | --- |
 | 1 · Done | C pointer and scalar widths now come from the target tables for typed memory. Stack arrays, ordinary arrays and reconstructed fields share the stride calculation. | Keep the [target layout tests](../test/target-layout-test.ts) for ILP32, LP64, LLP64 and missing widths. See the [limits below](#width-and-identity-review). |
 | 2 · Done | Go, Hermes, ARM VFP, Swift ABI, Dalvik cleanup and C++ selectors use typed operands. | Keep reads, storage and copied effects distinct. Test matching text with conflicting provenance, widths and targets. |
-| 3 · In progress | Struct rows now have one decoded layout per metadata snapshot. `Radare2Interface`, `Radare2Client` and `MetadataContext` still expose raw register and symbol metadata through `any`. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
-| 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
+| 3 · Done | Struct layouts, register profiles, loader symbols, flags and strings are decoded at the radare2 boundary. | Keep cache invalidation and malformed row tests. Require exact addresses for managed methods and matching byte lengths for packed strings. |
+| 4 · Done | The architecture model supplies flag width, literal pool behavior and VFP support independently. Secondary lifters use `EsilParser.forArch`. | Check renamed registers, unrelated profiles with overlapping names, and wrapper flag writes on wide targets. |
 | 5 · Done | Read walks, writable slots and statement lists share one structural child enumerator. | Keep [traversal tests](../test/ast-traversal-test.ts) for guards, composite fields, nested handlers, shared tuples and edits to pending slots. |
-| 6 | `Simt.transferGuard` uses true for unconditional execution while `IRInstruction.conditionalCall` uses true for a missing predicate. | Test unconditional, guarded and unknown calls through lifting and argument recovery. Make the unknown case explicit at the boundary before extending lane semantics. |
+| 6 · Done | An absent `conditionalCall` means unconditional execution. Guarded calls carry an IR expression, including `UnknownValueExpression` for a missing predicate. | Preserve explicit and unknown guards through direct and indirect transfers and argument recovery. |
 | 7 · Done | The renderer audit moved shared effects, JVM slots, managed call layouts, loop control, local facts, Vala names and Swift witness analysis into reusable components. | Recheck [stage dependencies](#renderer-audit--stage-dependencies) when a hook, target layout or recovery pass changes. |
 
 ## 10. Decision log
@@ -3283,6 +3283,21 @@ skips, 60 round trips, 336 rebuilt program runs and the runtime checks.
 Go runtime and aggregate tests passed on Darwin ARM64 and Linux AMD64.
 CFabric plugin loading and native parity passed. All 773 lines of the
 local bundle's /bin/ls output matched the previous series byte for byte.
+
+### Target facts and metadata
+
+Use register bank, offset and width to identify fixed views. Bind roles after
+selecting the target so a fallback register width cannot select AArch64.
+Keep ESIL flag writes for wrapper verification separate from arithmetic width.
+
+Share the loader table across Swift, Go and C++. Keep point queries separate
+because a covering symbol can explain an interior address without identifying
+a method entry. `getFlagAt` selects one validated flag so name resolution
+uses the same result. Search overlapping strings in one index.
+
+Across `284196d..744c467`, the 16 production files gained 10 lines overall.
+Explicit `any` diagnostics in the touched files fell from 58 to 31 in source
+and from five to zero in tests. Other transport records still need validation.
 
 ### Renderer audit · Stage dependencies
 
