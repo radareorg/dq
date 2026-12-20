@@ -15,7 +15,7 @@ async function check(
     args: [
       "run",
       "--allow-read",
-      "--allow-run=r2,z3",
+      "--allow-run=r2,radius2",
       "src/verify/main.ts",
       file,
       address,

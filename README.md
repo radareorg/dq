@@ -13,7 +13,7 @@ reference handling and control flow operations.
 ## Assembly contracts
 
 Check preconditions, return values, postconditions and register independence
-on small AArch64 functions with Deno, radare2 and Z3.
+on small AArch64 functions with Deno, radare2 and a build of radius2 with `--solve`.
 
 ```sh
 src/verify/main.ts hex://00040011c0035fd6 0 examples/contracts/increment.json

@@ -1,4 +1,4 @@
-#!/usr/bin/env -S deno run --allow-read --allow-run=r2,z3
+#!/usr/bin/env -S deno run --allow-read --allow-run=r2,radius2
 import { isAddress } from "../r2/AddressRange.ts";
 import { instructions } from "./AArch64.ts";
 import { queries, type Query } from "./Contract.ts";
@@ -41,26 +41,40 @@ function load(file: string, address: string) {
   return { code: instructions(fn), entry };
 }
 
-async function solve(query: Query, model = false) {
-  const child = new Deno.Command("z3", {
-    args: ["-in", "-T:10"],
+async function solve(query: Query): Promise<Record<string, string> | null> {
+  const child = new Deno.Command("radius2", {
+    args: ["--solve"],
     stdin: "piped",
     stdout: "piped",
     stderr: "piped",
   }).spawn();
   const writer = child.stdin.getWriter();
-  const script = query.smt +
-    (model ? `(get-value (${query.variables.join(" ")}))\n` : "");
   const output = child.output();
-  await writer.write(new TextEncoder().encode(script));
-  await writer.close();
+  try {
+    await writer.write(new TextEncoder().encode(query.smt));
+    await writer.close();
+  } catch (error) {
+    await output;
+    throw error;
+  }
   const proc = await output;
-  const text = decoder.decode(proc.stdout).trim();
-  if (
-    !proc.success ||
-    !(model ? text.startsWith("sat\n(") : ["sat", "unsat"].includes(text))
-  ) throw Error(query.label + ": " + text + " " + decoder.decode(proc.stderr));
-  return text;
+  if (!proc.success) {
+    throw Error(
+      query.label + ": radius2 --solve failed: " + decoder.decode(proc.stderr),
+    );
+  }
+  const result = JSON.parse(decoder.decode(proc.stdout));
+  if (result?.status === "unsat") return null;
+  if (result?.status !== "sat") {
+    throw Error(query.label + ": solver returned " + result?.status);
+  }
+  for (const name of query.variables) {
+    const value = result.model?.[name];
+    if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) {
+      throw Error("invalid model for " + name);
+    }
+  }
+  return result.model;
 }
 
 async function main() {
@@ -84,16 +98,23 @@ async function main() {
     }
     return 0;
   }
-  if (await solve(pre) !== "sat") throw Error("unsatisfiable requires");
+  if ((await solve(pre)) === null) throw Error("unsatisfiable requires");
   let failed = false;
   for (const check of checks) {
-    if (await solve(check) === "unsat") console.log("PROVED", check.label);
+    const model = await solve(check);
+    if (model === null) console.log("PROVED", check.label);
     else {
       console.log("REFUTED", check.label);
-      const model = (await solve(check, true)).slice(4);
       console.log("Entry registers (omitted registers are zero)");
-      const compact = model.replace(/\(x\d+ #x0+\)/g, "").replace(/\s+/g, " ");
-      console.log(compact);
+      console.log(
+        JSON.stringify(
+          Object.fromEntries(
+            Object.entries(model).filter(([name, value]) =>
+              name === "other" || BigInt(value) !== 0n
+            ),
+          ),
+        ),
+      );
       failed = true;
     }
   }

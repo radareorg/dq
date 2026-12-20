@@ -48,7 +48,7 @@ function register(name: string, bits: number) {
   return Number(name.slice(1));
 }
 
-// Only emit known operators, register terms and normalized numerals. Z3 also
+// Only emit known operators, register terms and normalized numerals. radius2 also
 // checks that predicates are Boolean and return expressions are bit vectors.
 function expression(
   text: string,

@@ -1,8 +1,27 @@
 # Assembly contracts
 
 Use `src/verify/main.ts` to check a register contract on a little-endian AArch64
-leaf function. Install Deno, radare2 and Z3 on PATH. The checker runs separately
-from the plugin. Run the examples from the repository root.
+leaf function. Use Deno, radare2 and a radius2 build with `--solve` on PATH.
+The checker runs separately from the plugin. It uses the Boolector solver
+already linked into radius2. No separate solver installation is required.
+
+## Build and select radius2
+
+Use radius2 commit `94a64a8` or a later build with `--solve`. Run these
+commands from the r2dq root with the radius2 checkout beside it.
+Building inside that checkout picks up its Cargo configuration.
+
+```sh
+(cd ../radius2 && cargo build -p radius2)
+export PATH="$PWD/../radius2/target/debug:$PATH"
+radius2 --help | grep -- --solve
+make test-contracts
+```
+
+The PATH change applies to this shell. If you already have a compatible
+radius2 on PATH, skip the build and export. Older builds without `--solve`
+cannot check contracts. The normal decompiler build and test suite do not
+require radius2.
 
 ## Check an increment
 
@@ -76,7 +95,7 @@ Boolean. Expressions are limited to 4096 characters.
 
 The checker compares two executions with identical entry state except for
 the source. Both executions must meet the preconditions. If the sink can
-differ, Z3 supplies the first assignment and the second source value as
+differ, radius2 supplies the first assignment and the second source value as
 `other`. For a W source the two upper halves stay identical.
 
 ```sh
@@ -107,12 +126,23 @@ HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
 SP operands, memory, calls, loops, missing instructions and unsupported
 encodings give INCONCLUSIVE even on syntactic paths excluded by a precondition.
 Limits are 256 instructions per path, 2048 total instruction visits, 128 returns
-and 10 seconds per Z3 invocation.
+and a 10-second Boolector solver timeout per query.
 
 The solver first checks that the assumptions are satisfiable. For each
 obligation it looks for a legal input violating the claim using fixed-width
 bit vectors. An unsatisfiable violation query proves the claim under the
-model. This trusts the instruction model, translation and Z3.
+model. This trusts the instruction model, translation and radius2's Boolector
+backend.
+
+r2dq translates each supported instruction into a symbolic register update
+and combines the path conditions at returns. It sends each query on stdin
+to `radius2 --solve`. This mode constructs symbolic bit vectors and solves
+the assertions directly, outside the normal radius2 path search. No search
+cutoff can be mistaken for an unsatisfiable violation. The CLI returns JSON
+with `status` equal to `sat`, `unsat` or `unknown`. A `sat` result includes
+a `model` of hexadecimal strings so 64-bit inputs stay exact. Only `unsat`
+on a violation query produces PROVED. See `doc/solve.md` in radius2 for
+the supported SMT-LIB subset and protocol.
 
 | Exit | Result |
 | --- | --- |
@@ -125,8 +155,9 @@ succeeded. Replay should print one `sat` for the preconditions followed by
 three `unsat` results for the increment contract. Check for solver errors too.
 
 ```sh
-src/verify/main.ts --smt2 hex://00040011c0035fd6 0 examples/contracts/increment.json | z3 -in
+src/verify/main.ts --smt2 hex://00040011c0035fd6 0 examples/contracts/increment.json | radius2 --solve
 make test-contracts
 ```
 
-The dedicated test target keeps Z3 optional for the main decompiler suite.
+Each reset starts a fresh solver. Check the process exit code and the status
+of every JSON line before relying on replay results.
