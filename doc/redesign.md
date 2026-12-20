@@ -3080,7 +3080,7 @@ The register form can arrive as rcall without a fallthrough edge. Capture the gu
 
 ### SIMT-3b · Recover skipped exits from the decoder
 
-A guarded SM110 EXIT at the function entry lost the entire function in af. Fixed this in radare2 e4d379d0b9 by applying the existing conditional operation modifier to traps and sharing the conditional return fallthrough path. All 24 SASS and PTX tests passed. r2dq accepts the old trap and the new ctrap class. Live pdq shows the guarded opaque effect followed by the assignment on the skipped path. Do not assume a scalar function return or synchronization without execution traces.
+A guarded SM110 EXIT at the function entry lost the entire function in af. Fixed this in radare2 0f757697de by applying the existing conditional operation modifier to traps and sharing the conditional return fallthrough path. All 24 SASS and PTX tests passed. r2dq accepts the old trap and the new ctrap class. Live pdq shows the guarded opaque effect followed by the assignment on the skipped path. Do not assume a scalar function return or synchronization without execution traces.
 
 ### LIFT-1e · Use the decoded operation in the mapper
 
@@ -3088,7 +3088,7 @@ InstructionMapper now uses comparison inputs, typed calls, address operands and 
 
 ### Upstream verification · Capture and skipped edges
 
-CFabric 2e664a9b fixes mutable captures in TypeScript object methods. The original reaching definitions test from 9c9a53b now matches Deno in both native modes. The full CFabric TypeScript suite passes. Keep the simpler direct search result in r2dq. Radare2 b58174780f reports conditional indirect calls and their skipped edge. All 25 SASS and PTX tests pass. Live pdq preserves the call through r2 and continues after it.
+CFabric 2e664a9b fixes mutable captures in TypeScript object methods. The original reaching definitions test from 9c9a53b now matches Deno in both native modes. The full CFabric TypeScript suite passes. Keep the simpler direct search result in r2dq. Radare2 13a9e4b340 reports conditional indirect calls and their skipped edge. All 25 SASS and PTX tests pass. Live pdq preserves the call through r2 and continues after it.
 
 ### LIFT-1 · Keep decoder proofs separate from literal reads
 
