@@ -142,17 +142,19 @@ export function typeInfoFromCType(
   return type;
 }
 
+const NO_SIZES: ReadonlyMap<string, number> = new Map();
+
 /** A byte stride needs a complete, byte-aligned target width. */
 export function scalarBytes(
   type: string,
-  sizes?: ReadonlyMap<string, number>,
+  sizes: ReadonlyMap<string, number> = NO_SIZES,
 ): number | undefined {
   const bare = type.replace(/\b(?:const|volatile|restrict)\b/g, "").replace(
     /\s+/g,
     " ",
   ).trim();
   const bits = bare.includes("*")
-    ? sizes && cPointerBits(sizes)
+    ? cPointerBits(sizes)
     : cScalarBits(bare, sizes);
   return bits && Number.isSafeInteger(bits) && bits > 0 && bits % 8 === 0
     ? bits / 8

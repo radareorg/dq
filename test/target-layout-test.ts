@@ -1,3 +1,23 @@
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import {
+  ArrayAccessExpr,
+  BinaryExpr,
+  BlockNode,
+  ConstExpr,
+  MemExpr,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import {
+  IRMemoryRef,
+  IRRegister,
+  MemoryExpression,
+  TypeInfo,
+} from "../src/ir/IR.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
+import { rewriteTypedMemoryAccess } from "../src/structurer/TypedMemoryAccess.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 
@@ -58,8 +78,91 @@ function client(pointer: number, long?: number) {
   return { r2, commands };
 }
 
+const range: [number, number] = [0, 4];
+function indexed(
+  r2: Radare2Client,
+  type: string,
+  bits: number,
+  scale?: number,
+) {
+  const pointer = new VarRefExpr(range, "items", r2.parseCType(type));
+  const displacement = scale === undefined
+    ? new ConstExpr(range, 8)
+    : new BinaryExpr(
+      range,
+      BinaryOperator.Mul,
+      new VarRefExpr(range, "i"),
+      new ConstExpr(range, scale),
+    );
+  const load = new MemExpr(
+    range,
+    new BinaryExpr(range, BinaryOperator.Add, pointer, displacement),
+    TypeInfo.integer(bits),
+  );
+  const ret = new ReturnNode(range, load);
+  rewriteTypedMemoryAccess(
+    new BlockNode(range, [ret]),
+    r2.getStructLayouts(),
+    r2.getBaseTypeSizes(),
+  );
+  return ret.expr;
+}
+
 for (const [pointer, long] of [[32, 32], [64, 32], [64, 64]]) {
   const { r2, commands } = client(pointer, long);
+  for (
+    const [name, bits] of [["long", long], ["char *", pointer], [
+      "size_t",
+      pointer,
+    ]] as const
+  ) {
+    const type = name + " *";
+    check(
+      `${bits}-bit ${name} vector uses the same fixed and scaled stride`,
+      indexed(r2, type, bits)?.toString() === `items[${64 / bits}]` &&
+        indexed(r2, type, bits, bits / 8)?.toString() === "items[i]",
+    );
+    check(
+      "mismatched accesses and scales stay raw",
+      indexed(r2, type, bits / 2) instanceof MemExpr &&
+        indexed(r2, type, bits, bits / 4) instanceof MemExpr,
+    );
+    const arch = ArchModel.fromRegisterProfile({
+      alias_info: [{ role_str: "SP", reg: "stack" }],
+      reg_info: [{ name: "stack", size: pointer }],
+    });
+    const mapper = new ExprMapper({
+      arch,
+      r2,
+      currentInsts: [],
+      getArgRegisters: () => [],
+      localVarMap: new StackSlotNameMap(arch),
+      localVarFacts: [{
+        name: "items",
+        type: new TypeInfo(name + "[8]", bits * 8),
+        kind: "local",
+        confidence: "high",
+        source: "afvj",
+        storage: { kind: "stack", baseRole: "stack", base: "stack", offset: 0 },
+      }],
+    });
+    const read = mapper.mapExpr(
+      new MemoryExpression(
+        new IRMemoryRef(
+          new IRRegister("stack", pointer),
+          8,
+          undefined,
+          1,
+          bits,
+        ),
+      ),
+    );
+    check(
+      "a stack array uses the same target stride",
+      read instanceof ArrayAccessExpr &&
+        read.toString() === `items[${64 / bits}]`,
+    );
+  }
   const fields = r2.getStructLayouts().get("Record")!;
   check(
     `type store uses ${pointer}-bit pointers and ${long}-bit long`,
@@ -96,4 +199,8 @@ check(
   "a missing long width cannot prove a nested layout",
   missing.parseCType("Record")?.size === 0 &&
     missing.parseCType("Outer")?.size === 0,
+);
+check(
+  "an unknown element width does not license a subscript",
+  indexed(missing, "long *", 64) instanceof MemExpr,
 );

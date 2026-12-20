@@ -294,6 +294,7 @@ function transformFunction(
     astFn.body,
     r2Client.getStructLayouts?.() ??
       structLayoutsFrom(r2Client.getStructsJson?.()),
+    r2Client.getBaseTypeSizes?.(),
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   if (lang === "rust") {

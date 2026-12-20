@@ -1206,12 +1206,6 @@ export class ExprMapper {
   }
 
   /**
-   * A by-value struct local (`Point p`) spilled to the stack is read field by
-   * field: `*(sp + 12)` (a 4-byte read inside an 8-byte Point at sp+8) is
-   * `p.y`. r2 types the slot but leaves the sub-field reads as raw offsets.
-   * Resolve them to `local.field`. Whole-struct accesses keep the plain local.
-   */
-  /**
    * An access inside an array-typed local (`int a[8]` at rbp-0x30):
    * `[rbp + rax*4 - 0x30]` is `a[rax]` and `[rbp - 0x24]` is `a[3]`.
    */
@@ -1227,7 +1221,7 @@ export class ExprMapper {
     const baseName = mr.base.name;
     for (const fact of facts) {
       const array = fact.type?.name.match(
-        /^([A-Za-z_][\w ]*?)\s*\[(\d+)\]$/,
+        /^([A-Za-z_][\w *]*?)\s*\[(\d+)\]$/,
       );
       const storage = fact.storage;
       if (!array || storage.kind !== "stack") continue;
@@ -1283,6 +1277,12 @@ export class ExprMapper {
     return undefined;
   }
 
+  /**
+   * A by-value struct local (`Point p`) spilled to the stack is read field by
+   * field: `*(sp + 12)` (a 4-byte read inside an 8-byte Point at sp+8) is
+   * `p.y`. r2 types the slot but leaves the sub-field reads as raw offsets.
+   * Resolve them to `local.field`. Whole-struct accesses keep the plain local.
+   */
   private structLocalFieldAccess(
     mr: IRMemoryRef,
     range: AddrRange,

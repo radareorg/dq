@@ -3216,3 +3216,14 @@ records have no known stride. Keep the raw rows available for callers.
 The target layout tests reproduced the 32-bit and nested-record failures.
 They cover all three data models, missing widths, explicit field sizes,
 nested arrays and one query per table. Nine focused suites and make pass.
+
+### Target widths · Use the same evidence for fixed and scaled indexes
+
+The new 32-bit long array failed at a constant offset. Scaled access to
+char ** also lost the pointer layer. Resolve one element width for both
+forms, retain one star per remaining pointer level and reject incompatible
+machine widths. A typed stack local such as char *items[8] uses the same
+base table. Unresolved element widths keep the original memory expression.
+Tests cover fixed, scaled, stack and mismatched accesses for long, size_t
+and pointer vectors on ILP32, LP64 and LLP64. Eight focused suites and
+make pass.

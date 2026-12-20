@@ -45,21 +45,11 @@ function pointeeName(type: TypeMetadata | undefined): string | undefined {
   const raw = under && typeof under.name === "string"
     ? under.name
     : typeof type.name === "string"
-    ? type.name.replace(/\*/g, "")
+    ? type.name.replace("*", "")
     : undefined;
   if (!raw) return undefined;
   return raw.replace(/\b(?:const|volatile|struct)\b/g, "").replace(/\s+/g, " ")
     .trim();
-}
-
-/** Element size in bytes for a pointer's pointee, struct or scalar. */
-function elementBytes(
-  pointee: string,
-  layouts: StructLayouts,
-): number | undefined {
-  return layouts.has(pointee)
-    ? structSize(pointee, layouts)
-    : scalarBytes(pointee);
 }
 
 /** Resolve `offset` within a struct to a (possibly nested) member chain. */
@@ -232,6 +222,7 @@ function resolveAddressBase(
 function convertDeref(
   mem: MemExpr,
   layouts: StructLayouts,
+  sizes: ReadonlyMap<string, number> | undefined,
   list: readonly AstNode[],
   stmtIdx: number,
 ): ExprNode | undefined {
@@ -281,47 +272,47 @@ function convertDeref(
 
   if (!base || !pointee || offset < 0 || rest.length > 1) return undefined;
 
-  // No index term: direct field (`p->y`) or constant-offset element (`a[2]`).
-  if (rest.length === 0) {
-    if (layouts.has(pointee)) {
-      return structAccess(base, pointee, offset, layouts, true, accessBytes);
-    }
-    const element = base.typeInfo?.underlyingType;
-    const pointerElement = element?.isPointer && !mem.hardwareRegister &&
-      (accessBytes === 4 || accessBytes === 8) &&
-      element.size === accessBytes * 8;
-    const eltBytes = pointerElement ? element.size / 8 : scalarBytes(pointee);
-    if (
-      eltBytes && (!accessBytes || accessBytes === eltBytes) &&
-      (offset > 0 || pointerElement) && offset % eltBytes === 0
-    ) {
-      return new ArrayAccessExpr(
-        base.addrRange,
-        base,
-        new ConstExpr(base.addrRange, offset / eltBytes),
-        base.typeInfo?.underlyingType,
-      );
-    }
+  const record = layouts.has(pointee);
+  if (record && !rest.length) {
+    return structAccess(base, pointee, offset, layouts, true, accessBytes);
+  }
+  // Constant offsets and scaled indexes must prove the same element width.
+  const type = base.typeInfo?.underlyingType;
+  const pointer = type?.isPointer || pointee.includes("*");
+  const width = record
+    ? structSize(pointee, layouts)
+    : scalarBytes(pointee, sizes);
+  const eltBytes = width ?? (!record && type?.size ? type.size / 8 : undefined);
+  if (!eltBytes || !Number.isSafeInteger(eltBytes) || eltBytes < 0) {
     return undefined;
   }
-
-  // Indexed element: `pts[i]`, `a[i]`, `pts[i].field`.
-  const eltBytes = elementBytes(pointee, layouts);
-  if (!eltBytes) return undefined;
+  if (!record) {
+    if (pointer && (mem.hardwareRegister || !accessBytes)) return undefined;
+    if (type?.size && type.size !== eltBytes * 8) return undefined;
+    if (accessBytes && accessBytes !== eltBytes) return undefined;
+  }
+  if (!rest.length) {
+    if ((!offset && !pointer) || offset % eltBytes) return undefined;
+    return new ArrayAccessExpr(
+      base.addrRange,
+      base,
+      new ConstExpr(base.addrRange, offset / eltBytes),
+      type,
+    );
+  }
+  if (!record && offset) return undefined;
   const scaled = resolveScaleIndex(rest[0], list, stmtIdx);
   if (!scaled || scaled.scale !== eltBytes) return undefined;
   const element = new ArrayAccessExpr(
     base.addrRange,
     resolveName(base, list, stmtIdx),
     scaled.index,
-    base.typeInfo?.underlyingType,
+    type,
   );
-  if (layouts.has(pointee)) {
+  if (record) {
     return structAccess(element, pointee, offset, layouts, false, accessBytes);
   }
-  return offset === 0 && (!accessBytes || accessBytes === eltBytes)
-    ? element
-    : undefined;
+  return element;
 }
 
 /** Resolve each dereference against definitions in its own statement list.
@@ -329,12 +320,13 @@ function convertDeref(
 export function rewriteTypedMemoryAccess(
   body: BlockNode,
   layouts: StructLayouts,
+  sizes?: ReadonlyMap<string, number>,
 ): void {
   forEachStatementList(body, (list) => {
     for (let i = 0; i < list.length; i++) {
       list[i] = rewriteExpressions(list[i], (expr) => {
         if (!(expr instanceof MemExpr)) return expr;
-        const converted = convertDeref(expr, layouts, list, i);
+        const converted = convertDeref(expr, layouts, sizes, list, i);
         if (!converted) return expr;
         converted.integer = expr.integer;
         return converted;
