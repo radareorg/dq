@@ -1,3 +1,4 @@
+import { infer } from "./Infer.ts";
 import type { R2Pipe } from "../r2pipe.ts";
 import { instructions } from "./Machine.ts";
 import { queries, type Query } from "./Contract.ts";
@@ -6,6 +7,7 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
+  "pdqvi                Infer and check an integer return contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
 
@@ -33,15 +35,18 @@ function solve(r2: R2Pipe, smt: string): string {
 export function verifyCommand(r2: R2Pipe, arg: string): void {
   try {
     if (!arg || arg === "?") return r2.log(help);
-    const match = /^([*s]?)\s+(.+)$/.exec(arg);
+    const match = arg === "i" ? [arg, arg, ""] : /^([*s]?)\s+(.+)$/.exec(arg);
     if (!match) throw Error("see pdqv?");
     const [, mode, path] = match;
-    const input = r2.fload(path.trim());
+    const input = path ? r2.fload(path.trim()) : "";
     if (mode === "s") return r2.log(solve(r2, input));
-    const contract = JSON.parse(input);
+    const arch = r2.cmd("e asm.arch").trim();
+    const spec = mode === "i"
+      ? { arch: arch === "riscv" ? "rv64" : "aarch64" }
+      : JSON.parse(input);
     if (
-      r2.cmd("e asm.arch").trim() !==
-        (contract.arch === "rv64" ? "riscv" : "arm") ||
+      arch !==
+        (spec.arch === "rv64" ? "riscv" : "arm") ||
       r2.cmd("e asm.bits").trim() !== "64" ||
       r2.cmd("e cfg.bigendian").trim() !== "false"
     ) throw Error("architecture does not match contract");
@@ -50,8 +55,10 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     if (fn?.addr !== entry) {
       throw Error("seek to the function entry and run af");
     }
+    const code = instructions(fn);
+    const contract = mode === "i" ? infer(code, entry, spec.arch) : spec;
     const checks = queries(
-      instructions(fn),
+      code,
       entry,
       contract,
       (address) => {
@@ -66,8 +73,13 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const run = (q: Query) => readModel(q, solve(r2, q.smt));
     for (const q of checks) {
       const model = run(q);
-      if (!q.requireSat && !q.requireUnsat) r2.log(report(q, model));
+      if (q.requireSat || q.requireUnsat) continue;
+      if (mode === "i" && model !== null) {
+        throw Error("inferred contract failed verification");
+      }
+      if (mode !== "i") r2.log(report(q, model));
     }
+    if (mode === "i") r2.log(JSON.stringify(contract));
   } catch (e) {
     r2.log("INCONCLUSIVE " + (e instanceof Error ? e.message : String(e)));
   }

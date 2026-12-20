@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-run=r2,radius2
+import { infer } from "./Infer.ts";
 import { exportQuery, readModel, report } from "./Results.ts";
 import { isAddress } from "../r2/AddressRange.ts";
 import { instructions } from "./Machine.ts";
@@ -72,18 +73,24 @@ async function solve(query: Query): Promise<Record<string, string> | null> {
 }
 
 async function main() {
+  const inference = Deno.args[0] === "--infer";
   const exportSmt = Deno.args[0] === "--smt2";
-  const args = exportSmt ? Deno.args.slice(1) : Deno.args;
+  const args = exportSmt || inference ? Deno.args.slice(1) : Deno.args;
   const [file, address, spec] = args;
-  if (args.length !== 3) {
+  if (args.length !== 3 && !(inference && args.length === 2)) {
     throw Error(
-      "usage: src/verify/main.ts [--smt2] BINARY|hex://BYTES ADDRESS CONTRACT.json|JSON",
+      "usage: src/verify/main.ts [--smt2] BINARY|hex://BYTES ADDRESS CONTRACT.json|JSON or --infer BINARY ADDRESS [aarch64|rv64]",
     );
   }
-  const contract = JSON.parse(
+  const specFile = inference ? undefined : JSON.parse(
     spec.trimStart().startsWith("{") ? spec : await Deno.readTextFile(spec),
   );
-  const { code, entry, readFunction } = load(file, address, contract.arch);
+  const { code, entry, readFunction } = load(
+    file,
+    address,
+    inference ? spec : specFile.arch,
+  );
+  const contract = inference ? infer(code, entry, spec) : specFile;
   const checks = queries(code, entry, contract, readFunction);
   if (exportSmt) {
     for (const q of checks) {
@@ -95,9 +102,13 @@ async function main() {
   for (const check of checks) {
     const model = await solve(check);
     if (check.requireSat || check.requireUnsat) continue;
-    console.log(report(check, model));
+    if (inference && model !== null) {
+      throw Error("inferred contract failed verification");
+    }
+    if (!inference) console.log(report(check, model));
     if (model !== null) failed = true;
   }
+  if (inference) console.log(JSON.stringify(contract));
   return failed ? 1 : 0;
 }
 if (import.meta.main) {

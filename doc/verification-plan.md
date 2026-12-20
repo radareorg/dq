@@ -12,7 +12,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Interprocedural contracts for direct AArch64 calls
 - [x] Shared integer IR for exact arithmetic
 - [x] Second architecture using shared contract and IR semantics
-- [ ] Automatic contract inference
+- [x] Automatic return contract inference for arithmetic leaves
 - [ ] Decompiler equivalence
 
 ## Memory
@@ -94,3 +94,13 @@ returns, X0 for zero and X2 for SP. Supported instructions are uncompressed
 ADD, SUB, AND, OR, XOR, ADDI, ANDI, ORI, XORI and RET. Only straight-line
 register checks, instruction assertions and independence are supported.
 The checker observes values immediately before RET.
+
+## Infer a return contract
+
+Run `src/verify/main.ts --infer hex://00040011c0035fd6 0` or `pdqvi` on
+an analyzed integer leaf. For raw RV64 append `rv64` to the CLI invocation.
+The inference pass composes explicit register assignments using the shared IR,
+then verifies the resulting expression before printing reusable JSON.
+It supports one arithmetic width per function and requires an explicit
+return register assignment. It makes no claims about intended preconditions
+or side effects. An inferred formula describes the modeled implementation.

@@ -18,9 +18,13 @@ async function check(
       "--allow-read",
       "--allow-run=r2,radius2",
       "src/verify/main.ts",
-      file,
-      address,
-      typeof spec === "string" ? spec : JSON.stringify(spec),
+      ...(typeof spec === "string" && spec.startsWith("--infer ")
+        ? ["--infer", file, address, spec.split(" ")[1]]
+        : [
+          file,
+          address,
+          typeof spec === "string" ? spec : JSON.stringify(spec),
+        ]),
     ],
   }).output();
   const text = decoder.decode(result.stdout) + decoder.decode(result.stderr);
@@ -414,4 +418,32 @@ await check(
   { arch: "rv64", bits: 64, returns: "0" },
   2,
   "unsupported RV64",
+);
+await check(
+  "infer increment",
+  inc,
+  "--infer aarch64",
+  0,
+  '"returns":"(w0 + 1)"',
+);
+await check(
+  "infer composition",
+  "hex://0004001100040011c0035fd6",
+  "--infer aarch64",
+  0,
+  "((w0 + 1) + 1)",
+);
+await check(
+  "infer RV64",
+  "hex://1305150067800000",
+  "--infer rv64",
+  0,
+  "(x10 + 1)",
+);
+await check(
+  "infer rejects branch",
+  conditional,
+  "--infer aarch64",
+  2,
+  "cannot infer",
 );
