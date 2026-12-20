@@ -3008,3 +3008,7 @@ Verified the sm_110 ptxas backward-branch sample with aoj and drpj. ISETP.NE.U32
 ### SIMT-2e · Keep the result width separate from input width
 
 The live SM110 probe rendered a true predicate as a string and a pointer because the folded value inherited its operands' width. A one-bit store now keeps the low bit in both the register map and the IR and skips address lookup. A synthetic profile reproduced the query for address 1 before the fix. The generated code now uses a boolean and a numeric condition. Four focused suites and the build pass.
+
+### REGION-1 · Combine flag and register cleanup
+
+Two forward searches walked every statement list separately and disagreed about crossing control flow. Track exact overwrites once in reverse order. Stop at control or observable effects. A read of any overlapping register view protects the original store, including a named low half from a custom profile. Keep self-reading flag updates and preserve declarations. Four focused suites and the build pass.

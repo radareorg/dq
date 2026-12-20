@@ -937,18 +937,7 @@ export class Structurer {
         // Resolved return tails expose counter uses that were hidden by gotos.
         this.prologueFilter.dropInstrumentationCounters(reduced);
       }
-      // Drop ESIL flag writes (vf/nf/zf/cf ...) whose value is overwritten
-      // before any read. Runs after structuring so the surviving flag stores
-      // reflect recovered control flow; sound and local, so an unfolded flag
-      // comparison elsewhere no longer keeps every intermediate store alive.
-      this.prologueFilter.removeOverwrittenFlagStores(
-        reduced,
-        (name) => this.callArgRecovery.isFlagRegister(name),
-      );
-      this.prologueFilter.removeOverwrittenRegisterStores(
-        reduced,
-        (name) => this.arch.isRegister(name),
-      );
+      this.prologueFilter.removeOverwrittenRegisterStores(reduced);
       if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
         foldStackProtector(reduced, arch, this.currentInsts);
       }

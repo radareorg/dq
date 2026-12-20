@@ -1989,7 +1989,7 @@ assert(
   );
 }
 
-// removeOverwrittenFlagStores: a pure flag store whose value is overwritten
+// removeOverwrittenRegisterStores: a pure flag store whose value is overwritten
 // before any read is dead; a read (even one, elsewhere) no longer keeps every
 // intermediate store alive.
 const flag = (name: string, v: number) =>
@@ -2001,7 +2001,7 @@ const flag = (name: string, v: number) =>
 {
   const vfDead = flag("vf", 1);
   const vfRedef = flag("vf", 3);
-  const list: any[] = [
+  const list: AstNode[] = [
     vfDead,
     new AssignmentNode(
       [1, 2],
@@ -2011,7 +2011,7 @@ const flag = (name: string, v: number) =>
     vfRedef,
     new ReturnNode([3, 4], new VarRefExpr([0, 0], "x8")),
   ];
-  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  filter.removeOverwrittenRegisterStores(list);
   assert(
     "removes a flag store overwritten before any read",
     !list.includes(vfDead) && list.includes(vfRedef),
@@ -2029,12 +2029,12 @@ const flag = (name: string, v: number) =>
       new ConstExpr([0, 0], 0),
     ),
   );
-  const list: any[] = [
+  const list: AstNode[] = [
     vfLive,
     read,
     new ReturnNode([2, 3], new VarRefExpr([0, 0], "nf")),
   ];
-  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  filter.removeOverwrittenRegisterStores(list);
   assert(
     "keeps a flag store read before its redefinition",
     list.includes(vfLive),
@@ -2051,8 +2051,8 @@ const flag = (name: string, v: number) =>
       new ConstExpr([0, 0], 1),
     ),
   );
-  const list: any[] = [vfSelf, flag("vf", 2)];
-  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  const list: AstNode[] = [vfSelf, flag("vf", 2)];
+  filter.removeOverwrittenRegisterStores(list);
   assert("keeps a self-referential flag store", list.includes(vfSelf));
 }
 {
@@ -2068,8 +2068,8 @@ const flag = (name: string, v: number) =>
       ),
     ]),
   );
-  const list: any[] = [vfCond, ifNode, flag("vf", 2)];
-  filter.removeOverwrittenFlagStores(list, isFlagReg);
+  const list: AstNode[] = [vfCond, ifNode, flag("vf", 2)];
+  filter.removeOverwrittenRegisterStores(list);
   assert(
     "keeps a flag store read inside a following conditional",
     list.includes(vfCond),

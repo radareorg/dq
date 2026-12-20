@@ -1589,114 +1589,48 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  /**
-   * Remove a pure flag store whose value is overwritten before it is ever read.
-   * Scanning FORWARD in the same straight-line statement list, if the first
-   * statement that mentions the flag at all is an unconditional top-level
-   * redefinition (`f = ...` with f not on the right), the store is dead. Any
-   * other first mention — a read, or a conditional/nested reference — leaves it
-   * in place, as does a flag with no forward redefinition (possibly live-out).
-   *
-   * This is sound (local, forward, conservative) and complements
-   * removeDeadFlagAssignments: a single genuine flag use elsewhere in a large
-   * function no longer keeps every intermediate flag store alive.
-   */
-  removeOverwrittenFlagStores(
-    stmts: AstNode[],
-    isFlagRegister: (name: string) => boolean,
-  ): void {
-    forEachStatementList(stmts, (list) => {
-      for (let i = list.length - 1; i >= 0; i--) {
-        const stmt = list[i];
-        if (stmt.kind !== AstKind.Assignment) continue;
-        const assignment = stmt as AssignmentNode;
-        const name = this.assignmentTargetName(assignment);
-        if (!name || !isFlagRegister(name)) continue;
-        if (containsObservableEffect(assignment.value)) continue;
-        // A self-referential store (`f = f | x`) reads the flag: keep it.
-        const selfReads = new Set<string>();
-        this.collectReadNames(assignment.value, selfReads);
-        if (selfReads.has(name)) continue;
-
-        let dead = false;
-        for (let j = i + 1; j < list.length; j++) {
-          const nxt = list[j];
-          const reads = new Set<string>();
-          this.collectReadNames(nxt, reads);
-          const topLevelWrite = nxt.kind === AstKind.Assignment &&
-            this.assignmentTargetName(nxt as AssignmentNode) === name;
-          if (topLevelWrite && !reads.has(name)) {
-            dead = true;
-            break;
-          }
-          // Any other mention of the flag (a read, or a nested/conditional
-          // write) means we cannot prove the store dead: stop and keep it.
-          if (containsStateBarrier(nxt) || this.nodeMentionsName(nxt, name)) {
-            break;
-          }
-        }
-        if (dead) list.splice(i, 1);
-      }
-    });
-  }
-
-  /**
-   * Drop a register store that the next straight-line write of the same
-   * register replaces before any read: `adrp x8, page` leaves
-   * `x8 = &page_symbol` behind once `ldr x8, [x8, off]` resolved its absolute
-   * address. Only plain statements may sit in between; any control flow,
-   * call or mention of the register keeps the store.
-   */
-  removeOverwrittenRegisterStores(
-    stmts: AstNode[],
-    isRegister: (name: string) => boolean,
-  ): void {
+  /** Track guaranteed overwrites within each straight-line run. Reads of
+   * any overlapping view keep the earlier value live. Only an exact write
+   * proves that a named AST local is replaced before width canonicalization. */
+  removeOverwrittenRegisterStores(stmts: AstNode[]): void {
     if (this.preserveMachineState) return;
-    const plain = (node: AstNode) =>
-      (node.kind === AstKind.Assignment ||
-        node.kind === AstKind.VariableDecl) &&
-      !containsObservableEffect(node) && !containsStateBarrier(node);
     forEachStatementList(stmts, (list) => {
+      const overwritten = new Set<string>();
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        let name: string | undefined;
-        let value: AstNode | undefined;
-        if (stmt.kind === AstKind.Assignment) {
-          name = this.assignmentTargetName(stmt as AssignmentNode);
-          value = (stmt as AssignmentNode).value;
-        } else if (stmt.kind === AstKind.VariableDecl) {
-          name = (stmt as VariableDeclNode).name;
-          value = (stmt as VariableDeclNode).initializer;
-        }
-        if (!name || !value || !isRegister(name)) continue;
-        if (containsObservableEffect(value) || containsStateBarrier(value)) {
+        if (
+          !(stmt instanceof AssignmentNode ||
+            stmt instanceof VariableDeclNode) ||
+          containsObservableEffect(stmt) || containsStateBarrier(stmt)
+        ) {
+          overwritten.clear();
           continue;
         }
-        for (let j = i + 1; j < list.length; j++) {
-          const next = list[j];
+        const assignment = stmt instanceof AssignmentNode;
+        const name = assignment ? this.assignmentTargetName(stmt) : stmt.name;
+        const value = assignment ? stmt.value : stmt.initializer;
+        const reads = variableReadNames(stmt);
+        if (
+          name && value &&
+          (this.arch.isRegister(name) || this.arch.isFlagRegister(name))
+        ) {
           if (
-            next.kind === AstKind.Assignment &&
-            this.assignmentTargetName(next as AssignmentNode) === name
+            overwritten.has(name) &&
+            !(this.arch.isFlagRegister(name) && this.arch.isRead(name, reads))
           ) {
-            const reads = new Set<string>();
-            this.collectReadNames(next, reads);
-            if (reads.has(name)) break;
-            if (stmt.kind === AstKind.Assignment) list.splice(i, 1);
-            else (stmt as VariableDeclNode).initializer = undefined;
-            break;
+            if (assignment) list.splice(i, 1);
+            else stmt.initializer = undefined;
+            continue;
           }
-          if (!plain(next) || this.nodeMentionsName(next, name)) break;
+          overwritten.add(name);
+        }
+        for (const read of reads) {
+          for (const view of this.arch.overlappingRegisters(read)) {
+            overwritten.delete(view);
+          }
         }
       }
     });
-  }
-
-  /** True when `name` appears as a VarRef anywhere in the subtree. */
-  private nodeMentionsName(node: AstNode | undefined, name: string): boolean {
-    return someAst(
-      node,
-      (child) => child instanceof VarRefExpr && child.name === name,
-    );
   }
 
   /**

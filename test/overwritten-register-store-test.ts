@@ -9,11 +9,13 @@ import {
   BlockNode,
   CallExpr,
   ConstExpr,
+  type ExprNode,
   IfNode,
   MemExpr,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
@@ -26,22 +28,20 @@ const arch = ArchModel.fromRegisterProfile({
   reg_info: ["x0", "x8", "x9"].map((name, i) => ({
     name,
     size: 64,
-    offset: i * 8,
+    offset: i * 64,
     type_str: "gpr",
-  })),
+  })).concat([{ name: "low", size: 32, offset: 64, type_str: "gpr" }]),
 });
 const filter = new PrologueEpilogueFilter(arch);
 const r: [number, number] = [0x1000, 0x1004];
 const ref = (name: string) => new VarRefExpr(r, name);
-const set = (name: string, value: any) =>
+const set = (name: string, value: ExprNode) =>
   new AssignmentNode(r, ref(name), value);
-const page = () => new UnaryExpr(r, "&" as any, ref("global.page"));
+const page = () =>
+  new UnaryExpr(r, UnaryOperator.AddressOf, ref("global.page"));
 const load = () => new MemExpr(r, new ConstExpr(r, 0x101564da0));
 const run = (stmts: AstNode[]) => {
-  filter.removeOverwrittenRegisterStores(
-    stmts,
-    (name) => arch.isRegister(name),
-  );
+  filter.removeOverwrittenRegisterStores(stmts);
   return stmts;
 };
 
@@ -64,7 +64,10 @@ assert(
 
 const read = run([
   set("x8", page()),
-  set("x8", new BinaryExpr(r, "+" as any, ref("x8"), new ConstExpr(r, 8))),
+  set(
+    "x8",
+    new BinaryExpr(r, BinaryOperator.Add, ref("x8"), new ConstExpr(r, 8)),
+  ),
 ]);
 assert("a write that reads the register keeps the store", read.length === 2);
 
@@ -81,4 +84,16 @@ const branch = run([
   set("x8", load()),
 ]);
 assert("control flow in between keeps the store", branch.length === 3);
+const aliasRead = run([
+  set("x8", page()),
+  set("x9", ref("low")),
+  set("x8", load()),
+]);
+assert("a read of the low half keeps a wide write", aliasRead.length === 3);
+const guarded = run([
+  set("vf", ref("x8")),
+  new IfNode(r, ref("x9"), new BlockNode(r, [])),
+  set("vf", ref("x9")),
+]);
+assert("control flow also protects flags", guarded.length === 3);
 console.log("overwritten-register-store: all assertions passed");
