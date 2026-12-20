@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-run=r2,radius2
+import { exportQuery, readModel, report } from "./Results.ts";
 import { isAddress } from "../r2/AddressRange.ts";
 import { instructions } from "./AArch64.ts";
 import { queries, type Query } from "./Contract.ts";
@@ -63,18 +64,7 @@ async function solve(query: Query): Promise<Record<string, string> | null> {
       query.label + ": radius2 --solve failed: " + decoder.decode(proc.stderr),
     );
   }
-  const result = JSON.parse(decoder.decode(proc.stdout));
-  if (result?.status === "unsat") return null;
-  if (result?.status !== "sat") {
-    throw Error(query.label + ": solver returned " + result?.status);
-  }
-  for (const name of query.variables) {
-    const value = result.model?.[name];
-    if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) {
-      throw Error("invalid model for " + name);
-    }
-  }
-  return result.model;
+  return readModel(query, decoder.decode(proc.stdout));
 }
 
 async function main() {
@@ -93,8 +83,7 @@ async function main() {
   const [pre, ...checks] = queries(code, entry, contract);
   if (exportSmt) {
     for (const q of [pre, ...checks]) {
-      console.log("; " + JSON.stringify(q.label));
-      console.log(q.smt + "(reset)");
+      console.log(exportQuery(q));
     }
     return 0;
   }
@@ -102,21 +91,8 @@ async function main() {
   let failed = false;
   for (const check of checks) {
     const model = await solve(check);
-    if (model === null) console.log("PROVED", check.label);
-    else {
-      console.log("REFUTED", check.label);
-      console.log("Entry registers (omitted registers are zero)");
-      console.log(
-        JSON.stringify(
-          Object.fromEntries(
-            Object.entries(model).filter(([name, value]) =>
-              name === "other" || BigInt(value) !== 0n
-            ),
-          ),
-        ),
-      );
-      failed = true;
-    }
+    console.log(report(check, model));
+    if (model !== null) failed = true;
   }
   return failed ? 1 : 0;
 }

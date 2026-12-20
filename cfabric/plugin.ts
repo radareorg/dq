@@ -10,6 +10,7 @@ const help = [
   "pdqo [target]  Show offsets",
   "pdqc [target]  Show language-specific includes or imports",
   "pdql [targets] Decompile multiple functions",
+  "pdqv?          Verify contracts and solve SMT queries",
   "pdqe           Configure the decompiler",
   "pdq. script.js Run a decompiler script",
   "pdqinfo        Decode current function attributes in native TypeScript",

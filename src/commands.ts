@@ -8,6 +8,7 @@ import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
 import { type Decompilation, Decompiler } from "./engine/Decompiler.ts";
+import { verifyCommand } from "./verify/Plugin.ts";
 import { ScriptSession } from "./api/Script.ts";
 const log = new Logger("main");
 declare var r2: R2Pipe;
@@ -222,6 +223,9 @@ export function pdq(arg: string): boolean {
   const target = arg.slice(1).trim();
   try {
     switch (arg[0]) {
+      case "v":
+        verifyCommand(r2, arg.slice(1));
+        break;
       case "i":
         const numInstructions = parseInt(target) || 1;
         r2.log(
@@ -271,7 +275,7 @@ export function pdq(arg: string): boolean {
         break;
       case "?":
         r2.log(
-          "Usage: pdq[?acojle] - r2dq, the ESIL-based decompiler for radare2",
+          "Usage: pdq[?acojlev] - r2dq, the ESIL-based decompiler for radare2",
         );
         r2.log("pdq            : decompile current function");
         r2.log(
@@ -290,6 +294,7 @@ export function pdq(arg: string): boolean {
         r2.log(
           "pdqj           : in json format for codemeta annotations (used by frontends like iaito)",
         );
+        r2.log("pdqv?          : verify contracts and solve SMT queries");
         r2.log("pdqi 100       : decompile 100 instructions");
         r2.log("pdqe            : list config variables");
         r2.log("pdqe.key        : show value for key");

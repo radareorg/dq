@@ -1,0 +1,36 @@
+import type { Query } from "./Contract.ts";
+
+export function readModel(
+  query: Query,
+  text: string,
+): Record<string, string> | null {
+  const result = JSON.parse(text);
+  if (result?.status === "unsat") return null;
+  if (result?.status !== "sat") {
+    throw Error(query.label + ": solver returned " + result?.status);
+  }
+  for (const name of query.variables) {
+    const value = result.model?.[name];
+    if (typeof value !== "string" || !/^0x[0-9a-f]+$/i.test(value)) {
+      throw Error("invalid model for " + name);
+    }
+  }
+  return result.model;
+}
+
+export function exportQuery(query: Query): string {
+  return "; " + JSON.stringify(query.label) + "\n" + query.smt + "(reset)";
+}
+
+export function report(
+  query: Query,
+  model: Record<string, string> | null,
+): string {
+  if (model === null) return "PROVED " + query.label;
+  const entries = Object.entries(model).filter(([name, value]) =>
+    name === "other" || BigInt(value) !== 0n
+  );
+  return "REFUTED " + query.label +
+    "\nEntry registers (omitted registers are zero)\n" +
+    JSON.stringify(Object.fromEntries(entries));
+}

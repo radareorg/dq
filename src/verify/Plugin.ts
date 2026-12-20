@@ -1,0 +1,60 @@
+import type { R2Pipe } from "../r2pipe.ts";
+import { instructions } from "./AArch64.ts";
+import { queries, type Query } from "./Contract.ts";
+import { exportQuery, readModel, report } from "./Results.ts";
+
+const help = [
+  "pdqv contract.json   Verify the analyzed function at the current seek",
+  "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
+  "pdqvs query.smt2     Solve a file and print JSON results",
+].join("\n");
+
+// The embedded hosts expose r2 commands, without a subprocess stdin API.
+// Pass only the solver's restricted token alphabet through a literal argument.
+// Never put a filename, comment, or contract label into the shell command.
+function solve(r2: R2Pipe, smt: string): string {
+  const data = smt.replace(/;[^\n]*/g, "").replace(/\s+/g, " ").trim();
+  if (!data || /[^a-zA-Z0-9_()= -]/.test(data)) {
+    throw Error("invalid SMT input");
+  }
+  if (data.length > 100000) {
+    throw Error("query too large for plugin, use the standalone checker");
+  }
+  const output = r2.cmd(
+    "'!!printf '%s' '" + data +
+      '\' | "\${R2DQ_RADIUS2:-radius2}" --solve && echo R2DQ_OK',
+  ).trim().split(/\r?\n/);
+  if (output.pop() !== "R2DQ_OK" || !output.length) {
+    throw Error("radius2 --solve failed, check R2DQ_RADIUS2");
+  }
+  return output.join("\n");
+}
+
+export function verifyCommand(r2: R2Pipe, arg: string): void {
+  try {
+    if (!arg || arg === "?") return r2.log(help);
+    const match = /^([*s]?)\s+(.+)$/.exec(arg);
+    if (!match) throw Error("see pdqv?");
+    const [, mode, path] = match;
+    const input = r2.fload(path.trim());
+    if (mode === "s") return r2.log(solve(r2, input));
+    if (
+      r2.cmd("e asm.arch").trim() !== "arm" ||
+      r2.cmd("e asm.bits").trim() !== "64" ||
+      r2.cmd("e cfg.bigendian").trim() !== "false"
+    ) throw Error("expected little-endian AArch64");
+    const entry = Number(r2.cmd("?v $$").trim());
+    const [fn] = r2.cmdj("agfj");
+    if (fn?.addr !== entry) {
+      throw Error("seek to the function entry and run af");
+    }
+    const checks = queries(instructions(fn), entry, JSON.parse(input));
+    if (mode === "*") return r2.log(checks.map(exportQuery).join("\n"));
+    const run = (q: Query) => readModel(q, solve(r2, q.smt));
+    const [pre, ...rest] = checks;
+    if (run(pre) === null) throw Error("unsatisfiable requires");
+    for (const q of rest) r2.log(report(q, run(q)));
+  } catch (e) {
+    r2.log("INCONCLUSIVE " + (e instanceof Error ? e.message : String(e)));
+  }
+}

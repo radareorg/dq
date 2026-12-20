@@ -19,6 +19,8 @@ on small AArch64 functions with Deno, radare2 and a build of radius2 with `--sol
 src/verify/main.ts hex://00040011c0035fd6 0 examples/contracts/increment.json
 ```
 
+Inside radare2, use [`pdqv?`](doc/contracts.md#run-inside-radare2) for contract checks,
+SMT export and standalone SAT queries.
 See [Assembly contracts](doc/contracts.md) for the instruction subset,
 counterexamples and replayable SMT queries.
 

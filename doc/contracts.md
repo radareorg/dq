@@ -23,6 +23,86 @@ radius2 on PATH, skip the build and export. Older builds without `--solve`
 cannot check contracts. The normal decompiler build and test suite do not
 require radius2.
 
+## Run inside radare2
+
+The standard JavaScript plugin and the full CFabric plugin share these
+commands. The experimental native-only CFabric leaf renderer has no JS
+verification engine. The plugin uses a POSIX shell and the radius2 executable.
+Set `R2DQ_RADIUS2` to an absolute executable path before starting r2 if
+r2pm puts an older build first on PATH. This override applies to the plugin.
+The standalone Deno checker finds radius2 on PATH.
+
+```sh
+make
+export R2DQ_RADIUS2="$PWD/../radius2/target/debug/radius2"
+r2 -NN -a arm -b 64 -i r2dq.r2.js hex://00040011c0035fd6
+```
+
+At the r2 prompt, run the following commands from the repository root.
+
+```text
+pdqv?
+af
+pdqv examples/contracts/increment.json
+pdqv* examples/contracts/increment.json
+pdqvs examples/contracts/wrap.smt2
+```
+
+| Command | What it does |
+| --- | --- |
+| `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
+| `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
+| `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
+
+The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
+zero after adding one. Expect `{"model":{"x":"0xff"},"status":"sat"}`.
+Here SAT gives an input satisfying the assertion. During verification SAT
+on a violation query instead gives a counterexample. An unknown solver
+result makes a contract check inconclusive.
+
+Use the SMT-LIB subset described in radius2's `doc/solve.md`. The plugin
+passes the query through r2's captured shell command with a restricted
+token alphabet. The limit is 100,000 characters per invocation after
+comments and excess whitespace are removed. For larger inputs use the
+standalone checker or pipe the export directly to `radius2 --solve`.
+
+Run `make test-contract-plugins` to exercise the JavaScript plugin.
+After `make cfabric`, include the full CFabric plugin on macOS with
+`make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
+Use the corresponding `.so` path on Linux.
+
+## Addresses, @ and at
+
+Use r2's `@` to select an analyzed function by its entry address for a
+single command. For example, in the session above, move to the RET and
+check the function starting at zero without changing the saved seek.
+
+```text
+s 4
+pdqv examples/contracts/increment.json @ 0
+s
+```
+
+The last command shows `0x4`. Selecting a function does not move the
+postcondition to an intermediate instruction. Contracts compare entry and
+return state. For a register **observation** before or after a particular
+instruction, use the `at` field in an [external facts file](facts.md).
+For example, this row records one observed X0 just before the RET.
+
+```json
+{
+  "kind": "register", "function": "0x0", "scope": "before", "at": "0x4",
+  "strength": "observation", "source": "trace", "session": "run1",
+  "register": "x0", "bits": 64, "value": "0x6"
+}
+```
+
+Put the row in the facts document's `facts` array and set
+`pdqe.analysis.facts=/path/to/facts.json` before `pdq`. The verifier
+does not import these observations. An `at` key in a contract is rejected.
+To check the increment for an entry value of five, set
+`"requires": ["w0 == 5"]` and `"returns": "6"` in a 32-bit contract.
+
 ## Check an increment
 
 The bytes below encode `add w0, w0, #1` followed by `ret`.
