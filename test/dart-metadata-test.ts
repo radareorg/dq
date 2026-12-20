@@ -37,7 +37,7 @@ const client = new Radare2Client(
 );
 
 if (
-  client.getRegisterProfile().alias_info[0].reg !== "sp" ||
+  client.getRegisterProfile()?.alias_info[0].reg !== "sp" ||
   client.isDartSnapshot()
 ) {
   throw Error("Enabled Dart AOT analysis for a native binary");
@@ -59,7 +59,7 @@ commands.length = 0;
 client.beginInvocation();
 if (
   !client.isDartSnapshot() ||
-  client.getRegisterProfile().alias_info[0].reg !== "x15" ||
+  client.getRegisterProfile()?.alias_info[0].reg !== "x15" ||
   client.getDartFunctionSignature(address) !== "int()" ||
   client.resolveDartPoolRef(16)?.name !== "hello" ||
   commands.filter((command) => command.startsWith("r2flutter ")).join() !==

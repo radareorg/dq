@@ -19,13 +19,15 @@ import type {
 import type { StructLayouts } from "../types/StructLayout.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type { ThunkTarget } from "../analysis/Thunk.ts";
+import type { RegisterRows } from "../arch/RegisterProfile.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
   json = new Map<string, any>();
   dartMetadataAvailable?: boolean;
-  dartRegisterProfile?: unknown;
+  registerRows?: RegisterRows | null;
+  dartRegisterProfile?: RegisterRows;
   registerModel?: { profile: unknown; model: ArchModel };
   mangledMap?: Map<number, string | string[]>;
   symbolNames?: Map<number, string> | null;
@@ -114,7 +116,6 @@ class MetadataCache {
   ccRegsCache = new Map<number, any>();
   conventions?: ConventionDatabase;
   namedConventionJson = new Map<string, any>();
-  syscallNumReg?: string | null;
   syscallConvention?: SyscallConvention;
   syscallInfoCache?: Map<number, SyscallInfo>;
   esilAccessCache = new Map<number, EsilFunctionAccess | null>();

@@ -174,6 +174,48 @@ function session(label: string, wordBits: number) {
   };
 }
 
+{
+  let reads = 0;
+  let response: unknown = { alias_info: {}, reg_info: "missing" };
+  const context = new MetadataContext({
+    fload: () => "",
+    cmd(command) {
+      if (command !== "drpj") return "";
+      reads++;
+      return JSON.stringify(response);
+    },
+  });
+  const first = new Radare2Client(context);
+  const second = new Radare2Client(context);
+  assert(
+    "malformed register tables supply no roles",
+    !first.getSyscallNumberRegister(),
+  );
+  response = {
+    alias_info: [null, { role_str: "SN", reg: 4 }, {
+      role_str: "SN",
+      reg: "v0",
+    }],
+    reg_info: [null, { name: false }, { name: "v0", size: 32, offset: 0 }],
+  };
+  context.beginInvocation();
+  const profile = first.getRegisterProfile();
+  assert(
+    "peers share validated rows until the next register snapshot",
+    profile?.reg_info.length === 1 && profile.alias_info.length === 1 &&
+      second.getRegisterProfile() === profile &&
+      second.getSyscallNumberRegister() === "v0" &&
+      second.createArchModel().registerBitWidth("v0") === 32 && reads === 2,
+  );
+  response = null;
+  context.beginInvocation();
+  assert(
+    "missing register data clears cached roles",
+    !first.getRegisterProfile() &&
+      !first.getSyscallNumberRegister() && reads === 3,
+  );
+}
+
 const a = session("A", 32);
 const client = new Radare2Client(a.context);
 const peer = new Radare2Client(a.context);
@@ -245,7 +287,7 @@ assert(
 
 const b = session("B", 64);
 const other = new Radare2Client(b.context);
-(globalThis as any).r2 = b.pipe;
+Object.assign(globalThis, { r2: b.pipe });
 assert(
   "interleaved sessions and global pipe replacement cannot leak facts or commands",
   other.parseCType("SessionWord")?.size === 64 &&
@@ -347,7 +389,7 @@ second.ast.name = "exported";
 new R2Exporter(client).exportFunction(second.ast);
 assert(
   "export mutations invalidate the same shared context",
-  peer.getFunctionSignature(0x1000).name === a.state.name &&
+  peer.getFunctionSignature(0x1000)?.name === a.state.name &&
     peer.getNameAt(0x1000) === a.state.name,
 );
 

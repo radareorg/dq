@@ -13,6 +13,7 @@ pipe.cmd = () => "[]";
 Object.assign(globalThis, { r2: pipe });
 const client = new Radare2Client();
 client.getRegisterProfile = () => ({
+  alias_info: [],
   reg_info: [{ name: "rcx", size: 64, offset: 0, type_str: "gpr" }],
 });
 function report(

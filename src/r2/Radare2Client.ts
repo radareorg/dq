@@ -45,6 +45,7 @@ import {
   parseGoDebugInfo,
 } from "../semantics/GoMetadata.ts";
 import { CFGNormalizer } from "../analysis/CFGNormalizer.ts";
+import { type RegisterRows, registerRows } from "../arch/RegisterProfile.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   type GoFunctionFact,
@@ -148,7 +149,6 @@ export interface DartPoolRef {
 // CFG/instruction/byte reads remain live, and unknown raw commands invalidate.
 const METADATA_JSON = new Set([
   "ij",
-  "drpj",
   "isj",
   "iSj",
   "irj",
@@ -166,7 +166,6 @@ const METADATA_JSON = new Set([
 // aclj): parsing it for every function cost seconds on a large dex
 const BINARY_METADATA_JSON = new Set([
   "ij",
-  "drpj",
   "isj",
   "iSj",
   "irj",
@@ -519,7 +518,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   private registerModel(
-    profile = this.getRegisterProfile(),
+    profile: unknown = this.getRegisterProfile(),
   ): ArchModel {
     const cache = this.cache.binary;
     const cached = cache.registerModel;
@@ -531,7 +530,7 @@ export class Radare2Client implements Radare2Interface {
 
   /** Function-local overrides start from the session's current register profile. */
   createArchModel(
-    profile = this.getRegisterProfile(),
+    profile: unknown = this.getRegisterProfile(),
     convention?: string,
   ): ArchModel {
     return this.registerModel(profile).copy(
@@ -2967,14 +2966,9 @@ export class Radare2Client implements Radare2Interface {
    * an error in radare2, so use the cached register profile instead.
    */
   getSyscallNumberRegister(): string | undefined {
-    if (this.cache.syscallNumReg === undefined) {
-      const aliases = this.getRegisterProfile()?.alias_info;
-      const name = Array.isArray(aliases)
-        ? aliases.find((a) => a?.role_str === "SN")?.reg
-        : undefined;
-      this.cache.syscallNumReg = typeof name === "string" && name ? name : null;
-    }
-    return this.cache.syscallNumReg || undefined;
+    return this.getRegisterProfile()?.alias_info?.find((a) =>
+      a.role_str === "SN"
+    )?.reg;
   }
 
   getSyscallArgRegisters(): string[] {
@@ -3325,23 +3319,27 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Fetch register profile (`drpj` JSON). */
-  getRegisterProfile(): any {
-    this.log.info("Fetching register profile: drpj");
-    const profile = this.cmdJson("drpj");
-    return this.isDartArm64(profile)
-      ? this.cache.binary.dartRegisterProfile ??= dartArm64Profile(profile)
-      : profile;
+  getRegisterProfile(): RegisterRows | undefined {
+    const cache = this.cache.binary;
+    if (cache.registerRows === undefined) {
+      cache.registerRows = registerRows(this.cmdJson("drpj")) ?? null;
+    }
+    const profile = cache.registerRows;
+    if (!profile || !this.isDartArm64(profile)) return profile ?? undefined;
+    // Dart frames use x15, while native transitions retain sp.
+    return cache.dartRegisterProfile ??= {
+      ...profile,
+      alias_info: profile.alias_info.map((alias) =>
+        alias.role_str === "SP" ? { ...alias, reg: "x15" } : alias
+      ),
+    };
   }
 
-  /** Dart AOT arm64 code keeps its own stack in x15 (see constants_arm64.h). */
-  private isDartArm64(profile: any): boolean {
-    const regs: any[] = Array.isArray(profile?.reg_info)
-      ? profile.reg_info
-      : [];
-    const sp = (profile?.alias_info ?? []).find((a: any) =>
-      a?.role_str === "SP"
-    );
-    if (sp?.reg !== "sp" || !regs.some((r) => r?.name === "x15")) return false;
+  private isDartArm64(profile: RegisterRows): boolean {
+    const sp = profile.alias_info.find((a) => a.role_str === "SP");
+    if (sp?.reg !== "sp" || !profile.reg_info.some((r) => r.name === "x15")) {
+      return false;
+    }
     try {
       return this.isDartSnapshot();
     } catch {
@@ -3393,7 +3391,7 @@ export class Radare2Client implements Radare2Interface {
       // readonly zero-valued register is still supplied by anal.roregs above.
       if (value === undefined || value === 0n) continue;
       const register = (key === "anal.gp" ? config.get("anal.gpseed") : "") ||
-        profile?.alias_info?.find((alias: any) => alias.role_str === role)
+        profile?.alias_info?.find((alias) => alias.role_str === role)
           ?.reg ||
         (key === "anal.gp" ? "gp" : "gp2");
       if (sizes.has(register)) values.set(register, value);
@@ -4626,19 +4624,4 @@ export class Radare2Client implements Radare2Interface {
       return null;
     }
   }
-}
-
-/**
- * Point the SP role at x15, the Dart AOT stack pointer: Dart frames, spills
- * and pushed call arguments live there, while the native sp only matters at
- * runtime transitions.
- */
-function dartArm64Profile(profile: any): any {
-  if (!profile || !Array.isArray(profile.alias_info)) return profile;
-  return {
-    ...profile,
-    alias_info: profile.alias_info.map((alias: any) =>
-      alias?.role_str === "SP" ? { ...alias, reg: "x15" } : alias
-    ),
-  };
 }

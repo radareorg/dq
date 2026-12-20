@@ -7,6 +7,29 @@ type RegisterRange = {
   readonly bank: string;
 };
 type AliasGroup = ReadonlySet<string>;
+/** Keep drpj rows for transport clients. Geometry is decoded by readRegisterProfile. */
+export interface RegisterRows {
+  readonly alias_info: readonly { role_str: string; reg: string }[];
+  readonly reg_info: readonly { name: string }[];
+}
+
+export function registerRows(raw: unknown): RegisterRows | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+  const aliases = "alias_info" in raw && Array.isArray(raw.alias_info)
+    ? raw.alias_info
+    : [];
+  const registers = "reg_info" in raw && Array.isArray(raw.reg_info)
+    ? raw.reg_info
+    : [];
+  return {
+    ...raw,
+    alias_info: aliases.filter((a) =>
+      typeof a?.role_str === "string" && typeof a.reg === "string" && a.reg
+    ),
+    reg_info: registers.filter((r) => typeof r?.name === "string" && r.name),
+  };
+}
+
 export interface RegisterProfile {
   readonly known: boolean;
   readonly args: readonly string[];

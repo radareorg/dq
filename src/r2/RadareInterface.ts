@@ -7,6 +7,7 @@
 
 import type { FunctionAttributes } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
+import type { RegisterRows } from "../arch/RegisterProfile.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Unambiguous implementation owner from the runtime method tables. */
@@ -587,7 +588,7 @@ export interface Radare2Interface {
    * Retrieve the register profile (`drpj`).
    * Contains alias_info and reg_info arrays.
    */
-  getRegisterProfile(): any;
+  getRegisterProfile(): Partial<RegisterRows> | undefined;
 
   /** Independent architecture model for a function's calling convention. */
   createArchModel?(profile?: unknown, convention?: string): ArchModel;
