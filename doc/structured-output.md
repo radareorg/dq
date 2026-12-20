@@ -70,7 +70,9 @@ Both formats encode the same data:
   metadata remain JSON numbers when finite and safe; unsafe integers and
   nonfinite values become strings.
 - `typeInfo`, `signature`, `typeDesc`, and `toType` reference entries in `types`
-  using `{"ref":"t0"}`. Entries have an `id`, a `kind` (`function` for a
+  using `{"ref":"t0"}`. On declarations, `typeDesc` is a schema v1 alias for
+  `typeInfo`. Scripts reading the AST directly should use `typeInfo`.
+  Entries have an `id`, a `kind` (`function` for a
   signature, `type-info` otherwise), and public type fields such as `name`,
   `size` (bits), `signed`, `isPointer`, `isArray`, `underlyingType`, or
   `parameters`. Nested types use references too, so recursive types are
