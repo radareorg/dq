@@ -966,8 +966,10 @@ export function someRegisterWrite(
 export function someRegisterRead(
   expr: IRExpression,
   test: (reg: IRRegister) => boolean,
+  independent?: (node: IRExpression) => boolean,
 ): boolean {
   return someIRExpression(expr, (node, destination) => {
+    if (independent?.(node)) return "skip";
     if (node instanceof RegisterExpression) {
       return !destination && test(node.register);
     }
@@ -995,13 +997,15 @@ export function collectRegisterReads(
 }
 
 /** Preorder search. Return the match directly through the recursion so
- * callers need neither a mutable visitor flag nor a second tree walk. */
+ * callers need neither a mutable visitor flag nor a second tree walk.
+ * Return "skip" to ignore this subtree and continue with its siblings. */
 export function someIRExpression(
   expr: IRExpression,
-  test: (value: IRExpression, destination?: boolean) => boolean,
+  test: (value: IRExpression, destination?: boolean) => boolean | "skip",
   destination = false,
 ): boolean {
-  if (test(expr, destination)) return true;
+  const match = test(expr, destination);
+  if (match) return match === true;
   if (expr instanceof UnaryOpExpression) {
     return someIRExpression(expr.operand, test);
   }

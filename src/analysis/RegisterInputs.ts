@@ -16,13 +16,11 @@ import {
   expressionHasStateBarrier,
   instructionExprs,
   instructionHasStateBarrier,
-  IRExpression,
+  type IRExpression,
   type IRInstruction,
-  IRMemoryRef,
   IROpcode,
   IRRegister,
   isPlainValue,
-  MemoryExpression,
   RegisterExpression,
   someRegisterRead,
   someRegisterWrite,
@@ -89,59 +87,21 @@ export function registerInputFacts(
             }
           }
         }
-        const read = (expr: IRExpression) => {
-          const visit = (e: IRExpression): void => {
-            if (e instanceof AssignExpression) {
-              visit(e.src);
-              if (e.dst instanceof MemoryExpression) visit(e.dst);
-              return;
-            }
-            if (cancelledRegisterBits(e, arch)) return;
-            if (e instanceof RegisterExpression) {
-              const reg = canonical(e.register.name);
-              if (reg && !writes.has(reg)) reads.add(reg);
-            }
-            if (e instanceof MemoryExpression) {
-              for (const r of [e.memref.base, e.memref.index]) {
-                const reg = r && canonical(r.name);
-                if (reg && !writes.has(reg)) reads.add(reg);
-              }
-            }
-            if (!(e instanceof MemoryExpression)) {
-              for (
-                const value of Object.values(e)
-              ) {
-                if (value instanceof IRExpression) visit(value);
-                else if (Array.isArray(value)) {
-                  for (const child of value) {
-                    if (child instanceof IRExpression) visit(child);
-                  }
-                }
-              }
-            }
-          };
-          visit(expr);
-        };
         for (const expr of lift?.effects ?? []) {
+          someRegisterRead(expr, (input) => {
+            const reg = canonical(input.name);
+            if (reg && !writes.has(reg)) reads.add(reg);
+            return false;
+          }, (node) => !!cancelledRegisterBits(node, arch));
+          // Guarded and partial writes can leave the entry value live.
           if (
-            expr instanceof AssignExpression &&
+            !op.opex?.simt && expr instanceof AssignExpression &&
             expr.dst instanceof RegisterExpression
           ) {
-            read(expr.src);
-            const reg = canonical(expr.dst.register.name);
-            // Scalar ESIL alone cannot prove that every active lane wrote.
-            if (
-              !op.opex?.simt && reg &&
-              arch.registerWriteDefines(expr.dst.register.name, reg)
-            ) {
-              writes.add(reg);
-            }
-          } else if (expr instanceof AssignExpression) {
-            read(expr.src);
-            if (expr.dst instanceof IRMemoryRef) {
-              read(new MemoryExpression(expr.dst));
-            } else if (expr.dst instanceof IRExpression) read(expr.dst);
-          } else read(expr);
+            const name = expr.dst.register.name;
+            const reg = canonical(name);
+            if (reg && arch.registerWriteDefines(name, reg)) writes.add(reg);
+          }
         }
         const loop = xtensa && !op.opex?.packet && xtensaLoop(op);
         if (loop) {

@@ -3615,3 +3615,10 @@ through the adapter first. Scalar writes cannot kill an entry value on
 all lanes. Tests inject contradictory scalar effects into a call, load
 and unknown operations. These tests establish conservative lifting only.
 Fault behavior, post-transfer masks and barrier release remain unverified.
+
+### Reuse register reads for ABI input inference
+
+Remove the reflective expression walk from register input recovery. Skip
+only proven cancelling subexpressions, so sibling address and data inputs
+still count. Entry input inference kills only unconditional covering writes.
+Xtensa, packet and register definition checks pass.
