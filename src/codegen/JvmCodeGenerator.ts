@@ -1,3 +1,4 @@
+import type { TypeInput } from "../types/CTypeParser.ts";
 // Shared JVM rendering and register-local bookkeeping for Java and Kotlin.
 // Language-specific syntax and idiom recovery stay in the concrete generators.
 import { CodeGenerator } from "./codegen.ts";
@@ -66,7 +67,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   protected identifier = javaIdentifier;
   protected qualifiedName = javaQualifiedName;
   protected symbolName = javaQualifiedName;
-  protected sourceType: (name?: string, nullable?: boolean) => string =
+  protected sourceType: (name?: TypeInput, nullable?: boolean) => string =
     javaSourceType;
 
   constructor(
@@ -505,7 +506,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     }
     if (typeof n.value === "string") return this.stringLiteral(n.value);
     const type = this.sourceType(
-      n.javaType ?? n.typeInfo?.name,
+      n.javaType ?? n.typeInfo,
     );
     if (type === this.sourceType("Z") && (n.value === 0 || n.value === 1)) {
       return n.value === 1 ? "true" : "false";
@@ -590,7 +591,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   }
 
   protected generateCast(n: CastExpr): string {
-    return `((${this.sourceType(n.toType?.name)}) ${
+    return `((${this.sourceType(n.toType)}) ${
       this.generateExpression(n.expr as ExprNode)
     })`;
   }
@@ -639,7 +640,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       return this.sourceType((node as CallExpr).allocationType);
     }
     if (node.kind === AstKind.Cast) {
-      return this.sourceType((node as CastExpr).toType?.name);
+      return this.sourceType((node as CastExpr).toType);
     }
     if (node.kind === AstKind.Const) {
       return this.constantType(node as ConstExpr);
@@ -649,7 +650,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
 
   protected constantType(constant: ConstExpr): string | undefined {
     if (typeof constant.value === "string") return "String";
-    const annotated = constant.typeInfo?.name;
+    const annotated = constant.typeInfo;
     if (annotated) return this.sourceType(annotated);
     return Number.isInteger(constant.value)
       ? this.sourceType("I")

@@ -102,6 +102,11 @@ assert(
   callback?.name === "long (*)(long)" && callback.size === 32 &&
     callback.isPointer,
 );
+narrow.name = "float";
+assert(
+  "renaming a parsed type invalidates its old shape",
+  typeShape(narrow)?.scalar?.category === "floating",
+);
 const byte = TypeInfo.integer(8);
 assert(
   "a pointer never inherits the width of its pointee",

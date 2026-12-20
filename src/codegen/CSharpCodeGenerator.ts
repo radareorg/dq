@@ -36,11 +36,7 @@ import {
   storeAddressExpression,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import {
-  BinaryOperator,
-  type FunctionParameter,
-  FunctionType,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, type FunctionParameter } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   csharpIdentifier,
@@ -137,7 +133,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const method = parseCSharpMethodSignature(rawMethod);
     const isConstructor = !!method?.isConstructor ||
@@ -151,7 +147,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
     this.callOwners.clear();
     this.returnType = isConstructor || isStaticConstructor
       ? "void"
-      : method?.returnType ?? csharpSourceType(sig.returnType?.name);
+      : method?.returnType ?? csharpSourceType(sig.returnType);
     this.aliases.clear();
     this.variableTypes.clear();
     this.declared.clear();
@@ -202,7 +198,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       : machineParams.map((parameter, index) => {
         const rawName = parameter.name || `arg${index}`;
         const name = csharpIdentifier(rawName);
-        const type = csharpSourceType(parameter.type?.name);
+        const type = csharpSourceType(parameter.type);
         this.alias(rawName, name, type);
         this.alias(storageOf(parameter), name, type);
         this.declared.add(name);
@@ -269,7 +265,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         }
         const known = this.variableTypes.get(declaration.name);
         const inferred = known || this.expressionType(initializer);
-        const explicit = csharpSourceType(declaration.typeInfo?.name);
+        const explicit = csharpSourceType(declaration.typeInfo);
         const type = !known && !initializer && /^l\d+$/.test(declaration.name)
           ? "dynamic"
           : initializer && (!inferred || explicit === "object")
@@ -415,7 +411,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
         return this.generateCall(node as CallExpr);
       case AstKind.Cast: {
         const cast = node as CastExpr;
-        return `((${csharpSourceType(cast.toType?.name)}) ${
+        return `((${csharpSourceType(cast.toType)}) ${
           this.generateExpression(cast.expr as ExprNode)
         })`;
       }
@@ -659,7 +655,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       return JSON.stringify(constant.value).replace(/\u2028/g, "\\u2028")
         .replace(/\u2029/g, "\\u2029");
     }
-    const type = csharpSourceType(constant.typeInfo?.name);
+    const type = csharpSourceType(constant.typeInfo);
     if (type === "bool" && (constant.value === 0 || constant.value === 1)) {
       return constant.value === 1 ? "true" : "false";
     }
@@ -697,7 +693,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
     return isBooleanShaped(expression) ||
       (expression.kind === AstKind.VarRef &&
         this.expressionType(expression) === "bool") ||
-      csharpSourceType(expression.typeInfo?.name) === "bool";
+      csharpSourceType(expression.typeInfo) === "bool";
   }
 
   private generateVariableAssignment(
@@ -766,22 +762,20 @@ export class CSharpCodeGenerator implements CodeGenerator {
       return csharpSourceType((expression as CallExpr).allocationType);
     }
     if (expression.kind === AstKind.Cast) {
-      return csharpSourceType((expression as CastExpr).toType?.name);
+      return csharpSourceType((expression as CastExpr).toType);
     }
     if (expression.kind === AstKind.Const) {
       const value = expression as ConstExpr;
       if (value.literalKind === "null") return "object";
       if (typeof value.value === "string") return "string";
-      const annotated = value.typeInfo?.name;
-      if (annotated) return csharpSourceType(annotated);
+      if (value.typeInfo) return csharpSourceType(value.typeInfo);
       if (!Number.isInteger(value.value)) return "double";
       // A native register constant is as wide as its register: a page
       // address (`adrp`) is a pointer, not an int.
       if (value.address) return "nint";
       return value.integer?.bits === 64 ? "long" : "int";
     }
-    const annotated = expression.typeInfo?.name;
-    return annotated ? csharpSourceType(annotated) : undefined;
+    return expression.typeInfo && csharpSourceType(expression.typeInfo);
   }
 
   private assignmentValue(type: string, expression: ExprNode): string {

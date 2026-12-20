@@ -39,7 +39,6 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { FunctionType } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   lowerObjectiveCMessageToSwift,
@@ -109,18 +108,18 @@ export class SwiftCodeGenerator implements CodeGenerator {
   }
 
   generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     const free = this.freeFunction(fn.addrRange[0]);
     this.module = free?.path[0];
     const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
       ? "Never"
-      : swiftSourceType(sig.returnType.name);
+      : swiftSourceType(sig.returnType);
     const entry = this.recompile && fn.name === "main" &&
       !fn.receiver && !sig.memberOf &&
       ["Int32", "Void", "Never"].includes(ret) &&
       (!sig.parameters.length ||
         sig.parameters.length === 2 && sig.parameters[0].name === "argc" &&
-          swiftSourceType(sig.parameters[0].type.name) === "Int32" &&
+          swiftSourceType(sig.parameters[0].type) === "Int32" &&
           sig.parameters[1].name === "argv" &&
           sig.parameters[1].type.name === "char **");
     const params = sig.parameters.filter((p) =>
@@ -132,7 +131,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : p.name === "..."
           ? `_ ${variadicParameterName(fn)}: CVarArg...`
           : `${p.label === p.name ? "" : `${p.label ?? "_"} `}${p.name}: ${
-            swiftSourceType(p.type.name)
+            swiftSourceType(p.type)
           }`
       )
       .join(", ");
@@ -263,7 +262,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        const type = swiftSourceType(n.typeInfo?.name);
+        const type = swiftSourceType(n.typeInfo);
         const init = n.initializer
           ? ` = ${
             this.loadedValue(n.initializer as ExprNode, n.typeInfo?.name)
@@ -285,7 +284,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
           n.expr.op === ">>" && n.expr.left instanceof CastExpr &&
           n.expr.right instanceof ConstExpr &&
           Number(n.expr.right.value) === 63 &&
-          swiftSourceType(n.expr.left.toType.name) === "UInt64" &&
+          swiftSourceType(n.expr.left.toType) === "UInt64" &&
           /^(Int|Int64)$/.test(n.expr.left.expr.typeInfo?.name ?? "")
         ) {
           return `${pad}return ${
@@ -745,7 +744,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Cast: {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
-        const type = swiftSourceType(n.toType?.name);
+        const type = swiftSourceType(n.toType);
         if (n.registerTruncation && /^U?Int(8|16|32|64)$/.test(type)) {
           if (
             n.expr instanceof CastExpr && n.expr.toType.name === n.toType.name

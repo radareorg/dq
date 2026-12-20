@@ -6,7 +6,7 @@
 // types. Nullability is not encoded in descriptors; callers decide it from
 // the Kotlin intrinsics they observe and pass it in.
 
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeName, typeShape } from "../types/CTypeParser.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 import {
   javaSourceType,
@@ -124,15 +124,14 @@ const KOTLIN_KEYWORDS = new Set([
 ]);
 
 /** Kotlin spelling for a JVM descriptor, Java class name, or C type. */
-export function kotlinSourceType(name?: string, nullable = false): string {
+export function kotlinSourceType(name?: TypeInput, nullable = false): string {
   const base = kotlinBaseType(name);
   if (!nullable || base === "Unit" || base.endsWith("?")) return base;
   return `${base}?`;
 }
 
-function kotlinBaseType(name?: string): string {
-  if (!name) return "Any";
-  let text = name.trim();
+function kotlinBaseType(name?: TypeInput): string {
+  const text = typeName(name);
   if (!text) return "Any";
 
   const descriptor = parseJVMType(text, { allowVoid: true });
@@ -161,7 +160,7 @@ function kotlinBaseType(name?: string): string {
   }
   const directScalar = cSourceType(text, "kotlin");
   if (directScalar) return directScalar;
-  const cType = parseCTypeShape(text)!;
+  const cType = typeShape(name)!;
   if (cType.arraySuffix) return `Array<${kotlinBaseType(cType.rawBase)}>`;
   if (cType.pointerDepth) {
     return cType.rawBase === "char" ? "String" : "Any";

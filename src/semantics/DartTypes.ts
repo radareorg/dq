@@ -8,13 +8,13 @@
 
 import type { ConstExpr } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeShape } from "../types/CTypeParser.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 
 /** Lower a recovered C type name to its Dart source spelling. */
-export function dartSourceType(name?: string): string {
+export function dartSourceType(name?: TypeInput): string {
   if (!name) return "dynamic";
-  const shape = parseCTypeShape(name);
+  const shape = typeShape(name);
   if (!shape) return "dynamic";
   const base = shape.constFreeBase + (shape.arraySuffix ?? "");
   if (shape.pointerDepth > 0) {
@@ -81,7 +81,7 @@ export function decodeSmi(raw: number): number | undefined {
 /** Infer Dart-native types for constants rendered as source literals. */
 export function inferDartLiteralType(expr: ConstExpr): TypeInfo | undefined {
   if (
-    typeof (expr as any).asciiComment === "string" ||
+    typeof expr.asciiComment === "string" ||
     typeof expr.value === "string"
   ) {
     return new TypeInfo("char *", 64);

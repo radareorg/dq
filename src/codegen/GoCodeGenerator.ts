@@ -1,3 +1,4 @@
+import type { TypeInput } from "../types/CTypeParser.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
@@ -97,7 +98,7 @@ export class GoCodeGenerator implements CodeGenerator {
   generatePreamble(fn: FunctionNode): string {
     return goHeader(this.packageFor(fn), this.imports);
   }
-  private sourceType(raw?: string): string {
+  private sourceType(raw?: TypeInput): string {
     const type = goSourceType(raw);
     const pkg = this.packageName.split("/").at(-1);
     return pkg
@@ -123,29 +124,29 @@ export class GoCodeGenerator implements CodeGenerator {
     const name = goSymbolName(fn.name);
     const dot = name.indexOf(".", name.lastIndexOf("/") + 1);
     this.packageName = dot < 0 ? "" : name.slice(0, dot);
-    this.returnType = this.sourceType(fn.signature.returnType.name);
+    this.returnType = this.sourceType(fn.signature.returnType);
     this.returnTypes =
-      fn.signature.returnTypes?.map((t) => this.sourceType(t.name)) ??
+      fn.signature.returnTypes?.map((t) => this.sourceType(t)) ??
         (this.returnType ? [this.returnType] : []);
     this.types.clear();
     for (const p of fn.signature.parameters) {
-      this.types.set(p.name, this.sourceType(p.type.name));
+      this.types.set(p.name, this.sourceType(p.type));
     }
     // Go forbids jumping over local declarations. Hoist storage, preserving each initializer's execution point.
     const { declarations, referenced } = localFacts(fn.body);
     this.reserved = referenced;
     for (const n of declarations.values()) {
-      this.types.set(n.name, this.sourceType(n.typeInfo.name));
+      this.types.set(n.name, this.sourceType(n.typeInfo));
     }
     const parameters = fn.signature.parameters.map((p) =>
-      `${goIdentifier(p.name)} ${this.sourceType(p.type.name)}`
+      `${goIdentifier(p.name)} ${this.sourceType(p.type)}`
     ).join(", ");
     const reads = variableReadNames(fn.body);
     const locals = [...declarations.values()].filter((n) =>
       !fn.signature.parameters.some((p) => p.name === n.name) &&
       (this.reserved.has(n.name) || n.initializer)
     ).map((n) =>
-      `\tvar ${goIdentifier(n.name)} ${this.sourceType(n.typeInfo?.name)}\n${
+      `\tvar ${goIdentifier(n.name)} ${this.sourceType(n.typeInfo)}\n${
         reads.has(n.name) ? "" : `\t_ = ${goIdentifier(n.name)}\n`
       }`
     ).join("");
@@ -184,7 +185,7 @@ export class GoCodeGenerator implements CodeGenerator {
           ? `${pad}${goIdentifier(n.name)} = ${
             this.coerce(
               n.initializer as ExprNode,
-              this.sourceType(n.typeInfo?.name),
+              this.sourceType(n.typeInfo),
             )
           }`
           : "";
@@ -322,9 +323,9 @@ export class GoCodeGenerator implements CodeGenerator {
   private type(n: ExprNode): string | undefined {
     return n instanceof VarRefExpr
       ? this.types.get(n.name) ??
-        (n.typeInfo ? this.sourceType(n.typeInfo.name) : undefined)
+        (n.typeInfo ? this.sourceType(n.typeInfo) : undefined)
       : n.typeInfo
-      ? this.sourceType(n.typeInfo.name)
+      ? this.sourceType(n.typeInfo)
       : undefined;
   }
   private condition(n: ExprNode): string {
@@ -509,7 +510,7 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Deref: {
         const n = node as MemExpr;
-        return `*(*${this.sourceType(n.typeInfo?.name)})(${
+        return `*(*${this.sourceType(n.typeInfo)})(${
           this.unsafePointer(n.expr)
         })`;
       }
@@ -546,7 +547,7 @@ export class GoCodeGenerator implements CodeGenerator {
             this.coerce(
               a,
               n.parameterTypes?.[i]
-                ? this.sourceType(n.parameterTypes[i].name)
+                ? this.sourceType(n.parameterTypes[i])
                 : undefined,
             )
           ).join(", ")
@@ -554,7 +555,7 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        const type = this.sourceType(n.toType.name);
+        const type = this.sourceType(n.toType);
         if (type === "bool") return this.coerce(n.expr, type);
         if (type.startsWith("*")) {
           if (n.expr instanceof ConstExpr && n.expr.value === 0) {
@@ -600,7 +601,7 @@ export class GoCodeGenerator implements CodeGenerator {
           .join(", ");
       case AstKind.Composite: {
         const n = node as CompositeExpr,
-          type = this.sourceType(n.typeInfo.name);
+          type = this.sourceType(n.typeInfo);
         if (n.rawWords) {
           this.imports.add("unsafe");
           return `*(*${type})(unsafe.Pointer(&[${n.fields.length}]uintptr{${

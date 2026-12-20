@@ -180,7 +180,7 @@ export class CCodeGenerator implements CodeGenerator {
     this.hardwareDefinitions.clear();
     this.integerC.helpers.clear();
     // Signature
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     this.storageTypes = new Map(
       sig.parameters.map((parameter) => [parameter.name, parameter.type]),
     );

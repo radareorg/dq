@@ -4,7 +4,7 @@
 // the rest of Reflow carries C-flavoured machine types.  The Java backend
 // accepts both and lowers them to legal Java source spellings.
 
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeName, typeShape } from "../types/CTypeParser.ts";
 import {
   AssignmentNode,
   AstKind,
@@ -259,9 +259,8 @@ export function methodNameFromFlag(raw: string): string {
 }
 
 /** Lower a JVM descriptor or recovered C type to a legal Java type. */
-export function javaSourceType(name?: string): string {
-  if (!name) return "Object";
-  let text = name.trim();
+export function javaSourceType(name?: TypeInput): string {
+  let text = typeName(name);
   if (!text) return "Object";
 
   const descriptor = parseJVMType(text, { allowVoid: true });
@@ -272,7 +271,7 @@ export function javaSourceType(name?: string): string {
     return base + "[]".repeat(descriptor.dimensions);
   }
 
-  const cType = parseCTypeShape(text)!;
+  const cType = typeShape(name)!;
   if (cType.arraySuffix) return `${javaSourceType(cType.rawBase)}[]`;
   text = cType.unqualifiedBase;
   if (cType.pointerDepth > 0) {

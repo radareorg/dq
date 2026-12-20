@@ -22,7 +22,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { localFacts, walkAst } from "../ast/AstTraversal.ts";
-import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { parseCTypeShape, typeShape } from "../types/CTypeParser.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
@@ -65,7 +65,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   }
 
   override generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     this.currentReturnType = sig.returnType;
     this.currentFunction = this.resolve(fn.addrRange?.[0], fn.name);
     this.aliases.clear();

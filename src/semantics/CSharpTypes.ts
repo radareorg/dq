@@ -6,7 +6,7 @@
 // array suffixes mean signature splitting must be nesting-aware.
 
 import { CallExpr, ConstExpr } from "../ast/HighLevelAST.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeName, typeShape } from "../types/CTypeParser.ts";
 import { splitTopLevel } from "../utils/DelimitedText.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 
@@ -233,19 +233,17 @@ export function csharpTakesOneGeneralRegister(
 }
 
 /** Lower a CLR or recovered C type to a legal C# source spelling. */
-export function csharpSourceType(name?: string): string {
-  if (!name) return "object";
-  let text = name.trim();
-  if (!text) return "object";
-
-  text = text.replace(/^(?:class|valuetype)\s+/, "").trim();
+export function csharpSourceType(name?: TypeInput): string {
+  const original = typeName(name);
+  let text = original.replace(/^(?:class|valuetype)\s+/, "").trim();
   const byRef = text.endsWith("&");
   if (byRef) text = text.slice(0, -1).trim();
 
   const array = text.match(/^(.*)(\[(?:,*)\])$/);
   if (array) return `${csharpSourceType(array[1])}${array[2]}`;
 
-  const cType = parseCTypeShape(text)!;
+  const cType = typeShape(text === original ? name : text);
+  if (!cType) return "object";
   text = cType.unqualifiedBase + (cType.arraySuffix ?? "");
   if (cType.pointerDepth > 0) return "nint";
 

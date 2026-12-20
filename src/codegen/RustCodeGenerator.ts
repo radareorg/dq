@@ -66,20 +66,20 @@ export class RustCodeGenerator implements CodeGenerator {
     const sig = fn.signature;
     const ret = fn.attributes.noreturn || fn.summary?.doesNotReturn
       ? "!"
-      : rustSourceType(sig.returnType.name);
+      : rustSourceType(sig.returnType);
     this.returnType = ret;
     this.variableTypes.clear();
     for (const p of sig.parameters) {
-      this.variableTypes.set(p.name, rustSourceType(p.type.name));
+      this.variableTypes.set(p.name, rustSourceType(p.type));
     }
     this.returnsBool = ret === "bool";
     const { assigned, declarations } = localFacts(fn.body);
     for (const node of declarations.values()) {
-      this.variableTypes.set(node.name, rustSourceType(node.typeInfo.name));
+      this.variableTypes.set(node.name, rustSourceType(node.typeInfo));
     }
     const parameters = sig.parameters.map((p) =>
       `${assigned.has(p.name) ? "mut " : ""}${rustIdentifier(p.name)}: ${
-        rustSourceType(p.type.name)
+        rustSourceType(p.type)
       }`
     ).join(", ");
     const notes = [
@@ -120,12 +120,12 @@ export class RustCodeGenerator implements CodeGenerator {
           ? ` = ${
             this.coerce(
               n.initializer as ExprNode,
-              rustSourceType(n.typeInfo?.name),
+              rustSourceType(n.typeInfo),
             )
           }`
           : "";
         return `${pad}let mut ${rustIdentifier(n.name)}: ${
-          rustSourceType(n.typeInfo?.name)
+          rustSourceType(n.typeInfo)
         }${initial};`;
       }
       case AstKind.Assignment: {
@@ -136,7 +136,7 @@ export class RustCodeGenerator implements CodeGenerator {
         );
         if (n.target instanceof MemExpr) {
           const pointer = this.generateExpression(n.target.expr);
-          const type = rustSourceType(n.target.typeInfo?.name);
+          const type = rustSourceType(n.target.typeInfo);
           return `${pad}unsafe { *(${pointer} as *mut ${type}) = ${value}; }`;
         }
         return `${pad}${
@@ -290,9 +290,9 @@ export class RustCodeGenerator implements CodeGenerator {
   private expressionType(node: ExprNode): string | undefined {
     return node instanceof VarRefExpr
       ? this.variableTypes.get(node.name) ??
-        (node.typeInfo ? rustSourceType(node.typeInfo.name) : undefined)
+        (node.typeInfo ? rustSourceType(node.typeInfo) : undefined)
       : node.typeInfo
-      ? rustSourceType(node.typeInfo.name)
+      ? rustSourceType(node.typeInfo)
       : undefined;
   }
 
@@ -396,7 +396,7 @@ export class RustCodeGenerator implements CodeGenerator {
       case AstKind.Deref: {
         const n = node as MemExpr;
         return `unsafe { *(${this.generateExpression(n.expr)} as *const ${
-          rustSourceType(n.typeInfo?.name)
+          rustSourceType(n.typeInfo)
         }) }`;
       }
       case AstKind.Call: {
@@ -417,7 +417,7 @@ export class RustCodeGenerator implements CodeGenerator {
             this.coerce(
               a,
               n.parameterTypes?.[i]
-                ? rustSourceType(n.parameterTypes[i].name)
+                ? rustSourceType(n.parameterTypes[i])
                 : undefined,
             )
           ).join(", ")
@@ -428,7 +428,7 @@ export class RustCodeGenerator implements CodeGenerator {
       }
       case AstKind.Cast: {
         const n = node as CastExpr;
-        const type = rustSourceType(n.toType.name);
+        const type = rustSourceType(n.toType);
         return this.expressionType(n.expr) === type
           ? this.generateExpression(n.expr)
           : `(${this.generateExpression(n.expr)} as ${type})`;

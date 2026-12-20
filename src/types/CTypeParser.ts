@@ -136,17 +136,23 @@ export function cScalarBits(
 
 // Keep original qualifiers with the value even when its display name is
 // canonicalized. A weak key also works for frozen types and recursive graphs.
-const shapes = new WeakMap<TypeInfo, CTypeShape>();
+const shapes = new WeakMap<TypeInfo, { name: string; shape: CTypeShape }>();
 
-export function typeShape(type?: TypeInfo | string): CTypeShape | undefined {
+/** Language adapters also receive raw descriptors from their runtimes. */
+export type TypeInput = TypeInfo | string;
+
+export function typeName(type?: TypeInput): string {
+  return (typeof type === "string" ? type : type?.name)?.trim() ?? "";
+}
+
+export function typeShape(type?: TypeInput): CTypeShape | undefined {
   if (typeof type === "string") return parseCTypeShape(type);
   if (!type) return;
-  let shape = shapes.get(type);
-  if (!shape) {
-    shape = parseCTypeShape(type.name);
-    if (!shape) return;
-    shapes.set(type, shape);
-  }
+  const cached = shapes.get(type);
+  const shape = cached && cached.name === type.name
+    ? cached.shape
+    : parseCTypeShape(type.name);
+  if (!shape) return;
   // Width and signedness can be refined after parsing. A pointer's size
   // describes its storage, never the scalar it points to.
   const scalar = shape.scalar;
@@ -190,7 +196,7 @@ export function typeInfoFromCType(
     const spelling = type.name + (i ? "*" : " *");
     type = new TypeInfo(spelling, pointerBits, true, false, undefined, type);
   }
-  shapes.set(type, resolved);
+  shapes.set(type, { name: type.name, shape: resolved });
   return type;
 }
 

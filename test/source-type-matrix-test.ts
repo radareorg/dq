@@ -1,3 +1,5 @@
+import { typeInfoFromCType } from "../src/types/CTypeParser.ts";
+import { rustSourceType } from "../src/semantics/RustTypes.ts";
 import { csharpSourceType } from "../src/semantics/CSharpTypes.ts";
 import { dartSourceType } from "../src/semantics/DartTypes.ts";
 import { javaSourceType } from "../src/semantics/JavaTypes.ts";
@@ -71,6 +73,16 @@ for (const [input, expected] of matrix) {
       `FAIL source type ${input}: ${JSON.stringify(actual)} != ${
         JSON.stringify(expected)
       }`,
+    );
+  }
+  const type = typeInfoFromCType(input)!;
+  const typed = converters.map((convert) => convert(type));
+  if (
+    typed.join("\0") !== actual.join("\0") ||
+    rustSourceType(type) !== rustSourceType(input)
+  ) {
+    throw Error(
+      `FAIL type lost facts when lowering ${input}: ${JSON.stringify(typed)}`,
     );
   }
   console.log(`PASS source type ${input}`);

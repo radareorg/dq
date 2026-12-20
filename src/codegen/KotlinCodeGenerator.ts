@@ -1805,7 +1805,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       return "null";
     }
     const inner = this.generateExpression(source);
-    const target = this.sourceType(n.toType?.name);
+    const target = this.sourceType(n.toType);
     const scalar = kotlinScalarType(target);
     if (scalar && scalar !== "Boolean") {
       return `${this.parenthesize(inner)}.to${scalar}()`;
@@ -1979,7 +1979,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const target = this.sourceType(method.returnDescriptor);
       // `(x as Number).intValue()` is `x as Int`.
       const bare = receiver.kind === AstKind.Cast &&
-          this.sourceType((receiver as CastExpr).toType?.name) === "Number"
+          this.sourceType((receiver as CastExpr).toType) === "Number"
         ? (receiver as CastExpr).expr as ExprNode
         : receiver;
       const receiverType = this.valueType(bare)?.replace(/\?$/, "");

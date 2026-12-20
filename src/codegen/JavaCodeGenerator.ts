@@ -1,3 +1,4 @@
+import type { TypeInput } from "../types/CTypeParser.ts";
 // Java backend for Dalvik/DEX decompilation.
 //
 // The high-level AST is intentionally language-neutral and still contains a
@@ -36,7 +37,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
-import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasMethodFlag,
@@ -60,14 +61,14 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     return this.jvmPreamble(fn, ";");
   }
 
-  protected override sourceType = (name?: string): string => {
+  protected override sourceType = (name?: TypeInput): string => {
     const type = javaSourceType(name);
     if (type.includes(".")) this.referencedTypes.add(type);
     return type;
   };
 
   generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
     const {
       method,
@@ -91,7 +92,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const params = parameterRegisters.map((rawName, index) => {
       const type = method
         ? method.parameterTypes[index]
-        : this.sourceType(machineParams[index].type?.name);
+        : this.sourceType(machineParams[index].type);
       if (method) this.referencedTypes.add(type);
       const name = javaIdentifier(rawName);
       this.aliases.set(rawName, name);
@@ -101,7 +102,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
     this.returnType = isConstructor
       ? "void"
-      : method?.returnType ?? this.sourceType(sig.returnType?.name);
+      : method?.returnType ?? this.sourceType(sig.returnType);
     this.referencedTypes.add(this.returnType);
     const name = isConstructor
       ? javaSimpleClassName(method?.owner || methodOwnerFromFlag(fn.name))
@@ -152,7 +153,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
         const n = node as VariableDeclNode;
         const initializer = n.initializer as ExprNode | undefined;
         const type = this.valueType(initializer) ??
-          this.sourceType(n.typeInfo?.name);
+          this.sourceType(n.typeInfo);
         const name = this.declareVariable(n.name, type);
         const init = initializer
           ? ` = ${this.assignmentValue(type, initializer)}`
@@ -358,7 +359,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   private isBooleanExpression(expr: ExprNode): boolean {
     return isBooleanShaped(expr) ||
-      this.sourceType(expr.typeInfo?.name) === "boolean";
+      this.sourceType(expr.typeInfo) === "boolean";
   }
 
   protected generateBinary(n: BinaryExpr): string {
@@ -408,7 +409,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   private isReferenceExpression(expr: ExprNode): boolean {
     const type = this.valueType(expr) ??
-      this.sourceType(expr.typeInfo?.name);
+      this.sourceType(expr.typeInfo);
     if (!type) return false;
     if (expr.kind === AstKind.VarRef) {
       const known = this.current.get((expr as VarRefExpr).name)?.type;

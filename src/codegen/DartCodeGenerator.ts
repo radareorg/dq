@@ -42,7 +42,6 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
-import { FunctionType } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   cleanDartType,
@@ -120,7 +119,7 @@ export class DartCodeGenerator implements CodeGenerator {
   }
 
   generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature as FunctionType;
+    const sig = fn.signature;
     // Prefer the Dart-recovered signature (receiver + return type) when
     // available; it is more accurate than the register-derived one.
     const dartSig = this.dartSignature(fn);
@@ -129,9 +128,9 @@ export class DartCodeGenerator implements CodeGenerator {
         .map((t, i) => `${t} ${i === 0 ? "this" : "arg" + i}`)
         .join(", ")
       : sig.parameters
-        .map((p) => `${dartSourceType(p.type.name)} ${p.name}`)
+        .map((p) => `${dartSourceType(p.type)} ${p.name}`)
         .join(", ");
-    const ret = dartSig ? dartSig.ret : dartSourceType(sig.returnType.name);
+    const ret = dartSig ? dartSig.ret : dartSourceType(sig.returnType);
     this.returnIsBool = ret === "bool";
     let out = "";
     if (fn.annotation) out += `// ${fn.annotation}\n`;
@@ -158,7 +157,7 @@ export class DartCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const n = node as VariableDeclNode;
-        const type = dartSourceType(n.typeInfo?.name);
+        const type = dartSourceType(n.typeInfo);
         const decl = type === "dynamic" ? "var" : type;
         const init = n.initializer
           ? ` = ${this.generateExpression(n.initializer as ExprNode)}`
@@ -395,7 +394,7 @@ export class DartCodeGenerator implements CodeGenerator {
       case AstKind.Cast: {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
-        const type = dartSourceType(n.toType?.name);
+        const type = dartSourceType(n.toType);
         return type === "void" || type === "dynamic"
           ? inner
           : `(${inner} as ${type})`;

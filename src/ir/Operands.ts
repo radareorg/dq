@@ -10,7 +10,7 @@ export class TypeInfo {
   /** Explicit signedness; absent means the name decides. */
   declare signed?: boolean;
   constructor(
-    public readonly name: string,
+    public name: string,
     public size: BitSize,
     public isPointer = false,
     public isArray = false,

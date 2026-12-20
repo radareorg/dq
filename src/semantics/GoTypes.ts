@@ -1,5 +1,5 @@
 import { TypeInfo } from "../ir/IR.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeName, typeShape } from "../types/CTypeParser.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 /** Scalar source-signature spellings use Go's target word width, not C's int. */
@@ -66,8 +66,8 @@ const TYPES: Record<string, string> = {
   float: "float32",
   double: "float64",
 };
-export function goSourceType(raw?: string): string {
-  const name = raw?.trim() || "int64";
+export function goSourceType(raw?: TypeInput): string {
+  const name = typeName(raw) || "int64";
   if (
     /^(?:bool|string|byte|rune|int|uint|uintptr|u?int(?:8|16|32|64)|float(?:32|64)|complex(?:64|128)|any|error)$/
       .test(name)
@@ -85,7 +85,7 @@ export function goSourceType(raw?: string): string {
   if (/^(?:[\w-]+\/)*[\w]+\.[\w]+(?:\[.*\])?$/.test(name)) {
     return name.replace(/(?:[\w-]+\/)+([\w]+)\./g, "$1.");
   }
-  const shape = parseCTypeShape(name);
+  const shape = typeShape(raw);
   if (!shape) return goIdentifier(name);
   let result = TYPES[shape.constFreeBase] ?? goIdentifier(shape.constFreeBase);
   if (shape.arraySuffix) result = shape.arraySuffix + result;

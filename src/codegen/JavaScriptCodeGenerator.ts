@@ -37,7 +37,6 @@ import {
   storeAddressExpression,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import { FunctionType } from "../ir/IRTypes.ts";
 import { humanizeSymbolName } from "../utils/SymbolName.ts";
 
 const RESERVED = new Set([
@@ -117,7 +116,7 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   constructor(private humanizeSymbols = true) {}
 
   generateFunction(fn: FunctionNode): string {
-    const signature = fn.signature as FunctionType;
+    const signature = fn.signature;
     const parameters = signature.parameters.map((parameter) =>
       javascriptIdentifier(parameter.name)
     );

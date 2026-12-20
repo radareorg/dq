@@ -1,4 +1,4 @@
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeName, typeShape } from "../types/CTypeParser.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 import { TypeInfo } from "../ir/IR.ts";
 
@@ -77,8 +77,8 @@ export function rustNonZeroOption(name: string): string | undefined {
   )?.[1];
 }
 
-export function rustSourceType(type?: string): string {
-  const name = type?.trim() || "i64";
+export function rustSourceType(type?: TypeInput): string {
+  const name = typeName(type) || "i64";
   if (
     /^(?:[iu](?:8|16|32|64|128|size)|f(?:32|64)|bool|char|str|String|\(\)|!)$/
       .test(name)
@@ -92,7 +92,7 @@ export function rustSourceType(type?: string): string {
       .test(name)
   ) return name;
   if (name.startsWith("&")) return "&" + rustSourceType(name.slice(1));
-  const shape = parseCTypeShape(name);
+  const shape = typeShape(type);
   if (!shape) return "i64";
   let result = TYPES[shape.constFreeBase] ??
     rustIdentifier(shape.constFreeBase);

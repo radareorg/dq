@@ -79,7 +79,7 @@ export class R2Exporter {
     } else this.exec(`afn ${cName} ${addrHex}`);
 
     // 2. Set function signature
-    const signature = this.exportSignature(fn.signature as FunctionType, cName);
+    const signature = this.exportSignature(fn.signature, cName);
     if (this.r2.setFunctionSignature) {
       this.r2.setFunctionSignature(entry, signature);
     } else {

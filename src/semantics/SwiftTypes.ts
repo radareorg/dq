@@ -2,7 +2,7 @@
 
 import type { ConstExpr } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
-import { parseCTypeShape } from "../types/CTypeParser.ts";
+import { type TypeInput, typeShape } from "../types/CTypeParser.ts";
 import { cSourceType } from "./CSourceTypes.ts";
 
 /** One-register Swift scalar types as analysis TypeInfo. */
@@ -34,9 +34,9 @@ export function swiftStringTypeInfo(): TypeInfo {
 }
 
 /** Lower a recovered C/CoreFoundation type name to Swift source spelling. */
-export function swiftSourceType(name?: string): string {
+export function swiftSourceType(name?: TypeInput): string {
   if (!name) return "Int64";
-  const shape = parseCTypeShape(name);
+  const shape = typeShape(name);
   if (!shape) return "";
   const base = shape.constFreeBase + (shape.arraySuffix ?? "");
   let swift = cSourceType(base, "swift") ?? base;
@@ -51,7 +51,7 @@ export function swiftSourceType(name?: string): string {
 /** Infer Swift-native types for constants rendered as source literals. */
 export function inferSwiftLiteralType(expr: ConstExpr): TypeInfo | undefined {
   if (
-    typeof (expr as any).asciiComment === "string" ||
+    typeof expr.asciiComment === "string" ||
     typeof expr.value === "string"
   ) {
     return swiftStringTypeInfo();
