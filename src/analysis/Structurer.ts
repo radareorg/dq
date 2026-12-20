@@ -75,7 +75,6 @@ import {
   nameInputBuffers,
   recoverInputBuffers,
 } from "../structurer/InputBuffers.ts";
-import { recoverStackArrays } from "../structurer/StackArrays.ts";
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
@@ -424,7 +423,7 @@ export class Structurer {
       : sorted;
     // A side exit can sit inside the loop's address range and share its
     // epilogue with the normal exit. Follow the CFG to retain both paths.
-    const native = ["c", "cpp", "c++"].includes(outputLanguage);
+    const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
     const nativeRegions = native &&
       layout.length <= 64 &&
       loops?.some(({ blocks, headerReloadsIterator }) => {
@@ -937,7 +936,7 @@ export class Structurer {
       if (!customFrame) {
         this.astFixup.removeOverwrittenRegisterAssignments(reduced, arch);
       }
-      if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
+      if (!customFrame && native) {
         foldStackProtector(reduced, arch, this.currentInsts);
       }
     }
@@ -967,58 +966,16 @@ export class Structurer {
     // Only untouched ABI input reads are source-level parameters. This must
     // run after call-result folding because x0/eax are also return registers.
     if (native && !customFrame) bindForwardedDoubles(irf, sig, reduced, arch);
-    this.astFixup.renameInputRegisters(
-      reduced,
-      sig.parameters,
-      this.arch,
-    );
-    this.trace("renameInputRegisters", reduced);
-
-    // Cosmetic: one display name per register storage (w19/x19 -> w19).
-    this.astFixup.canonicalizeRegisterWidths(
-      reduced,
-      this.arch,
-    );
-    this.trace("canonicalizeRegisterWidths", reduced);
-    // Branch folding and width normalization can leave dead copies of a
-    // load or comparison behind. Only sweep a closed, call-free body.
-    if (simplifyNative && !hasJumps(reduced) && !containsCall(reduced)) {
-      this.astFixup.removeUnreadRegisterAssignments(reduced, arch);
-      this.astFixup.pruneUnusedDeclarations(reduced);
-    }
-    if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
-      recoverStackArrays(reduced);
-    }
-    // Machine state is supplied by the caller. A local declaration could
-    // shadow a flag read on entry and disconnect its write from a ROM exit.
-    const declared = new Set(sig.parameters.map((param) => param.name));
-    if (irf.observableRegisters) {
-      for (const name of arch.getRegisterSizes().keys()) declared.add(name);
-    }
-    this.astFixup.ensureRegisterDeclarations(
-      reduced,
-      declared,
-      this.arch,
-    );
-    this.trace("ensureRegisterDeclarations", reduced);
-
-    // Input-register renaming and width canonicalization can collapse a copy
-    // between two spellings of one storage (`x1 = arg2`) into a visible no-op
-    // (`arg2 = arg2`); drop those now that names are final.
-    this.prologueFilter.removeSelfAssignments(reduced);
-    this.trace("removeSelfAssignments", reduced);
-
-    // Cosmetic: `type v; ... v = x;` becomes `type v = x;` when the gap
-    // has no reference to v.
-    this.astFixup.mergeDeclarationsWithFirstAssignment(reduced);
-    this.trace("mergeDeclarationsWithFirstAssignment", reduced);
-    // `int w8 = 100; w8 = argc * w8` -> `int w8 = argc * 100`.
-    this.astFixup.foldConstantSelfUpdates(reduced);
-    if (!customFrame) this.astFixup.foldGuardedResult(reduced, arch);
-    this.trace("foldConstantSelfUpdates", reduced);
+    fnNode.body.statements = reduced;
+    this.astFixup.finishDeclarations(fnNode, arch, {
+      observableRegisters: !!irf.observableRegisters,
+      prune: simplifyNative && !hasJumps(reduced) && !containsCall(reduced),
+      stackArrays: native && !customFrame,
+    });
+    this.trace("finishDeclarations", reduced);
 
     if (regions) simplifyRegionLoops(reduced);
-    if (/^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
+    if (native) {
       this.astFixup.materializeIndirectResults(
         reduced,
         sig.parameters.map((p) => p.name),
@@ -1029,7 +986,6 @@ export class Structurer {
     if (!customFrame && this.settings.elideArc) {
       removeRuntimeNoiseCalls(reduced);
     }
-    fnNode.body.statements = reduced;
     if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);
 
     return fnNode;

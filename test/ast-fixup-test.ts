@@ -1321,7 +1321,7 @@ assert(
 // incoming machine state, not a previously initialized C local.
 {
   const r: [number, number] = [0, 4];
-  const decl = new VariableDeclNode(r, "lp", TypeInfo.integer(32) as any);
+  const decl = new VariableDeclNode(r, "lp", TypeInfo.integer(32));
   const selfRead = new AssignmentNode(
     r,
     new VarRefExpr(r, "lp"),
@@ -1336,25 +1336,32 @@ assert(
   const initialized = new VariableDeclNode(
     r,
     "next_lp",
-    TypeInfo.integer(32) as any,
+    TypeInfo.integer(32),
   );
   const fromInput = new AssignmentNode(
     r,
     new VarRefExpr(r, "next_lp"),
     new MemExpr(r, new VarRefExpr(r, "incoming_lp")),
   );
-  const safe: AstNode[] = [initialized, fromInput];
+  const same = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "next_lp"),
+    new VarRefExpr(r, "next_lp"),
+  );
+  const safe: AstNode[] = [initialized, new BlockNode(r, [same]), fromInput];
   new AstFixup().mergeDeclarationsWithFirstAssignment(safe);
   assert(
     "an assignment from a distinct input merges safely into its local declaration",
-    safe.length === 1 && initialized.initializer === fromInput.value,
+    safe.length === 2 && safe[0] instanceof BlockNode &&
+      safe[0].statements.length === 0 && safe[1] === initialized &&
+      initialized.initializer === fromInput.value,
   );
 }
 
 {
   const r: [number, number] = [0, 4];
   const local = (name: string) =>
-    new VariableDeclNode(r, name, TypeInfo.integer(32) as any);
+    new VariableDeclNode(r, name, TypeInfo.integer(32));
   const a = local("a");
   const b = local("b");
   const c = local("c");

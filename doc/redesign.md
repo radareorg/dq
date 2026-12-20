@@ -2,7 +2,7 @@
 
 [Work tracker](#9-work-tracker) · [Decision log](#10-decision-log)
 
-**Next up** — REGION-1. Finish declaration cleanup after the last region change.
+**Next up** — PACKET-3, SIMT-2c and SIMT-3. Verify timing, memory and participating lanes against execution traces.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -663,7 +663,7 @@ evidence required to retire it.
     partial writes and zero extension without first renaming registers.
     Remove the early architecture-specific width rewrite if the same
     sign-extension examples still recompile correctly.
-- [ ] **REGION-1** Restrict `Structurer` to control-flow regions and AST
+- [x] **REGION-1** Restrict `Structurer` to control-flow regions and AST
   construction. Remove repeated work in call and condition recovery,
   declaration merging, simplification and type propagation. Keep operations
   that share a traversal together unless they need different ordering (§7).
@@ -3072,3 +3072,7 @@ A PC-relative address alone does not prove a constant. The instruction adapter c
 ### REGION-1g · One return cleanup per changed region
 
 The same traversal now folds a returned value and removes the consumed standalone call. Reuse the call-range check for later expressions. Share the two return inlining sites and rerun cleanup only when inlining moves a return. Both sites are needed because dead code removal can expose a return tail. Skip try regions whose finally clauses can read registers after a return. Tests cover a nested single call, the finally continuation, joins, overwrites and opaque effects.
+
+### REGION-1 · Finalize declarations after the last region change
+
+Structurer still orders the per-function stages. AstFixup owns final register naming, the closed call-free sweep, stack arrays, declarations and guarded results. Fold identity copies and first assignments in one postorder traversal. A nested identity copy must disappear before checking references to an outer declaration. A pointer store or an initializer reading incoming state must survive. Keep the early pass that supplies names to region construction separate from the late pass after register names are final. Use the same native language selection for C and its C++ spellings including cxx. The debug trace now records finishDeclarations for this stage. AST, call live-out, prologue and lossless lifting tests pass.

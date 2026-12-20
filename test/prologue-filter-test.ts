@@ -2158,7 +2158,7 @@ const flag = (name: string, v: number) =>
 }
 
 // Pure identity self-assignments (`x = x;`) are no-ops that survive dead-code
-// removal (the name is read elsewhere) but read as noise. removeSelfAssignments
+// removal (the name is read elsewhere) but read as noise. declaration cleanup
 // drops them anywhere in the tree, including nested try/catch bodies, while
 // leaving genuine copies and pointer stores untouched.
 {
@@ -2184,21 +2184,21 @@ const flag = (name: string, v: number) =>
     new MemExpr([4, 5], new VarRefExpr([4, 5], "p")),
   );
   const stmts = [selfAssign, realCopy, block, ptrStore];
-  filter.removeSelfAssignments(stmts);
+  new AstFixup().mergeDeclarationsWithFirstAssignment(stmts);
   assert(
-    "removeSelfAssignments drops a top-level x = x",
+    "declaration cleanup drops a top-level x = x",
     !stmts.includes(selfAssign),
   );
   assert(
-    "removeSelfAssignments keeps a genuine copy a = b",
+    "declaration cleanup keeps a genuine copy a = b",
     stmts.includes(realCopy),
   );
   assert(
-    "removeSelfAssignments recurses into nested blocks",
+    "declaration cleanup recurses into nested blocks",
     block.statements.length === 0,
   );
   assert(
-    "removeSelfAssignments leaves a *(p) = *(p) pointer store alone",
+    "declaration cleanup leaves a *(p) = *(p) pointer store alone",
     stmts.includes(ptrStore),
   );
 }

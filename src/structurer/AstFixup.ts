@@ -17,6 +17,7 @@ import {
   ConstExpr,
   ExprNode,
   ExprStmtNode,
+  type FunctionNode,
   IfNode,
   LoopNode,
   LoopType,
@@ -44,6 +45,7 @@ import {
   variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
+import { recoverStackArrays } from "./StackArrays.ts";
 import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { functionParameterForRegister } from "../analysis/FunctionParameterStorage.ts";
@@ -1285,6 +1287,36 @@ export class AstFixup {
     }
   }
 
+  /** Finish naming before introducing locals. A register may be an input,
+   * a result or caller-owned state, depending on where it is read. */
+  finishDeclarations(
+    fn: FunctionNode,
+    arch: ArchModel,
+    options: {
+      observableRegisters: boolean;
+      prune: boolean;
+      stackArrays: boolean;
+    },
+  ): void {
+    const stmts = fn.body.statements;
+    const params = fn.signature.parameters;
+    this.renameInputRegisters(stmts, params, arch);
+    this.canonicalizeRegisterWidths(stmts, arch);
+    if (options.prune) {
+      this.removeUnreadRegisterAssignments(stmts, arch);
+      this.pruneUnusedDeclarations(stmts);
+    }
+    if (options.stackArrays) recoverStackArrays(stmts);
+    const declared = new Set(params.map((param) => param.name));
+    if (options.observableRegisters) {
+      for (const name of arch.getRegisterSizes().keys()) declared.add(name);
+    }
+    this.ensureRegisterDeclarations(stmts, declared, arch);
+    this.mergeDeclarationsWithFirstAssignment(stmts);
+    this.foldConstantSelfUpdates(stmts);
+    if (!fn.hasCustomFrame) this.foldGuardedResult(stmts, arch);
+  }
+
   /**
    * Merge `type v;` declarations with the first assignment to `v` in the
    * same block, yielding `type v = expr;`. The declaration moves down to
@@ -1293,19 +1325,14 @@ export class AstFixup {
    * guarantees identical semantics. Applied recursively to nested blocks.
    */
   mergeDeclarationsWithFirstAssignment(stmts: AstNode[]): void {
-    this.mergeDeclsInBlock(stmts);
-    walkAst(stmts, (node) => {
-      if (node.kind === AstKind.Block) {
-        this.mergeDeclsInBlock((node as BlockNode).statements);
-      }
-    });
+    forEachStatementList(stmts, (list) => this.mergeDeclsInBlock(list), "post");
   }
 
   private mergeDeclsInBlock(stmts: AstNode[]): void {
     // Keep a declaration eligible only until its first reference. Inspect
     // the RHS before the write to preserve reads of incoming registers.
     const pending = new Map<string, number>();
-    const merged = new Set<number>();
+    const removed = new Set<number>();
     const markUse = (node: AstNode) => {
       if (node instanceof VarRefExpr) pending.delete(node.name);
     };
@@ -1313,6 +1340,15 @@ export class AstFixup {
       const s = stmts[i];
       if (s instanceof VariableDeclNode && s.initializer === undefined) {
         pending.set(s.name, i);
+        continue;
+      }
+      // Width normalization and parameter names can turn a copy into x = x.
+      // Ignore it before counting references, even in a nested block.
+      if (
+        s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+        s.value instanceof VarRefExpr && s.target.name === s.value.name
+      ) {
+        removed.add(i);
         continue;
       }
       if (!pending.size) continue;
@@ -1327,13 +1363,13 @@ export class AstFixup {
       decl.initializer = s.value;
       decl.addrRange = s.addrRange;
       stmts[i] = decl;
-      merged.add(index);
+      removed.add(index);
       pending.delete(decl.name);
     }
-    if (!merged.size) return;
+    if (!removed.size) return;
     let write = 0;
     for (let i = 0; i < stmts.length; i++) {
-      if (!merged.has(i)) stmts[write++] = stmts[i];
+      if (!removed.has(i)) stmts[write++] = stmts[i];
     }
     stmts.length = write;
   }
