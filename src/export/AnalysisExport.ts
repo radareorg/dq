@@ -1,5 +1,7 @@
+import type { Decompilation } from "../engine/Decompiler.ts";
 import { recordFields } from "../codegen/CStructDeclarations.ts";
 import {
+  ConstantExpression,
   instructionExprs,
   type IRFunction,
   memoryBitWidth,
@@ -17,23 +19,44 @@ const hex = (value: number) => "0x" + value.toString(16);
 
 /** Replay is for a fresh analysis. Live export emits only missing facts. */
 export function analysisCommands(
-  host: Radare2Client,
-  fn: IRFunction,
-  replay: boolean,
+  { r2: host, ir: fn, snapshots }: Decompilation,
+  mode: "replay" | "preview" | "apply",
 ): string[] {
+  const replay = mode === "replay";
   if (!isAddress(fn.addr)) return [];
   const definitions = new Set<string>();
   const commands = new Set<string>();
+  const conflict = (reason: string, addr: number) => {
+    if (mode === "preview") {
+      commands.add("# conflict at " + hex(addr) + ": " + reason);
+    }
+  };
+  const refs = host.functionReferences(fn.addr);
+  const reference = (from: number, to: number, call: boolean) => {
+    if (!isAddress(to)) return;
+    if (!replay && refs.some((r) => r.at === from && r.ref === to)) return;
+    if (
+      call &&
+      refs.some((r) => r.at === from && r.type === "CALL" && r.ref !== to)
+    ) return conflict("different call target", from);
+    commands.add((call ? "axC " : "axd ") + hex(to) + " " + hex(from));
+  };
+  const arch = functionArchitecture(fn, host);
   const visited = new Set<string>();
   const links = host.getTypeLinks();
   const hints = host.getAnalysisHints();
   const locals = variableCommands(host, fn, replay, define);
-  const addresses = new Set<number>();
-  const declarations = new Map<
-    number,
-    { name?: string; type: string } | null
-  >();
-  const widths = new Map<number, Set<number>>();
+  interface Storage {
+    sites: Set<number>;
+    bits?: number;
+    declaration?: { name?: string; type: string };
+  }
+  const storage = new Map<number, Storage>();
+  function at(addr: number) {
+    let entry = storage.get(addr);
+    if (!entry) storage.set(addr, entry = { sites: new Set() });
+    return entry;
+  }
   function define(type: string) {
     if (!replay) return;
     const name = typeShape(type)?.catalogBase.replace(/^enum /, "");
@@ -79,9 +102,32 @@ export function analysisCommands(
       if (!isAddress(inst.addr)) {
         continue;
       }
+      if (inst.isCall() && inst.jump === undefined) {
+        const operand = inst.opex?.operands?.[0];
+        const reg = operand?.type === "reg" && typeof operand.value === "string"
+          ? operand.value
+          : undefined;
+        const def = reg &&
+          snapshots.get(inst.addr)?.regs.get(
+            arch.canonicalRegister(reg) ?? reg,
+          );
+        const target = def instanceof ConstantExpression
+          ? Number(def.constant.value)
+          : inst.callTargetAddr;
+        if (
+          target !== undefined && isAddress(target) &&
+          host.getFunctionAt(target)?.addr === target
+        ) reference(inst.addr, target, true);
+      }
       const current = hints.get(inst.addr);
       const hint = inst.analysisHint ?? current;
       if (hint) {
+        for (const key of ["enum", "ret", "stackframe"] as const) {
+          if (
+            current?.[key] !== undefined && hint[key] !== undefined &&
+            current[key] !== hint[key]
+          ) conflict("different " + key + " hint", inst.addr);
+        }
         const at = " @ " + hex(inst.addr);
         if (
           (replay || !current?.enum) && typeof hint.enum === "string" &&
@@ -107,7 +153,7 @@ export function analysisCommands(
         ) commands.add("ahF " + hint.stackframe + at);
       }
       if (inst.ptr !== undefined && isAddress(inst.ptr)) {
-        addresses.add(inst.ptr);
+        at(inst.ptr);
       }
       for (const effect of instructionExprs(inst)) {
         walkIRExpression(effect, {
@@ -118,10 +164,10 @@ export function analysisCommands(
               mr.base || mr.index || mr.hardwareRegister ||
               mr.addressMask !== undefined || !isAddress(mr.offset)
             ) return;
-            addresses.add(mr.offset);
-            const sizes = widths.get(mr.offset) ?? new Set<number>();
+            const entry = at(mr.offset);
+            entry.sites.add(inst.addr);
             const bits = memoryBitWidth(mr) ?? 0;
-            sizes.add(bits);
+            entry.bits = (entry.bits ?? bits) === bits ? bits : 0;
             const name = mr.symbol;
             const type = mr.typeInfo?.name;
             if (
@@ -134,26 +180,35 @@ export function analysisCommands(
               bits &&
               mr.typeInfo?.size === bits && host.parseCType(type)?.size === bits
             ) {
-              const old = declarations.get(mr.offset);
-              declarations.set(
-                mr.offset,
-                old === undefined || old?.name === name && old?.type === type
-                  ? { name, type }
-                  : null,
-              );
+              const old = entry.declaration;
+              if (old && (old.name !== name || old.type !== type)) {
+                entry.bits = 0;
+              } else entry.declaration = { name, type };
             }
-            widths.set(mr.offset, sizes);
           },
         });
       }
     }
   }
-  for (const addr of addresses) {
+  const ordered = [...storage].sort(([a], [b]) => a - b);
+  let end = -1;
+  for (
+    const [i, [addr, { bits, sites, declaration: declared }]] of ordered
+      .entries()
+  ) {
     const object = host.getGlobalContaining(addr);
     const base = object?.addr ?? addr;
     const global = host.getGlobalAt(base);
     const linked = links.get(base);
+    const dataRefs = () => sites.forEach((at) => reference(at, addr, false));
     if (object || linked) {
+      dataRefs();
+      const proposed = declared;
+      if (
+        proposed &&
+        (proposed.type !== (global?.type ?? linked) ||
+          global && proposed.name && global.name !== proposed.name)
+      ) conflict("existing global declaration", addr);
       if (
         replay && global && identifier.test(global.name) &&
         spelling.test(global.type)
@@ -177,14 +232,16 @@ export function analysisCommands(
       }
       continue;
     }
-    const sizes = widths.get(base);
-    if (sizes?.size !== 1) continue;
-    const [bits] = sizes;
-    const declared = declarations.get(base);
-    if (declared === null || !declared && ![8, 16, 32, 64].includes(bits)) {
+    if (bits === undefined) continue;
+    const overlap = addr < end;
+    end = Math.max(end, addr + bits / 8);
+    if (!bits || overlap || (ordered[i + 1]?.[0] ?? Infinity) < end) {
+      conflict("inconsistent storage", base);
       continue;
     }
+    if (!declared && ![8, 16, 32, 64].includes(bits)) continue;
     if (declared && !declared.name) {
+      dataRefs();
       define(declared.type);
       commands.add(`tl ${declared.type} = ${hex(base)}`);
       continue;
@@ -195,6 +252,7 @@ export function analysisCommands(
         "",
       );
     if (!symbol || !identifier.test(symbol)) continue;
+    dataRefs();
     const flag = host.getFlagAt(base);
     const type = declared?.type ?? `uint${bits}_t`;
     define(type);

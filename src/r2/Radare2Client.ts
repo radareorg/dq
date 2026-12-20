@@ -4238,23 +4238,47 @@ export class Radare2Client implements Radare2Interface {
     return types;
   }
 
-  /** Exact, sized data objects only. A section or a nearby flag is insufficient. */
+  functionReferences(addr: number) {
+    const rows = this.cmdJson(`axffj @ 0x${addr.toString(16)}`);
+    return Array.isArray(rows)
+      ? rows.filter((r) => isAddress(r?.at) && isAddress(r.ref)) as {
+        at: number;
+        ref: number;
+        type: string;
+      }[]
+      : [];
+  }
+
+  /** Anonymous objects must lie entirely in non-executable writable storage. */
   writableObjectName(addr: number, size: number): string | undefined {
     if (!isReadRange(addr, size)) return;
+    const writable = (perm: string) =>
+      typeof perm === "string" && perm.includes("w") && !perm.includes("x");
     const sections = this.cmdJson("iSj");
-    if (
-      !Array.isArray(sections) ||
-      !sections.some((s) =>
-        typeof s?.perm === "string" && s.perm.includes("w") &&
-        !s.perm.includes("x") &&
-        isReadRange(s.vaddr, s.vsize ?? s.size) && addr >= s.vaddr &&
-        addr - s.vaddr <= (s.vsize ?? s.size) - size
-      )
-    ) return;
+    if (Array.isArray(sections) && sections.length) {
+      if (
+        !sections.some((s) =>
+          writable(s?.perm) && isReadRange(s.vaddr, s.vsize ?? s.size) &&
+          addr >= s.vaddr && addr - s.vaddr <= (s.vsize ?? s.size) - size
+        )
+      ) return;
+    } else {
+      const maps = this.cmdJson("omj");
+      if (
+        !Array.isArray(maps) ||
+        !maps.some((m) =>
+          writable(m?.perm) && isAddress(m.from) && isAddress(m.to) &&
+          addr >= m.from && addr + size - 1 <= m.to
+        )
+      ) return;
+    }
     const symbol = this.symbolAt(addr);
-    return symbol?.vaddr === addr && symbol.size === size
-      ? symbol.name
-      : undefined;
+    if (symbol?.vaddr !== undefined) {
+      return symbol.vaddr === addr && symbol.size === size
+        ? symbol.name
+        : undefined;
+    }
+    return "global_" + addr.toString(16);
   }
 
   getGlobalContaining(addr: number): GlobalVariableInfo | undefined {

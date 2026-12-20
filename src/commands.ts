@@ -20,7 +20,7 @@ interface DecompilerOptions extends RenderOptions {
   showOffset?: boolean;
   showAssembly?: boolean;
   useJsonFormat?: boolean;
-  replayAnalysis?: boolean;
+  analysisOutput?: "replay" | "preview";
   script?: ScriptSession;
 }
 
@@ -95,8 +95,8 @@ function decompileOne(
     language: lang,
     diagnostics,
   } = result;
-  if (options.replayAnalysis) {
-    for (const command of analysisCommands(r2Client, irFn, true)) {
+  if (options.analysisOutput) {
+    for (const command of analysisCommands(result, options.analysisOutput)) {
       r2.log(command);
     }
     return;
@@ -194,7 +194,7 @@ function exportIfEnabled(
   if (!enabled) return;
   new R2Exporter(client).exportFunction(result.ast);
   if (GlobalConfig.getBoolean("export.analysis") === true) {
-    for (const command of analysisCommands(client, result.ir, false)) {
+    for (const command of analysisCommands(result, "apply")) {
       client.cmd(command);
     }
   }
@@ -247,7 +247,11 @@ export function pdq(arg: string): boolean {
         );
         break;
       case "*":
-        decompileTargets(target, { replayAnalysis: true });
+        if (target.startsWith("*")) {
+          decompileTargets(target.slice(1).trim(), {
+            analysisOutput: "preview",
+          });
+        } else decompileTargets(target, { analysisOutput: "replay" });
         break;
       case "c":
         decompileTargets(target, { includes: true });
@@ -293,6 +297,9 @@ export function pdq(arg: string): boolean {
       case "?":
         r2.log(
           "Usage: pdq[?*acojlev] - r2dq, the ESIL-based decompiler for radare2",
+        );
+        r2.log(
+          "pdq** [target] : preview pending analysis writes and conflicts",
         );
         r2.log("pdq            : decompile current function");
         r2.log(

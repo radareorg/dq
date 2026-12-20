@@ -135,3 +135,47 @@ pdq.on("ir",({ir})=>{
   await Deno.remove(hook);
 }
 console.log("PASS IR additions preserve an existing return hint");
+
+async function twice(
+  bytes: string,
+  setup: string,
+  expected: string,
+  improved: string,
+) {
+  const output = await run(
+    bytes,
+    setup,
+    "pdqe.export.analysis=true",
+    "pdq**;?e START;pdq;?e NEXT;pdq;?e PENDING;pdq**",
+  );
+  const [preview, first, second, pending] = output.split(
+    /^(?:START|NEXT|PENDING)$/m,
+  );
+  if (
+    !preview.includes(expected) || first.includes(improved) ||
+    !second.includes(improved) || pending.trim()
+  ) throw Error(output);
+}
+await twice(
+  "8b05fa0f0000c3",
+  "on malloc://512 0x1000 rw-",
+  "axd 0x1000 0x0",
+  "return global_1000;",
+);
+await twice(
+  "b840000000ffd0c3",
+  "wx c3 @ 0x40;af @ 0x40;afn helper @ 0x40",
+  "axC 0x40 0x5",
+  "return helper();",
+);
+const conflict = await run(
+  "b840000000ffd0c3",
+  "wx c3 @ 0x40;af @ 0x40;axC 0x50 5",
+  "pdq**",
+);
+if (!conflict.includes("conflict") || conflict.includes("axC 0x40")) {
+  throw Error(conflict);
+}
+console.log(
+  "PASS analysis preview, conflicting targets and second decompilation",
+);

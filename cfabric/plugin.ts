@@ -5,6 +5,7 @@ import host from "./NativeR2.js";
 const help = [
   "r2dq (CFabric core plugin)",
   "pdq [target]   Decompile the current function or target",
+  "pdq** [target] Preview pending analysis writes and conflicts",
   "pdq* [target]  Print analysis commands for replay",
   "pdqa [target]  Show assembly alongside source",
   "pdqj [target]  Show decompiled code as JSON",
