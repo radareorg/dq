@@ -612,6 +612,30 @@ assert(
 }
 
 {
+  const result = new ReturnNode(range, str("ready"));
+  const ast = fn("static.result", [], [result]);
+  const generator = new KotlinCodeGenerator(
+    true,
+    () => "Lexample/ExampleKt.method.result()Ljava/lang/String;",
+  );
+  generator.prepareFunction(ast);
+  result.expr = new ConstExpr(range, 0);
+  const nullable = generator.generateFunction(ast);
+  assert(
+    "return nullability follows a hook edit",
+    nullable.includes(": String?"),
+    nullable,
+  );
+  result.expr = str("done");
+  const present = generator.generateFunction(ast);
+  assert(
+    "a subsequent render drops stale nullability",
+    present.includes(": String ="),
+    present,
+  );
+}
+
+{
   const monitor = (action: string, name: string) =>
     new ExprStmtNode(
       range,

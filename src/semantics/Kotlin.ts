@@ -144,7 +144,14 @@ export function recoverKotlinIdioms(
   const facts: KotlinFunctionFacts = {
     parameterNames: new Map(),
     nonNullParameters: new Set(),
-    returnsNull: false,
+    // Hooks may edit returns after idiom recovery has consumed the intrinsics.
+    get returnsNull() {
+      return !!method && isReferenceDescriptor(method.returnDescriptor) &&
+        someAst(
+          fn.body,
+          (node) => node instanceof ReturnNode && mayBeNull(node.expr),
+        );
+    },
   };
   const typeOf = buildTypeTable(
     fn,
@@ -218,14 +225,6 @@ export function recoverKotlinIdioms(
   }
   step(dropTrailingReturn, fn, method);
 
-  if (method && isReferenceDescriptor(method.returnDescriptor)) {
-    const lists = statementLists(fn.body);
-    facts.returnsNull = lists.some((list) =>
-      list.some((stmt) =>
-        stmt.kind === AstKind.Return && mayBeNull((stmt as ReturnNode).expr)
-      )
-    );
-  }
   return facts;
 }
 

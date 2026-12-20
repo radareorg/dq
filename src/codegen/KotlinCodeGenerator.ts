@@ -83,10 +83,7 @@ import {
   kotlinSourceType,
   kotlinStringLiteral,
 } from "../semantics/KotlinTypes.ts";
-import {
-  type KotlinFunctionFacts,
-  prepareKotlinFunction,
-} from "../semantics/Kotlin.ts";
+import { prepareKotlinFunction } from "../semantics/Kotlin.ts";
 
 export type KotlinMethodResolver = JvmMethodResolver;
 
@@ -123,7 +120,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private returnDescriptor = "V";
   private returnsUnit = true;
   private currentOwnerDescriptor = "";
-  private facts?: KotlinFunctionFacts;
+  private returnsNull = false;
   /** Names read during the first rendering pass. */
   private readNames = new Set<string>();
   private pass: 1 | 2 = 1;
@@ -161,7 +158,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       facts,
     } = this.prepared!;
     this.ranges = jvmRanges(fn, deadAfter);
-    this.facts = facts;
+    this.returnsNull = facts.returnsNull;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
     this.referencedTypes.clear();
     this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
@@ -186,11 +183,11 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         this.sourceType(this.currentOwnerDescriptor),
       );
     }
-    const extension = this.facts.extensionReceiver;
+    const extension = facts.extensionReceiver;
     const params: string[] = [];
     parameterRegisters.forEach((register, index) => {
       const descriptor = method?.parameterDescriptors[index];
-      const recovered = this.facts!.parameterNames.get(register);
+      const recovered = facts.parameterNames.get(register);
       const isReceiver = extension === register;
       const name = isReceiver
         ? "this"
@@ -198,7 +195,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       this.aliases.set(register, name);
       this.parameterNames.add(register);
       const nullable = !!descriptor && isReferenceDescriptor(descriptor) &&
-        !this.facts!.nonNullParameters.has(register) &&
+        !facts.nonNullParameters.has(register) &&
         !hasMethodFlag(fn.name, "private") &&
         !hasMethodFlag(fn.name, "synthetic") &&
         method?.name !== "<init>";
@@ -271,7 +268,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const name = receiverType ? `${receiverType}.${nameText}` : nameText;
       const returnType = this.returnsUnit
         ? ""
-        : `: ${this.typeText(this.returnDescriptor, this.facts.returnsNull)}`;
+        : `: ${this.typeText(this.returnDescriptor, this.returnsNull)}`;
       head = `${modifiers}fun ${name}(${params.join(", ")})${returnType}`;
       expression = this.expressionBody(statements);
       body = expression === undefined
@@ -917,7 +914,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const actual = this.valueType(expr)?.replace(/\?$/, "");
       if (actual && !isKotlinUpcast(expected, actual) && actual === "Any") {
         return `${text} as ${
-          this.typeText(this.returnDescriptor, this.facts?.returnsNull)
+          this.typeText(this.returnDescriptor, this.returnsNull)
         }`;
       }
     }
