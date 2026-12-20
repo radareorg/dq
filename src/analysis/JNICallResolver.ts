@@ -10,6 +10,7 @@ import {
   IRInstruction,
   IROpcode,
   MemoryExpression,
+  operandName,
   RegisterExpression,
   type TypeInfo,
 } from "../ir/IR.ts";
@@ -124,18 +125,10 @@ export class JNICallResolver {
   }
 
   private callTargetRegister(callInst: IRInstruction): string | undefined {
-    const displayOperands = (callInst as any).displayOperands;
-    const operand = Array.isArray(displayOperands) && displayOperands.length > 0
-      ? displayOperands[0]
-      : callInst.operands?.[0];
-    if (!operand) return undefined;
-
-    const name = operand instanceof RegisterExpression
-      ? operand.register.name
-      : typeof (operand as any).name === "string"
-      ? (operand as any).name
-      : operand.toString?.() ?? String(operand);
-    return this.ctx.callArgRecovery.archModel().isRegister(name)
+    const name = operandName(
+      callInst.displayOperands?.[0] ?? callInst.operands[0],
+    );
+    return name && this.ctx.callArgRecovery.archModel().isRegister(name)
       ? name
       : undefined;
   }
@@ -301,7 +294,7 @@ export class JNICallResolver {
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
       const inst = this.ctx.currentInsts[idx];
       if (
-        normalizeJNIName(String((inst as any).callTarget || "")) !==
+        normalizeJNIName(inst.callTarget ?? "") !==
           "JavaVM.GetEnv"
       ) {
         continue;

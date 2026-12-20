@@ -86,7 +86,7 @@ export class DelayedControlFlow {
       for (const target of block.switchOp?.cases ?? []) {
         this.entries.add(target.jump);
       }
-      for (const target of (block.rawSwitchOp as any)?.cases ?? []) {
+      for (const target of block.rawSwitchOp?.cases ?? []) {
         if (typeof target.jump === "number") this.entries.add(target.jump);
       }
       for (const op of block.ops) {
@@ -101,7 +101,7 @@ export class DelayedControlFlow {
         const instructionSize = op.size ?? 0;
         const layout = adapter?.slotSizes(op, arch) ??
           Array<number>(rawCount).fill(instructionSize);
-        let next = (op.addr ?? (op as any).offset) + instructionSize;
+        let next = (op.addr ?? op.offset) + instructionSize;
         for (const size of layout) {
           if (
             !Number.isSafeInteger(next) || !Number.isSafeInteger(size) ||
@@ -168,7 +168,7 @@ export class DelayedControlFlow {
       (!previous ||
         !(previous.isJump() || previous.isCall() || previous.isReturn())) &&
       slots.every((slot, i) => {
-        const address = slot.addr ?? (slot as any).offset;
+        const address = slot.addr ?? slot.offset;
         const size = fact.slotSizes[i];
         const decoded = this.disasm.parseOp(slot);
         const contiguous = Number.isSafeInteger(size) && size > 0 &&
@@ -201,8 +201,8 @@ export class DelayedControlFlow {
       block.jump = fact.target.constant.value;
       block.fail = undefined;
       block.succs = [fact.target.constant.value];
-      (inst as any).jump = fact.target.constant.value;
-      delete (inst as any).fail;
+      inst.jump = fact.target.constant.value;
+      delete inst.fail;
     }
     inst.opcode = fact.kind === "call"
       ? IROpcode.Call
@@ -300,7 +300,7 @@ export class DelayedControlFlow {
         slots.every((slot) =>
           !slot.unlifted?.length && !instructionHasStateBarrier(slot) &&
           (slot.expr !== undefined || slot.opcode === IROpcode.Nop ||
-            (slot as any).opType === "nop") &&
+            slot.opType === "nop") &&
           !instructionExprs(slot).some(writesPc)
         );
       if (!valid) {
@@ -308,7 +308,7 @@ export class DelayedControlFlow {
         inst.expr = new UnknownEffectExpression(
           "unmodeled delay-slot effect",
           inst.unlifted,
-          (inst as any).esil,
+          inst.esil,
         );
         inst.exprs = undefined;
         ordered.push(inst);

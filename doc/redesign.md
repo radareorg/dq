@@ -3129,3 +3129,7 @@ A diamond returning two different ldtoken values chose whichever predecessor ran
 ### STORAGE-2 · Rewrite expressions without mutating metadata
 
 The old property walker tried to assign through a frozen call argumentStorage array. Use the existing postorder walker and stop at nested blocks when resolving definitions for one statement. The statement-list walk supplies each block's own definitions. Use typed operators and fields. Reject malformed offsets before they can claim the first field. Tests cover a frozen register list, a nested index and a malformed field preceding a valid field. Typed memory, AST traversal, fixup and address mapping pass. TypedMemoryAccess dropped from 15 explicit any uses to zero.
+
+### TYPES-1 · Read operand and control-flow facts directly
+
+The delayed transfer pass already has typed offsets, switch cases, edges and ESIL. JNI now reads the call target and operandName, so a display string alone cannot identify a register. The JNI test uses an ArchModel built from a synthetic profile and checks that a printable impostor stays unresolved. Delayed control flow, SPARC, MIPS and JNI tests pass.

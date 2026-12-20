@@ -1,5 +1,6 @@
 // Focused tests for architecture-neutral JNI dispatch-table recognition.
 
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { JNICallResolver } from "../src/analysis/JNICallResolver.ts";
 import {
   AssignExpression,
@@ -32,8 +33,6 @@ const profile = {
     (name) => ({ name, size: 64 }),
   ),
 };
-
-const r2 = { getRegisterProfile: () => profile };
 
 function reg(name: string): RegisterExpression {
   return new RegisterExpression(new IRRegister(name, 64));
@@ -103,7 +102,10 @@ function resolve(
   currentFunctionName: string,
   params: Array<{ name: string; type?: TypeInfo }> = [],
 ): string | undefined {
-  const callArgRecovery = new CallArgRecovery(r2 as any);
+  const callArgRecovery = new CallArgRecovery(
+    undefined,
+    ArchModel.fromRegisterProfile(profile),
+  );
   return new JNICallResolver({
     currentInsts: insts,
     callArgRecovery,
@@ -125,6 +127,16 @@ assert(
   "typed JNIEnv input resolves a direct table call",
   resolve(directEnv, "native_helper", [{ name: "env", type: envType }]) ===
     "JNIEnv.GetVersion",
+);
+
+const printed = call(0x1008, "t1");
+printed.displayOperands = [{ toString: () => "t1" }];
+assert(
+  "a printed name cannot establish a JNI call target",
+  resolve([...directEnv.slice(0, 2), printed], "native_helper", [{
+    name: "env",
+    type: envType,
+  }]) === undefined,
 );
 
 const directVm = [
@@ -202,7 +214,7 @@ const onLoadEnv = [
   load(0x6004, "t1", "t0", 0x30),
   call(0x6008, "t1"),
 ];
-(onLoadEnv[1] as any).callTarget = "JavaVM.GetEnv";
+onLoadEnv[1].callTarget = "JavaVM.GetEnv";
 assert(
   "JNI_OnLoad GetEnv output slot is a JNIEnv table",
   resolve(onLoadEnv, "sym.JNI_OnLoad", [
@@ -218,7 +230,7 @@ const unrelatedAfterGetEnv = [
   load(0x6110, "t1", "t0", 0x30),
   call(0x6114, "t1"),
 ];
-(unrelatedAfterGetEnv[1] as any).callTarget = "JavaVM.GetEnv";
+unrelatedAfterGetEnv[1].callTarget = "JavaVM.GetEnv";
 assert(
   "a prior GetEnv does not bless a different out slot",
   resolve(unrelatedAfterGetEnv, "sym.JNI_OnLoad", [
@@ -235,7 +247,7 @@ const overwrittenGetEnvOutput = [
   load(0x6214, "t1", "t0", 0x30),
   call(0x6218, "t1"),
 ];
-(overwrittenGetEnvOutput[1] as any).callTarget = "JavaVM.GetEnv";
+overwrittenGetEnvOutput[1].callTarget = "JavaVM.GetEnv";
 assert(
   "an overwritten GetEnv out slot is not treated as JNIEnv",
   resolve(overwrittenGetEnvOutput, "sym.JNI_OnLoad", [
@@ -274,9 +286,10 @@ const arm64Insts = [
   load(0x688c, "x9", "x8", 0x20),
   call(0x6890, "x9"),
 ];
-const arm64Recovery = new CallArgRecovery({
-  getRegisterProfile: () => arm64Profile,
-} as any);
+const arm64Recovery = new CallArgRecovery(
+  undefined,
+  ArchModel.fromRegisterProfile(arm64Profile),
+);
 assert(
   "ABI callee-saved copies remain typed across intervening calls",
   new JNICallResolver({
