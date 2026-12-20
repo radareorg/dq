@@ -33,26 +33,31 @@ reverses what kotlinc lowers into plain JVM bytecode.
 3. **JVM method layout** (`src/semantics/JavaTypes.ts`)
    - Java and Kotlin use `jvmFunctionLayout` to identify the receiver and map
      source parameters to DEX registers. A `long` or `double` occupies two
-     slots but contributes one parameter. `logicalArgs` handles the same
-     convention at call sites.
+     slots but contributes one parameter. `CallSiteAnalyzer` applies
+     `dalvikArguments` to explicit DEX registers. JVM stack values already
+     represent whole arguments. `logicalArgs` separates the receiver.
 4. **Kotlin idioms** (`src/semantics/Kotlin.ts`)
    - `Intrinsics.checkNotNullParameter(v, "name")` names parameters (and the
      `<this>` receiver of extension functions); other intrinsics fold into `==`,
      `+`, `!!` and `throw UninitializedPropertyAccessException`.
    - StringBuilder chains become string templates; `new`/`<init>` pairs become
      constructor calls; `new-array` + element stores become array literals.
-   - Getters/setters become property access; `Companion`/`INSTANCE` fields
-     disappear; `x$default` calls drop defaulted arguments.
+   - Getters and setters become property access. Recovery recognizes
+     `Companion` and `INSTANCE` fields. A call to `x$default` can omit
+     trailing constant placeholders when one mask and the receiver layout
+     establish which arguments have defaults.
    - Null idioms: `x ?: y`, `x?.f()`, `x as? T`; boolean temporaries fold back
      into conditions; guard chains and switches render as `when`, with subjects,
      grouped labels (`2, 3 ->`), ranges (`in 4..9 ->`) and `is T`.
    - Liveness (`deadAfter`) decides when a register write is dead and when a
-     single-use temporary can be inlined; the passes run to a fixpoint.
+     single-use temporary can be inlined. Two rounds expose further folds.
+     An unused array still evaluates any effectful elements.
 5. **Optional loop recovery** (`src/semantics/JvmLoops.ts`)
    - `prepareKotlinFunction` runs `recoverJvmLoops` after idiom recovery and
      before collecting locals. The pass replaces matched iterator and array
      loops with `LoopType.ForIn` nodes. After jump cleanup and script hooks,
      `jvmRanges` reads the final bounds and strides for both rendering passes.
+     Return nullability also comes from the final body on each render.
    - Callers supply a liveness check and reserved names. An index read after
      the loop must survive. A store to `xs[i]` must keep its index. Java leaves
      this pass disabled to preserve ordinary counted loops.
@@ -67,9 +72,11 @@ reverses what kotlinc lowers into plain JVM bytecode.
      Hoisting happens only when a nested write is read outside its block. The
      body is rendered twice so unread pure writes can be dropped.
    - The renderer spells ranges with `until`, `..`, `downTo` and `step`, and
-     prints recovered element loops as `for (x in iterable)`.
-   - `synchronized(x) { }` from monitor pairs, `try/catch/finally`, expression
-     bodies, `override`/`open`, `@JvmStatic`, backticked JVM-only names.
+     prints recovered element loops as `for (x in iterable)`. When lowering a
+     counted loop to `while`, a `continue` reaches the update after cleanup.
+   - `monitorRegion` requires a matching release of the acquired local before
+     emitting `synchronized(x) { }`. Unmatched operations remain explicit
+     `monitorEnter` and `monitorExit` calls.
 
 Set `REFLOW_KOTLIN_TRACE=<function substring>` to print the AST after every
 idiom pass for one function.
