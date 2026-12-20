@@ -608,6 +608,7 @@ export interface Radare2Interface {
   createArchModel?(profile?: unknown, convention?: string): ArchModel;
 
   /** Configured global pointers and anal.roregs values, including width aliases. */
+  getExternalFacts?(): import("../analysis/ExternalFacts.ts").ExternalFacts;
   getFixedRegisterValues?(): ReadonlyMap<string, bigint>;
 
   /**

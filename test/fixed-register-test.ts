@@ -62,6 +62,42 @@ assert(
   "only existing explicitly readonly registers are queried",
   queries.filter((q) => q.startsWith("ar ")).join(",") === "ar tp,ar gp",
 );
+const configured = client.getExternalFacts();
+const evidence = new IRBuilder(testClient({
+  getRegisterProfile: () => profile,
+  getExternalFacts: () => ({
+    ...configured,
+    entries: [...configured.entries, {
+      register: "zero",
+      source: "hint",
+      value: 7n,
+    }],
+  }),
+  getFlagAt: (addr) =>
+    addr === 0x1800000 ? { addr, name: "sym.pool" } : undefined,
+  getFunctionAt: () => ({ name: "entry", addr: 0x1000, size: 4, callconv: "" }),
+  getFunctionCFG: () => ({
+    blocks: [{
+      addr: 0x1000,
+      ops: [{
+        addr: 0x1000,
+        size: 4,
+        type: "mov",
+        opcode: "mov r4,r8",
+        esil: "r4,r8,=",
+      }],
+      succs: [],
+    }],
+  }),
+})).buildIRForFunctionAt(0x1000)!;
+assert(
+  "only used assumptions retain their source and exact symbol",
+  evidence.factNotes.join() === "assume gp=0x1800000 (anal.gp) -> sym.pool",
+);
+assert(
+  "a hardware contradiction is diagnosed",
+  evidence.diagnostics.some((d) => d.includes("hardware zero")),
+);
 config = "anal.gp = 0\nanal.roregs = \n";
 assert(
   "unset pointers do not invent zero facts",

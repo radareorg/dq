@@ -1,3 +1,4 @@
+import { entryViews, type ExternalFacts } from "../analysis/ExternalFacts.ts";
 import { hasInstructionBytes, isAddress, isReadRange } from "./AddressRange.ts";
 import {
   ConventionDatabase,
@@ -3399,7 +3400,7 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Read live analysis facts, never arbitrary mutable emulator registers. */
-  getFixedRegisterValues(): ReadonlyMap<string, bigint> {
+  getExternalFacts(): ExternalFacts {
     // Text retains all 64 bits; JSON numbers would round large pointer values.
     // Listing the namespace also tolerates versions without anal.gp2.
     const config = new Map<string, string>();
@@ -3410,7 +3411,7 @@ export class Radare2Client implements Radare2Interface {
     const profile = this.getRegisterProfile();
     const arch = this.registerModel(profile);
     const sizes = arch.getRegisterSizes();
-    const values = new Map<string, bigint>();
+    const values = new Map<string, ExternalFacts["entries"][number]>();
     const parse = (text: string | undefined): bigint | undefined => {
       if (!text || !/^(?:0x[\da-f]+|\d+|-\d+)$/i.test(text)) return;
       return BigInt(text);
@@ -3419,7 +3420,9 @@ export class Radare2Client implements Radare2Interface {
       const register = name.trim();
       if (!/^[\w$]+$/.test(register) || !sizes.has(register)) continue;
       const value = parse(this.query(`ar ${register}`).trim());
-      if (value !== undefined) values.set(register, value);
+      if (value !== undefined) {
+        values.set(register, { register, value, source: "anal.roregs" });
+      }
     }
     for (const [key, role] of [["anal.gp", "GP"], ["anal.gp2", "GP2"]]) {
       const value = parse(config.get(key));
@@ -3430,23 +3433,23 @@ export class Radare2Client implements Radare2Interface {
         profile?.alias_info?.find((alias) => alias.role_str === role)
           ?.reg ||
         (key === "anal.gp" ? "gp" : "gp2");
-      if (sizes.has(register)) values.set(register, value);
-    }
-    // Include contained storage views (V850 gp/r4, MIPS gp/r28, x86 rax/eax).
-    const aliases = new Map<string, bigint>();
-    for (const [name, value] of values) {
-      aliases.set(name, BigInt.asUintN(sizes.get(name)!, value));
-      for (const view of arch.overlappingRegisters(name)) {
-        const offset = arch.registerBitOffset(view, name);
-        if (offset !== undefined) {
-          aliases.set(
-            view,
-            BigInt.asUintN(sizes.get(view)!, value >> BigInt(offset)),
-          );
-        }
+      if (sizes.has(register)) {
+        values.set(register, { register, value, source: key });
       }
     }
-    return aliases;
+    const entries = [...values.values()];
+    for (const entry of entries) {
+      entry.value = BigInt.asUintN(sizes.get(entry.register)!, entry.value);
+    }
+    return { entries, errors: [] };
+  }
+
+  getFixedRegisterValues(): ReadonlyMap<string, bigint> {
+    const views = entryViews(
+      this.registerModel(this.getRegisterProfile()),
+      this.getExternalFacts().entries,
+    );
+    return new Map([...views].map(([name, view]) => [name, view.value]));
   }
 
   /** Fetch function variables & types (`afvj @ addr` JSON). */

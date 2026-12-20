@@ -799,7 +799,7 @@ evidence required to retire it.
     `gp` from `t9`: reads after the write must use the computed value.
     Keep the V850, Dart pool and readonly alias cases in
     [fixed-register-test](../test/fixed-register-test.ts) passing.
-  - [ ] **FACTS-1b** Keep the source of a folded assumption. Render the
+  - [x] **FACTS-1b** Keep the source of a folded assumption. Render the
     symbol the address reaches and list the assumptions a function used
     in its header. Report a proven value that disagrees with an
     assumption and do not fold either.

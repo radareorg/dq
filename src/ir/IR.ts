@@ -703,6 +703,7 @@ export class IRFunction {
   goSignature?: GoSignature;
   goBuiltin?: import("../semantics/GoBuiltins.ts").GoBuiltin;
   /** Evidence about analysis boundaries or lifting that should reach the reader. */
+  factNotes: string[] = [];
   diagnostics: string[] = [];
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;

@@ -87,6 +87,12 @@ import {
   liftSparcInstruction,
   sparcDelayAdapter,
 } from "../semantics/SparcDelaySlots.ts";
+import {
+  assumptionNote,
+  type EntryAssumption,
+  entryViews,
+  type ExternalFacts,
+} from "./ExternalFacts.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
 import { buildLocalVarFacts } from "./FunctionFacts.ts";
 import {
@@ -158,7 +164,7 @@ export class IRBuilder {
   private isDalvik = false;
   private isStm8 = false;
   private isAmdUcode = false;
-  private fixedRegisters: ReadonlyMap<string, bigint> = new Map();
+  private facts: ExternalFacts = { entries: [], errors: [] };
 
   constructor(
     private r2: Radare2Interface,
@@ -177,7 +183,12 @@ export class IRBuilder {
     const target = this.r2.getArchitecture?.();
     const profile = (this.r2.createArchModel?.(rpj) ??
       ArchModel.fromRegisterProfile(rpj)).forTarget(target);
-    this.fixedRegisters = this.r2.getFixedRegisterValues?.() ?? new Map();
+    this.facts = this.r2.getExternalFacts?.() ?? {
+      entries: [...this.r2.getFixedRegisterValues?.() ?? []].map((
+        [register, value],
+      ) => ({ register, value, source: "host" })),
+      errors: [],
+    };
     this.isStm8 = isStm8(profile);
     const sizes = profile.getRegisterSizes();
     this.isAmdUcode = sizes.has("rom") && sizes.has("done") &&
@@ -1629,22 +1640,24 @@ export class IRBuilder {
 
   /** Materialize proven entry reads before address/string recovery. */
   private resolveFixedRegisterReads(fn: IRFunction): void {
-    if (!this.fixedRegisters.size) return;
+    fn.diagnostics.push(...this.facts.errors);
+    if (!this.facts.entries.length) return;
+    const views = entryViews(this.arch, this.facts.entries, fn);
+    const used = new Set<EntryAssumption>();
     visitEntryReads(
       fn,
       this.arch,
-      this.fixedRegisters.keys(),
+      views.keys(),
       (effect, live, inst, flag) => {
         const replace = (child: IRExpression): IRExpression | undefined => {
           if (
             !(child instanceof RegisterExpression) ||
             !live.has(child.register.name)
           ) return;
-          // Hardwired zeros already lower as literals. Keeping their IR identity
-          // also preserves the instruction's explicit immediate-format evidence.
-          if (this.arch.isZeroRegister(child.register.name)) return;
-          const value = this.fixedRegisters.get(child.register.name);
-          if (value === undefined) return;
+          const view = views.get(child.register.name);
+          if (!view) return;
+          used.add(view.origin);
+          const value = view.value;
           const bits = BigInt.asUintN(child.register.size, value);
           return new ConstantExpression(
             new IRConstant(
@@ -1673,8 +1686,9 @@ export class IRBuilder {
           ) {
             const register = mr[key];
             if (!register || !live.has(register.name)) continue;
-            const value = this.fixedRegisters.get(register.name);
-            if (value === undefined) continue;
+            const view = views.get(register.name);
+            if (!view) continue;
+            const value = view.value;
             offset += BigInt.asUintN(register.size, value) * BigInt(scale);
             resolved.push(key);
           }
@@ -1683,11 +1697,21 @@ export class IRBuilder {
           // IRMemoryRef offsets are Numbers: retain the original form if
           // an absolute address cannot be represented without rounding.
           if (address > BigInt(Number.MAX_SAFE_INTEGER)) return;
-          for (const key of resolved) mr[key] = undefined;
+          for (const key of resolved) {
+            used.add(views.get(mr[key]!.name)!.origin);
+            mr[key] = undefined;
+          }
           mr.offset = Number(address);
+          if (!mr.base && !mr.index) {
+            const flag = this.r2.getFlagAt?.(mr.offset);
+            if (flag?.addr === mr.offset) mr.symbol = flag.name;
+          }
         });
       },
     );
+    for (const origin of used) {
+      fn.factNotes.push(assumptionNote(origin, this.r2));
+    }
   }
 
   /**

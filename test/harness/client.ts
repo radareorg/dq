@@ -5,5 +5,14 @@ import type { Radare2Interface } from "../../src/r2/RadareInterface.ts";
 /** Use a real client backed by empty metadata. Override only the facts under test. */
 export function testClient(facts: Partial<Radare2Interface>): Radare2Client {
   const context = new MetadataContext({ cmd: () => "[]", fload: () => "" });
-  return Object.assign(new Radare2Client(context), facts);
+  const client = Object.assign(new Radare2Client(context), facts);
+  if (facts.getFixedRegisterValues && !facts.getExternalFacts) {
+    client.getExternalFacts = () => ({
+      entries: [...client.getFixedRegisterValues()].map((
+        [register, value],
+      ) => ({ register, value, source: "host" })),
+      errors: [],
+    });
+  }
+  return client;
 }

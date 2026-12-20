@@ -444,6 +444,11 @@ function transformFunction(
   for (const addr of opaque) unlifted.delete(addr);
   report("unlifted ESIL tokens", unlifted);
   report("unknown effects", opaque);
+  if (irFn.factNotes.length) {
+    astFn.factNotes = [
+      ...new Set([...irFn.factNotes, ...astFn.factNotes ?? []]),
+    ];
+  }
   if (diagnostics.length) astFn.diagnostics = diagnostics;
   return { ...context, diagnostics, renderer };
 }

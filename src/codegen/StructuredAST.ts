@@ -19,6 +19,7 @@ const ATTRIBUTES: Partial<Record<AstKind, readonly string[]>> = {
     "signature",
     "attributes",
     "diagnostics",
+    "factNotes",
     "summary",
     "callingConvention",
     "receiver",

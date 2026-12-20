@@ -286,6 +286,14 @@ export class CallInlining {
         new ExprStmtNode(call.addrRange, new ConstExpr(call.addrRange, 0)),
       ]
       : [];
+    if (fn.factNotes) {
+      this.root.factNotes = [
+        ...new Set([
+          ...this.root.factNotes ?? [],
+          ...fn.factNotes.map((note) => fn.name + " " + note),
+        ]),
+      ];
+    }
     this.root.inlineOrigins ??= [];
     this.root.inlineOrigins.push(fn.addrRange);
     return {

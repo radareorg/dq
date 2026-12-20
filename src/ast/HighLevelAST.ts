@@ -134,6 +134,7 @@ export class ProgramNode extends AstNode {
 }
 
 export class FunctionNode extends AstNode {
+  factNotes?: string[];
   diagnostics?: string[];
   attributes = NO_FUNCTION_ATTRIBUTES;
   /** This body preserves explicit machine-frame operations. */
