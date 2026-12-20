@@ -3121,3 +3121,7 @@ The [SM110 runtime fixture](../test/scripts/check-address-semantics.ts) supplies
 A clean export of 8178ef8 passed make and make test with Hermes enabled. All 263 unit files, 233 integration cases, 60 round trips, 336 rebuilt program runs and the runtime suites passed. No integration cases were skipped. The CFabric plugin and both native parity modes passed. The SASS and PTX suites in radare2 passed all 25 cases, and make test-ts passed in CFabric.
 
 The series removed 329 net production lines and added 1,532 net test lines. Deno no-explicit-any diagnostics went from 483 to 337 in src and from 600 to 561 in tests. Follow remaining uses when modifying those paths. The trace requirements above remain open.
+
+### LANG-1 · Keep field handles distinct at CIL joins
+
+A diamond returning two different ldtoken values chose whichever predecessor ran first. Both handles printed as __token:RuntimeFieldHandle(). Compare the decoded expression shapes including metadata, types and invocation kind. Use the existing unresolved stack slot on disagreement. Both predecessor orders now agree, and identical tokens still flow through. The CIL recovery, C# rendering and loop suites pass. No standalone integration spec matched the csharp filter.

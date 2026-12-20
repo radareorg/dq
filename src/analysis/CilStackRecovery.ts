@@ -569,7 +569,36 @@ function sameStackValue(a: ExprNode, b: ExprNode): boolean {
     return a instanceof LocalRef && b instanceof LocalRef &&
       a.index === b.index && a.byRef === b.byRef;
   }
-  return a.toString() === b.toString();
+  // Only compare the shapes constructed by this stack decoder. Printed
+  // calls omit their handle, allocation type and invocation kind.
+  if (a.kind !== b.kind || a.typeInfo?.name !== b.typeInfo?.name) return false;
+  if (a instanceof ConstExpr && b instanceof ConstExpr) {
+    return Object.is(a.value, b.value) && a.literalKind === b.literalKind;
+  }
+  if (a instanceof VarRefExpr && b instanceof VarRefExpr) {
+    return a.name === b.name && a.typeReference === b.typeReference;
+  }
+  if (a instanceof CallExpr && b instanceof CallExpr) {
+    return a.func === b.func && a.callKind === b.callKind &&
+      a.metadataToken === b.metadataToken &&
+      a.allocationType === b.allocationType &&
+      sameStack(a.args, b.args);
+  }
+  if (a instanceof BinaryExpr && b instanceof BinaryExpr) {
+    return a.op === b.op && sameStackValue(a.left, b.left) &&
+      sameStackValue(a.right, b.right);
+  }
+  if (a instanceof UnaryExpr && b instanceof UnaryExpr) {
+    return a.op === b.op && sameStackValue(a.operand, b.operand);
+  }
+  if (a instanceof CastExpr && b instanceof CastExpr) {
+    return sameStackValue(a.expr, b.expr);
+  }
+  if (a instanceof MemberAccessExpr && b instanceof MemberAccessExpr) {
+    return a.member === b.member && sameStackValue(a.object, b.object);
+  }
+  return a instanceof ArrayAccessExpr && b instanceof ArrayAccessExpr &&
+    sameStackValue(a.array, b.array) && sameStackValue(a.index, b.index);
 }
 
 function sameStack(left: ExprNode[], right: ExprNode[]): boolean {

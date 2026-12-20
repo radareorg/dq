@@ -189,4 +189,70 @@ function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
   );
 }
 
+// Both handles print as __token:RuntimeFieldHandle(). The path determines
+// the field unless the two operands really do name the same field.
+function joinedValue(left: string, right: string, reverse: boolean) {
+  const fn = new IRFunction("handles", 0x1000);
+  const parser = new DisassemblyParser();
+  const entry = fn.createBlock(0x1000);
+  const arms = [fn.createBlock(0x1010), fn.createBlock(0x1020)];
+  const join = fn.createBlock(0x1030);
+  entry.addInstruction(
+    parser.parseOp({
+      addr: entry.addr,
+      size: 1,
+      type: "load",
+      disasm: "ldarg.0",
+    }),
+  );
+  entry.addInstruction(
+    parser.parseOp({
+      addr: entry.addr + 1,
+      size: 2,
+      type: "cjmp",
+      disasm: "brtrue.s 0x1020",
+    }),
+  );
+  for (const i of reverse ? [1, 0] : [0, 1]) {
+    const arm = arms[i];
+    arm.addInstruction(
+      parser.parseOp({
+        addr: arm.addr,
+        size: 5,
+        type: "load",
+        disasm: [left, right][i],
+      }),
+    );
+    entry.successors.add(arm);
+    arm.predecessors.add(entry);
+    arm.successors.add(join);
+    join.predecessors.add(arm);
+  }
+  join.addInstruction(
+    parser.parseOp({ addr: join.addr, size: 1, type: "ret", disasm: "ret" }),
+  );
+  new CilStackRecovery().apply(fn);
+  return join.instructions[0].sourceReturn;
+}
+for (const reverse of [false, true]) {
+  const mixed = joinedValue(
+    "ldtoken X.left:long",
+    "ldtoken X.right:long",
+    reverse,
+  );
+  const same = joinedValue(
+    "ldtoken X.left:long",
+    "ldtoken X.left:long",
+    reverse,
+  );
+  assert(
+    "different field tokens stay unresolved in either predecessor order",
+    mixed instanceof VarRefExpr && mixed.name === "stack0",
+  );
+  assert(
+    "a common field token survives the join",
+    same instanceof CallExpr && same.metadataToken === "X.left:long",
+  );
+}
+
 console.log("cil-stack-recovery: all assertions passed");
