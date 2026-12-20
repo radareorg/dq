@@ -26,9 +26,12 @@ export const operations = new Map([
 export function literal(n: number | bigint, bits: number) {
   return new ConstantExpression(new IRConstant(n, bits));
 }
-export function reg(i: number, bits: number) {
+export function reg(i: number, bits: number, arm = true) {
   return new RegisterExpression(
-    new IRRegister(i === 31 ? "sp" : (bits === 32 ? "w" : "x") + i, bits),
+    new IRRegister(
+      arm && i === 31 ? "sp" : (bits === 32 ? "w" : "x") + i,
+      bits,
+    ),
   );
 }
 export function binary(

@@ -5,14 +5,15 @@ import { instructions } from "./Machine.ts";
 import { queries, type Query } from "./Contract.ts";
 
 const decoder = new TextDecoder();
-function load(file: string, address: string) {
+function load(file: string, address: string, arch: string) {
+  const machine = arch === "rv64" ? "riscv" : "arm";
   const entry = Number(address);
   if (!/^(0x[\da-f]+|\d+)$/i.test(address) || !isAddress(entry) || entry % 4) {
     throw Error("expected an aligned address");
   }
   const raw = file.startsWith("hex://");
   if (raw && !/^hex:\/\/(?:[\da-f]{8})+$/i.test(file)) {
-    throw Error("expected complete A64 words in byte order");
+    throw Error("expected complete four-byte words in byte order");
   }
   const target = raw ? file : Deno.realPathSync(file);
   function r2(command: string) {
@@ -20,7 +21,7 @@ function load(file: string, address: string) {
       args: [
         "-N",
         "-q",
-        ...(raw ? ["-a", "arm", "-b", "64"] : []),
+        ...(raw ? ["-a", machine, "-b", "64"] : []),
         "-c",
         command,
         target,
@@ -33,8 +34,8 @@ function load(file: string, address: string) {
   }
   if (!raw) {
     const { bin } = r2("ij");
-    if (bin?.arch !== "arm" || bin.bits !== 64 || bin.endian !== "little") {
-      throw Error("expected little-endian AArch64");
+    if (bin?.arch !== machine || bin.bits !== 64 || bin.endian !== "little") {
+      throw Error("binary does not match contract architecture");
     }
   }
   function readFunction(entry: number) {
@@ -82,7 +83,7 @@ async function main() {
   const contract = JSON.parse(
     spec.trimStart().startsWith("{") ? spec : await Deno.readTextFile(spec),
   );
-  const { code, entry, readFunction } = load(file, address);
+  const { code, entry, readFunction } = load(file, address, contract.arch);
   const checks = queries(code, entry, contract, readFunction);
   if (exportSmt) {
     for (const q of checks) {

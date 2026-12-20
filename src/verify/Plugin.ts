@@ -38,11 +38,13 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const [, mode, path] = match;
     const input = r2.fload(path.trim());
     if (mode === "s") return r2.log(solve(r2, input));
+    const contract = JSON.parse(input);
     if (
-      r2.cmd("e asm.arch").trim() !== "arm" ||
+      r2.cmd("e asm.arch").trim() !==
+        (contract.arch === "rv64" ? "riscv" : "arm") ||
       r2.cmd("e asm.bits").trim() !== "64" ||
       r2.cmd("e cfg.bigendian").trim() !== "false"
-    ) throw Error("expected little-endian AArch64");
+    ) throw Error("architecture does not match contract");
     const entry = Number(r2.cmd("?v $$").trim());
     const [fn] = r2.cmdj("agfj");
     if (fn?.addr !== entry) {
@@ -51,7 +53,7 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const checks = queries(
       instructions(fn),
       entry,
-      JSON.parse(input),
+      contract,
       (address) => {
         const [callee] = r2.cmdj("agfj @ " + address);
         if (callee?.addr !== address) {

@@ -11,7 +11,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Loop invariants and termination under proved finite visit bounds
 - [x] Interprocedural contracts for direct AArch64 calls
 - [x] Shared integer IR for exact arithmetic
-- [ ] Second architecture
+- [x] Second architecture using shared contract and IR semantics
 - [ ] Automatic contract inference
 - [ ] Decompiler equivalence
 
@@ -84,3 +84,13 @@ The verifier lifts exact arithmetic to the decompiler's RegisterExpression,
 ConstantExpression and BinaryOpExpression nodes with fixed integer widths.
 The SMT lowering rejects unknown operators, floating operations and width
 mismatches. Control flow and memory retain their instruction models.
+
+## RV64
+
+Select `"arch":"rv64"` explicitly. The default is `"aarch64"`.
+For `hex://1305150067800000`, use
+`{"arch":"rv64","bits":64,"returns":"x10 + 1"}`. RV64 uses X10 for
+returns, X0 for zero and X2 for SP. Supported instructions are uncompressed
+ADD, SUB, AND, OR, XOR, ADDI, ANDI, ORI, XORI and RET. Only straight-line
+register checks, instruction assertions and independence are supported.
+The checker observes values immediately before RET.

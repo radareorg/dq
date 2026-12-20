@@ -1,9 +1,11 @@
+import { executeRV } from "./RV64.ts";
 import { bv, inputs as registers, type Snapshot, view } from "./Machine.ts";
 import { type Bounds, disjoin } from "./Memory.ts";
 import { type CallChecks, execute, type LoopChecks } from "./AArch64.ts";
 
 export interface Contract {
   bits: 32 | 64;
+  arch?: "aarch64" | "rv64";
   calls?: {
     address: string | number;
     requires?: string[];
@@ -56,7 +58,8 @@ const precedence = [
   ["*"],
 ];
 
-function register(name: string, bits: number) {
+function register(name: string, bits: number, rv = false) {
+  if (rv && (name === "x31" || name === "sp")) return name === "sp" ? 2 : 31;
   if (
     typeof name !== "string" || !/^[wx]([0-9]|[12][0-9]|30)$/.test(name) ||
     name[0] !== (bits === 64 ? "x" : "w")
@@ -66,7 +69,8 @@ function register(name: string, bits: number) {
 
 // Only emit known operators, register terms and normalized numerals. radius2 also
 // checks that predicates are Boolean and return expressions are bit vectors.
-function expression(
+function parseExpression(
+  rv: boolean,
   text: string,
   bits: number,
   initial: string[],
@@ -110,13 +114,13 @@ function expression(
     const old = token.startsWith("in.");
     const name = old ? token.slice(3) : token;
     const values = old ? initial : current;
-    if (name === "sp" && bits === 64) return values[31];
+    if (!rv && name === "sp" && bits === 64) return values[31];
     if (/^m(0|[1-9]\d*)$/.test(name)) {
       const term = values[32 + Number(name.slice(1))];
       if (!term) throw Error("undeclared memory cell " + name);
       return term;
     }
-    return view(values[register(name, bits)], bits);
+    return view(values[register(name, bits, rv)], bits);
   }
   const result = parse();
   if (pos !== tokens.length) throw Error("unexpected token " + tokens[pos]);
@@ -154,6 +158,7 @@ export function queries(
     Object.keys(c).some((k) =>
       ![
         "bits",
+        "arch",
         "requires",
         "expects",
         "returns",
@@ -169,6 +174,21 @@ export function queries(
         )
     )
   ) throw Error("invalid contract");
+  const rv = c.arch === "rv64";
+  if (c.arch !== undefined && !rv && c.arch !== "aarch64") {
+    throw Error("unsupported architecture");
+  }
+  if (
+    rv &&
+    (bits !== 64 || c.abi !== undefined || c.memory !== undefined ||
+      calls.length || loops.length)
+  ) throw Error("RV64 supports 64-bit register leaves only");
+  const expression = (
+    text: string,
+    bits: number,
+    initial: string[],
+    current = initial,
+  ) => parseExpression(rv, text, bits, initial, current);
   const program = new Map(code);
   const callChecks: CallChecks = { visits: new Map(), badLinks: [] };
   if (calls.length && (independent.length || calls.length > 16)) {
@@ -223,7 +243,11 @@ export function queries(
     !Array.isArray(memory) || memory.length > 16 ||
     (memory.length && (bits !== 64 || independent.length))
   ) throw Error("expected up to 16 memory cells in a 64-bit single-run check");
-  const inputs = [...registers, "sp", ...memory.map((_, i) => "m" + i)];
+  const inputs = [
+    ...registers,
+    rv ? "x31" : "sp",
+    ...memory.map((_, i) => "m" + i),
+  ];
   const bounds: Bounds = {
     cells: memory.map((text) => expression(text, bits, [...registers, "sp"])),
     violations: [],
@@ -232,6 +256,7 @@ export function queries(
     "(set-logic QF_BV)",
     ...inputs.map((x) => `(declare-const ${x} (_ BitVec 64))`),
   ];
+  if (rv) defs.push(`(assert (= x0 ${bv(0, 64)}))`);
   if (c.abi) defs.push(`(assert (= (bvand sp ${bv(15, 64)}) ${bv(0, 64)}))`);
   for (const [i, cell] of bounds.cells.entries()) {
     defs.push(`(assert (= (bvand ${cell} ${bv(7, 64)}) ${bv(0, 64)}))`);
@@ -260,17 +285,19 @@ export function queries(
     }
     sites.set(Number(address), []);
   }
-  const output = execute(
-    program,
-    entry,
-    inputs,
-    "v",
-    defs,
-    sites,
-    bounds,
-    loopChecks,
-    callChecks,
-  );
+  const output = rv
+    ? executeRV(program, entry, inputs, "v", defs, sites)
+    : execute(
+      program,
+      entry,
+      inputs,
+      "v",
+      defs,
+      sites,
+      bounds,
+      loopChecks,
+      callChecks,
+    );
   const assumptions = (initial: string[]) =>
     requires.map((s) => `(assert ${expression(s, bits, initial)})`);
   defs.push(...assumptions(inputs));
@@ -395,7 +422,9 @@ export function queries(
   if (c.returns !== undefined) {
     obligation(
       "returns " + c.returns,
-      `(= ${view(output[0], bits)} ${expression(c.returns, bits, inputs)})`,
+      `(= ${view(output[rv ? 10 : 0], bits)} ${
+        expression(c.returns, bits, inputs)
+      })`,
     );
   }
   for (const s of expects) {
@@ -405,8 +434,9 @@ export function queries(
     if (Object.keys(pair).length !== 2) {
       throw Error("invalid independence clause");
     }
-    const source = register(pair.source, bits),
-      sink = register(pair.sink, bits);
+    const source = register(pair.source, bits, rv),
+      sink = register(pair.sink, bits, rv);
+    if (rv && source === 0) throw Error("RV64 x0 is constant");
     const second = [...inputs];
     // Share every bit outside the source, including the upper X half for W.
     second[source] = bits === 64
@@ -417,7 +447,7 @@ export function queries(
       `(declare-const other (_ BitVec ${bits}))`,
       ...assumptions(second),
     ];
-    const alternate = execute(
+    const alternate = rv ? executeRV(code, entry, second, "u", lines) : execute(
       code,
       entry,
       second,

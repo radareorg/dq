@@ -375,3 +375,43 @@ await check(
   2,
   "different address",
 );
+await check(
+  "RV64 addi",
+  "hex://1305150067800000",
+  {
+    arch: "rv64",
+    bits: 64,
+    returns: "x10 + 1",
+    independent: [{ source: "x11", sink: "x10" }],
+  },
+  0,
+  "PROVED independent",
+);
+await check(
+  "RV64 signed immediate",
+  "hex://1305f5ff67800000",
+  { arch: "rv64", bits: 64, returns: "x10 - 1" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "RV64 zero",
+  "hex://1305100067800000",
+  { arch: "rv64", bits: 64, returns: "1", expects: ["x0 == 0"] },
+  0,
+  "PROVED expects",
+);
+await check(
+  "RV64 refute",
+  "hex://1305150067800000",
+  { arch: "rv64", bits: 64, returns: "x10" },
+  1,
+  "REFUTED",
+);
+await check(
+  "RV64 unsupported",
+  "hex://0335050067800000",
+  { arch: "rv64", bits: 64, returns: "0" },
+  2,
+  "unsupported RV64",
+);
