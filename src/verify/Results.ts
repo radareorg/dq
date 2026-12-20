@@ -5,7 +5,10 @@ export function readModel(
   text: string,
 ): Record<string, string> | null {
   const result = JSON.parse(text);
-  if (result?.status === "unsat") return null;
+  if (result?.status === "unsat") {
+    if (query.requireSat) throw Error(query.requireSat);
+    return null;
+  }
   if (result?.status !== "sat") {
     throw Error(query.label + ": solver returned " + result?.status);
   }

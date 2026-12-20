@@ -33,6 +33,10 @@ for (
   if (proved.split("\n").filter((s) => s.startsWith("PROVED ")).length !== 3) {
     throw Error(proved);
   }
+  const at = run("pdqv examples/contracts/at.json", "4000003400040011c0035fd6");
+  if (
+    !at.includes("PROVED at 0x4 after") || !at.includes("PROVED at 0x8 before")
+  ) throw Error(at);
   const refuted = run("pdqv " + inc, "4000003400040011c0035fd6");
   if (!refuted.includes("REFUTED returns")) throw Error(refuted);
   const unsupported = run("pdqv " + inc, "000040f9c0035fd6");

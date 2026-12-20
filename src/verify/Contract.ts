@@ -1,10 +1,11 @@
-import { bv, execute, inputs, view } from "./AArch64.ts";
+import { bv, execute, inputs, type Snapshot, view } from "./AArch64.ts";
 
 export interface Contract {
   bits: 32 | 64;
   requires?: string[];
   expects?: string[];
   returns?: string;
+  at?: { address: number | string; before?: string[]; after?: string[] }[];
   independent?: { source: string; sink: string }[];
 }
 
@@ -106,6 +107,8 @@ export interface Query {
   label: string;
   smt: string;
   variables: string[];
+  // A satisfiable witness is required for preconditions and site reachability.
+  requireSat?: string;
 }
 
 export function queries(
@@ -113,29 +116,85 @@ export function queries(
   entry: number,
   c: Contract,
 ): Query[] {
-  const { bits, requires = [], expects = [], independent = [] } = c;
+  const { bits, requires = [], expects = [], independent = [], at = [] } = c;
   if (
     ![32, 64].includes(bits) || !Array.isArray(requires) ||
     !Array.isArray(expects) || !Array.isArray(independent) ||
+    !Array.isArray(at) ||
     Object.keys(c).some((k) =>
-      !["bits", "requires", "expects", "returns", "independent"].includes(k)
+      !["bits", "requires", "expects", "returns", "independent", "at"].includes(
+        k,
+      )
     )
   ) throw Error("invalid contract");
-  if (!expects.length && c.returns === undefined && !independent.length) {
+  if (
+    !expects.length && c.returns === undefined && !independent.length &&
+    !at.length
+  ) {
     throw Error("no obligations");
   }
   const defs = [
     "(set-logic QF_BV)",
     ...inputs.map((x) => `(declare-const ${x} (_ BitVec 64))`),
   ];
-  const output = execute(code, entry, inputs, "v", defs);
+  const sites = new Map<number, Snapshot[]>();
+  for (const site of at) {
+    const { address, before = [], after = [] } = site;
+    if (
+      Object.keys(site).some((k) =>
+        !["address", "before", "after"].includes(k)
+      ) ||
+      !(typeof address === "number" ||
+        (typeof address === "string" &&
+          /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(address))) ||
+      !Number.isSafeInteger(Number(address)) || Number(address) < 0 ||
+      Number(address) % 4 ||
+      !Array.isArray(before) || !Array.isArray(after) ||
+      !(before.length || after.length)
+    ) {
+      throw Error("invalid at assertion");
+    }
+    sites.set(Number(address), []);
+  }
+  const output = execute(code, entry, inputs, "v", defs, sites);
   const assumptions = (initial: string[]) =>
     requires.map((s) => `(assert ${expression(s, bits, initial)})`);
   defs.push(...assumptions(inputs));
   function query(label: string, lines: string[], variables = inputs): Query {
     return { label, smt: [...lines, "(check-sat)", ""].join("\n"), variables };
   }
-  const result = [query("requires", defs)];
+  const result: Query[] = [{
+    ...query("requires", defs),
+    requireSat: "unsatisfiable requires",
+  }];
+  for (const [pc, visits] of sites) {
+    const label = "0x" + pc.toString(16);
+    if (!visits.length) throw Error("no instruction reached at " + label);
+    const guard = visits.map((v) => v.guard).reduce((a, b) => `(or ${a} ${b})`);
+    result.push({
+      ...query("reachable " + label, [...defs, `(assert ${guard})`]),
+      requireSat: "unreachable under requires at " + label,
+    });
+  }
+  for (const site of at) {
+    const pc = Number(site.address);
+    const visits = sites.get(pc)!;
+    for (const phase of ["before", "after"] as const) {
+      for (const text of site[phase] ?? []) {
+        const label = `at 0x${pc.toString(16)} ${phase} ${text}`;
+        // A violation is a feasible visit with a false predicate. Include
+        // every incoming path at a join, even when registers differ.
+        const violation = visits.map((visit) => {
+          const regs = visit[phase];
+          if (!regs) throw Error("cannot check after RET");
+          return `(and ${visit.guard} (not ${
+            expression(text, bits, inputs, regs)
+          }))`;
+        }).reduce((a, b) => `(or ${a} ${b})`);
+        result.push(query(label, [...defs, `(assert ${violation})`]));
+      }
+    }
+  }
   function obligation(label: string, predicate: string) {
     result.push(query(label, [...defs, `(assert (not ${predicate}))`]));
   }

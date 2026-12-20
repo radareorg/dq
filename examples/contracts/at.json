@@ -1,0 +1,14 @@
+{
+  "bits": 32,
+  "at": [
+    {
+      "address": "0x4",
+      "before": ["w0 == in.w0", "w0 != 0"],
+      "after": ["w0 == in.w0 + 1"]
+    },
+    {
+      "address": "0x8",
+      "before": ["(in.w0 == 0 && w0 == 0) || (in.w0 != 0 && w0 == in.w0 + 1)"]
+    }
+  ]
+}

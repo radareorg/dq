@@ -84,9 +84,67 @@ s
 ```
 
 The last command shows `0x4`. Selecting a function does not move the
-postcondition to an intermediate instruction. Contracts compare entry and
-return state. For a register **observation** before or after a particular
-instruction, use the `at` field in an [external facts file](facts.md).
+postcondition to an intermediate instruction. Use an `at` assertion for that.
+
+## Check registers at an instruction
+
+Use the contract's `at` array to assert register values immediately before
+or after a specific instruction. Each entry takes an absolute instruction
+address and one or both lists of Boolean expressions. Use a decimal number
+or a decimal or hexadecimal string for the address. It must fit a safe
+integer and be four-byte aligned. In a raw hex buffer the first byte is at
+zero. In a binary use the virtual address shown by r2.
+
+This example skips the increment for zero. Both paths reach the RET.
+
+```text
+0x0   cbz w0, 0x8
+0x4   add w0, w0, 1
+0x8   ret
+```
+
+```json
+{
+  "bits": 32,
+  "at": [
+    {
+      "address": "0x4",
+      "before": ["w0 == in.w0", "w0 != 0"],
+      "after": ["w0 == in.w0 + 1"]
+    }
+  ]
+}
+```
+
+Bare registers refer to the state at the selected point. `in.w0` always
+means W0 at function entry. Every permitted execution that visits the
+instruction must satisfy each predicate. Here the zero input skips the ADD,
+so it does not violate `w0 != 0`. After a branch the checker observes the
+registers before either successor executes. RET supports only `before`.
+
+Run the [complete contract](../examples/contracts/at.json), which also
+checks the joined state at 0x8, from the shell or the plugin.
+
+```sh
+src/verify/main.ts hex://4000003400040011c0035fd6 0 examples/contracts/at.json
+r2 -NN -q -a arm -b 64 -i r2dq.r2.js -c 'af;pdqv examples/contracts/at.json' hex://4000003400040011c0035fd6
+```
+
+To see a counterexample, replace the predicate at 0x8 with
+`w0 == in.w0 + 1`. The zero input reaches RET without executing ADD.
+Adding `"requires": ["w0 == 0"]` to the original contract makes the
+assertions at 0x4 unreachable. The result is INCONCLUSIVE. A missing
+instruction or an `after` assertion on RET also yields INCONCLUSIVE.
+
+When replaying SMT, expect `sat` for `requires` and each distinct
+`reachable` address, then `unsat` for every violation query. The complete
+example has three satisfiable checks and four unsatisfiable violations.
+Each site can have a different witness.
+
+## External observations
+
+Use an [external facts file](facts.md) to record a register sample at a
+particular instruction.
 For example, this row records one observed X0 just before the RET.
 
 ```json
@@ -99,7 +157,7 @@ For example, this row records one observed X0 just before the RET.
 
 Put the row in the facts document's `facts` array and set
 `pdqe.analysis.facts=/path/to/facts.json` before `pdq`. The verifier
-does not import these observations. An `at` key in a contract is rejected.
+does not import these observations into a contract.
 To check the increment for an entry value of five, set
 `"requires": ["w0 == 5"]` and `"returns": "6"` in a 32-bit contract.
 
@@ -161,6 +219,7 @@ Supply at least one obligation.
 | `requires` | All listed predicates must hold at entry. Contradictions give INCONCLUSIVE. |
 | `returns` | The exit value of W0 or X0 must equal this expression evaluated at entry. |
 | `expects` | Each predicate must hold at every return. Bare registers refer to exit values and `in.w0` or `in.x0` refers to entry. |
+| `at` | Check `before` and `after` predicates on every path reaching a specified instruction. |
 | `independent` | Each source names an entry register and each sink names an exit register. |
 
 Use decimal or `0x` constants fitting the contract width. Arithmetic wraps at

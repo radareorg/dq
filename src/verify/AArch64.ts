@@ -28,6 +28,12 @@ export const view = (v: string, bits: number) =>
   bits === 64 ? v : "((_ extract 31 0) " + v + ")";
 export const inputs = Array.from({ length: 31 }, (_, i) => "x" + i);
 
+export interface Snapshot {
+  guard: string;
+  before: string[];
+  after?: string[];
+}
+
 interface State {
   regs: string[];
   guard: string;
@@ -67,6 +73,7 @@ export function execute(
   regs: string[],
   prefix: string,
   definitions: string[],
+  sites?: ReadonlyMap<number, Snapshot[]>,
 ) {
   const exits: State[] = [];
   let steps = 0;
@@ -81,6 +88,17 @@ export function execute(
       const word = code.get(pc);
       if (word === undefined || !isAddress(pc)) {
         throw Error("missing instruction" + where);
+      }
+      // Capture the incoming guard before a branch forks. Branches preserve
+      // all modeled registers, so their two outgoing views are identical.
+      const visits = sites?.get(pc);
+      const snapshot: Snapshot | undefined = visits && {
+        guard: state.guard,
+        before: [...state.regs],
+      };
+      if (snapshot) {
+        visits?.push(snapshot);
+        if (word !== 0xd65f03c0) snapshot.after = snapshot.before;
       }
       if (word === 0xd65f03c0) {
         exits.push(state);
@@ -145,6 +163,7 @@ export function execute(
         const value = bits === 32 ? `((_ zero_extend 32) ${result})` : result;
         definitions.push(`(define-fun ${name} () (_ BitVec 64) ${value})`);
         state.regs[rd] = name;
+        if (snapshot) snapshot.after = [...state.regs];
       }
       pc += 4;
     }

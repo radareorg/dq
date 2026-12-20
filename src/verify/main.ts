@@ -80,17 +80,17 @@ async function main() {
     spec.trimStart().startsWith("{") ? spec : await Deno.readTextFile(spec),
   );
   const { code, entry } = load(file, address);
-  const [pre, ...checks] = queries(code, entry, contract);
+  const checks = queries(code, entry, contract);
   if (exportSmt) {
-    for (const q of [pre, ...checks]) {
+    for (const q of checks) {
       console.log(exportQuery(q));
     }
     return 0;
   }
-  if ((await solve(pre)) === null) throw Error("unsatisfiable requires");
   let failed = false;
   for (const check of checks) {
     const model = await solve(check);
+    if (check.requireSat) continue;
     console.log(report(check, model));
     if (model !== null) failed = true;
   }

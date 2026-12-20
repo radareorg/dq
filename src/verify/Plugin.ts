@@ -51,9 +51,10 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const checks = queries(instructions(fn), entry, JSON.parse(input));
     if (mode === "*") return r2.log(checks.map(exportQuery).join("\n"));
     const run = (q: Query) => readModel(q, solve(r2, q.smt));
-    const [pre, ...rest] = checks;
-    if (run(pre) === null) throw Error("unsatisfiable requires");
-    for (const q of rest) r2.log(report(q, run(q)));
+    for (const q of checks) {
+      const model = run(q);
+      if (!q.requireSat) r2.log(report(q, model));
+    }
   } catch (e) {
     r2.log("INCONCLUSIVE " + (e instanceof Error ? e.message : String(e)));
   }

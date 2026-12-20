@@ -175,3 +175,79 @@ await check(
   2,
   "INCONCLUSIVE",
 );
+
+const conditional = "hex://4000003400040011c0035fd6";
+await check(
+  "guarded site and joined paths",
+  conditional,
+  "examples/contracts/at.json",
+  0,
+  "PROVED at 0x8 before",
+);
+await check(
+  "joined path violation",
+  conditional,
+  { bits: 32, at: [{ address: 8, before: ["w0 == in.w0 + 1"] }] },
+  1,
+  "REFUTED at 0x8 before",
+);
+await check(
+  "taken path at join",
+  conditional,
+  { bits: 32, at: [{ address: 8, before: ["w0 == in.w0"] }] },
+  1,
+  "REFUTED at 0x8 before",
+);
+await check(
+  "unreachable under precondition",
+  conditional,
+  {
+    bits: 32,
+    requires: ["w0 == 0"],
+    at: [{ address: 4, before: ["w0 != 0"] }],
+  },
+  2,
+  "unreachable under requires",
+);
+await check(
+  "missing instruction",
+  inc,
+  { bits: 32, at: [{ address: 8, after: ["w0 == 0"] }] },
+  2,
+  "no instruction reached",
+);
+await check(
+  "after ret",
+  ret,
+  { bits: 32, at: [{ address: 0, after: ["w0 == 0"] }] },
+  2,
+  "cannot check after RET",
+);
+await check(
+  "misaligned site",
+  inc,
+  { bits: 32, at: [{ address: 2, before: ["w0 == 0"] }] },
+  2,
+  "invalid at assertion",
+);
+await check(
+  "empty site",
+  inc,
+  { bits: 32, at: [{ address: 0, before: [] }] },
+  2,
+  "invalid at assertion",
+);
+await check(
+  "after branch observes both outcomes",
+  conditional,
+  { bits: 32, at: [{ address: 0, after: ["w0 != 0"] }] },
+  1,
+  "REFUTED at 0x0 after",
+);
+await check(
+  "intermediate value overwritten",
+  "hex://0004001100008052c0035fd6",
+  { bits: 32, at: [{ address: 0, after: ["w0 == in.w0 + 1"] }], returns: "0" },
+  0,
+  "PROVED at 0x0 after",
+);
