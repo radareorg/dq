@@ -88,7 +88,6 @@ import {
   armFlagResult,
   ComparisonKind,
   conditionCodeToOperator,
-  isAddressCalculation,
   isConditionalCompare,
   selectComparison,
   selectConditionCode,
@@ -2211,17 +2210,15 @@ export class InstructionMapper {
 
   /** Map LEA as an address computation instead of a memory load. */
   mapLeaSource(inst: IRInstruction): ExprNode | undefined {
-    if (!isAddressCalculation(inst)) {
-      return undefined;
-    }
-
+    // A decoder can also classify a page immediate as LEA. Only a
+    // memory operand needs the special address-versus-load treatment.
+    const memory = addressOperand(inst);
+    if (!memory) return;
     const str = this.stringReferencedBy(inst);
     if (str !== undefined) {
       return new ConstExpr([inst.addr, inst.endAddr], str);
     }
 
-    const memory = addressOperand(inst);
-    if (!memory) return;
     // `lea rdx, [rip + X]` names the absolute address end + X; keep the
     // flag/table name that address carries instead of `rip + X`.
     if (

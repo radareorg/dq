@@ -1,5 +1,7 @@
 // test/expr-mapper-global-address-test.ts
 // Fold global-address base registers into absolute memory references.
+import { Radare2Client } from "../src/r2/Radare2Client.ts";
+import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { mapperFor } from "./fixtures/instruction-mapper.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
@@ -352,6 +354,38 @@ assert(
     }],
   });
   const parser = new DisassemblyParser(arch);
+  const page = parser.parseOp({
+    type: "lea",
+    addr: 0x1000,
+    size: 4,
+    ptr: 0xc000,
+    opcode: "adrp dst, 0xc000",
+    opex: {
+      operands: [{ type: "reg", value: "dst" }, { type: "imm", value: 0xc000 }],
+    },
+  });
+  const mapper = mapperFor(arch, [page]);
+  let probes = 0;
+  mapper.updateContext({
+    r2: Object.assign(
+      new Radare2Client(
+        new MetadataContext({
+          cmd: () => "",
+          fload: () => "",
+        }),
+      ),
+      {
+        getStringAt: () => {
+          probes++;
+          return { string: "P" };
+        },
+      },
+    ),
+  });
+  assert(
+    "a page address does not turn the first byte of a writable global into a string",
+    !mapper.mapLeaSource(page) && probes === 0,
+  );
   for (const type of ["lea", "load"]) {
     const op = parser.parseOp({
       type,

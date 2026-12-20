@@ -497,6 +497,7 @@ evidence required to retire it.
       in initializer recovery. Share parameter mapping with argument
       recovery and test a register alias supplied only by the profile.
   - [x] **LIFT-1e** Use decoded comparisons and address operands through mapping, including an unknown display mnemonic.
+  - [x] **LIFT-1f** Distinguish page immediates from memory operands before probing for strings.
   - [x] **LIFT-1c** Retire the second copy of each call fact on the
     instruction. Check direct, copied and shared results, including a
     producer already handled by a source statement on a later pass.
@@ -3076,3 +3077,7 @@ The same traversal now folds a returned value and removes the consumed standalon
 ### REGION-1 · Finalize declarations after the last region change
 
 Structurer still orders the per-function stages. AstFixup owns final register naming, the closed call-free sweep, stack arrays, declarations and guarded results. Fold identity copies and first assignments in one postorder traversal. A nested identity copy must disappear before checking references to an outer declaration. A pointer store or an initializer reading incoming state must survive. Keep the early pass that supplies names to region construction separate from the late pass after register names are final. Use the same native language selection for C and its C++ spellings including cxx. The debug trace now records finishDeclarations for this stage. AST, call live-out, prologue and lossless lifting tests pass.
+
+### LIFT-1f · A computed address does not establish a string
+
+Compared /bin/ls at 81cfc00 and acdd394. The latter recognized the shared lea class on an ADRP page immediate, then interpreted the first byte of a writable global as the string "P". Keep ordinary immediate values in ExprMapper. Only a decoded address operand needs load suppression and its associated string lookup. The focused test reproduces the page, rejects even a successful string lookup and keeps an actual address computation separate from a load. With the fix, /bin/ls matches 81cfc00 ignoring whitespace.
