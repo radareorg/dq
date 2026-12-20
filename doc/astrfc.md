@@ -27,6 +27,36 @@ Keep ESIL expression trees, the script API and the structured AST stable.
 [The experiment plan](#migration) defines when to adopt a change, when
 to keep the simpler option and which code a successful trial must retire.
 
+### Roadmap
+
+```text
+Ordered instructions + CFG + scoped facts
+                   |
+         Value and effect queries
+     A. current   B. demand   C. SSA     (compare offline, select one)
+                   |
+         Semantic recovery + evidence
+                   |
+        Optional source interpretations
+                   |
+        Equivalent expression selection
+                   |
+           Structured AST → renderers
+```
+
+1. Land FACTS-1 against today's IR. A fact names a program point and
+   storage, so importing one never depends on a particular value numbering.
+2. Establish the baseline and record a lost argument pair in a real function.
+3. Try block summaries first, then pruned register SSA on the same fixtures.
+   Apply the [adoption criteria](#adoption-and-stop-conditions) before
+   replacing any production query.
+4. Hold the selected analysis fixed while testing deferred interpretations.
+5. Try bounded local equality saturation only where direct simplification
+   rules still depend on their execution order. Count the rules it replaces.
+
+These stages describe decisions. Each experiment can end with the existing
+implementation still in place.
+
 ## Current state
 
 - [IRInstruction and IRBasicBlock](../src/ir/IR.ts) keep ordered instructions,
@@ -170,8 +200,18 @@ These are research leads. None of the cited evaluations measures r2dq.
 
 #### Experiment with ambiguity before adding a solver
 
-Take an ABI-width argument used in address arithmetic. It could be an
-integer offset or a pointer. Keep the original value and record each
+Consider `x8 = x0 + (x1 << 2)` at machine width. The definition of
+`x8` can be certain while its source interpretation remains ambiguous.
+
+| Later evidence | Candidate | What remains to prove |
+| --- | --- | --- |
+| Arithmetic use only | Integer calculation | Preserve width and wraparound |
+| A load through `x8` | Byte address with a scaled offset | Which input contributes the base and which the index |
+| A trusted pointer parameter and compatible four-byte accesses | Address of `base[index]` | Element stride, alignment and the source language's pointer rules |
+
+Preserve the distinction between computing an address and reading its
+contents. Even a proven array address cannot introduce a new load.
+Keep the original value and record each
 candidate with its supporting uses and contradictions. Check the actual
 access width, the base of a dereference and any trusted prototype. A
 pointer-sized addition alone cannot choose the base. If the alternatives
