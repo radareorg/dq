@@ -499,66 +499,44 @@ export function writtenBeforeRead(
 type Access = "read" | "write" | undefined;
 
 /** First access to `name` in evaluation order of one statement tree. */
-function firstAccess(node: any, name: string): Access {
-  if (!node || typeof node !== "object") return undefined;
-  if (Array.isArray(node)) {
-    for (const item of node) {
-      const access = firstAccess(item, name);
-      if (access) return access;
-    }
-    return undefined;
+function firstAccess(node: AstNode | undefined, name: string): Access {
+  if (!node) return undefined;
+  if (node instanceof VarRefExpr) {
+    return node.name === name ? "read" : undefined;
   }
-  switch (node.kind) {
-    case AstKind.VarRef:
-      return node.name === name ? "read" : undefined;
-    case AstKind.Assignment: {
-      const value = firstAccess(node.value, name);
-      return value ||
-        (varName(node.target) === name
-          ? "write"
-          : firstAccess(node.target, name));
-    }
-    case AstKind.VariableDecl: {
-      const init = firstAccess(node.initializer, name);
-      return init ||
-        (node.name === name && node.initializer ? "write" : undefined);
-    }
-    case AstKind.If: {
-      const condition = firstAccess(node.condition, name);
-      if (condition) return condition;
-      const arms = [node.thenBlock, node.elseBlock].filter(Boolean)
-        .map((arm) => firstAccess(arm, name));
-      if (arms.includes("read")) return "read";
-      return arms.length === 2 && arms.every((arm) => arm === "write")
+  if (node instanceof AssignmentNode) {
+    return firstAccess(node.value, name) ??
+      (varName(node.target) === name
         ? "write"
-        : undefined;
-    }
-    case AstKind.Loop:
-      for (const part of [node.init, node.condition, node.body, node.iter]) {
-        if (firstAccess(part, name) === "read") return "read";
-      }
-      return undefined;
-    case AstKind.Switch: {
-      const subject = firstAccess(node.expr, name);
-      if (subject) return subject;
-      return node.cases.some((c: any) => firstAccess(c.body, name) === "read")
-        ? "read"
-        : undefined;
-    }
-    case AstKind.Try:
-      return [node.tryBlock, node.catchBlock, node.finallyBlock].some((part) =>
-          firstAccess(part, name) === "read"
-        )
-        ? "read"
-        : undefined;
-    default:
-      for (const [key, value] of Object.entries(node)) {
-        if (key === "addrRange" || key === "typeInfo") continue;
-        if (value && typeof value === "object") {
-          const access = firstAccess(value, name);
-          if (access) return access;
-        }
-      }
-      return undefined;
+        : firstAccess(node.target, name));
   }
+  if (node instanceof VariableDeclNode) {
+    return firstAccess(node.initializer, name) ??
+      (node.name === name && node.initializer ? "write" : undefined);
+  }
+  if (node instanceof IfNode) {
+    const condition = firstAccess(node.condition, name);
+    if (condition) return condition;
+    const yes = firstAccess(node.thenBlock, name);
+    const no = firstAccess(node.elseBlock, name);
+    if (yes === "read" || no === "read") return "read";
+    return yes === "write" && no === "write" ? "write" : undefined;
+  }
+  // A write in one arm, handler or loop body cannot kill the incoming
+  // value for the others. Include clause-specific handlers and case guards.
+  if (node instanceof SwitchNode) {
+    const subject = firstAccess(node.expr, name);
+    if (subject) return subject;
+    return node.cases.some((branch) => firstAccess(branch, name) === "read")
+      ? "read"
+      : undefined;
+  }
+  const conditional = node.kind === AstKind.Loop || node.kind === AstKind.Try;
+  for (const child of astChildren(node)) {
+    const access = firstAccess(child, name);
+    if (access === "read" || (access === "write" && !conditional)) {
+      return access;
+    }
+  }
+  return undefined;
 }

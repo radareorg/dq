@@ -1,6 +1,7 @@
 // Direct characterization tests for Kotlin type spelling and AST idiom recovery.
 
 import {
+  AssignmentNode,
   AstKind,
   BinaryExpr,
   BlockNode,
@@ -18,7 +19,8 @@ import {
   TryNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { dropDeadWrites } from "../src/semantics/KotlinDataFlow.ts";
+import { BinaryOperator, TypeKind } from "../src/ir/IRTypes.ts";
 import { parseJavaMethodDescriptor } from "../src/semantics/JavaTypes.ts";
 import { recoverKotlinIdioms } from "../src/semantics/Kotlin.ts";
 import {
@@ -104,9 +106,10 @@ assert(
     "run",
     {
       name: "run",
+      kind: TypeKind.Function,
       returnType: { name: "void" },
       parameters: [{ name: "v3", type: { name: "char *" } }],
-    } as any,
+    },
     new BlockNode(range, [
       new ExprStmtNode(range, check),
     ]),
@@ -128,9 +131,10 @@ assert(
     "same",
     {
       name: "same",
+      kind: TypeKind.Function,
       returnType: { name: "boolean" },
       parameters: [],
-    } as any,
+    },
     new BlockNode(range, [new ReturnNode(range, equalityCall())]),
   );
   const method = parseJavaMethodDescriptor(
@@ -177,7 +181,12 @@ assert(
   const fn = new FunctionNode(
     range,
     "nested",
-    { name: "nested", returnType: { name: "void" }, parameters: [] } as any,
+    {
+      name: "nested",
+      kind: TypeKind.Function,
+      returnType: { name: "void" },
+      parameters: [],
+    },
     new BlockNode(range, [
       branch,
       loop,
@@ -217,7 +226,12 @@ assert(
   const fn = new FunctionNode(
     range,
     "nullable",
-    { name: "nullable", returnType: { name: "char *" }, parameters: [] } as any,
+    {
+      name: "nullable",
+      kind: TypeKind.Function,
+      returnType: { name: "char *" },
+      parameters: [],
+    },
     new BlockNode(range, [
       new TryNode(
         range,
@@ -238,5 +252,39 @@ assert(
   assert(
     "nullable returns are found in clause-specific catch bodies",
     facts.returnsNull,
+  );
+}
+
+{
+  const write = (name: string) =>
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, name),
+      new ConstExpr(range, 42),
+    );
+  const live = write("v0");
+  const handler = new BlockNode(range, [
+    new ReturnNode(range, new VarRefExpr(range, "v0")),
+  ]);
+  const attempt = new TryNode(
+    range,
+    new BlockNode(range, [
+      new ExprStmtNode(range, new CallExpr(range, "mayThrow", [])),
+    ]),
+    undefined,
+    undefined,
+    undefined,
+    [{ kind: "catch", body: handler }],
+  );
+  const fn = new FunctionNode(range, "caught", {
+    name: "caught",
+    kind: TypeKind.Function,
+    returnType: { name: "int" },
+    parameters: [],
+  }, new BlockNode(range, [live, write("v1"), attempt]));
+  dropDeadWrites(fn, new Set());
+  assert(
+    "a catch clause keeps its incoming value alive without retaining an unrelated write",
+    fn.body.statements.length === 2 && fn.body.statements[0] === live,
   );
 }

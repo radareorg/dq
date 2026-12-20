@@ -3145,3 +3145,7 @@ An assignment before a partial switch vanished on the unmatched path when the re
 ### TYPES-1 · Share JVM expression facts
 
 Declare the existing optional metadata only on the nodes that own it. No wrapper or extra runtime fields are needed. Both renderers and the idiom passes now read the same typed facts. The resolved constructor method already contains the parameter descriptors, so remove the second copy. Dalvik fixtures use real IR registers. Six focused suites, 20 Kotlin and four Java integration cases pass.
+
+### LANG-2 · Include all catch bodies in Kotlin liveness
+
+A pure assignment read only by a clause-specific handler was deleted. firstAccess now visits structural AST children, including individual catch bodies and switch guards. Keep evaluation order for assignments and require both if arms to overwrite a value. A write confined to one handler cannot kill it for the others. The regression keeps the handler input and drops an unrelated assignment. Kotlin semantics, rendering, AST traversal and Dalvik throw suites pass.
