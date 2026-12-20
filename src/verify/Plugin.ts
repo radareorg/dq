@@ -1,3 +1,4 @@
+import { targetFor, targetForR2 } from "./Targets.ts";
 import { Logger } from "../utils/Logger.ts";
 import { Decompiler } from "../engine/Decompiler.ts";
 import { returnContract } from "./Equivalence.ts";
@@ -62,11 +63,11 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     const spec = mode === "d"
       ? { arch: "aarch64" }
       : mode === "i"
-      ? { arch: arch === "riscv" ? "rv64" : "aarch64" }
+      ? { arch: targetForR2(arch).arch }
       : JSON.parse(input);
     if (
       arch !==
-        (spec.arch === "rv64" ? "riscv" : "arm") ||
+        targetFor(spec.arch).r2Arch ||
       r2.cmd("e asm.bits").trim() !== "64" ||
       r2.cmd("e cfg.bigendian").trim() !== "false"
     ) throw Error("architecture does not match contract");

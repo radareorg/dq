@@ -470,3 +470,24 @@ await check(
   1,
   "REFUTED preserve",
 );
+await check(
+  "RV64 x31 source",
+  "hex://13850f0067800000",
+  { arch: "rv64", bits: 64, returns: "x31" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "RV64 stack alias",
+  "hex://1305010067800000",
+  { arch: "rv64", bits: 64, returns: "sp" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "unknown architecture",
+  inc,
+  { arch: "bad", bits: 32, returns: "w0" } as unknown as Contract,
+  2,
+  "unsupported architecture",
+);

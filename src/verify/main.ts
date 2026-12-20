@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-run=r2,radius2
+import { targetFor } from "./Targets.ts";
 import { infer } from "./Infer.ts";
 import { exportQuery, readModel, report } from "./Results.ts";
 import { isAddress } from "../r2/AddressRange.ts";
@@ -7,7 +8,7 @@ import { queries, type Query } from "./Contract.ts";
 
 const decoder = new TextDecoder();
 function load(file: string, address: string, arch: string) {
-  const machine = arch === "rv64" ? "riscv" : "arm";
+  const machine = targetFor(arch).r2Arch;
   const entry = Number(address);
   if (!/^(0x[\da-f]+|\d+)$/i.test(address) || !isAddress(entry) || entry % 4) {
     throw Error("expected an aligned address");

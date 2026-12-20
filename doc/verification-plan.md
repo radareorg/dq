@@ -11,7 +11,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Loop invariants and termination under proved finite visit bounds
 - [x] Interprocedural contracts for direct AArch64 calls
 - [x] Shared integer IR for exact arithmetic
-- [x] Second architecture using shared contract and IR semantics
+- [x] Architecture-independent contract queries with AArch64 and RV64 backends
 - [x] Automatic return contract inference for arithmetic leaves
 - [x] Decompiler equivalence for single modular integer return expressions
 
@@ -83,6 +83,8 @@ Register independence with calls is unsupported.
 
 ## Shared arithmetic
 
+The target interface in `src/verify/Targets.ts` selects the register file,
+ABI result, arithmetic lifter and executor for both verification and inference.
 The verifier lifts exact arithmetic to the decompiler's RegisterExpression,
 ConstantExpression and BinaryOpExpression nodes with fixed integer widths.
 The SMT lowering rejects unknown operators, floating operations and width

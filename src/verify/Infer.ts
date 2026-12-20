@@ -5,8 +5,8 @@ import {
   RegisterExpression,
 } from "../ir/IR.ts";
 import type { Contract } from "./Contract.ts";
-import { armArithmetic, operations } from "./IntegerIR.ts";
-import { rvArithmetic, rvReturn } from "./RV64.ts";
+import { operations } from "./IntegerIR.ts";
+import { registerName, targetFor } from "./Targets.ts";
 
 export function renderInteger(
   expr: IRExpression,
@@ -34,22 +34,21 @@ export function infer(
   entry: number,
   arch = "aarch64",
 ): Contract {
-  if (arch !== "aarch64" && arch !== "rv64") {
-    throw Error("unknown inference architecture");
-  }
-  const rv = arch === "rv64";
+  const target = targetFor(arch);
   const values = new Map<string, string>();
   let bits: 32 | 64 | undefined;
   for (let i = 0; i < 256; i++) {
     const pc = entry + i * 4, word = code.get(pc);
     if (word === undefined) throw Error("missing instruction");
-    if (word === (rv ? rvReturn : 0xd65f03c0)) {
-      const returns = values.get(rv ? "x10" : bits === 32 ? "w0" : "x0");
+    if (word === target.ret) {
+      const returns = values.get(
+        registerName(target, target.result, bits ?? 64),
+      );
       if (!returns || !bits) throw Error("no explicit integer return value");
-      return { arch, bits, returns };
+      return { arch: target.arch, bits, returns };
     }
-    if (!rv && word === 0xd503201f) continue;
-    const write = rv ? rvArithmetic(word) : armArithmetic(word);
+    if (word === target.nop) continue;
+    const write = target.arithmetic(word);
     if (!write) throw Error("cannot infer at 0x" + pc.toString(16));
     if (write.destination === null) continue;
     const width = write.value.integer?.bits;
@@ -57,9 +56,7 @@ export function infer(
       throw Error("inference requires uniform widths");
     }
     bits = width;
-    const dst = !rv && write.destination === 31
-      ? "sp"
-      : (bits === 32 ? "w" : "x") + write.destination;
+    const dst = registerName(target, write.destination, bits);
     const text = renderInteger(write.value, (name) => {
       if (name === "sp" && width === 32) throw Error("cannot infer WSP");
       return values.get(name) ?? name;
