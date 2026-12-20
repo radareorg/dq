@@ -12,6 +12,7 @@ export interface EntryAssumption {
 export interface ExternalFacts {
   entries: EntryAssumption[];
   errors: string[];
+  samples?: RegisterSample[];
 }
 
 export function entryViews(
@@ -66,4 +67,68 @@ export function assumptionNote(
   return `assume ${origin.register}=0x${
     origin.value.toString(16)
   } (${origin.source})${symbol}`;
+}
+
+export interface Sample {
+  fn: number;
+  source: string;
+  bits: number;
+  raw: bigint;
+  value: bigint;
+}
+export interface RegisterSample extends Sample {
+  kind: "register";
+  register: string;
+  scope: "entry" | "before" | "after" | "return";
+  at?: number;
+}
+
+export function sampleText(sample: Sample) {
+  const raw = "0x" + sample.raw.toString(16);
+  return (sample.value === sample.raw
+    ? raw
+    : raw + " -> 0x" + sample.value.toString(16)) + " (" + sample.source + ")";
+}
+
+import { ConstantExpression } from "../ir/IR.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import type { Snapshot } from "../passes/DefinitionState.ts";
+
+export function annotateRegisters(
+  fn: IRFunction,
+  arch: ArchModel,
+  snapshots: Map<number, Snapshot>,
+) {
+  const sites = new Set(
+    [...fn.basicBlocks.values()].flatMap((b) =>
+      b.instructions.map((i) => i.addr)
+    ),
+  );
+  for (const sample of fn.samples ?? []) {
+    const { scope, at, register, bits } = sample;
+    if (at !== undefined && !sites.has(at)) {
+      fn.diagnostics.push("/* reflow: sample outside function */");
+      continue;
+    }
+    const where = scope + (at === undefined ? "" : " 0x" + at.toString(16));
+    let note = `observed ${register}:${bits} ${where} = ${sampleText(sample)}`;
+    const key = arch.canonicalRegister(register) ?? register;
+    const offset = key === register ? 0 : arch.registerBitOffset(register, key);
+    const def = scope === "before"
+      ? snapshots.get(at!)?.regs.get(key)
+      : undefined;
+    if (arch.isZeroRegister(register) && sample.value !== 0n) {
+      note += " conflicts with hardware zero";
+    } else if (
+      def instanceof ConstantExpression && offset !== undefined &&
+      def.constant.size >= offset + bits
+    ) {
+      const value = exactInteger(def.constant.value);
+      if (
+        value !== undefined &&
+        BigInt.asUintN(bits, value >> BigInt(offset)) !== sample.value
+      ) note += " conflicts with static value";
+    }
+    fn.factNotes.push(note);
+  }
 }

@@ -803,11 +803,11 @@ evidence required to retire it.
     symbol the address reaches and list the assumptions a function used
     in its header. Report a proven value that disagrees with an
     assumption and do not fold either.
-  - [ ] **FACTS-1c** Read one fact document at the boundary: configuration
+  - [x] **FACTS-1c** Read one fact document at the boundary: configuration
     values, user hints, and records imported from a debugger dump or an
     r2frida session. Check malformed records, unknown registers, widths
     larger than the register and samples from a different module.
-  - [ ] **FACTS-1d** Rebase runtime pointers by module and base address.
+  - [x] **FACTS-1d** Rebase runtime pointers by module and base address.
     Strip arm64e pointer authentication bits in the architecture adapter
     and keep the raw sample for display. Test a sample from an unmapped
     module and one from the open file at a different base.

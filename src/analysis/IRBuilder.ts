@@ -1641,6 +1641,9 @@ export class IRBuilder {
   /** Materialize proven entry reads before address/string recovery. */
   private resolveFixedRegisterReads(fn: IRFunction): void {
     fn.diagnostics.push(...this.facts.errors);
+    if (this.facts.samples) {
+      fn.samples = this.facts.samples.filter((s) => s.fn === fn.addr);
+    }
     if (!this.facts.entries.length) return;
     const views = entryViews(this.arch, this.facts.entries, fn);
     const used = new Set<EntryAssumption>();

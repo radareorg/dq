@@ -1,3 +1,4 @@
+import { readFactDocument } from "./FactDocument.ts";
 import { entryViews, type ExternalFacts } from "../analysis/ExternalFacts.ts";
 import { hasInstructionBytes, isAddress, isReadRange } from "./AddressRange.ts";
 import {
@@ -377,9 +378,14 @@ export class Radare2Client implements Radare2Interface {
     this.settings = options;
     this.context.beginInvocation();
     this.hardwareModel = undefined;
+    this.externalFacts = undefined;
   }
 
-  private settings?: Pick<AnalysisOptions, "svd" | "tryCatch" | "language">;
+  private externalFacts?: ExternalFacts;
+  private settings?: Pick<
+    AnalysisOptions,
+    "facts" | "svd" | "tryCatch" | "language"
+  >;
   private hardwareModel?: {
     path: string;
     registers: Map<number, import("../semantics/Hardware.ts").HardwareRegister>;
@@ -3401,6 +3407,44 @@ export class Radare2Client implements Radare2Interface {
 
   /** Read live analysis facts, never arbitrary mutable emulator registers. */
   getExternalFacts(): ExternalFacts {
+    if (this.externalFacts) return this.externalFacts;
+    const facts = this.configurationFacts();
+    const path = this.settings
+      ? this.settings.facts
+      : GlobalConfig.getString("analysis.facts");
+    if (path) {
+      try {
+        const info = this.cmdJson("ij");
+        const bin = info?.bin;
+        const sections = this.cmdJson("iSj");
+        const document = readFactDocument(
+          this.readTextFile(path),
+          this.registerModel(this.getRegisterProfile()),
+          {
+            file: info?.core?.file,
+            base: bin?.baddr,
+            cpu: bin?.cpu,
+            bits: bin?.bits,
+            mapped: (addr) =>
+              Array.isArray(sections) &&
+              sections.some((s) =>
+                isReadRange(s.vaddr, s.vsize ?? s.size) && addr >= s.vaddr &&
+                addr - s.vaddr < (s.vsize ?? s.size)
+              ),
+          },
+        );
+        facts.entries.push(...document.entries);
+        facts.samples = document.samples;
+        facts.errors = document.errors;
+      } catch {
+        facts.errors.push("/* reflow: cannot read analysis.facts */");
+      }
+    }
+    if (this.settings) this.externalFacts = facts;
+    return facts;
+  }
+
+  private configurationFacts(): ExternalFacts {
     // Text retains all 64 bits; JSON numbers would round large pointer values.
     // Listing the namespace also tolerates versions without anal.gp2.
     const config = new Map<string, string>();

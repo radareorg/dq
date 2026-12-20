@@ -35,6 +35,7 @@ export class Config {
     "vala.gir": "",
     "vala.vapi": "",
     "hardware.svd": "",
+    "analysis.facts": "",
     "analysis.reachingdefs": true,
     "analysis.loops": true,
     "trycatch": true,
@@ -209,6 +210,7 @@ export function analysisOptions(
     explicitInlineGotos: GlobalConfig.isExplicit("inline.gotos"),
     gir: GlobalConfig.getString("vala.gir"),
     vapi: GlobalConfig.getString("vala.vapi"),
+    facts: GlobalConfig.getString("analysis.facts"),
     svd: GlobalConfig.getString("hardware.svd"),
     tryCatch: GlobalConfig.getBoolean("trycatch") !== false,
   });

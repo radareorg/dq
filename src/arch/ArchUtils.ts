@@ -900,3 +900,20 @@ export function isProgramCounterReg(name: string | undefined): boolean {
   const pc = ["pc", "rip", "eip"];
   return pc.includes(name);
 }
+
+/** Only discard signed pointer bits with both a known ABI and an explicit
+ * address width from the capturing session. Mapping is checked separately. */
+export function runtimePointer(
+  raw: bigint,
+  cpu: string,
+  addressBits?: number,
+): bigint {
+  if (addressBits === undefined) return raw;
+  if (
+    cpu !== "arm64e" || !Number.isInteger(addressBits) || addressBits < 32 ||
+    addressBits > 56
+  ) {
+    throw Error("unsupported pointer layout");
+  }
+  return BigInt.asUintN(addressBits, raw);
+}

@@ -1,3 +1,4 @@
+import { annotateRegisters } from "../analysis/ExternalFacts.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import { CallExpr, GotoNode } from "../ast/HighLevelAST.ts";
 import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
@@ -211,6 +212,7 @@ function transformFunction(
   });
   const pointerBits = structurer.pointerBitWidth();
   swift?.afterStructure(astFn);
+  if (irFn.samples?.length) annotateRegisters(irFn, arch, snapshots);
   const diagnostics = [...irFn.diagnostics];
   if (options.deadCode) {
     eliminateUnusedPureCalls(astFn);
