@@ -3290,7 +3290,7 @@ local bundle's /bin/ls output matched the previous series byte for byte.
 | --- | --- |
 | Decode a call | Dalvik register lists count words. JVM stack entries count arguments. Convert once at the register boundary. CIL and C# share the receiver rule for constructors. Keep extra inputs unless IL2CPP evidence and the signature identify a hidden null slot. |
 | Prepare the AST | Recover Kotlin names and idioms before iterator loops. Reserve the recovered names. Run these mutations once per prepared function and body, before jump cleanup and `beforeRender`. |
-| Analyze the final body | Recompute JVM ranges and local facts after edits. A changed bound or a live induction variable can invalidate a range. A replacement function or body requires fresh preparation. |
+| Analyze the final body | Recompute JVM ranges, Kotlin return nullability and local facts after edits. A changed bound or a live induction variable can invalidate a range. A replacement function or body requires fresh preparation. |
 | Resolve Swift runtime values | Use the target pointer width and statement order. The current witness layout requires 64 bits. Fork the environment for nested bodies, discard writes at joins and invalidate loop writes before entry. Keep unproven loads explicit. |
 | Emit source | Select syntax from the resulting facts. Kotlin needs the same lock at release and a proven default argument layout. Keep unmatched monitor operations and ambiguous default calls visible. Vala bindings and rendering share scalar names. |
 
@@ -3305,6 +3305,29 @@ Two C++ handlers can have identical clauses and different bodies.
 Match a shared pad by its address as well as its clauses. The regression
 in [exception synthesis](../test/exception-synthesizer-test.ts) uses one
 owner, a region sharing its handler and a third region with another pad.
+
+### Renderer audit · Validation
+
+Compared with `1fe9815`, the audit through `3548cb5` removed 365 net
+lines from code generation and 124 from production overall. Kotlin went
+from 2,327 to 2,204 lines and Swift from 979 to 824. Tests grew by 439
+lines. These counts exclude the independent contract verifier. All 43
+changed TypeScript files type-checked. Explicit `any` counts fell from
+56 to zero in the 35 source files and from 32 to five in the eight test
+files. The remaining five are C# signature fixtures.
+
+The isolated full run passed 264 unit files, 228 integration cases,
+60 round trips, 336 rebuilt program runs and the runtime checks. All five
+skipped Hermes cases passed separately with locally built plugins for
+the installed radare2 ABI. Later changes passed the affected suites,
+including the 20 Kotlin cases after the nullability fix. All 773 lines
+of C output for `/bin/ls` matched the baseline.
+
+ADI Debug and Release passed. The optional Digues checker still stops
+at a raw `nf` flag. All 44 Night bodies matched the baseline byte for
+byte. Comparing eight methods in each app build showed only two reads
+of `DateComponents` witness offset 64 now printed as `.size` in each
+build. Existing ESIL placeholders in the apps remain unresolved.
 
 ### Renderer audit · Effects, arguments and identity
 
