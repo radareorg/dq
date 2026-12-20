@@ -3364,6 +3364,24 @@ export class Radare2Client implements Radare2Interface {
     return sizes;
   }
 
+  /** afvrg/afvrs take r2's numeric register index, unlike afvr.
+   * Match r_reg_reindex's stable ordering on concrete profile rows. */
+  registerIndices(): ReadonlyMap<string, number> {
+    const profile = this.cmdJson("arpj");
+    const rows: unknown = profile?.reg_info;
+    if (
+      !Array.isArray(rows) || profile?.vbanks?.length ||
+      !rows.every((r) =>
+        typeof r?.name === "string" && Number.isSafeInteger(r.offset) &&
+        isAddress(r.size)
+      )
+    ) return new Map();
+    const sorted = rows.slice().sort((a, b) =>
+      (a.offset - b.offset) * 16 + a.size - b.size
+    );
+    return new Map(sorted.map((row, index) => [row.name, index]));
+  }
+
   /** Fetch register profile (`drpj` JSON). */
   getRegisterProfile(): RegisterRows | undefined {
     const cache = this.cache.binary;

@@ -80,3 +80,25 @@ if (
   !color.includes('"stackframe":32')
 ) throw Error(color);
 console.log("PASS analysis replay, export gates and repeated export");
+
+const frame = "554889e5897dfc8b45fc5dc3";
+const references = await replay(
+  frame,
+  "afvn sample var_4h;afvbg -4 0x4",
+  "afvxj",
+);
+if (
+  !references.includes('"name":"sample","addrs":[4,7]') ||
+  !references.includes('"name":"arg1","addrs":[4]')
+) throw Error(references);
+const filled = await run(
+  frame,
+  "afvb- var_4h;afvb -4 sample int32_t",
+  "pdqe.export.analysis=true",
+  "pdq;afvxj;pdq;afvxj",
+);
+if (
+  filled.match(/"name":"sample","addrs":\[7\]/g)?.length !== 2 ||
+  filled.match(/"name":"sample","addrs":\[4\]/g)?.length !== 2
+) throw Error(filled);
+console.log("PASS replayed references and restored missing stack accesses");
