@@ -2,6 +2,7 @@ import { typeStoreRows } from "../r2/TypeAliases.ts";
 import { scalarBytes } from "./CTypeParser.ts";
 
 export interface StructField {
+  union?: true;
   name: string;
   type: string;
   offset: number;
@@ -133,7 +134,8 @@ export function namedTypeSizesFrom(
     const bytes = structSize(name, layouts);
     if (!bytes) continue;
     sizes.set(name, bytes * 8);
-    sizes.set(`struct ${name}`, bytes * 8);
+    const tag = layouts.get(name)?.[0]?.union ? "union" : "struct";
+    sizes.set(`${tag} ${name}`, bytes * 8);
   }
   if (enums && typeof enums === "object" && !Array.isArray(enums)) {
     for (const name of Object.keys(enums)) {

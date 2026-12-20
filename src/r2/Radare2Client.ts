@@ -4486,6 +4486,17 @@ export class Radare2Client implements Radare2Interface {
     } catch (e) {
       this.log.debug("type store fallback failed: " + e);
     }
+    try {
+      for (const [name, fields] of structLayoutsFrom(this.cmdJson("tuj"))) {
+        if (
+          layouts.has(name) || !fields.length ||
+          fields.some((f) => f.offset !== 0 || !f.size)
+        ) continue;
+        layouts.set(name, fields.map((f) => ({ ...f, union: true })));
+      }
+    } catch (e) {
+      this.log.debug(`tuj unavailable: ${e}`);
+    }
     return this.cache.structs = { rows, layouts };
   }
 

@@ -62,7 +62,7 @@ function parseSpelling(typeText: string): CTypeShape | undefined {
   const rawBase = (array?.[1] ?? pointerless).trim();
   const constFreeBase = rawBase.replace(/\bconst\b/g, "").trim();
   const catalogBase = rawBase
-    .replace(/\b(?:const|volatile|restrict|struct)\b/g, "")
+    .replace(/\b(?:const|volatile|restrict|struct|union)\b/g, "")
     .replace(/\s+/g, " ").trim();
   const unqualifiedBase = rawBase
     .replace(/\b(?:const|volatile|restrict|struct|enum|signed|unsigned)\b/g, "")

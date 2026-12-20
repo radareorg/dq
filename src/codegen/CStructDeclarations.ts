@@ -23,13 +23,15 @@ export function cStructDeclarations(
     if (!fields?.length || !identifier.test(name) || visiting.has(name)) {
       return false;
     }
+    const union = fields[0].union;
     visiting.add(name);
     const lines: string[] = [];
     let end = 0;
     for (const field of fields) {
       const shape = typeShape(field.type);
       if (
-        !shape || !identifier.test(field.name) || field.offset < end ||
+        !shape || !identifier.test(field.name) ||
+        (union ? field.offset !== 0 : field.offset < end) ||
         !Number.isSafeInteger(field.offset) ||
         !Number.isSafeInteger(field.size) ||
         field.size <= 0 || !/^[\w *]+$/.test(shape.text)
@@ -41,10 +43,13 @@ export function cStructDeclarations(
       ) return false;
       // Use the tag for pointer fields, including self-references.
       const type = shape.pointerDepth && layouts.has(base) &&
-          !/\bstruct\b/.test(shape.text)
+          !/\b(?:struct|union)\b/.test(shape.text)
         ? shape.text.replace(
           /\w+/g,
-          (word) => word === base ? `struct ${base}` : word,
+          (word) =>
+            word === base
+              ? `${layouts.get(base)?.[0]?.union ? "union" : "struct"} ${base}`
+              : word,
         )
         : shape.text;
       if (field.offset > end) {
@@ -54,7 +59,9 @@ export function cStructDeclarations(
       end = field.offset + field.size;
     }
     definitions.push(
-      `typedef struct ${name} {\n${lines.join("\n")}\n} ${name};`,
+      `typedef ${union ? "union" : "struct"} ${name} {\n${
+        lines.join("\n")
+      }\n} ${name};`,
     );
     emitted.add(name);
     return true;

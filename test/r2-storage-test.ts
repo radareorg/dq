@@ -9,12 +9,25 @@ function assert(ok: boolean, message: string) {
   if (!ok) throw Error(message);
 }
 const rows: Record<string, unknown> = {
-  avgj: [{ addr: 256, name: "point", type: "Point", size: 8 }, {
-    addr: 512,
-    name: "values",
-    type: "int[4]",
-    size: 16,
+  tuj: [{
+    name: "Word",
+    fields: [{ name: "byte", type: "char", offset: 0, size: 1 }, {
+      name: "i",
+      type: "int",
+      offset: 0,
+      size: 4,
+    }, { name: "f", type: "float", offset: 0, size: 4 }],
   }],
+  avgj: [
+    { addr: 1024, name: "word", type: "Word", size: 4 },
+    { addr: 256, name: "point", type: "Point", size: 8 },
+    {
+      addr: 512,
+      name: "values",
+      type: "int[4]",
+      size: 16,
+    },
+  ],
   tlj: {
     types: [{ "0x100": "int" }, { "0x300": "Point" }, { "bad": "Point" }],
   },
@@ -61,4 +74,12 @@ assert(
   load(524).toString() === "values[3]" &&
     !(load(513) instanceof ArrayAccessExpr) && !client.getGlobalContaining(528),
   "bounded aligned array access",
+);
+assert(
+  load(1024, 8).toString() === "word.byte",
+  "one union member matches the width",
+);
+assert(
+  !(load(1024) instanceof MemberAccessExpr),
+  "equal-width union alternatives remain ambiguous",
 );

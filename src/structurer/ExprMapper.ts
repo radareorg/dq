@@ -952,6 +952,7 @@ export class ExprMapper {
     const bits = mr.sizeUnit === "bytes" ? (mr.size ?? 0) * 8 : mr.size;
     const type = this.ctx.r2?.parseCType?.(global.type);
     const delta = addr - global.addr;
+    let union = false;
     if (
       bits && bits % 8 === 0 && delta >= 0 && delta + bits / 8 <= global.size
     ) {
@@ -970,6 +971,7 @@ export class ExprMapper {
       }
       const shape = typeShape(global.type);
       if (shape && !shape.pointerDepth && !shape.arraySuffix && !shape.scalar) {
+        union = !!this.structLayouts().get(shape.catalogBase)?.[0]?.union;
         const field = structAccess(
           base,
           shape.catalogBase,
@@ -982,7 +984,7 @@ export class ExprMapper {
       }
     }
     if (delta !== 0) return;
-    if (bits !== global.size * 8) {
+    if (union || bits !== global.size * 8) {
       const address = new UnaryExpr(
         range,
         UnaryOperator.AddressOf,
@@ -1377,7 +1379,10 @@ export class ExprMapper {
         continue;
       }
       // A read of the entire struct keeps the plain local (e.g. copying it).
-      if (offset === start && readBytes >= total) return undefined;
+      if (
+        offset === start && readBytes >= total &&
+        !layouts.get(structName)?.[0]?.union
+      ) return undefined;
       return structAccess(
         new VarRefExpr(range, fact.name, fact.type),
         structName,

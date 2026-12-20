@@ -51,12 +51,17 @@ export function structAccess(
   layouts: StructLayouts,
   arrow: boolean,
   accessBytes?: number,
+  depth = 0,
 ): ExprNode | undefined {
+  if (depth > 16) return;
   const fields = layouts.get(structName);
   if (!fields) return undefined;
-  const field = fields.find((f) =>
-    offset >= f.offset && offset < f.offset + f.size
-  );
+  const members = fields[0]?.union
+    ? fields.filter((f) => f.size === accessBytes)
+    : undefined;
+  if (members && members.length !== 1) return;
+  const field = members?.[0] ??
+    fields.find((f) => offset >= f.offset && offset < f.offset + f.size);
   if (!field) return undefined;
   const shape = typeShape(field.type);
   const member = new MemberAccessExpr(
@@ -77,7 +82,15 @@ export function structAccess(
   const fieldStruct = !shape?.pointerDepth && !shape?.arraySuffix &&
     shape?.catalogBase;
   if (fieldStruct && layouts.has(fieldStruct)) {
-    return structAccess(member, fieldStruct, sub, layouts, false, accessBytes);
+    return structAccess(
+      member,
+      fieldStruct,
+      sub,
+      layouts,
+      false,
+      accessBytes,
+      depth + 1,
+    );
   }
   if (accessBytes && accessBytes !== field.size) return undefined;
   return sub === 0 ? member : undefined;
