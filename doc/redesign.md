@@ -3024,3 +3024,7 @@ A partial ESIL parse lost a parameter because a nonempty string counted as a com
 ### REGION-1 · Reuse the overwrite proof after temporary propagation
 
 A third scan in AstFixup handled a full write over a narrower view. Use that storage rule in the same reverse traversal after temporary propagation and at the final cleanup boundary. Added full and partial write tests. Both placements remain because inlining creates new neighbors. Five focused suites pass.
+
+### REGION-1 · Discover frame locals during address rewriting
+
+Stack-address recovery was recursively rewriting arbitrary object fields and collecting all variable references again. Use the shared expression traversal, numeric offsets and operator IDs. Return just the names introduced during that walk for declaration recovery. A typed load retains its access width, and an offset at the frame boundary stays explicit. Four focused suites pass.

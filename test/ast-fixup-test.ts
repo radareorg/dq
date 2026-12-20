@@ -1365,3 +1365,40 @@ assert(
       list[4] === use && list[5] === last,
   );
 }
+
+{
+  const range: [number, number] = [4, 8];
+  const sp = new VarRefExpr(range, "top");
+  const frame = new BinaryExpr(
+    range,
+    BinaryOperator.Sub,
+    sp,
+    new ConstExpr(range, 16),
+  );
+  const address = (offset: number) =>
+    new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      frame,
+      new ConstExpr(range, offset),
+    );
+  const load = new MemExpr(range, address(8), TypeInfo.integer(8));
+  const outside = address(16);
+  const call = new CallExpr(range, "consume", [load, outside, address(8)]);
+  const names = new AstFixup().resolveStackAddresses(
+    [new ExprStmtNode(range, call)],
+    (name) => name === "top",
+    (offset) => "slot" + offset,
+  );
+  assert(
+    "frame address rewrite reports each new local once",
+    names.size === 1 && names.has("slot8"),
+  );
+  assert(
+    "a typed read and the first address beyond the frame survive",
+    call.args[0] === load && load.typeInfo?.size === 8 &&
+      load.expr instanceof UnaryExpr &&
+      load.expr.op === UnaryOperator.AddressOf && call.args[1] === outside &&
+      call.args[2] instanceof UnaryExpr,
+  );
+}

@@ -673,12 +673,16 @@ export class Structurer {
     this.trace("removeDeadFlagAssignments", fnNode.body.statements);
 
     // Ensure local declarations exist
-    this.astFixup.ensureLocalDeclarations(
-      fnNode.body.statements,
-      this.localVarMap,
-      (name) => this.localType(name, functionFacts),
-      new Set(sig.parameters.map((param) => param.name)),
-    );
+    const parameterNames = new Set(sig.parameters.map((param) => param.name));
+    const declareLocals = (body: AstNode[], refs?: ReadonlySet<string>) =>
+      this.astFixup.ensureLocalDeclarations(
+        body,
+        this.localVarMap,
+        (name) => this.localType(name, functionFacts),
+        parameterNames,
+        refs,
+      );
+    declareLocals(fnNode.body.statements);
 
     this.prologueFilter.foldCallResultsIntoAssignments(
       fnNode.body.statements,
@@ -776,17 +780,12 @@ export class Structurer {
       !customFrame && spVariables.size > 0 &&
       !this.currentInsts.some((inst) => isInlineSyscall(inst, this.arch))
     ) {
-      this.astFixup.resolveStackAddresses(
+      const added = this.astFixup.resolveStackAddresses(
         filtered,
         (name) => this.arch.isStackPointer(name),
         (offset) => spVariables.get(offset),
       );
-      this.astFixup.ensureLocalDeclarations(
-        filtered,
-        this.localVarMap,
-        (name) => this.localType(name, functionFacts),
-        new Set(sig.parameters.map((param) => param.name)),
-      );
+      if (added.size) declareLocals(filtered, added);
     }
     // Connect Swift @State getter calls to the field they read before the now
     // unread field copies are dropped by dead-code elimination. A generic

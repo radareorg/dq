@@ -515,99 +515,48 @@ export class AstFixup {
     });
   }
 
-  /**
-   * Name stack-object addresses. An `add x0, sp, 32` materializing the
-   * address of a frame object renders as raw pointer arithmetic; when the
-   * function's variable table has a slot at that exact sp offset, the
-   * arithmetic is that variable's address: `(sp + 32)` becomes `&var_20h`
-   * and `*(sp + 32)` becomes `var_20h`.
-   */
+  /** Replace stack addresses with &local. Keep the enclosing load or
+   * store and its access width intact. Report new names during this walk. */
   resolveStackAddresses(
     stmts: AstNode[],
     isStackPointer: (name: string) => boolean,
     variableAtOffset: (offset: number) => string | undefined,
-  ): void {
-    const rewrite = (node: any): any => {
-      if (!node || typeof node !== "object") return node;
-      if (Array.isArray(node)) {
-        for (let index = 0; index < node.length; index++) {
-          node[index] = rewrite(node[index]);
+  ): Set<string> {
+    const names = new Set<string>();
+    for (const stmt of stmts) {
+      rewriteExpressions(stmt, (node) => {
+        if (
+          !(node instanceof BinaryExpr) || node.op !== BinaryOperator.Add ||
+          !(node.right instanceof ConstExpr)
+        ) return node;
+        const offset = node.right.value;
+        if (
+          typeof offset !== "number" || !Number.isSafeInteger(offset) ||
+          offset < 0
+        ) return node;
+        let base = node.left;
+        // An entry-relative address (sp - frame) + K denotes a local
+        // only for K inside that frame.
+        if (
+          base instanceof BinaryExpr && base.op === BinaryOperator.Sub &&
+          base.right instanceof ConstExpr &&
+          typeof base.right.value === "number" &&
+          Number.isSafeInteger(base.right.value) && offset < base.right.value
+        ) base = base.left;
+        if (!(base instanceof VarRefExpr) || !isStackPointer(base.name)) {
+          return node;
         }
-        return node;
-      }
-      for (const key of Object.keys(node)) {
-        if (key === "integer" || key === "address") continue;
-        const value = (node as any)[key];
-        if (value && typeof value === "object") {
-          (node as any)[key] = rewrite(value);
-        }
-      }
-      if (node.kind === AstKind.Deref) {
-        const inner = (node as MemExpr).expr as any;
-        const name = this.stackVariableFor(
-          inner,
-          isStackPointer,
-          variableAtOffset,
+        const name = variableAtOffset(offset);
+        if (!name) return node;
+        names.add(name);
+        return new UnaryExpr(
+          node.addrRange,
+          UnaryOperator.AddressOf,
+          new VarRefExpr(node.addrRange, name),
         );
-        if (name) return new VarRefExpr(node.addrRange, name, node.typeInfo);
-        return node;
-      }
-      if (node.kind === AstKind.Binary) {
-        const name = this.stackVariableFor(
-          node,
-          isStackPointer,
-          variableAtOffset,
-        );
-        if (name) {
-          return new UnaryExpr(
-            node.addrRange,
-            UnaryOperator.AddressOf,
-            new VarRefExpr(node.addrRange, name),
-          );
-        }
-      }
-      return node;
-    };
-    rewrite(stmts);
-  }
-
-  /** The variable name for `sp + K` shapes, when a slot sits exactly at K. */
-  private stackVariableFor(
-    node: any,
-    isStackPointer: (name: string) => boolean,
-    variableAtOffset: (offset: number) => string | undefined,
-  ): string | undefined {
-    if (!node || node.kind !== AstKind.Binary) return undefined;
-    const binary = node as BinaryExpr;
-    if (String(binary.op) !== "+") return undefined;
-    if (binary.right?.kind !== AstKind.Const) return undefined;
-    const offset = (binary.right as any).value;
-    if (typeof offset !== "number" || offset < 0) return undefined;
-
-    // Direct form: `sp + K` against the post-prologue stack pointer.
-    if (binary.left?.kind === AstKind.VarRef) {
-      const base = (binary.left as VarRefExpr).name;
-      if (!isStackPointer(base)) return undefined;
-      return variableAtOffset(offset);
+      });
     }
-    // Entry-relative form after constant folding of the prologue
-    // adjustment: `(sp - F) + K` where F is the frame size. The variable
-    // table is post-prologue-relative, so the slot offset is K when the
-    // address stays inside the frame (K < F).
-    if (binary.left?.kind === AstKind.Binary) {
-      const inner = binary.left as BinaryExpr;
-      if (
-        String(inner.op) === "-" &&
-        inner.left?.kind === AstKind.VarRef &&
-        isStackPointer((inner.left as VarRefExpr).name) &&
-        inner.right?.kind === AstKind.Const &&
-        typeof (inner.right as any).value === "number" &&
-        offset < (inner.right as any).value
-      ) {
-        return variableAtOffset(offset);
-      }
-    }
-    return undefined;
+    return names;
   }
 
   /**
@@ -1548,6 +1497,7 @@ export class AstFixup {
     localVarMap: { values(): Iterable<string> },
     typeOf?: (name: string) => TypeInfo | undefined,
     excludedNames: ReadonlySet<string> = new Set(),
+    refs: ReadonlySet<string> = this.collectVarRefs(stmts),
   ): void {
     const existingDecls = new Set<string>();
     for (const s of stmts) {
@@ -1556,7 +1506,6 @@ export class AstFixup {
       }
     }
 
-    const refs = this.collectVarRefs(stmts);
     const localNames = new Set(Array.from(localVarMap.values()));
 
     for (const name of refs) {
@@ -1568,13 +1517,13 @@ export class AstFixup {
         // default for slots r2 has no type for.
         const fact = typeOf?.(name);
         const t = fact ?? TypeInfo.pointer(TypeInfo.integer(8));
-        const vd = new VariableDeclNode([0, 0], name, t as any, undefined);
+        const vd = new VariableDeclNode([0, 0], name, t, undefined);
         // r2 also reports auto-named stack/clobber slots as register-width
         // integers. Those are ABI display guesses, even though they came from
         // afvj; named/debug locals remain authoritative.
         const autoWidthFact = !!fact && isAutoNamedSlot(name) &&
           /^u?int(?:8|16|32|64|128)_t$/.test(fact.name);
-        if (!fact || autoWidthFact) (vd as any).weakType = true;
+        if (!fact || autoWidthFact) vd.weakType = true;
         stmts.unshift(vd);
         existingDecls.add(name);
       }
@@ -1617,7 +1566,7 @@ export class AstFixup {
       // Register-width types are a display default, not a recovered fact:
       // mark them so later type inference may refine them (e.g. a comparison
       // result to Bool) instead of treating the width as authoritative.
-      (vd as any).weakType = true;
+      vd.weakType = true;
       declarations.push(vd);
     }
     stmts.unshift(...declarations);
