@@ -3,24 +3,17 @@
 import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
-  BinaryOpExpression,
-  ConditionalEffectExpression,
-  ConditionalExpression,
-  ConversionExpression,
+  collectRegisterReads,
   instructionExprs,
   instructionHasStateBarrier,
-  IRExpression,
   IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
   isPlainValue,
-  MemoryExpression,
-  OpaqueValueExpression,
   RegisterExpression,
   SystemEffectExpression,
-  UnaryOpExpression,
   UnknownEffectExpression,
   walkIR,
 } from "../ir/IR.ts";
@@ -62,9 +55,7 @@ export class DeadCodeElimPass implements OptimizationPass {
     for (const block of fn.basicBlocks.values()) {
       for (const inst of block.instructions) {
         const effects = instructionExprs(inst);
-        for (const effect of effects) {
-          this.collectUses(effect, reads);
-        }
+        collectRegisterReads(inst, reads);
         // A throwing function can return an error even with a void result.
         if (inst.isReturn()) {
           const error = this.arch.errorRegisterName();
@@ -117,7 +108,8 @@ export class DeadCodeElimPass implements OptimizationPass {
             if (operand instanceof IRRegister) {
               reads.add(operand.name);
             } else if (operand instanceof IRMemoryRef) {
-              this.collectMemoryUses(operand, reads);
+              if (operand.base) reads.add(operand.base.name);
+              if (operand.index) reads.add(operand.index.name);
             }
           }
         }
@@ -138,71 +130,11 @@ export class DeadCodeElimPass implements OptimizationPass {
     }
   }
 
-  private collectUses(
-    expr: IRExpression | undefined,
-    reads: Set<string>,
-  ): void {
-    if (!expr) return;
-    if (expr instanceof RegisterExpression) {
-      reads.add(expr.register.name);
-      return;
-    }
-    if (expr instanceof AssignExpression) {
-      this.collectUses(expr.src, reads);
-      this.collectLocationUses(expr.dst, reads);
-    } else if (expr instanceof UnaryOpExpression) {
-      this.collectUses(expr.operand, reads);
-    } else if (expr instanceof BinaryOpExpression) {
-      this.collectUses(expr.left, reads);
-      this.collectUses(expr.right, reads);
-    } else if (expr instanceof ConditionalExpression) {
-      this.collectUses(expr.condition, reads);
-      this.collectUses(expr.whenTrue, reads);
-      this.collectUses(expr.whenFalse, reads);
-    } else if (expr instanceof ConditionalEffectExpression) {
-      this.collectUses(expr.condition, reads);
-      for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
-        this.collectUses(effect, reads);
-      }
-    } else if (expr instanceof ConversionExpression) {
-      this.collectUses(expr.value, reads);
-      this.collectUses(expr.size, reads);
-    } else if (
-      expr instanceof OpaqueValueExpression ||
-      expr instanceof SystemEffectExpression
-    ) {
-      for (const operand of expr.operands) this.collectUses(operand, reads);
-    } else if (expr instanceof MemoryExpression) {
-      this.collectMemoryUses(expr.memref, reads);
-    }
-  }
-
-  private collectLocationUses(
-    location: IRExpression,
-    reads: Set<string>,
-  ): void {
-    if (location instanceof MemoryExpression) {
-      this.collectMemoryUses(location.memref, reads);
-    } else if (location instanceof IRMemoryRef) {
-      this.collectMemoryUses(location, reads);
-    }
-  }
-
-  private collectMemoryUses(
-    memory: IRMemoryRef,
-    reads: Set<string>,
-  ): void {
-    for (const register of [memory.base, memory.index]) {
-      if (!register) continue;
-      reads.add(register.name);
-    }
-  }
-
   private isUsed(inst: IRInstruction, reads: Set<string>): boolean {
     if (
       inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Jmp ||
       inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Call ||
-      inst.setsFlags || inst.unlifted?.length ||
+      inst.setsFlags || inst.flagResult || inst.unlifted?.length ||
       instructionHasStateBarrier(inst)
     ) {
       return true; // Control flow

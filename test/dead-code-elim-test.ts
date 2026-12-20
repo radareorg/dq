@@ -3,6 +3,8 @@ import {
   AssignExpression,
   ConditionalEffectExpression,
   ConstantExpression,
+  ConversionExpression,
+  expressionHasStateBarrier,
   IRConstant,
   IRExpression,
   IRFunction,
@@ -13,6 +15,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  someRegisterRead,
   TypeInfo,
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
@@ -345,5 +348,39 @@ assert(
   assert(
     "DCE uses the same overlap rule for shifted reads",
     eliminate([value, read], arch).includes(value),
+  );
+}
+
+{
+  const producer = instruction(4, [definition("r8", constant(1))]);
+  const consumer = instruction(8, [definition("r9", constant(0))]);
+  consumer.flagResult = new ConversionExpression(
+    "extend",
+    constant(1),
+    reg("r8"),
+  );
+  assert(
+    "implicit flag inputs keep conversion widths live",
+    eliminate([producer, consumer]).length === 2,
+  );
+  const reads: string[] = [];
+  someRegisterRead(
+    definition(
+      "r2",
+      new MemoryExpression(
+        new IRMemoryRef(reg("r3").register, 0, reg("r4").register),
+      ),
+    ),
+    (r) => {
+      reads.push(r.name);
+      return false;
+    },
+  );
+  assert("only the address registers are inputs", reads.join() === "r3,r4");
+  assert(
+    "nested unknowns block propagation",
+    expressionHasStateBarrier(
+      definition("r1", new UnknownEffectExpression("unsupported")),
+    ),
   );
 }

@@ -3559,3 +3559,11 @@ Use the same reaching definition and block boundary for selector slots and
 global addresses. Scanned arguments carry their defining instruction.
 A missing point, clobber, partial read or store cannot justify substituting
 a selector string. Hardware register metadata takes precedence.
+
+### Share IR reads and effect traversal
+
+Loop recovery and dead code elimination now collect register inputs with
+the same expression walk. Include store addresses, conversion widths,
+sampled callees and flag results. Keep register destinations out of the
+read set. Search nested expressions for device reads and state barriers
+with the same walker. A device store alone does not count as a read.

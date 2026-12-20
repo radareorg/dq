@@ -861,45 +861,19 @@ export function storeReference(
 
 /** A device read is an observable operation even if its value is unused. */
 export function expressionHasHardwareRead(expr: IRExpression): boolean {
-  if (expr instanceof MemoryExpression) return !!expr.memref.hardwareRegister;
-  if (expr instanceof BinaryOpExpression) {
-    return expressionHasHardwareRead(expr.left) ||
-      expressionHasHardwareRead(expr.right);
-  }
-  if (expr instanceof UnaryOpExpression) {
-    return expressionHasHardwareRead(expr.operand);
-  }
-  if (expr instanceof AssignExpression) {
-    return expressionHasHardwareRead(expr.src);
-  }
-  if (expr instanceof ConversionExpression) {
-    return expressionHasHardwareRead(expr.value);
-  }
-  if (expr instanceof ConditionalExpression) {
-    return [expr.condition, expr.whenTrue, expr.whenFalse].some(
-      expressionHasHardwareRead,
-    );
-  }
-  if (expr instanceof ConditionalEffectExpression) {
-    return [expr.condition, ...expr.whenTrue, ...expr.whenFalse].some(
-      expressionHasHardwareRead,
-    );
-  }
-  if (expr instanceof OpaqueValueExpression) {
-    return expr.operands.some(expressionHasHardwareRead);
-  }
-  return false;
+  return someIRExpression(
+    expr,
+    (node, destination) =>
+      !destination && !!memoryReference(node)?.hardwareRegister,
+  );
 }
 
 /** True when an expression contains semantics that were not lifted. */
 export function expressionHasUnknownEffect(expr: IRExpression): boolean {
-  if (expr instanceof UnknownEffectExpression) return true;
-  if (expr instanceof ConditionalEffectExpression) {
-    return [...expr.whenTrue, ...expr.whenFalse].some(
-      expressionHasUnknownEffect,
-    );
-  }
-  return false;
+  return someIRExpression(
+    expr,
+    (node) => node instanceof UnknownEffectExpression,
+  );
 }
 
 /** True when an instruction must be treated as an opaque state barrier. */
@@ -909,10 +883,12 @@ export function instructionHasUnknownEffect(inst: IRInstruction): boolean {
 
 /** Known system operations and unknown effects both constrain state propagation. */
 export function expressionHasStateBarrier(expr: IRExpression): boolean {
-  return expr instanceof SystemEffectExpression ||
-    expressionHasUnknownEffect(expr) ||
-    expr instanceof ConditionalEffectExpression &&
-      [...expr.whenTrue, ...expr.whenFalse].some(expressionHasStateBarrier);
+  return someIRExpression(
+    expr,
+    (node) =>
+      node instanceof SystemEffectExpression ||
+      node instanceof UnknownEffectExpression,
+  );
 }
 
 export function instructionHasStateBarrier(inst: IRInstruction): boolean {
@@ -951,13 +927,46 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
   });
 }
 
+/** Register destinations are writes. A store still reads its address. */
+export function someRegisterRead(
+  expr: IRExpression,
+  test: (reg: IRRegister) => boolean,
+): boolean {
+  return someIRExpression(expr, (node, destination) => {
+    if (node instanceof RegisterExpression) {
+      return !destination && test(node.register);
+    }
+    const ref =
+      node instanceof AssignExpression && node.dst instanceof IRMemoryRef
+        ? node.dst
+        : memoryReference(node);
+    return !!ref &&
+      (!!ref.base && test(ref.base) || !!ref.index && test(ref.index));
+  });
+}
+
+/** Explicit inputs shared by loop recovery and dead code elimination. */
+export function collectRegisterReads(
+  inst: IRInstruction,
+  reads: Set<string>,
+): void {
+  const add = (reg: IRRegister) => {
+    reads.add(reg.name);
+    return false;
+  };
+  for (const effect of instructionExprs(inst)) someRegisterRead(effect, add);
+  if (inst.flagResult) someRegisterRead(inst.flagResult, add);
+  if (inst.sampledCallee) someRegisterRead(inst.sampledCallee, add);
+}
+
 /** Preorder search. Return the match directly through the recursion so
  * callers need neither a mutable visitor flag nor a second tree walk. */
 export function someIRExpression(
   expr: IRExpression,
-  test: (value: IRExpression) => boolean,
+  test: (value: IRExpression, destination?: boolean) => boolean,
+  destination = false,
 ): boolean {
-  if (test(expr)) return true;
+  if (test(expr, destination)) return true;
   if (expr instanceof UnaryOpExpression) {
     return someIRExpression(expr.operand, test);
   }
@@ -967,7 +976,7 @@ export function someIRExpression(
   }
   if (expr instanceof AssignExpression) {
     return expr.dst instanceof IRExpression &&
-        someIRExpression(expr.dst, test) ||
+        someIRExpression(expr.dst, test, true) ||
       someIRExpression(expr.src, test);
   }
   if (expr instanceof ConditionalExpression) {

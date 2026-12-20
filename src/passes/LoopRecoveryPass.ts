@@ -6,9 +6,8 @@ import {
   AssignExpression,
   BinaryOpExpression,
   branchTarget,
+  collectRegisterReads,
   ConditionalEffectExpression,
-  ConditionalExpression,
-  ConversionExpression,
   expressionHasHardwareRead,
   hasFixedBaseOffset,
   instructionExprs,
@@ -21,11 +20,9 @@ import {
   IROpcode,
   IRRegister,
   MemoryExpression,
-  OpaqueValueExpression,
   RegisterExpression,
   storeFromOperands,
   storeReference,
-  UnaryOpExpression,
 } from "../ir/IR.ts";
 import {
   mayAlias,
@@ -589,37 +586,7 @@ export class LoopRecoveryPass {
   /** Names of every register an instruction reads (operands and effects). */
   private registerReads(inst: IRInstruction): Set<string> {
     const reads = new Set<string>();
-    const visit = (expr: IRExpression | undefined): void => {
-      if (!expr) return;
-      if (expr instanceof RegisterExpression) {
-        reads.add(expr.register.name);
-      } else if (expr instanceof AssignExpression) {
-        visit(expr.src);
-        if (!(expr.dst instanceof RegisterExpression)) visit(expr.dst);
-      } else if (expr instanceof BinaryOpExpression) {
-        visit(expr.left);
-        visit(expr.right);
-      } else if (expr instanceof UnaryOpExpression) {
-        visit(expr.operand);
-      } else if (expr instanceof ConditionalEffectExpression) {
-        visit(expr.condition);
-        for (const effect of [...expr.whenTrue, ...expr.whenFalse]) {
-          visit(effect);
-        }
-      } else if (expr instanceof ConditionalExpression) {
-        visit(expr.condition);
-        visit(expr.whenTrue);
-        visit(expr.whenFalse);
-      } else if (expr instanceof ConversionExpression) {
-        visit(expr.value);
-      } else if (expr instanceof OpaqueValueExpression) {
-        for (const operand of expr.operands) visit(operand);
-      } else if (expr instanceof MemoryExpression) {
-        if (expr.memref.base) reads.add(expr.memref.base.name);
-        if (expr.memref.index) reads.add(expr.memref.index.name);
-      }
-    };
-    for (const expr of instructionExprs(inst)) visit(expr);
+    collectRegisterReads(inst, reads);
     if (inst.opcode === IROpcode.CJmp) {
       for (const operand of inst.operands) {
         if (operand instanceof IRRegister) reads.add(operand.name);
