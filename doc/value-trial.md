@@ -1,8 +1,10 @@
 # Register value trials · 2026-12-21
 
-**Keep the current pass in production.** For an isolated join, try its
-existing block exits first. For repeated distant reads, the first candidate
-is a per-block write index. Block arguments earned no additional correct
+**Keep the current pass in production.** The [production follow-up](#production-follow-up)
+applies the local optimizations measured after this trial.
+
+For an isolated join, try the existing block exits first. For repeated
+distant reads, reuse the interval already checked by the local scan. Block arguments earned no additional correct
 answers in this trial. There is no demonstrated reason to pay for a second
 analysis on every decompilation.
 
@@ -45,7 +47,7 @@ The common worklist in [demand.ts](../test/value-trial/demand.ts) is 37
 lines. Counts are physical lines at `2ff0454`, excluding the common harness
 and shared imports where a file contains several alternatives. They measure
 prototype size. The trial added 926 lines under `test/value-trial`, including
-fixtures, controls and profiling. **Production delta is zero.** No production
+fixtures, controls and profiling. **Production delta for the original experiment was zero.** No production
 scan can be deleted on this evidence. A genuine reduction counts lines added
 minus lines actually removed, including adapters, invalidation and fallbacks.
 Track test and documentation size separately. Never credit a hypothetical
@@ -121,9 +123,8 @@ predecessor with an unchanged prefix, regardless of actual arity.
 
 Direct gets exclude map iteration and bulk visitors. The call scan is a
 separate measurement. A canonical key returned the identical expression
-or absence for **198 of 198** call lookups. Test this smaller simplification
-next against shifted aliases, partial writes, noncanonical script maps and
-conflicting entries before replacing a scan. Public map counts alone cannot
+or absence for **198 of 198** call lookups. The follow-up tests shifted
+aliases, partial writes, noncanonical script maps and conflicting entries. Public map counts alone cannot
 justify removing snapshots. On ls the primary pass took 413 ms, lifting
 431 ms, remaining pipeline work including instrumentation 3271 ms and
 rendering 26 ms. Profiling adds work and requests exits. Use the uninstrumented
@@ -197,3 +198,44 @@ Reopen the choice on an application where a lost correlation causes a wrong
 argument or condition. Record actual backward distances and repeated visits.
 Require the same behavior and ordered effects, then compare source quality,
 tail latency, peak memory per reader and net production lines removed.
+
+## Production follow-up
+
+The new **I** reader in [the harness](../test/value-trial/demand.ts) uses
+the same local query as S. It remembers the last successful write or entry
+interval per register spelling after a long scan. The cutoff of 16 is a
+heuristic. No map is allocated for short scans. A read inside the interval
+uses the previous result. A later read checks the intervening suffix for
+writes, clobbers and control transfers before extending the interval.
+Blocked reads never extend it. A new analysis or mapper context starts
+fresh. No incoming tuples or experimental graph nodes enter production.
+
+In the 256-instruction distant-read fixture at `03b362b`, I answered the
+same tuple queries as S. Median microseconds include reader construction.
+Run the benchmark with `globalThis.trialCase = "distant"` before the bundle
+to isolate this workload. The near-read control uses `"long"`.
+
+| Runtime | First read S | First read I | 128 reads S | 128 reads I |
+| --- | ---: | ---: | ---: | ---: |
+| QuickJS | 965 | 977 | 174015 | 4013 |
+| JavaScriptCore | 28 | 25 | 1463 | 64 |
+
+On JavaScriptCore the near-read control took 99 µs for 128 reads with
+either reader. These are query costs. Whole-function speedups depend on
+how many distant reads recur in each phase.
+
+[Register tests](../test/register-definition-test.ts) compare both query
+orders against fresh scans, exercise overlapping writes, calls and block
+boundaries, and count instruction visits on repeated reads. The alias lookup
+checks the target's register group directly. A map containing multiple
+matching non-null views retains insertion order. Recovered argument maps
+continue to prefer the exact spelling.
+
+The five production files changed by `e3c0c80`, `3d3fbe7`, `03b362b` and
+`60e91f2` gained 156 lines and lost 193, **37 fewer production lines**.
+This includes the index and its consumers, the shared entry check, the
+simpler Objective-C copy and spill walk, and shared expression traversal.
+Tests and benchmark code grew by 126 lines net. Two isolated full CFabric
+builds used `d36a4b6` as the base, with only those five source files
+replaced for the second build. Parsed `pdqj` output matched for pair,
+roundtrip C and ls at main, with 13, 49 and 770 source lines respectively.

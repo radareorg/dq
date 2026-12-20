@@ -162,10 +162,9 @@ The [value representation RFC](astrfc.md#migration) compares the current
 fixed-point pass, demand-driven block summaries and pruned register SSA.
 The [first comparison](value-trial.md) found the same tuple recovery with
 local scans, indexed writes and demanded block arguments. Indexing paid
-off for repeated distant reads. Keep the current pass until a production
-consumer benefits. Count net lines removed after adapters and fallback
-paths, and report experiment code separately. FACTS-1 uses the existing CFG
-independently of this choice.
+off for repeated distant reads. The [production follow-up](value-trial.md#production-follow-up)
+keeps the existing pass and reuses long scans in call and instruction
+recovery. FACTS-1 uses the existing CFG independently of this choice.
 
 Four independent concepts should exist.
 
@@ -280,6 +279,18 @@ prove safe statement removal separate. They consume multiple definitions
 and need evidence about intervening uses. Share storage and effect checks
 instead of adding a general value service. A migration should delete the
 old scan and exercise its previous acceptance and rejection cases.
+Require a net reduction in production lines across the completed migration,
+including adapters, fallbacks and cache management. Report tests and
+benchmarks separately. Preserve correctness even when it costs lines.
+
+For repeated local reads, bind one `registerWriteIndex` to an immutable
+instruction list, architecture and traversal policy. Discard it on a new
+analysis or mapping context. Each register spelling retains at most one
+long interval. The next lookup checks intervening instructions before
+reusing a result. Single reads can keep using `registerDefinitionBefore`.
+For values already in a register map, use `ArchModel.registerValue` to
+probe matching storage views. Conflicting script aliases retain their
+original map order.
 
 ### Global variable declarations
 
