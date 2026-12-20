@@ -1,0 +1,82 @@
+#!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
+// Replay into a new analysis of the same instruction bytes.
+const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+async function run(bytes: string, ...commands: string[]) {
+  const result = await new Deno.Command(Deno.env.get("R2") || "r2", {
+    args: [
+      "-NN",
+      "-q",
+      "-a",
+      "x86",
+      "-b",
+      "64",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-c",
+      "wx " + bytes + ";af",
+      ...commands.flatMap((c) => ["-c", c]),
+      "malloc://512",
+    ],
+    signal: AbortSignal.timeout(30000),
+  }).output();
+  const out = new TextDecoder().decode(result.stdout);
+  const err = new TextDecoder().decode(result.stderr);
+  if (!result.success || /ERROR:/.test(err)) throw Error(err + "\n" + out);
+  return out;
+}
+async function replay(bytes: string, setup: string, inspect: string) {
+  const script = await run(bytes, setup, "pdq*");
+  const file = await Deno.makeTempFile({ suffix: ".r2" });
+  try {
+    await Deno.writeTextFile(file, script);
+    return await run(bytes, ". " + file, inspect);
+  } finally {
+    await Deno.remove(file);
+  }
+}
+const read = "8b05fe000000c3";
+const point = '"td struct Point { int x; int y; };"';
+const linked = await run(
+  read,
+  point,
+  "tl Point = 0x100",
+  "pdq*",
+  "avgj",
+  "pdqe.export.analysis=true",
+  "pdqe.export=false",
+  "pdq",
+  "avgj",
+  "pdqe.export=true",
+  "pdq",
+  "pdq",
+  "avgj",
+);
+if (
+  linked.match(/^\[\]$/gm)?.length !== 2 ||
+  linked.match(/"name":"global_100"/g)?.length !== 1 ||
+  !linked.includes("return global_100.y;")
+) throw Error(linked);
+const restored = await replay(
+  read,
+  point + " ;avg Point point @ 0x100",
+  "avgj;pdq",
+);
+if (!restored.includes("return point.y;")) throw Error(restored);
+const union = await replay(
+  "8b05fa000000c3",
+  '"td union Word { int i; char b; };" ;avg Word word @ 0x100',
+  "pdq",
+);
+if (!union.includes("return word.i;")) throw Error(union);
+const color = await replay(
+  "b802000000c3",
+  '"td enum Color { Red=1, Blue=2 };" ;ahie Color;ahr 2;ahF 32',
+  "ahj;pdq",
+);
+if (
+  !color.includes("return Blue;") || !color.includes('"ret":2') ||
+  !color.includes('"stackframe":32')
+) throw Error(color);
+console.log("PASS analysis replay, export gates and repeated export");

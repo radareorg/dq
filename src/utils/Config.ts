@@ -45,6 +45,7 @@ export class Config {
     "inline.gotos": 5,
     "gotos": "auto",
     "export": true,
+    "export.analysis": false,
     "output.format": "plain", // plain|json|offset|chelpers
   };
   // Possible values per key, shown by `pdqe.key=?` (r2 `e` semantics).
@@ -86,6 +87,7 @@ export class Config {
     "inline": ["true", "false"],
     "gotos": ["auto", "true", "false"],
     "export": ["true", "false"],
+    "export.analysis": ["true", "false"],
     "output.format": ["plain", "json", "offset", "chelpers"],
   };
   private listeners: Array<(key: string, value: ConfigValue) => void> = [];

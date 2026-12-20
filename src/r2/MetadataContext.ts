@@ -152,6 +152,7 @@ class MetadataCache {
   }>;
   demangleCache = new Map<string, string | null>();
   nameCache = new Map<number, string | null>();
+  typeLinks?: Map<number, string>;
   globalRanges?: GlobalVariableInfo[];
   globals?: Map<number, GlobalVariableInfo>;
   flagCache = new Map<number, FlagInfo | null>();

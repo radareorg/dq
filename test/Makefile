@@ -38,6 +38,7 @@ roundtrip: check-r2
 	@R2="$(R2)" CC="$(CC)" CXX="$(CXX)" SWIFTC="$(SWIFTC)" GO="$(GO)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-roundtrip.ts $(ROUNDTRIP)
 
 attributes-runtime: check-r2
+	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-analysis-export.ts
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-function-attributes.ts
 
 inline-runtime: check-r2

@@ -4197,30 +4197,60 @@ export class Radare2Client implements Radare2Interface {
     return this.cache.globals.get(addr);
   }
 
+  getTypeLinks(): ReadonlyMap<number, string> {
+    if (this.cache.typeLinks) return this.cache.typeLinks;
+    const types = new Map<number, string>();
+    this.cache.typeLinks = types;
+    try {
+      const links = this.cmdJson("tlj")?.types;
+      for (const link of Array.isArray(links) ? links : []) {
+        if (!link || typeof link !== "object") continue;
+        for (const [key, type] of Object.entries(link)) {
+          if (
+            /^0x[0-9a-f]+$/i.test(key) && isAddress(Number(key)) &&
+            typeof type === "string"
+          ) {
+            types.set(Number(key), type);
+          }
+        }
+      }
+    } catch (e) {
+      this.log.debug(`tlj unavailable: ${e}`);
+    }
+    return types;
+  }
+
+  /** Exact, sized data objects only. A section or a nearby flag is insufficient. */
+  writableObjectName(addr: number, size: number): string | undefined {
+    if (!isReadRange(addr, size)) return;
+    const sections = this.cmdJson("iSj");
+    if (
+      !Array.isArray(sections) ||
+      !sections.some((s) =>
+        typeof s?.perm === "string" && s.perm.includes("w") &&
+        !s.perm.includes("x") &&
+        isReadRange(s.vaddr, s.vsize ?? s.size) && addr >= s.vaddr &&
+        addr - s.vaddr <= (s.vsize ?? s.size) - size
+      )
+    ) return;
+    const symbol = this.symbolAt(addr);
+    return symbol?.vaddr === addr && symbol.size === size
+      ? symbol.name
+      : undefined;
+  }
+
   getGlobalContaining(addr: number): GlobalVariableInfo | undefined {
     if (!isAddress(addr)) return;
     const exact = this.getGlobalAt(addr);
     if (exact) return exact;
     if (!this.cache.globalRanges) {
       const ranges = new Map(this.cache.globals);
-      // tlj links storage to a type even when there is no avg declaration.
-      try {
-        const links = this.cmdJson("tlj")?.types;
-        for (const link of Array.isArray(links) ? links : []) {
-          if (!link || typeof link !== "object") continue;
-          for (const [key, type] of Object.entries(link)) {
-            if (!/^0x[0-9a-f]+$/i.test(key) || typeof type !== "string") {
-              continue;
-            }
-            const base = Number(key);
-            if (!isAddress(base) || ranges.has(base)) continue;
-            const size = (this.parseCType(type)?.size ?? 0) / 8;
-            if (!isReadRange(base, size)) continue;
-            ranges.set(base, { addr: base, type, size, name: "" });
-          }
+      for (const [base, type] of this.getTypeLinks()) {
+        if (ranges.has(base)) continue;
+        const size = (this.parseCType(type)?.size ?? 0) / 8;
+        if (isReadRange(base, size)) {
+          ranges.set(base, { addr: base, type, size, name: "" });
         }
-      } catch (e) {
-        this.log.debug(`tlj unavailable: ${e}`);
       }
       this.cache.globalRanges = [...ranges.values()].sort((a, b) =>
         a.addr - b.addr

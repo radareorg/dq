@@ -4,6 +4,7 @@ import type { RenderedSource } from "./codegen/codegen.ts";
 import type { R2Pipe } from "./r2pipe.ts";
 import { Radare2Client } from "./r2/Radare2Client.ts";
 import { assemblyView } from "./codegen/AssemblyView.ts";
+import { analysisCommands } from "./export/AnalysisExport.ts";
 import { R2Exporter } from "./export/r2export.ts";
 import { Logger } from "./utils/Logger.ts";
 import { GlobalConfig } from "./utils/Config.ts";
@@ -19,6 +20,7 @@ interface DecompilerOptions extends RenderOptions {
   showOffset?: boolean;
   showAssembly?: boolean;
   useJsonFormat?: boolean;
+  replayAnalysis?: boolean;
   script?: ScriptSession;
 }
 
@@ -93,6 +95,12 @@ function decompileOne(
     language: lang,
     diagnostics,
   } = result;
+  if (options.replayAnalysis) {
+    for (const command of analysisCommands(r2Client, irFn, true)) {
+      r2.log(command);
+    }
+    return;
+  }
   const custom = options.script?.render(result);
   const shouldExport = options.script
     ? options.script.api.exportMetadata === true
@@ -183,7 +191,13 @@ function exportIfEnabled(
   client: Radare2Client,
   enabled: boolean,
 ): void {
-  if (enabled) new R2Exporter(client).exportFunction(result.ast);
+  if (!enabled) return;
+  new R2Exporter(client).exportFunction(result.ast);
+  if (GlobalConfig.getBoolean("export.analysis") === true) {
+    for (const command of analysisCommands(client, result.ir, false)) {
+      client.cmd(command);
+    }
+  }
 }
 
 /**
@@ -232,6 +246,9 @@ export function pdq(arg: string): boolean {
           `Decompiling ${numInstructions} instructions (not yet implemented)`,
         );
         break;
+      case "*":
+        decompileTargets(target, { replayAnalysis: true });
+        break;
       case "c":
         decompileTargets(target, { includes: true });
         break;
@@ -275,9 +292,15 @@ export function pdq(arg: string): boolean {
         break;
       case "?":
         r2.log(
-          "Usage: pdq[?acojlev] - r2dq, the ESIL-based decompiler for radare2",
+          "Usage: pdq[?*acojlev] - r2dq, the ESIL-based decompiler for radare2",
         );
         r2.log("pdq            : decompile current function");
+        r2.log(
+          "pdq* [target]  : print analysis commands for replay without exporting",
+        );
+        r2.log(
+          "pdqe.export.analysis=true : fill missing analysis metadata during export",
+        );
         r2.log(
           "pdqa [target]  : show assembly and decompiled code side by side",
         );
