@@ -1,10 +1,17 @@
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { splitCatchSelectorDispatch } from "../src/semantics/CPlusPlus.ts";
 import { ExceptionSynthesizer } from "../src/structurer/ExceptionSynthesizer.ts";
 import {
   AssignmentNode,
   AstKind,
+  type AstNode,
+  BinaryExpr,
+  BlockNode,
   CallExpr,
+  ConstExpr,
   ExprStmtNode,
   GotoNode,
+  IfNode,
   ReturnNode,
   ThrowNode,
   TryNode,
@@ -17,7 +24,7 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-const statements = [
+const statements: AstNode[] = [
   new AssignmentNode(
     [0x110, 0x114],
     new VarRefExpr([0x110, 0x114], "r4"),
@@ -42,7 +49,7 @@ const statements = [
   ),
 ];
 const jump = new IRInstruction(0x114, 0x116, IROpcode.Jmp, []);
-(jump as any).jump = 0x130;
+jump.jump = 0x130;
 new ExceptionSynthesizer().synthesize(
   statements,
   [{ index: 0, from: 0x110, to: 0x114, handler: 0x116, filter: 0 }],
@@ -66,7 +73,7 @@ assert(
   statements[1].addrRange[0] === 0x130,
 );
 
-const terminalStatements = [
+const terminalStatements: AstNode[] = [
   new ExprStmtNode(
     [0x210, 0x214],
     new CallExpr([0x210, 0x214], "work", []),
@@ -92,7 +99,7 @@ const terminalStatements = [
   ),
 ];
 const thrown = new IRInstruction(0x21a, 0x21c, IROpcode.Invalid, []);
-(thrown as any).mnemonic = "throw";
+thrown.mnemonic = "throw";
 new ExceptionSynthesizer().synthesize(
   terminalStatements,
   [{ index: 1, from: 0x210, to: 0x214, handler: 0x216, filter: 0 }],
@@ -112,7 +119,7 @@ assert(
   (terminalStatements[0] as TryNode).tryBlock.statements.length === 3,
 );
 
-const nestedFrameStatements = [
+const nestedFrameStatements: AstNode[] = [
   new ExprStmtNode(
     [0x310, 0x314],
     new CallExpr([0x310, 0x314], "work", []),
@@ -142,9 +149,9 @@ const nestedFrameStatements = [
   ),
 ];
 const sourceThrow = new IRInstruction(0x31a, 0x31c, IROpcode.Invalid, []);
-(sourceThrow as any).mnemonic = "throw";
+sourceThrow.mnemonic = "throw";
 const frameThrow = new IRInstruction(0x31e, 0x320, IROpcode.Invalid, []);
-(frameThrow as any).mnemonic = "throw";
+frameThrow.mnemonic = "throw";
 new ExceptionSynthesizer().synthesize(
   nestedFrameStatements,
   [
@@ -166,7 +173,7 @@ assert(
     (nestedFrameStatements[0] as TryNode).catchBlock?.statements.length === 2,
 );
 
-const typedStatements = [
+const typedStatements: AstNode[] = [
   new ExprStmtNode(
     [0x410, 0x414],
     new CallExpr([0x410, 0x414], "may_throw", []),
@@ -201,4 +208,42 @@ assert(
     typedNode.catchClauses[0]?.kind === "catch" &&
     typedNode.catchClauses[0]?.typeFilter === 1 &&
     typedNode.catchClauses[0]?.type === "std::invalid_argument",
+);
+
+const padRange: [number, number] = [20, 24];
+const dispatch = new IfNode(
+  padRange,
+  new BinaryExpr(
+    padRange,
+    BinaryOperator.Eq,
+    new VarRefExpr(padRange, "selector"),
+    new ConstExpr(padRange, 1),
+  ),
+  new BlockNode(padRange, [new ReturnNode(padRange)]),
+);
+const regions: AstNode[] = [
+  new ReturnNode([10, 12]),
+  new GotoNode([12, 14], 24),
+  dispatch,
+  new ReturnNode([30, 32]),
+  new ReturnNode([40, 42]),
+];
+new ExceptionSynthesizer().synthesize(
+  regions,
+  [[10, 20], [30, 20], [40, 28]].flatMap(([from, handler], index) => {
+    const region = { index, from, to: from + 2, handler, filter: 1 };
+    return [{ ...region, typeFilter: 1, type: "Error" }, {
+      ...region,
+      catchAll: true,
+    }];
+  }),
+  [],
+  false,
+);
+splitCatchSelectorDispatch(new BlockNode([10, 42], regions));
+const [owner, shared, unrelated] = regions as TryNode[];
+assert(
+  "shared catch dispatch requires the same handler even with identical clauses",
+  !!owner.catchClauses[0].body && !!shared.catchClauses[0].body &&
+    !unrelated.catchClauses[0].body,
 );

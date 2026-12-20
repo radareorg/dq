@@ -12,6 +12,8 @@ import { childStatementLists } from "../ast/AstTraversal.ts";
 import type { IRExceptionHandler, IRInstruction } from "../ir/IR.ts";
 import { Logger } from "../utils/Logger.ts";
 
+type Region = IRExceptionHandler & { clauses: TryNode["catchClauses"] };
+
 /** Reconstruct structured catch regions from standard r2 bin metadata. */
 export class ExceptionSynthesizer {
   private log = new Logger("ExceptionSynthesizer");
@@ -25,7 +27,7 @@ export class ExceptionSynthesizer {
     // emits an enclosing catch/rethrow frame for a source-level try/catch, so
     // the same protected range can legitimately name more than one target.
     // Group by target instead of discarding those repeated ranges.
-    const grouped = new Map<string, IRExceptionHandler>();
+    const grouped = new Map<string, Region>();
     for (const handler of handlers) {
       const key = groupSharedTargets
         ? String(handler.handler)
@@ -34,12 +36,12 @@ export class ExceptionSynthesizer {
       if (existing) {
         existing.from = Math.min(existing.from, handler.from);
         existing.to = Math.max(existing.to, handler.to);
-        const clauses = ((existing as any).clauses ||= [
-          this.clauseFromHandler(existing),
-        ]);
-        clauses.push(this.clauseFromHandler(handler));
+        existing.clauses.push(this.clauseFromHandler(handler));
       } else {
-        grouped.set(key, { ...handler });
+        grouped.set(key, {
+          ...handler,
+          clauses: [this.clauseFromHandler(handler)],
+        });
       }
     }
 
@@ -57,7 +59,7 @@ export class ExceptionSynthesizer {
 
   private synthesizeRegion(
     statements: AstNode[],
-    handler: IRExceptionHandler,
+    handler: Region,
     instructions: readonly IRInstruction[],
   ): boolean {
     for (const statement of statements) {
@@ -147,9 +149,9 @@ export class ExceptionSynthesizer {
       catchVariable,
       new BlockNode([handler.handler, join], catchStatements),
       undefined,
-      (handler as any).clauses || [this.clauseFromHandler(handler)],
+      handler.clauses,
     );
-    (node as any).handlerAddr = handler.handler;
+    node.handlerAddr = handler.handler;
     statements.splice(start, end - start + 1, node);
     return true;
   }
@@ -162,7 +164,7 @@ export class ExceptionSynthesizer {
    */
   private synthesizeSharedPadRegion(
     statements: AstNode[],
-    handler: IRExceptionHandler,
+    handler: Region,
   ): boolean {
     const tryIndexes = this.indexesInRange(
       statements,
@@ -183,20 +185,17 @@ export class ExceptionSynthesizer {
       undefined,
       new BlockNode([handler.handler, handler.handler], []),
       undefined,
-      (handler as any).clauses || [this.clauseFromHandler(handler)],
+      handler.clauses,
     );
-    (node as any).handlerAddr = handler.handler;
-    (node as any).sharedPad = true;
+    node.handlerAddr = handler.handler;
+    node.sharedPad = true;
     statements.splice(start, end - start + 1, node);
     return true;
   }
 
-  private clauseFromHandler(handler: IRExceptionHandler): {
-    kind?: "catch" | "cleanup" | "filter";
-    type?: string;
-    typeFilter?: number;
-    catchAll?: boolean;
-  } {
+  private clauseFromHandler(
+    handler: IRExceptionHandler,
+  ): TryNode["catchClauses"][number] {
     return {
       kind: handler.kind,
       type: handler.type,
@@ -218,7 +217,7 @@ export class ExceptionSynthesizer {
 
   private handlerJoin(
     statements: readonly AstNode[],
-    handler: IRExceptionHandler,
+    handler: Region,
     instructions: readonly IRInstruction[],
   ): number | undefined {
     const skip = statements.find((statement) =>
@@ -231,17 +230,17 @@ export class ExceptionSynthesizer {
 
     const instruction = instructions.find((candidate) =>
       candidate.addr >= handler.to && candidate.addr < handler.handler &&
-      typeof (candidate as any).jump === "number" &&
-      (candidate as any).jump > handler.handler
+      typeof candidate.jump === "number" &&
+      candidate.jump > handler.handler
     );
-    if (instruction) return (instruction as any).jump;
+    if (instruction) return instruction.jump;
 
     // A protected region may return while its catch path throws. There is no
     // jump around the handler in that shape; the terminal handler instruction
     // supplies the exclusive range end directly.
     const terminal = instructions.find((candidate) => {
       if (candidate.addr < handler.handler) return false;
-      const mnemonic = String((candidate as any).mnemonic || "")
+      const mnemonic = String(candidate.mnemonic || "")
         .toLowerCase();
       return candidate.isReturn() || mnemonic === "throw";
     });

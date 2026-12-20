@@ -549,6 +549,8 @@ export class SwitchNode extends AstNode {
 }
 
 export class TryNode extends AstNode {
+  declare handlerAddr?: number;
+  declare sharedPad?: boolean;
   readonly kind = AstKind.Try;
   constructor(
     addrRange: AddrRange,

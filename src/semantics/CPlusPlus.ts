@@ -650,7 +650,8 @@ export function splitCatchSelectorDispatch(body: BlockNode): void {
         // A shared-pad region: its landing pad lies before the protected
         // range and is owned by another region with the same handler.
         if (
-          (other as any).sharedPad &&
+          other.sharedPad && owner.handlerAddr !== undefined &&
+          other.handlerAddr === owner.handlerAddr &&
           clausesMatch(other.catchClauses, owner.catchClauses)
         ) {
           attach(other, []);
@@ -689,7 +690,7 @@ type DispatchSplit = {
   ownerPreamble: AstNode[];
   /** Addresses jumped to by sibling pads that share this dispatch. */
   entryAddresses: Set<number>;
-  /** Rendered name of the spilled selector slot, e.g. `*(fp - 28)`. */
+  /** Spilled selector slot, e.g. `*(fp - 28)`. */
   selectorSlot: MemExpr | undefined;
 };
 
@@ -979,29 +980,18 @@ function pruneUnreferencedLabels(body: BlockNode): void {
 
 /** Whether the expression is or nests a `__cxa_allocate_exception` call. */
 function containsAllocationCall(node: AstNode | undefined): boolean {
-  if (!node) return false;
-  if (node.kind === AstKind.Call) {
-    const call = node as CallExpr;
-    if (
-      !call.callee &&
-      normalizedRuntimeName(call.func) === "cxa_allocate_exception"
-    ) {
-      return true;
-    }
-    return call.args.some(containsAllocationCall);
+  if (node instanceof CallExpr) {
+    return isAllocationCall(node) || node.args.some(containsAllocationCall);
   }
-  if (node.kind === AstKind.Cast || node.kind === AstKind.Deref) {
-    return containsAllocationCall((node as any).expr);
+  if (node instanceof CastExpr || node instanceof MemExpr) {
+    return containsAllocationCall(node.expr);
   }
-  if (node.kind === AstKind.Unary) {
-    return containsAllocationCall((node as any).operand);
-  }
-  return false;
+  return node instanceof UnaryExpr && containsAllocationCall(node.operand);
 }
 
 function isAllocationCall(node: AstNode | undefined): boolean {
-  return node?.kind === AstKind.Call && !(node as CallExpr).callee &&
-    normalizedRuntimeName((node as CallExpr).func) === "cxa_allocate_exception";
+  return node instanceof CallExpr && !node.callee &&
+    normalizedRuntimeName(node.func) === "cxa_allocate_exception";
 }
 
 /**
