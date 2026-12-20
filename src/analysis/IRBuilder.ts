@@ -61,6 +61,7 @@ import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
 // -----------------------------------------------------------------------------
 
 import type {
+  AnalysisHint,
   AnalyzedSignature,
   FunctionCFG,
   FunctionInfo,
@@ -677,7 +678,13 @@ export class IRBuilder {
         // Disassemble into IRInstruction
         const inst = disasm.parseOp(insInfo);
         const site = accesses?.get(inst.addr);
-        if (site) inst.variableAccess = site;
+        if (site) {
+          inst.variableAccess = {
+            ...site,
+            reads: [...site.reads],
+            writes: [...site.writes],
+          };
+        }
         if (
           inst.opcode === IROpcode.CJmp &&
           (this.isAmdUcode || inst.opex?.simt || inst.opex?.packet)
@@ -1267,6 +1274,7 @@ export class IRBuilder {
           const op = nativeOps.get(inst.addr);
           if (!op) continue;
           const hint = hints?.get(inst.addr);
+          if (hint) inst.analysisHint = { ...hint };
           if (hint?.ret !== undefined || hint?.stackframe !== undefined) {
             const where = " at 0x" + inst.addr.toString(16);
             if (hint.ret !== undefined) {
@@ -1289,7 +1297,7 @@ export class IRBuilder {
   private attachIntegerFormat(
     inst: IRInstruction,
     op: InstructionInfo,
-    hint?: import("../r2/RadareInterface.ts").AnalysisHint,
+    hint?: AnalysisHint,
   ): void {
     const base = op.immbase;
     if (

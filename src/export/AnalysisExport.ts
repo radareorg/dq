@@ -28,6 +28,10 @@ export function analysisCommands(
   const hints = host.getAnalysisHints();
   const locals = variableCommands(host, fn, replay, define);
   const addresses = new Set<number>();
+  const declarations = new Map<
+    number,
+    { name?: string; type: string } | null
+  >();
   const widths = new Map<number, Set<number>>();
   function define(type: string) {
     if (!replay) return;
@@ -74,19 +78,30 @@ export function analysisCommands(
       if (!isAddress(inst.addr)) {
         continue;
       }
-      const hint = hints.get(inst.addr);
-      if (replay && hint) {
+      const current = hints.get(inst.addr);
+      const hint = inst.analysisHint ?? current;
+      if (hint) {
         const at = " @ " + hex(inst.addr);
         if (
-          hint.enum && identifier.test(hint.enum) && isAddress(hint.nword ?? 0)
+          (replay || !current?.enum) && typeof hint.enum === "string" &&
+          identifier.test(hint.enum) && isAddress(hint.nword ?? 0) &&
+          (replay ||
+            Object.prototype.hasOwnProperty.call(
+              host.getEnumsJson() ?? {},
+              hint.enum,
+            ))
         ) {
           define(hint.enum);
           commands.add("ahie " + hint.enum + " " + (hint.nword ?? 0) + at);
         }
-        if (Number.isSafeInteger(hint.ret)) {
+        if (
+          (replay || current?.ret === undefined) &&
+          Number.isSafeInteger(hint.ret)
+        ) {
           commands.add("ahr " + hint.ret + at);
         }
         if (
+          (replay || current?.stackframe === undefined) &&
           hint.stackframe !== undefined && isAddress(hint.stackframe)
         ) commands.add("ahF " + hint.stackframe + at);
       }
@@ -104,7 +119,28 @@ export function analysisCommands(
             ) return;
             addresses.add(mr.offset);
             const sizes = widths.get(mr.offset) ?? new Set<number>();
-            sizes.add(memoryBitWidth(mr) ?? 0);
+            const bits = memoryBitWidth(mr) ?? 0;
+            sizes.add(bits);
+            const name = mr.symbol;
+            const type = mr.typeInfo?.name;
+            if (
+              typeof type === "string" && spelling.test(type) &&
+              (name
+                ? typeof name === "string" && identifier.test(name)
+                : host.getStructLayouts().has(
+                  typeShape(type)?.catalogBase ?? "",
+                )) &&
+              bits &&
+              mr.typeInfo?.size === bits && host.parseCType(type)?.size === bits
+            ) {
+              const old = declarations.get(mr.offset);
+              declarations.set(
+                mr.offset,
+                old === undefined || old?.name === name && old?.type === type
+                  ? { name, type }
+                  : null,
+              );
+            }
             widths.set(mr.offset, sizes);
           },
         });
@@ -143,14 +179,24 @@ export function analysisCommands(
     const sizes = widths.get(base);
     if (sizes?.size !== 1) continue;
     const [bits] = sizes;
-    if (![8, 16, 32, 64].includes(bits)) continue;
-    const symbol = host.writableObjectName(base, bits / 8)?.replace(
-      /^(?:obj|sym)\./,
-      "",
-    );
+    const declared = declarations.get(base);
+    if (declared === null || !declared && ![8, 16, 32, 64].includes(bits)) {
+      continue;
+    }
+    if (declared && !declared.name) {
+      define(declared.type);
+      commands.add(`tl ${declared.type} = ${hex(base)}`);
+      continue;
+    }
+    const symbol = declared?.name ??
+      host.writableObjectName(base, bits / 8)?.replace(
+        /^(?:obj|sym)\./,
+        "",
+      );
     if (!symbol || !identifier.test(symbol)) continue;
     const flag = host.getFlagAt(base);
-    const type = `uint${bits}_t`;
+    const type = declared?.type ?? `uint${bits}_t`;
+    define(type);
     commands.add(
       flag?.name === symbol
         ? `tl ${type} = ${hex(base)}`

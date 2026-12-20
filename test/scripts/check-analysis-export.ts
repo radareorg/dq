@@ -102,3 +102,36 @@ if (
   filled.match(/"name":"sample","addrs":\[4\]/g)?.length !== 2
 ) throw Error(filled);
 console.log("PASS replayed references and restored missing stack accesses");
+
+const hook = await Deno.makeTempFile({ suffix: ".js" });
+try {
+  await Deno.writeTextFile(
+    hook,
+    `
+pdq.exportMetadata=true;
+pdq.on("ir",({ir})=>{
+  const first=ir.basicBlocks.get(ir.addr).instructions[0];
+  first.analysisHint={ret:19,stackframe:64,enum:"Missing",nword:0};
+  pdq.ir.walkIR(ir,{visitExpression(expr){
+    if(expr instanceof pdq.ir.MemoryExpression && expr.memref.offset===256){
+      expr.memref.symbol="sample";
+      expr.memref.typeInfo=new pdq.ir.TypeInfo("int",32);
+    }
+  }});
+});`,
+  );
+  const updated = await run(
+    "8b05fa000000c3",
+    "ahr 5",
+    "pdqe.export.analysis=true",
+    "pdq. " + hook,
+    "ahj;avgj",
+  );
+  if (
+    !updated.includes('"ret":5') || !updated.includes('"stackframe":64') ||
+    !updated.includes('"name":"sample"') || updated.includes('"enum":"Missing"')
+  ) throw Error(updated);
+} finally {
+  await Deno.remove(hook);
+}
+console.log("PASS IR additions preserve an existing return hint");
