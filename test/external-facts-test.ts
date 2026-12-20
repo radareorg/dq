@@ -3,6 +3,21 @@ import { readFactDocument } from "../src/r2/FactDocument.ts";
 import { sampleText } from "../src/analysis/ExternalFacts.ts";
 import { testClient } from "./harness/client.ts";
 import { analysisOptions } from "../src/utils/Config.ts";
+import { annotateObservations } from "../src/analysis/ExternalFacts.ts";
+import {
+  BlockNode,
+  CallExpr,
+  SwitchCase,
+  SwitchNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import {
+  ConstantExpression,
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+} from "../src/ir/IR.ts";
 
 function check(ok: unknown, name: string) {
   if (!ok) throw Error(name);
@@ -110,3 +125,72 @@ check(
 client.beginInvocation(options);
 client.getExternalFacts();
 check(reads === 2, "refresh captures");
+
+const fn = new IRFunction("dispatch", 4096);
+const block = fn.createBlock(4096);
+block.addInstruction(new IRInstruction(4096, 4100, IROpcode.Call, []));
+block.addInstruction(new IRInstruction(4100, 4104, IROpcode.Jmp, []));
+block.switchOp = {
+  addr: 4100,
+  minVal: 0,
+  maxVal: 1,
+  cases: [{ value: 0, jump: 4200, addr: 5000 }, {
+    value: 1,
+    jump: 4300,
+    addr: 5008,
+  }],
+};
+const call = new CallExpr([4096, 4100], "indirect", []);
+call.callee = new VarRefExpr([4096, 4100], "fp");
+const branch = new SwitchNode(
+  [4100, 4400],
+  new VarRefExpr([4100, 4100], "index"),
+  [0, 1, "default"].map((label) =>
+    new SwitchCase([4100, 4400], label, new BlockNode([4100, 4400]))
+  ),
+);
+const target = {
+  source: "trace",
+  strength: "observation",
+  kind: "call",
+  at: 4096,
+  function: 4096,
+  bits: 64,
+  value: 4200,
+  scope: "before",
+};
+fn.samples = read(
+  target,
+  { ...target, value: 4300 },
+  { ...target, kind: "switch", at: 4100, case: 0 },
+  { ...target, kind: "switch", at: 4100, case: 1 },
+  { ...target, kind: "register", register: "x0" },
+).samples;
+const known = new ConstantExpression(new IRConstant(12, 64));
+const regs = new Map([["x0", known]]);
+annotateObservations(
+  fn,
+  arch,
+  new Map([[4096, { regs, mem: new Map() }]]),
+  new BlockNode([4096, 4400], [call, branch]),
+  testClient({ getNameAt: (a) => a === 4200 ? "sym.target" : null }),
+);
+check(
+  call.observedTargets?.length === 2 &&
+    call.observedTargets[0].name === "sym.target" &&
+    call.callee instanceof VarRefExpr && call.callee.name === "fp" &&
+    call.targetAddr === undefined,
+  "indirect call keeps both targets",
+);
+check(
+  branch.observedTargets?.length === 1 &&
+    branch.observedTargets[0].case === 0 && branch.cases.length === 3 &&
+    !branch.exhaustive && block.switchOp.cases.length === 2,
+  "one observed case leaves other arms intact",
+);
+check(
+  fn.factNotes.some((n) => n.includes("conflicts with static target")) &&
+    fn.factNotes.some((n) => n.includes("conflicts with static value")) &&
+    regs.get("x0") === known,
+  "contradictions leave proofs intact",
+);

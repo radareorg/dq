@@ -1,6 +1,11 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import type { IRFunction } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
+import { type AstNode, CallExpr, SwitchNode } from "../ast/HighLevelAST.ts";
+import { ConstantExpression, IROpcode } from "../ir/IR.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
+import type { Snapshot } from "../passes/DefinitionState.ts";
 
 export interface EntryAssumption {
   register: string;
@@ -12,7 +17,7 @@ export interface EntryAssumption {
 export interface ExternalFacts {
   entries: EntryAssumption[];
   errors: string[];
-  samples?: RegisterSample[];
+  samples?: Observation[];
 }
 
 export function entryViews(
@@ -76,6 +81,12 @@ export interface Sample {
   raw: bigint;
   value: bigint;
 }
+export type Observation = RegisterSample | TargetSample;
+export interface TargetSample extends Sample {
+  kind: "call" | "switch";
+  at: number;
+  case?: number;
+}
 export interface RegisterSample extends Sample {
   kind: "register";
   register: string;
@@ -90,21 +101,74 @@ export function sampleText(sample: Sample) {
     : raw + " -> 0x" + sample.value.toString(16)) + " (" + sample.source + ")";
 }
 
-import { ConstantExpression } from "../ir/IR.ts";
-import { exactInteger } from "../ir/ConstantFolding.ts";
-import type { Snapshot } from "../passes/DefinitionState.ts";
-
-export function annotateRegisters(
+/** Attach candidates to recovered sites. Never write targetAddr, branchTargets
+ * or switch cases, which are consumed as control flow by later passes. */
+export function annotateObservations(
   fn: IRFunction,
   arch: ArchModel,
   snapshots: Map<number, Snapshot>,
+  body: AstNode,
+  host: Radare2Interface,
 ) {
-  const sites = new Set(
-    [...fn.basicBlocks.values()].flatMap((b) =>
-      b.instructions.map((i) => i.addr)
-    ),
+  const blocks = [...fn.basicBlocks.values()];
+  const sites = new Map(
+    blocks.flatMap((b) => b.instructions.map((i) => [i.addr, i] as const)),
   );
+  const targets = new Map<number, CallExpr | SwitchNode>();
+  if (fn.samples?.some((s) => s.kind !== "register")) {
+    walkAst(body, (node) => {
+      if (
+        node instanceof SwitchNode ||
+        node instanceof CallExpr &&
+          (!node.callKind || node.callee || node.targetAddr !== undefined)
+      ) targets.set(node.addrRange[0], node);
+    });
+  }
   for (const sample of fn.samples ?? []) {
+    if (sample.kind !== "register") {
+      const { kind, at, source, raw } = sample;
+      const inst = sites.get(at);
+      const table = kind === "switch"
+        ? blocks.find((b) => b.switchOp?.addr === at)?.switchOp
+        : undefined;
+      const node = targets.get(at);
+      if (
+        kind === "call"
+          ? inst?.opcode !== IROpcode.Call
+          : !table && !(node instanceof SwitchNode) &&
+            inst?.opcode !== IROpcode.Jmp
+      ) {
+        fn.diagnostics.push("/* reflow: target sample does not match site */");
+        continue;
+      }
+      const address = Number(sample.value);
+      const fixed = kind === "call"
+        ? inst?.callTargetAddr ??
+          (node instanceof CallExpr ? node.targetAddr : undefined)
+        : table?.cases.find((c) => c.value === sample.case)?.jump;
+      const name = host.getNameAt?.(address) ?? undefined;
+      const conflict = fixed !== undefined && fixed !== address;
+      const label = sample.case === undefined ? "" : " case " + sample.case;
+      fn.factNotes.push(
+        "observed " + kind + " 0x" + at.toString(16) + label + " -> " +
+          sampleText(sample) + (name ? " " + name : "") +
+          (conflict ? " conflicts with static target" : ""),
+      );
+      if (
+        !conflict &&
+        (kind === "call" && node instanceof CallExpr ||
+          kind === "switch" && node instanceof SwitchNode)
+      ) {
+        (node.observedTargets ??= []).push({
+          address,
+          source,
+          raw: "0x" + raw.toString(16),
+          name,
+          case: sample.case,
+        });
+      }
+      continue;
+    }
     const { scope, at, register, bits } = sample;
     if (at !== undefined && !sites.has(at)) {
       fn.diagnostics.push("/* reflow: sample outside function */");

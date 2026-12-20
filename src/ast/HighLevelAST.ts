@@ -519,7 +519,15 @@ export class SwitchCase extends AstNode {
   }
 }
 
+export interface ObservedTarget {
+  address: number;
+  raw: string;
+  source: string;
+  name?: string;
+  case?: number;
+}
 export class SwitchNode extends AstNode {
+  observedTargets?: ObservedTarget[];
   /** All cases of a known enum are present. */
   exhaustive?: boolean;
   readonly kind = AstKind.Switch;
@@ -753,6 +761,7 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  observedTargets?: ObservedTarget[];
   declare safeCall?: boolean;
   declare arrayLiteral?: boolean;
   declare compareType?: string;

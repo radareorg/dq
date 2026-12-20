@@ -104,6 +104,24 @@ export function readFactDocument(
         throw Error("missing runtime base");
       }
       const sample = { fn, source: origin, bits, raw, value };
+      if (kind === "call" || kind === "switch") {
+        fields(row, [...common, "at", "case"]);
+        if (
+          strength !== "observation" || scope !== "before" ||
+          bits !== image.bits ||
+          !Number.isSafeInteger(Number(value)) ||
+          !image.mapped(Number(value)) ||
+          (row.case !== undefined &&
+            (kind !== "switch" || !Number.isSafeInteger(row.case)))
+        ) throw Error("invalid target");
+        result.samples!.push({
+          ...sample,
+          kind,
+          at: Number(integer(row.at, 53)),
+          case: row.case,
+        });
+        continue;
+      }
       if (kind !== "register") throw Error("unknown storage");
       fields(row, [...common, "register", "at"]);
       const size = sizes.get(register);

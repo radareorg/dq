@@ -811,7 +811,7 @@ evidence required to retire it.
     Strip arm64e pointer authentication bits in the architecture adapter
     and keep the raw sample for display. Test a sample from an unmapped
     module and one from the open file at a different base.
-  - [ ] **FACTS-1e** Use observed indirect targets in call and switch
+  - [x] **FACTS-1e** Use observed indirect targets in call and switch
     recovery without removing unobserved paths. Test a call with two
     observed targets, a jump table with one observed case and an
     observation that contradicts a proven constant.
