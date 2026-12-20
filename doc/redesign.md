@@ -3036,3 +3036,7 @@ Moved Swift getter recovery next to setter recovery and small-string decoding ne
 ### TYPES-1 · Traverse actual call inputs
 
 Replacing the untyped object walk in parameter renaming exposed two missing reads. The shared AST child table includes the indirect callee and receiver before the arguments, so all three are now visited before result storage is killed. A test reads the input as a callee and the return value through the same register. Five focused suites pass. AstFixup, PrologueEpilogueFilter, InstructionMapper, Structurer and IRBuilder pass no-explicit-any together.
+
+### LIFT-1 · Read frame roles from typed operands
+
+Restored tail branches belong with ARM64 frame decoding. Replace formatted comparisons against sp, fp and lr with full-width typed operands and profile roles. Reject an indexed restore, a narrow stack update and a transfer through the restored link. Tests use custom register names and a misleading display operand. Five focused suites pass.

@@ -1,7 +1,10 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
+  type IRBasicBlock,
   IRConstant,
   type IRInstruction,
   IRMemoryRef,
+  IROpcode,
   IRRegister,
 } from "../ir/IR.ts";
 
@@ -88,4 +91,45 @@ export function arm64Frame(
       return pairs.pop();
     },
   };
+}
+
+// A register branch after restoring FP/LR and releasing the frame can
+// forward a result. A local edge or a jump table is still a dispatch.
+export function markRestoredTailBranch(
+  block: IRBasicBlock,
+  arch: ArchModel,
+): void {
+  const ops = block.instructions;
+  const jump = ops.at(-1), release = ops.at(-2);
+  if (
+    !jump || jump.opcode !== IROpcode.Jmp || jump.mnemonic !== "br" ||
+    block.successors.size || block.switchOp || jump.jump !== undefined ||
+    !(jump.operands[0] instanceof IRRegister) ||
+    jump.operands[0].size !== 64 ||
+    arch.isLinkRegister(jump.operands[0].name) ||
+    release?.mnemonic !== "add"
+  ) return;
+  const [dst, src, size] = release.operands;
+  if (
+    !(dst instanceof IRRegister && src instanceof IRRegister &&
+      dst.size === 64 && src.size === 64 && arch.isStackPointer(dst.name) &&
+      arch.sameRegister(dst.name, src.name) &&
+      size instanceof IRConstant && Number.isSafeInteger(Number(size.value)) &&
+      size.value > 0)
+  ) return;
+  for (let i = ops.length - 3; i >= 0 && ops[i].mnemonic === "ldp"; i--) {
+    const [fp, lr, slot] = ops[i].operands;
+    if (
+      !(slot instanceof IRMemoryRef) || slot.index ||
+      slot.base?.size !== 64 || !arch.sameRegister(slot.base.name, dst.name)
+    ) return;
+    if (
+      fp instanceof IRRegister && lr instanceof IRRegister &&
+      fp.size === 64 && lr.size === 64 && arch.isFramePointer(fp.name) &&
+      arch.isLinkRegister(lr.name)
+    ) {
+      jump.tailCall = true;
+      return;
+    }
+  }
 }

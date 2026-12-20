@@ -9,6 +9,7 @@ import {
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
+import { markRestoredTailBranch } from "../semantics/Arm64Frame.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
@@ -91,7 +92,6 @@ import {
   ConstantExpression,
   ConversionExpression,
   instructionHasStateBarrier,
-  IRBasicBlock,
   IRConstant,
   IRExpression,
   IRFunction,
@@ -1131,8 +1131,8 @@ export class IRBuilder {
         signature?.reflowExactSignature === true,
         this.r2,
       );
-      const swiftARM64 = this.sourceLanguage === "swift" &&
-        this.arch.registerBitWidth("x0") === 64 && this.arch.isRegister("d0");
+      const swiftARM64 = this.sourceLanguage === "swift" && arm64 &&
+        this.arch.isRegister("d0");
       recoverFloatReturn(
         fn,
         info.callconv,
@@ -1144,18 +1144,15 @@ export class IRBuilder {
     }
     this.postProcessIR(fn);
     if (this.arch.isM68k()) liftM68k(fn, cfg, this.r2);
-    if (arm64 && /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
+    if (/^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
+      const x86 = this.arch.isRegister("rax");
       for (const block of fn.basicBlocks.values()) {
-        recoverArm64Remainders(block.instructions);
-        this.markRestoredTailBranch(block);
-      }
-    }
-    if (
-      this.arch.isRegister("rax") &&
-      /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)
-    ) {
-      for (const block of fn.basicBlocks.values()) {
-        recoverX86Remainders(block.instructions, this.arch);
+        const { instructions } = block;
+        if (arm64) {
+          recoverArm64Remainders(instructions);
+          markRestoredTailBranch(block, this.arch);
+        }
+        if (x86) recoverX86Remainders(instructions, this.arch);
       }
     }
     if (fn.attributes.thunk) {
@@ -1266,31 +1263,6 @@ export class IRBuilder {
     }
 
     return fn;
-  }
-
-  // A BR after restoring LR and releasing the frame returns the callee's
-  // result directly. Do not treat jump tables or local edges as calls.
-  private markRestoredTailBranch(block: IRBasicBlock): void {
-    const insts = block.instructions;
-    const jump = insts.at(-1), release = insts.at(-2);
-    if (
-      !jump || jump.opcode !== IROpcode.Jmp || jump.mnemonic !== "br" ||
-      block.successors.size || block.switchOp || jump.jump !== undefined ||
-      !(jump.operands[0] instanceof IRRegister) ||
-      jump.operands[0].name === "lr" ||
-      release?.mnemonic !== "add" || release.operands[0]?.toString() !== "sp" ||
-      release.operands[1]?.toString() !== "sp" ||
-      !(release.operands[2] instanceof IRConstant) ||
-      Number(release.operands[2].value) <= 0
-    ) return;
-    for (let i = insts.length - 3; i >= 0 && insts[i].mnemonic === "ldp"; i--) {
-      const [a, b, slot] = insts[i].operands;
-      if (!(slot instanceof IRMemoryRef) || slot.base?.name !== "sp") break;
-      if (a.toString() === "fp" && b.toString() === "lr") {
-        jump.tailCall = true;
-        return;
-      }
-    }
   }
 
   private attachIntegerFormat(inst: IRInstruction, op?: InstructionInfo): void {

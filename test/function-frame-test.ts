@@ -1,3 +1,5 @@
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { markRestoredTailBranch } from "../src/semantics/Arm64Frame.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { ReturnNode } from "../src/ast/HighLevelAST.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
@@ -9,6 +11,7 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IRMemoryRef,
   IROpcode,
   IRRegister,
   RegisterExpression,
@@ -124,3 +127,62 @@ assert(
   "recovering a typed return preserves the explicit frame",
   framelessSwift.code.includes("rsp") && framelessSwift.code.includes("rbx"),
 );
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "top" }, {
+      role_str: "BP",
+      reg: "base",
+    }, { role_str: "LR", reg: "link" }],
+    reg_info: ["top", "base", "link", "target"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+    })),
+  });
+  const [top, base, link, target] = ["top", "base", "link", "target"].map((n) =>
+    new IRRegister(n, 64)
+  );
+  const block = new IRFunction("wrapper", 4).createBlock(4);
+  const restore = new IRInstruction(
+    4,
+    8,
+    IROpcode.Assign,
+    [base, link, new IRMemoryRef(top)],
+    undefined,
+    undefined,
+    "ldp",
+  );
+  const release = new IRInstruction(
+    8,
+    12,
+    IROpcode.Assign,
+    [top, top, new IRConstant(16, 64)],
+    undefined,
+    undefined,
+    "add",
+  );
+  const jump = new IRInstruction(
+    12,
+    16,
+    IROpcode.Jmp,
+    [target],
+    undefined,
+    undefined,
+    "br",
+  );
+  block.instructions.push(restore, release, jump);
+  markRestoredTailBranch(block, arch);
+  assert("restored frame roles identify a tail transfer", !!jump.tailCall);
+  jump.tailCall = false;
+  release.operands[0] = { toString: () => "top" };
+  markRestoredTailBranch(block, arch);
+  assert("a displayed operand cannot prove a frame release", !jump.tailCall);
+  release.operands[0] = new IRRegister("top", 32);
+  markRestoredTailBranch(block, arch);
+  assert("a narrow stack write cannot prove a frame release", !jump.tailCall);
+  release.operands[0] = top;
+  jump.operands[0] = link;
+  markRestoredTailBranch(block, arch);
+  assert("a restored link is not a tail target", !jump.tailCall);
+}
