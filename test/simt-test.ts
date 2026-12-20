@@ -403,3 +403,23 @@ check(
   }).conditionalCall,
   "always enabled call remains unconditional",
 );
+
+for (const type of ["trap", "ctrap"]) {
+  const exit = lift({ predicate: "p0" }, {
+    type,
+    bytes: "4d090000000000000000800300ea0f00",
+    opcode: "exit",
+    jump: undefined,
+    fail: type === "trap" ? undefined : 0x60,
+  });
+  const effect = exit.expr;
+  check(
+    instructionHasStateBarrier(exit) &&
+      effect instanceof ConditionalEffectExpression &&
+      effect.condition instanceof RegisterExpression &&
+      effect.condition.register.name === "p0" &&
+      effect.whenTrue[0] instanceof UnimplementedExpression &&
+      !effect.whenFalse.length,
+    type + " preserves an opaque exit only on participating lanes",
+  );
+}

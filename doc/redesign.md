@@ -470,6 +470,7 @@ evidence required to retire it.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
   - [x] **SIMT-3a** Keep direct and indirect calls inside the decoded execution and target predicates.
+  - [x] **SIMT-3b** Keep the exit guard and the skipped path in the CFG, leaving lane termination opaque.
 - [ ] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
   out of `InstructionMapper` and reduce target dispatch in `IRBuilder` (§§1, 3).
@@ -3049,3 +3050,7 @@ The saved-load diamond passed under Deno but failed under CFabric with and witho
 ### SIMT-3a · Preserve the call guard through mapping
 
 The register form can arrive as rcall without a fallthrough edge. Capture the guard on the call itself so summary consumers can still see that it may be skipped. Use an unknown guard for missing facts. The mapper emits one call on the guarded path. Verified direct and register SM110 output followed by a live assignment, plus disabled, missing and unconditional predicate cases in focused tests. Device execution remains unverified.
+
+### SIMT-3b · Recover skipped exits from the decoder
+
+A guarded SM110 EXIT at the function entry lost the entire function in af. Fixed this in radare2 e4d379d0b9 by applying the existing conditional operation modifier to traps and sharing the conditional return fallthrough path. All 24 SASS and PTX tests passed. r2dq accepts the old trap and the new ctrap class. Live pdq shows the guarded opaque effect followed by the assignment on the skipped path. Do not assume a scalar function return or synchronization without execution traces.

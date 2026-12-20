@@ -100,6 +100,9 @@ export function liftSimtEffects(
     bytes[3] === 0 && control === 0xf00n;
   const compare = scalar && op.type === "cmp" && opcode === 0x20c &&
     bytes[2] === 0 && bytes[3] !== 255 && control === 0x03f05070n;
+  const exit = scalar && (op.type === "trap" || op.type === "ctrap") &&
+    opcode === 0x94d && control === 0x03800000n &&
+    bytes.slice(2, 8).every((byte) => !byte);
   // LDG, LDC, STG and STL. Uniform destinations have different participation.
   const memory =
     bytes[0] === 0x81 && op.type === "load" && simt.space === "global" ||
@@ -107,7 +110,8 @@ export function liftSimtEffects(
     bytes[0] === 0x86 && op.type === "store" && simt.space === "global" ||
     bytes[0] === 0x87 && op.type === "store" && simt.space === "local";
   if (
-    (!move && !compare && !memory) || (simt.uniform && simt.uniform.rw !== 1)
+    (!move && !compare && !memory && !exit) ||
+    (simt.uniform && simt.uniform.rw !== 1)
   ) return;
   const code = bytes[1] >> 4;
   const reg = (code & 7) === 7 ? "pt" : "p" + (code & 7);
@@ -119,8 +123,8 @@ export function liftSimtEffects(
     inst.operands = [];
     return;
   }
-  if (memory) {
-    // The address space alone does not establish a pointer or access width.
+  if (memory || exit) {
+    // Participation is known even when the address or exit semantics are opaque.
     inst.markUnimplemented(guard === true ? undefined : guard);
     return;
   }
