@@ -4,6 +4,7 @@ import {
   containsCall,
   countAst,
   forEachStatementList,
+  isExpressionNode,
   localFacts,
   replaceVariableReads,
   rewriteExpressions,
@@ -125,6 +126,43 @@ const fn = new FunctionNode(range, "f", {
   parameters: [],
 }, body);
 const program = new ProgramNode(range, [fn]);
+
+const guarded = new SwitchCase(
+  range,
+  2,
+  new BlockNode(range, [body.statements[3]]),
+);
+guarded.whereCondition = new VarRefExpr(range, "guard");
+const nested = new TryNode(
+  range,
+  new BlockNode(range),
+  "e",
+  undefined,
+  undefined,
+  [
+    {
+      kind: "catch",
+      body: new BlockNode(range, [new SwitchNode(range, variable, [guarded])]),
+    },
+  ],
+);
+const ordered: AstNode[] = [];
+function readChildren(node: AstNode) {
+  astChildren(node).forEach(readChildren);
+  if (isExpressionNode(node)) ordered.push(node);
+}
+readChildren(nested);
+const rewriteOrder: AstNode[] = [];
+rewriteExpressions(nested, (expression) => {
+  rewriteOrder.push(expression);
+  return expression;
+});
+assert(
+  "read and rewrite order agree through catch bodies, guards and composite fields",
+  ordered.length === 4 && ordered[1] === guarded.whereCondition &&
+    rewriteOrder.length === ordered.length &&
+    ordered.every((node, i) => rewriteOrder[i] === node),
+);
 
 const visited = new Set<AstKind>();
 walkAst(program, (node) => visited.add(node.kind));

@@ -140,12 +140,12 @@ export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
     const type = TypeInfo.integer(64, false);
     const pointerType = new TypeInfo("const uint64_t *", 64, true);
     const load = new CallExpr(node.addrRange, "core::ptr::read_unaligned", [
-      new CastExpr(node.addrRange, pointerType as any, base),
+      new CastExpr(node.addrRange, pointerType, base),
     ], type);
     load.callKind = "rust-unsafe-intrinsic";
     const fromLe = new CallExpr(node.addrRange, "u64::from_le", [load], type);
     fromLe.callKind = "rust-intrinsic";
-    parent[key] = fromLe;
+    Reflect.set(parent, key, fromLe);
   });
 }
 

@@ -6,12 +6,14 @@ import {
   AstVisitor,
   BlockNode,
   CallExpr,
+  CompositeExpr,
   ExprNode,
   ExprStmtNode,
   GotoNode,
   IfNode,
   LoopNode,
   MemExpr,
+  SwitchCase,
   SwitchNode,
   TryNode,
   TupleAssignmentNode,
@@ -133,113 +135,50 @@ export const CHILD_KEYS: Readonly<Partial<Record<AstKind, readonly string[]>>> =
   };
 const NO_CHILD_KEYS: readonly string[] = [];
 
-type ChildParent = Record<string | number, any>;
+type ChildParent =
+  | AstNode
+  | AstNode[]
+  | TryNode["catchClauses"][number]
+  | CompositeExpr["fields"][number];
 type ChildKey = string | number;
+type ChildVisitor = (
+  child: AstNode,
+  parent: ChildParent,
+  key: ChildKey,
+) => void;
 
-function appendChildSlots(
-  node: AstNode,
-  parents: ChildParent[],
-  keys: ChildKey[],
-): void {
-  const source = node as any;
-  const childKeys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
-  for (let i = 0; i < childKeys.length; i++) {
-    const key = childKeys[i];
-    const value = source[key];
+function forEachChild(node: AstNode, visit: ChildVisitor): void {
+  for (const key of CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS) {
+    const value: unknown = Reflect.get(node, key);
     if (Array.isArray(value)) {
-      for (let index = 0, length = value.length; index < length; index++) {
-        if (!(value[index] instanceof AstNode)) continue;
-        parents.push(value);
-        keys.push(index);
+      for (let i = 0, length = value.length; i < length; i++) {
+        if (value[i] instanceof AstNode) visit(value[i], value, i);
       }
-    } else if (value instanceof AstNode) {
-      parents.push(source);
-      keys.push(key);
-    }
+    } else if (value instanceof AstNode) visit(value, node, key);
   }
-  if (node.kind === AstKind.Try) {
-    for (const clause of source.catchClauses) {
-      if (!(clause.body instanceof AstNode)) continue;
-      parents.push(clause);
-      keys.push("body");
+  if (node instanceof TryNode) {
+    for (const clause of node.catchClauses) {
+      if (clause.body) visit(clause.body, clause, "body");
     }
-  }
-  if (node.kind === AstKind.Composite) {
-    for (const field of source.fields) {
-      if (!(field.value instanceof AstNode)) continue;
-      parents.push(field);
-      keys.push("value");
-    }
-  }
-}
-
-function appendChildren(node: AstNode, children: AstNode[]): void {
-  const source = node as any;
-  const keys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
-  for (let i = 0; i < keys.length; i++) {
-    const key = keys[i];
-    const value = source[key];
-    if (Array.isArray(value)) {
-      for (let index = 0, length = value.length; index < length; index++) {
-        if (value[index] instanceof AstNode) children.push(value[index]);
-      }
-    } else if (value instanceof AstNode) children.push(value);
-  }
-  if (node.kind === AstKind.Try) {
-    for (const clause of source.catchClauses) {
-      if (clause.body instanceof AstNode) children.push(clause.body);
-    }
-  }
-  if (node.kind === AstKind.Composite) {
-    for (const field of source.fields) {
-      if (field.value instanceof AstNode) children.push(field.value);
-    }
+  } else if (node instanceof CompositeExpr) {
+    for (const field of node.fields) visit(field.value, field, "value");
   }
 }
 
 export function astChildren(node: AstNode): AstNode[] {
   const children: AstNode[] = [];
-  appendChildren(node, children);
+  forEachChild(node, (child) => children.push(child));
   return children;
-}
-
-function appendStatementList(
-  child: AstNode | undefined,
-  lists: AstNode[][],
-): void {
-  const kind = child?.kind;
-  if (kind !== AstKind.Block && kind !== AstKind.SwitchCase) return;
-  if (!(child instanceof AstNode)) return;
-  lists.push(
-    kind === AstKind.Block
-      ? (child as any).statements
-      : (child as any).body.statements,
-  );
 }
 
 /** Direct mutable statement lists owned by one structural node. */
 export function childStatementLists(node: AstNode): AstNode[][] {
-  if (node.kind === AstKind.Block) return [(node as any).statements];
+  if (node instanceof BlockNode) return [node.statements];
   const lists: AstNode[][] = [];
-  const source = node as any;
-  const keys = CHILD_KEYS[node.kind] ?? NO_CHILD_KEYS;
-  for (let index = 0; index < keys.length; index++) {
-    const value = source[keys[index]];
-    if (Array.isArray(value)) {
-      for (let i = 0; i < value.length; i++) {
-        appendStatementList(value[i], lists);
-      }
-    } else appendStatementList(value, lists);
-  }
-  if (node.kind === AstKind.Try) {
-    for (const clause of source.catchClauses) {
-      appendStatementList(clause.body, lists);
-    }
-  } else if (node.kind === AstKind.Composite) {
-    for (const field of source.fields) {
-      appendStatementList(field.value, lists);
-    }
-  }
+  forEachChild(node, (child) => {
+    if (child instanceof BlockNode) lists.push(child.statements);
+    else if (child instanceof SwitchCase) lists.push(child.body.statements);
+  });
   return lists;
 }
 
@@ -257,7 +196,7 @@ export function walkAst(
   root: AstNode | readonly AstNode[] | undefined,
   visit: (
     node: AstNode,
-    parent?: Record<string | number, any>,
+    parent?: ChildParent,
     key?: string | number,
   ) => void,
   order: "pre" | "post" = "pre",
@@ -277,6 +216,10 @@ function walk(
   // so a callback can replace a pending child without extending the walk.
   const parents: ChildParent[] = [];
   const keys: ChildKey[] = [];
+  const collect: ChildVisitor = (_, parent, key) => {
+    parents.push(parent);
+    keys.push(key);
+  };
   const enter = (
     node: AstNode,
     parent?: ChildParent,
@@ -306,7 +249,7 @@ function walk(
       return;
     }
     const start = keys.length;
-    appendChildSlots(node, parents, keys);
+    forEachChild(node, collect);
     if (keys.length > start) {
       stack.push({ node, parent, key, start, next: start });
     } else if (order === "post") visit(node, parent, key);
@@ -319,7 +262,8 @@ function walk(
         const index = top.next++;
         const childParent = parents[index];
         const childKey = keys[index];
-        enter(childParent[childKey], childParent, childKey);
+        const child: unknown = Reflect.get(childParent, childKey);
+        if (child instanceof AstNode) enter(child, childParent, childKey);
         continue;
       }
       stack.pop();
@@ -367,10 +311,11 @@ export function someAst(
 ): boolean {
   const stack = Array.isArray(root) ? [...root].reverse() : root ? [root] : [];
   const children: AstNode[] = [];
+  const collect = (child: AstNode) => children.push(child);
   while (stack.length > 0) {
     const node = stack.pop()!;
     if (predicate(node)) return true;
-    appendChildren(node, children);
+    forEachChild(node, collect);
     for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
     children.length = 0;
   }
@@ -400,7 +345,7 @@ export function rewriteExpressions(
   root: AstNode,
   rewrite: (
     expression: ExprNode,
-    parent?: Record<string | number, any>,
+    parent?: ChildParent,
     key?: string | number,
   ) => ExprNode,
   scope: "all" | "statement" = "all",
@@ -410,7 +355,7 @@ export function rewriteExpressions(
     root,
     (node, parent, key) => {
       const next = isExpressionNode(node) ? rewrite(node, parent, key) : node;
-      if (parent) parent[key!] = next;
+      if (parent) Reflect.set(parent, key!, next);
       else result = next;
     },
     "post",
@@ -512,8 +457,8 @@ export function variableReads(
   walkAst(root, (node, parent, key) => {
     if (
       node instanceof VarRefExpr && (!name || node.name === name) &&
-      !((parent as AstNode)?.kind === AstKind.Assignment && key === "target") &&
-      !tupleTargets.has(parent as object)
+      !(parent instanceof AssignmentNode && key === "target") &&
+      !(parent && tupleTargets.has(parent))
     ) {
       reads.push(node);
     }
@@ -527,57 +472,23 @@ export function variableReadNames(
 ): Set<string> {
   const names = new Set<string>();
   let tupleTargets: Set<object> | undefined;
-  const parents: ChildParent[] = [];
-  const keys: ChildKey[] = [];
-  // Each pair holds the start and next slot of a pending parent's children.
-  // Read collection is pre-order, so no frame needs to retain its parent node.
-  const cursors: number[] = [];
-  const scan = (collectTargets: boolean): void => {
-    for (const first of Array.isArray(root) ? root : root ? [root] : []) {
-      let node: AstNode = first;
-      let parent: ChildParent | undefined;
-      let key: ChildKey | undefined;
-      while (true) {
-        if (node.kind === AstKind.VarRef) {
-          if (
-            !(key === "target" && parent?.kind === AstKind.Assignment) &&
-            !tupleTargets?.has(parent as object)
-          ) names.add((node as VarRefExpr).name);
-        } else if (collectTargets) {
-          if (node.kind === AstKind.TupleAssignment) {
-            (tupleTargets ??= new Set()).add(
-              (node as TupleAssignmentNode).targets,
-            );
-          } else if (visitCall && node.kind === AstKind.Call) {
-            visitCall(node as CallExpr);
-          }
-        }
-        if (CHILD_KEYS[node.kind]) {
-          const start = keys.length;
-          appendChildSlots(node, parents, keys);
-          if (keys.length > start) cursors.push(start, start);
-        }
-        while (
-          cursors.length > 0 &&
-          cursors[cursors.length - 1] === keys.length
-        ) {
-          cursors.pop();
-          parents.length = keys.length = cursors.pop()!;
-        }
-        if (cursors.length === 0) break;
-        const next = cursors[cursors.length - 1]++;
-        parent = parents[next];
-        key = keys[next];
-        node = parent[key];
-      }
-    }
+  const read = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
+    if (
+      node instanceof VarRefExpr &&
+      !(parent instanceof AssignmentNode && key === "target") &&
+      !(parent && tupleTargets?.has(parent))
+    ) names.add(node.name);
   };
-  scan(true);
+  walkAst(root, (node, parent, key) => {
+    if (node instanceof TupleAssignmentNode) {
+      (tupleTargets ??= new Set()).add(node.targets);
+    } else if (node instanceof CallExpr) visitCall?.(node);
+    else read(node, parent, key);
+  });
   if (tupleTargets) {
-    // A target array can be shared elsewhere in the tree. Resolve reads
-    // against the complete set of target arrays, in encounter order.
+    // A shared array can appear before the tuple that identifies it as targets.
     names.clear();
-    scan(false);
+    walkAst(root, read);
   }
   return names;
 }
@@ -597,9 +508,9 @@ export function replaceVariableReads(
     root,
     (expression, parent, key) =>
       expression instanceof VarRefExpr && expression.name === name &&
-        !((parent as AstNode)?.kind === AstKind.Assignment &&
+        !(parent instanceof AssignmentNode &&
           key === "target") &&
-        !tupleTargets.has(parent as object)
+        !(parent && tupleTargets.has(parent))
         ? replacement(expression)
         : expression,
   );

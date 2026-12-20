@@ -625,7 +625,7 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
 function simplifyCompanions(fn: FunctionNode): void {
   rewriteExpressions(fn.body, (expr, parent, key) => {
     if (expr.kind !== AstKind.MemberAccess) return expr;
-    if (parent?.kind === AstKind.Assignment && key === "target") return expr;
+    if (parent instanceof AssignmentNode && key === "target") return expr;
     const access = expr as MemberAccessExpr;
     if (!access.staticField) return expr;
     const owner = access.object;
