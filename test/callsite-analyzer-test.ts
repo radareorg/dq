@@ -1771,3 +1771,24 @@ assert(
     );
   }
 }
+
+for (const guarded of ["producer", "consumer", "both"]) {
+  const producer = call(0x30e4, "sym.imp.CFStringGetLength");
+  const consumer = call(0x30ec, "sym.imp.CFStringGetMaximumSizeForEncoding");
+  if (guarded !== "consumer") producer.conditionalCall = true;
+  if (guarded !== "producer") {
+    consumer.conditionalCall = new RegisterExpression(reg("p0"));
+  }
+  const facts = analyzer([
+    assignReg(0x30e0, "x0", stringConst("source")),
+    producer,
+    assignReg(0x30e8, "x1", numberConst(0x08000100)),
+    consumer,
+  ]).analyze();
+  const fact = facts.get(consumer.addr)!;
+  assert(
+    "guarded " + guarded + " keeps the call at its own instruction",
+    !(fact.args[0] instanceof CallExpr) &&
+      !fact.consumedAddrs?.includes(producer.addr),
+  );
+}

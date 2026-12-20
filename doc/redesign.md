@@ -470,6 +470,7 @@ evidence required to retire it.
 - [ ] **SIMT-3** Verify guarded direct and register calls, exits and
   synchronization separately. Preserve the active path when a call is skipped.
   - [x] **SIMT-3a** Keep direct and indirect calls inside the decoded execution and target predicates.
+  - [x] **SIMT-3c** Test opposite call guards in the same block and prevent result forwarding across guards.
   - [x] **SIMT-3b** Keep the exit guard and the skipped path in the CFG, leaving lane termination opaque.
 - [x] **LIFT-1** Normalize predicates, calls, register writes and memory effects
   in adapters. Follow the delayed-transfer model. Move instruction decoding
@@ -3081,3 +3082,7 @@ Structurer still orders the per-function stages. AstFixup owns final register na
 ### LIFT-1f · A computed address does not establish a string
 
 Compared /bin/ls at 81cfc00 and acdd394. The latter recognized the shared lea class on an ADRP page immediate, then interpreted the first byte of a writable global as the string "P". Keep ordinary immediate values in ExprMapper. Only a decoded address operand needs load suppression and its associated string lookup. The focused test reproduces the page, rejects even a successful string lookup and keeps an actual address computation separate from a load. With the fix, /bin/ls matches 81cfc00 ignoring whitespace.
+
+### SIMT-3c · A return register does not prove a call executed
+
+Two SM110 calls gated by p0 and !p0 and the same target predicate exposed a cross-guard substitution. The call facts nested the first call inside the second, then call cleanup removed the original. A guarded producer may never write the result. A guarded consumer cannot own an unconditional call. Apply both rules to register and copy recovery. A shared result may still be read from its register. Test each side independently and keep the existing unconditional nested call. Added a generated-C fixture to check-address-semantics.ts. The harness selects lanes and counts direct calls, register calls and opaque exits. All 49,152 simulated checks pass at -O0, -O2 and -O3 with UBSan. These checks do not model hardware exit or synchronization.

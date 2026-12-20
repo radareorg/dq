@@ -254,13 +254,10 @@ int main(void) {
     );
   }
 
-  // r5 = 7, @p0 r5 = 11, @p1 STG r5. Observe the opaque store without
-  // assuming a host address for its descriptor. The harness selects lanes.
-  for (const inverted of [false, true]) {
-    const bytes = "0278050007000000000f000000e20f00" +
-      (inverted ? "0288" : "0208") + "05000b000000000f000000e20f00" +
-      (inverted ? "8699" : "8619") + "0002050000002419100c00e21f00";
-    const code = await run(Deno.env.get("R2") || "r2", [
+  // Supply an explicit block so this also checks decoders that expose
+  // the predicates but lack conditional trap edges.
+  function simtCode(bytes: string) {
+    return run(Deno.env.get("R2") || "r2", [
       "-NN",
       "-a",
       "ptx",
@@ -269,9 +266,56 @@ int main(void) {
       "-i",
       plugin,
       "-qc",
-      "e asm.cpu=sm_110;af+ 0 simt;afb+ 0 0 48;afs void simt(void);pdq",
+      `e asm.cpu=sm_110;af+ 0 simt;afb+ 0 0 ${
+        bytes.length / 2
+      };afs void simt(void);pdq`,
       "hex://" + bytes,
     ]);
+  }
+
+  // Opposite execution guards with the same target guard. Nesting the
+  // first call in the second would execute it on exactly the wrong lanes.
+  const calls = await simtCode(
+    "44092400000000000000c00000ea0f00" +
+      "4483dc02fcffffffffffc30000ea3f00" +
+      "4d890000000000000000800300ea0f00",
+  );
+  await checkC(
+    "simt_calls",
+    `
+static bool p0, p1;
+static int direct, indirect, exits;
+static int32_t _160(void) { direct++; return 0; }
+static int32_t invoke(void) { indirect++; return 0; }
+#define r2 (&invoke)
+#define __reflow_unknown_effect(msg) (++exits)
+${calls}
+int main(void) {
+  for (unsigned active = 0; active < 16; active++)
+  for (unsigned exec = 0; exec < 16; exec++)
+  for (unsigned target = 0; target < 16; target++)
+  for (unsigned bit = 1; bit < 16; bit <<= 1) {
+    p0 = exec & bit;
+    p1 = target & bit;
+    direct = indirect = exits = 0;
+    bool enabled = active & bit;
+    if (enabled) simt();
+    if (direct != (enabled && p0 && p1) ||
+        indirect != (enabled && !p0 && p1) ||
+        exits != (enabled && !p0)) return 1;
+  }
+  return 0;
+}`,
+    "16384 lane checks",
+  );
+
+  // r5 = 7, @p0 r5 = 11, @p1 STG r5. Observe the opaque store without
+  // assuming a host address for its descriptor. The harness selects lanes.
+  for (const inverted of [false, true]) {
+    const bytes = "0278050007000000000f000000e20f00" +
+      (inverted ? "0288" : "0208") + "05000b000000000f000000e20f00" +
+      (inverted ? "8699" : "8619") + "0002050000002419100c00e21f00";
+    const code = await simtCode(bytes);
     await checkC(
       inverted ? "simt_inverse" : "simt",
       `

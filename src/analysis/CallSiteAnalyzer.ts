@@ -2452,10 +2452,10 @@ export class CallSiteAnalyzer {
   }
 
   private returnsIn(inst: IRInstruction, register: string): boolean {
-    // A source statement already accounts for this call. Folding it into
-    // an argument would evaluate it a second time.
+    // A guarded call may leave the incoming register untouched. A source
+    // statement already accounts for its call. Neither can be replayed.
     if (
-      inst.sourceStatement ||
+      inst.conditionalCall || inst.sourceStatement ||
       arcOperandRegister(this.callTargetName(inst) ?? "")
     ) return false;
     const storage = inst.callStorage?.returnRegister;
@@ -2561,7 +2561,10 @@ export class CallSiteAnalyzer {
     callIdx: number,
   ): IRInstruction | undefined {
     const recovery = this.ctx.callArgRecovery;
-    if (!recovery.archModel().isRegister(register)) return undefined;
+    if (
+      this.ctx.currentInsts[callIdx].conditionalCall ||
+      !recovery.archModel().isRegister(register)
+    ) return;
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
       const inst = this.ctx.currentInsts[j];
       if (instructionHasStateBarrier(inst)) return undefined;
@@ -2646,11 +2649,6 @@ export class CallSiteAnalyzer {
   }
 
   /**
-   * The call whose result reaches `retReg` at `callIdx`. Unless `shared`, it
-   * must also be the result's only reader: folding a producer into this
-   * call's arguments would strand any other reader with a stale register.
-   */
-  /**
    * An argument push of `reg`: the instruction moves the stack pointer and
    * only stores registers through it (x86 `push reg`; arm64 pre-index
    * `str reg, [sp, -8]!` / `stp a, b, [sp, -16]!`, the Dart call
@@ -2702,6 +2700,8 @@ export class CallSiteAnalyzer {
     return movesStack && pushes;
   }
 
+  /** A shared result may still be read as a register. Only move the
+   * call itself into a single consumer that runs unconditionally. */
   private findPreviousCallResult(
     callIdx: number,
     retReg: string,
@@ -2709,6 +2709,7 @@ export class CallSiteAnalyzer {
   ): IRInstruction | undefined {
     const names = new Set([retReg]);
     const call = this.ctx.currentInsts[callIdx];
+    if (!shared && call.conditionalCall) return;
     const callBlock = this.ctx.instructionBlocks?.get(call.addr);
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
