@@ -6,10 +6,10 @@
 in section 9 once each. The percentage measures completed decisions and
 tests, not implementation time or instruction coverage.
 
-**Next up** — Check target widths in typed memory recovery while waiting for
-independent TI and SM110 traces. Keep the existing unknown effects until
-the trace checks pass. See [follow-up work](#follow-up-work) for the risks
-found during the type audit.
+**Next up** — Check the remaining comparisons of printed values, starting
+with ARM floating-point conditions. The [follow-up work](#follow-up-work)
+is tracked separately. TI timing and SM110 lane behavior still need
+independent traces before changing their unknown effects.
 
 Architecture adapters describe machine behavior. ABI providers describe how
 functions exchange values. Generic analysis reasons about values, effects and
@@ -783,15 +783,14 @@ implementations and feature coverage together.
 
 ### Follow-up work
 
-These are open findings from the type audit. Track them separately from
-the 38 original decisions. Each change should start with a failing example
-or a redundant implementation that can be deleted.
+Track these findings separately from the 38 original decisions. Each
+change starts with a failing example or redundant code that can be removed.
 
-| Priority | Where the assumption lives | Next check |
+| Priority | Finding and progress | Next check |
 | --- | --- | --- |
-| 1 | `TypedMemoryAccess` assumes eight bytes for pointers, `long` and `size_t`. `TypeInfo.pointer` copies the pointee width. | Test the same pointer field and array on 32-bit and 64-bit targets, including a 64-bit pointer with 32-bit `long`. Use the target layout and leave unknown widths unresolved. |
-| 2 | `GoABI`, `SwiftABI`, `Hermes`, `ArmVfp` and `DalvikExceptions` still compare printed expressions or statements. | Start with two Go words that print alike but come from different definitions. Require source identity before combining them. Test both input orders as for CIL. Use existing IR identities or compare just the shapes a rule consumes. |
-| 3 | `Radare2Interface`, `Radare2Client` and `MetadataContext` expose raw JSON through `any` and share untyped caches. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
+| 1 · Done | C pointer and scalar widths now come from the target tables for typed memory. Stack arrays, ordinary arrays and reconstructed fields share the stride calculation. | Keep the [target layout tests](../test/target-layout-test.ts) for ILP32, LP64, LLP64 and missing widths. See the [limits below](#width-and-identity-review). |
+| 2 · In progress | Go aggregate recovery and Hermes iteration no longer compare printed expressions. `ArmVfp`, `SwiftABI`, `DalvikExceptions` and C++ exception selectors still do. | Test two floating-point reads with the same spelling and different provenance. Check unordered comparisons and NaNs before folding a condition. For handler tails compare the effects that would be removed. |
+| 3 · In progress | Struct rows now have one decoded layout per metadata snapshot. `Radare2Interface`, `Radare2Client` and `MetadataContext` still expose raw register and symbol metadata through `any`. | Validate one command at a time. Start with register profiles, reuse `readRegisterProfile` and test missing, malformed and cached records. Keep unchecked JSON as `unknown` at entry. |
 | 4 | `IRBuilder`, `Instructions` and `Decompiler` probe different combinations of `r0`, `pc` and `cpsr`. `esil.ts` carries a separate ARM flag switch. | Test renamed registers and an unrelated profile with overlapping names. Let the adapter supply the required flag width, literal-load behavior and floating-point support independently. |
 | 5 | `AstTraversal` maintains separate child and writable slot walks. Handwritten walks have already missed catch clauses and mutated frozen metadata. | Compare visit order for read and rewrite walks on nested handlers, composite fields and switch guards. Reuse the child definitions and remove untyped parent access without allocating a new tree. |
 | 6 | `Simt.transferGuard` uses true for unconditional execution while `IRInstruction.conditionalCall` uses true for a missing predicate. | Test unconditional, guarded and unknown calls through lifting and argument recovery. Make the unknown case explicit at the boundary before extending lane semantics. |
@@ -3261,3 +3260,25 @@ Remove the local operand copy and read typed mnemonics and jump targets.
 OPEX index can be a numeric argument ordinal or a register name. The
 memory, jump table and delay slot paths now reject numeric register
 indexes. Six focused suites and all five Hermes integration cases pass.
+
+### Width and identity review
+
+From 1afaa72 to 6a114fd, explicit any diagnostics went from 230 to 208
+in src and 543 to 529 in test. Production grew by 19 net lines and tests
+by 348. Type checking and formatting passed for all 32 changed TypeScript
+files. The original 35 of 38 decisions and 97 of 102 nested items are
+unchanged.
+
+Replayed tj from the x86 and x64 Windows fixtures, Linux i386 and x86-64,
+Darwin ARM64 and SPARC32. Pointer depth, long, unsigned long int and
+size_t matched all six fixtures across three data models. For typed memory, unknown
+field widths prevent inferring a record stride. Field extent alone still
+cannot prove trailing padding. Standalone parsing without target metadata
+retains the existing 64-bit default. Audit renderers that use a spelling's
+default width when a concrete type size is available.
+
+The final build passed 264 unit files, 233 integration cases with no
+skips, 60 round trips, 336 rebuilt program runs and the runtime checks.
+Go runtime and aggregate tests passed on Darwin ARM64 and Linux AMD64.
+CFabric plugin loading and native parity passed. All 773 lines of the
+local bundle's /bin/ls output matched the previous series byte for byte.
