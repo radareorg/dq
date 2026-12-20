@@ -30,6 +30,7 @@ import {
   operandLiteral,
   operandName,
   RegisterExpression,
+  someRegisterWrite,
   storeFromOperands,
   SystemEffectExpression,
   UnaryOpExpression,
@@ -1072,30 +1073,12 @@ export class InstructionMapper {
       )
     ) return true;
     if (reads.length === 0) return false;
-    const rewritesRead = (effect: IRExpression): boolean => {
-      if (effect instanceof ConditionalEffectExpression) {
-        return [effect.condition, ...effect.whenTrue, ...effect.whenFalse].some(
-          rewritesRead,
-        );
-      }
-      if (
-        !(effect instanceof AssignExpression) ||
-        !(effect.dst instanceof RegisterExpression)
-      ) return false;
-      const written = effect.dst.register.name;
-      return reads.some((name) => arch.overlappingRegisters(name).has(written));
-    };
+    const overlaps = (written: string) =>
+      reads.some((name) => arch.overlappingRegisters(name).has(written));
     for (let k = from; k < until; k++) {
       if (
-        k > from &&
-        this.writtenRegisters(insts[k]).some((written) =>
-          reads.some((name) => arch.overlappingRegisters(name).has(written))
-        )
+        someRegisterWrite(insts[k], overlaps, k === from ? effectIdx + 1 : 0)
       ) return true;
-      const effects = instructionExprs(insts[k]);
-      for (let e = k === from ? effectIdx + 1 : 0; e < effects.length; e++) {
-        if (rewritesRead(effects[e])) return true;
-      }
     }
     return false;
   }
@@ -1301,29 +1284,6 @@ export class InstructionMapper {
     );
   }
 
-  private writtenRegisters(inst: IRInstruction): string[] {
-    const writes: string[] = [];
-    const visit = (effect: IRExpression): void => {
-      if (effect instanceof ConditionalEffectExpression) {
-        [...effect.whenTrue, ...effect.whenFalse].forEach(visit);
-      } else if (effect instanceof AssignExpression) {
-        const dst = effect.dst;
-        if (dst instanceof RegisterExpression) writes.push(dst.register.name);
-        else if (dst instanceof IRRegister) writes.push(dst.name);
-      }
-    };
-    const effects = instructionExprs(inst);
-    effects.forEach(visit);
-    if (
-      !effects.length && inst.opcode !== IROpcode.Cmp && !inst.isJump() &&
-      !inst.isCall()
-    ) {
-      const dst = inst.operands[0];
-      if (dst instanceof IRRegister) writes.push(dst.name);
-    }
-    return writes;
-  }
-
   /** A loop can advance its counter after CMP but before the back edge.
    * Capture the predicate where the machine read the previous value. */
   overwrittenLoopComparison(bb: IRBasicBlock): BranchConditionFact | undefined {
@@ -1371,15 +1331,16 @@ export class InstructionMapper {
     const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
       name,
     );
-    return this.writtenRegisters(inst).some((written) => overlaps.has(written));
+    return someRegisterWrite(inst, (written) => overlaps.has(written));
   }
 
   /** Only cross fully modelled register computations that preserve flags. */
   private preservesConditionFlags(inst: IRInstruction): boolean {
     if (
       inst.opcode === IROpcode.Cmp || inst.setsFlags ||
-      this.writtenRegisters(inst).some((name) =>
-        this.ctx.callArgRecovery.isFlagRegister(name)
+      someRegisterWrite(
+        inst,
+        (name) => this.ctx.callArgRecovery.isFlagRegister(name),
       )
     ) return false;
     // A normal load or store can preserve flags. The caller checks whether
@@ -2452,9 +2413,8 @@ export class InstructionMapper {
             inst.isCall() || inst.isJump() || inst.isReturn() ||
             inst.setsFlags ||
             inst.opcode === IROpcode.Cmp ||
-            this.writtenRegisters(inst).some((name) =>
-              this.ctx.callArgRecovery.isFlagRegister(name)
-            )
+            someRegisterWrite(inst, (name) =>
+              this.ctx.callArgRecovery.isFlagRegister(name))
           )
         ) &&
         (fact.cmpIdx === index || compound || storedZeroTest ||

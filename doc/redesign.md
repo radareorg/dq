@@ -3567,3 +3567,12 @@ the same expression walk. Include store addresses, conversion widths,
 sampled callees and flag results. Keep register destinations out of the
 read set. Search nested expressions for device reads and state barriers
 with the same walker. A device store alone does not count as a read.
+
+### Unify argument replay checks
+
+Snapshots identify the frozen read and scans supply the producer. Both
+check possible writes to overlapping views through the call boundary,
+including guarded updates, conversions, opaque state and call clobbers.
+Instruction mapping uses the same write query for later effects of a
+producer. A possible write blocks replay even when it cannot kill a live
+input on every path.

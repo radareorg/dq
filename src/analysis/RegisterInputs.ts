@@ -24,6 +24,8 @@ import {
   isPlainValue,
   MemoryExpression,
   RegisterExpression,
+  someRegisterRead,
+  someRegisterWrite,
 } from "../ir/IR.ts";
 import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 
@@ -207,6 +209,34 @@ export function inputRegisterPrefix(
 ): string[] {
   const count = registers.reduce((n, reg, i) => inputs.has(reg) ? i + 1 : n, 0);
   return registers.slice(0, count);
+}
+
+/** Frozen snapshot reads carry their own point. Scans supply the producer. */
+export function readsStaleRegister(
+  expr: IRExpression,
+  insts: readonly IRInstruction[],
+  call: number,
+  arch: ArchModel,
+  producer?: number,
+): boolean {
+  return someRegisterRead(expr, (reg) => {
+    if (reg.entry || !arch.isGeneralPurposeRegister(reg.name)) return false;
+    const first = reg.readAt !== undefined
+      ? insts.findIndex((inst) => inst.addr === reg.readAt)
+      : producer;
+    if (first === undefined) return false;
+    if (first < 0 || first > call) return true;
+    const views = arch.overlappingRegisters(reg.name);
+    for (let i = first; i < call; i++) {
+      const inst = insts[i];
+      if (
+        inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+        inst.isCall() && !arch.isPreservedByCall(inst, reg.name) ||
+        someRegisterWrite(inst, (name) => views.has(name))
+      ) return true;
+    }
+    return false;
+  });
 }
 
 interface RegisterQuery {

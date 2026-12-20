@@ -25,6 +25,7 @@ import {
   BinaryOpExpression,
   ConditionalEffectExpression,
   ConstantExpression,
+  ConversionExpression,
   IRBasicBlock,
   IRConstant,
   type IRExpression,
@@ -855,7 +856,7 @@ const reg = (name: string) => new IRRegister(name, 64);
 const assignExpr = (
   addr: number,
   dst: RegisterExpression | MemoryExpression,
-  src: RegisterExpression | MemoryExpression | ConstantExpression,
+  src: IRExpression,
 ) =>
   new IRInstruction(
     addr,
@@ -1798,4 +1799,38 @@ for (const guarded of ["producer", "consumer", "both"]) {
     !(fact.args[0] instanceof CallExpr) &&
       !fact.consumedAddrs?.includes(producer.addr),
   );
+}
+
+{
+  const input = new IRRegister("x1", 64);
+  const converted = new ConversionExpression(
+    "extend",
+    new RegisterExpression(input),
+  );
+  const setup = assignExpr(4, new RegisterExpression(reg("x0")), converted);
+  const update = assignReg(8, "w1", numberConst(3));
+  update.expr = new ConditionalEffectExpression(
+    new RegisterExpression(reg("x2")),
+    [update.expr!],
+  );
+  const invoke = call(12, "getenv");
+  const insts = [setup, update, invoke];
+  for (const snapshot of [false, true]) {
+    input.readAt = snapshot ? 4 : undefined;
+    const facts = analyzer(
+      insts,
+      snapshot
+        ? new Map([[12, {
+          regs: new Map([["x0", converted]]),
+          mem: new Map(),
+        }]])
+        : undefined,
+    ).analyze();
+    const arg = facts.get(12)?.args[0];
+    assert(
+      "guarded alias writes prevent replay of a converted argument " +
+        (snapshot ? "snapshot" : "scan"),
+      arg instanceof VarRefExpr && arg.name === "x0",
+    );
+  }
 }

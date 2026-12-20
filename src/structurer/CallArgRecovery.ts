@@ -1,4 +1,7 @@
-import { registerDefinitionBefore } from "../analysis/RegisterInputs.ts";
+import {
+  readsStaleRegister,
+  registerDefinitionBefore,
+} from "../analysis/RegisterInputs.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -16,7 +19,6 @@ import {
   operandName,
   RegisterExpression,
   storeReference,
-  UnaryOpExpression,
 } from "../ir/IR.ts";
 import {
   AddrRange,
@@ -548,7 +550,7 @@ export class CallArgRecovery {
                   ? scan.mapExpr(src, suppressString, prev)
                   : scan.mapOperand(address, suppressString),
               );
-            } else if (this.readsRedefinedBefore(src, insts, j, callIdx)) {
+            } else if (readsStaleRegister(src, insts, callIdx, this.arch, j)) {
               // The definition reads a register rewritten before the call
               // (`add x0, x1, 0x68; add x1, x8, 0x68; bl strcoll`): inlined
               // here it would read the NEW value. Keep the register; the
@@ -604,56 +606,6 @@ export class CallArgRecovery {
     }
 
     return args;
-  }
-
-  /** General-purpose registers an IR expression reads. */
-  private registerReads(expr: unknown, out = new Set<string>()): Set<string> {
-    if (expr instanceof RegisterExpression) {
-      if (this.arch.isGeneralPurposeRegister(expr.register.name)) {
-        out.add(expr.register.name);
-      }
-    } else if (expr instanceof BinaryOpExpression) {
-      this.registerReads(expr.left, out);
-      this.registerReads(expr.right, out);
-    } else if (expr instanceof UnaryOpExpression) {
-      this.registerReads(expr.operand, out);
-    } else if (expr instanceof MemoryExpression) {
-      for (const reg of [expr.memref.base, expr.memref.index]) {
-        if (reg && this.arch.isGeneralPurposeRegister(reg.name)) {
-          out.add(reg.name);
-        }
-      }
-    }
-    return out;
-  }
-
-  /**
-   * True when a register read by the definition at `defIdx` is assigned
-   * again before `callIdx`, so the definition's value cannot be re-evaluated
-   * at the call.
-   */
-  private readsRedefinedBefore(
-    src: unknown,
-    insts: IRInstruction[],
-    defIdx: number,
-    callIdx: number,
-  ): boolean {
-    const reads = this.registerReads(src);
-    if (reads.size === 0) return false;
-    // An in-place operation already overwrites its own input. Inlining the
-    // expression as well as keeping that assignment would apply it twice.
-    const first = src instanceof BinaryOpExpression ? defIdx : defIdx + 1;
-    for (let k = first; k < callIdx; k++) {
-      for (const effect of instructionExprs(insts[k])) {
-        if (!(effect instanceof AssignExpression)) continue;
-        const dst = effect.dst;
-        if (!(dst instanceof RegisterExpression)) continue;
-        for (const name of reads) {
-          if (this.sameRegister(dst.register.name, name)) return true;
-        }
-      }
-    }
-    return false;
   }
 
   getFoundRegister(found: Map<string, ExprNode>, name: string) {

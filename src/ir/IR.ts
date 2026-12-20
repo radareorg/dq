@@ -927,6 +927,34 @@ export function walkIRExpression(expr: IRExpression, v: IRVisitor): void {
   });
 }
 
+/** Possible writes invalidate replay even if only one guarded arm writes.
+ * A possible write alone cannot kill an incoming value for liveness. */
+export function someRegisterWrite(
+  inst: IRInstruction,
+  test: (name: string) => boolean,
+  start = 0,
+): boolean {
+  const effects = instructionExprs(inst);
+  for (let i = start; i < effects.length; i++) {
+    if (
+      someIRExpression(effects[i], (node) => {
+        if (!(node instanceof AssignExpression)) return false;
+        const dst = node.dst instanceof RegisterExpression
+          ? node.dst.register
+          : node.dst;
+        return dst instanceof IRRegister && test(dst.name);
+      })
+    ) return true;
+  }
+  if (
+    start || effects.length && inst.opcode !== IROpcode.Cmov ||
+    inst.opcode === IROpcode.Cmp || inst.isJump() || inst.isCall() ||
+    inst.isReturn()
+  ) return false;
+  const dst = inst.operands[0];
+  return dst instanceof IRRegister && test(dst.name);
+}
+
 /** Register destinations are writes. A store still reads its address. */
 export function someRegisterRead(
   expr: IRExpression,

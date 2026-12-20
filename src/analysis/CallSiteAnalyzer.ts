@@ -5,6 +5,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
+  readsStaleRegister,
   registerDefinitionBefore,
   registerWriteIndex,
 } from "./RegisterInputs.ts";
@@ -31,7 +32,6 @@ import {
   MemoryExpression,
   memoryReference,
   RegisterExpression,
-  someIRExpression,
   storeFromOperands,
   storeReference,
   walkIRExpression,
@@ -1011,7 +1011,15 @@ export class CallSiteAnalyzer {
           ? undefined
           : this.snapshotRegisterValue(snapshot.regs, reg);
         const chased = expr && this.chaseSnapshotValue(snapshot, expr);
-        if (chased && !this.readsStaleRegister(chased, callIdx)) {
+        if (
+          chased &&
+          !readsStaleRegister(
+            chased,
+            this.ctx.currentInsts,
+            callIdx,
+            this.ctx.callArgRecovery.archModel(),
+          )
+        ) {
           const mapped = this.mapArgExpr(chased);
           if (mapped !== undefined) return mapped;
         }
@@ -1691,7 +1699,14 @@ export class CallSiteAnalyzer {
       // since, so spelling it at the call would be stale; leave the rest to
       // the instruction scan, which follows the copies and the producing
       // call.
-      if (this.readsStaleRegister(chased, callIdx)) break;
+      if (
+        readsStaleRegister(
+          chased,
+          this.ctx.currentInsts,
+          callIdx,
+          this.ctx.callArgRecovery.archModel(),
+        )
+      ) break;
 
       const suppressString = paramTypes !== undefined &&
         !this.ctx.callArgRecovery.wantsStringLiteral(
@@ -1733,51 +1748,6 @@ export class CallSiteAnalyzer {
     }
 
     return current instanceof ConstantExpression ? current : expr;
-  }
-
-  /**
-   * Whether a frozen snapshot value reads a register that was rewritten
-   * between the instruction that froze the read (recorded by
-   * reaching-definitions when the register's value was unknown there) and
-   * the call: spelling the register at the call would name the NEW value.
-   */
-  private readsStaleRegister(
-    expr: IRExpression | undefined,
-    callIdx: number,
-  ): boolean {
-    const arch = this.ctx.callArgRecovery.archModel();
-    const stale = (reg: IRRegister | undefined): boolean => {
-      if (!reg || reg.entry || reg.readAt === undefined) return false;
-      if (!arch.isGeneralPurposeRegister(reg.name)) return false;
-      const readIdx = this.ctx.currentInsts.findIndex((inst) =>
-        inst.addr === reg.readAt
-      );
-      if (readIdx < 0) return true;
-      // The reading instruction itself may rewrite the register in a later
-      // effect (`xchg` lifts to a swap through a temporary).
-      for (let k = readIdx; k < callIdx; k++) {
-        for (const effect of instructionExprs(this.ctx.currentInsts[k])) {
-          if (!(effect instanceof AssignExpression)) continue;
-          const dst = effect.dst;
-          if (
-            dst instanceof RegisterExpression &&
-            this.ctx.callArgRecovery.sameRegister(dst.register.name, reg.name)
-          ) {
-            return true;
-          }
-        }
-      }
-      return false;
-    };
-    return !!expr &&
-      someIRExpression(
-        expr,
-        (node) =>
-          node instanceof RegisterExpression
-            ? stale(node.register)
-            : node instanceof MemoryExpression &&
-              (stale(node.memref.base) || stale(node.memref.index)),
-      );
   }
 
   private snapshotRegisterValue(
