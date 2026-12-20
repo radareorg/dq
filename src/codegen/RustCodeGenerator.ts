@@ -30,7 +30,11 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import {
+  hasLoopContinue,
+  statementSequence,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   rustIdentifier,
   rustSourceType,
@@ -211,25 +215,10 @@ export class RustCodeGenerator implements CodeGenerator {
       const condition = n.condition
         ? this.condition(n.condition as ExprNode)
         : "true";
-      const iteration = n.iter
-        ? n.iter instanceof BlockNode ? n.iter.statements : [n.iter]
-        : [];
-      const hasContinue = (root: AstNode): boolean => {
-        if (root instanceof LoopNode) return false;
-        if (root.kind === AstKind.Continue) return true;
-        if (root instanceof BlockNode) return root.statements.some(hasContinue);
-        if (root instanceof IfNode) {
-          return hasContinue(root.thenBlock) ||
-            !!root.elseBlock && hasContinue(root.elseBlock);
-        }
-        if (root instanceof SwitchNode) {
-          return root.cases.some((c) => hasContinue(c.body));
-        }
-        return false;
-      };
+      const iteration = statementSequence(n.iter);
       const needsLabel =
         (n.loopType === LoopType.DoWhile || iteration.length > 0) &&
-        hasContinue(n.body);
+        hasLoopContinue(n.body);
       this.continueLabel = needsLabel ? "iteration" : undefined;
       let body = needsLabel
         ? `${pad}    'iteration: {\n${

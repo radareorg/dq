@@ -9,6 +9,7 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  LoopNode,
   MemExpr,
   SwitchNode,
   TryNode,
@@ -27,6 +28,18 @@ export function collectBranchTargets(stmts: AstNode[]): Set<number> {
     }
   });
   return targets;
+}
+
+/** Continues bound to this loop, including those in handlers and switches. */
+export function hasLoopContinue(body: BlockNode): boolean {
+  const visit = (node: AstNode): boolean =>
+    node.kind === AstKind.Continue ||
+    (!(node instanceof LoopNode) && astChildren(node).some(visit));
+  return visit(body);
+}
+
+export function statementSequence(node?: AstNode): AstNode[] {
+  return node instanceof BlockNode ? node.statements : node ? [node] : [];
 }
 
 /** An explicit exit from the function, including non-returning intrinsics. */

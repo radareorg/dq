@@ -13,9 +13,11 @@ import {
   type AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConditionalExpr,
   ConstExpr,
+  ContinueNode,
   type ExprNode,
   ExprStmtNode,
   FunctionNode,
@@ -538,6 +540,34 @@ assert(
     "discarded array keeps element effects once",
     text.split("produce()").length === 2 &&
       text.indexOf("produce()") < text.indexOf("after()"),
+    text,
+  );
+}
+
+{
+  const i = new VarRefExpr(range, "i");
+  const loop = new LoopNode(
+    range,
+    LoopType.For,
+    undefined,
+    new VarRefExpr(range, "more"),
+    new AssignmentNode(range, i, call("advance", [i], "static")),
+    new BlockNode(range, [
+      new IfNode(
+        range,
+        new VarRefExpr(range, "skip"),
+        new BlockNode(range, [new ContinueNode(range)]),
+      ),
+      new BreakNode(range),
+    ]),
+  );
+  const text = new KotlinCodeGenerator().generateFunction(
+    fn("static.run", ["i"], [loop], "void"),
+  );
+  assert(
+    "continue reaches the update and break skips it",
+    /outer@ while[\s\S]*do \{[\s\S]*continue[\s\S]*break@outer[\s\S]*while \(false\)[\s\S]*advance\(i\)/
+      .test(text),
     text,
   );
 }

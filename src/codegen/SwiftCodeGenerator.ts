@@ -19,6 +19,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  ExprStmtNode,
   FunctionNode,
   GotoNode,
   IfNode,
@@ -51,7 +52,12 @@ import {
   swiftMetadataCacheType,
   swiftValueWitnessField,
 } from "../semantics/SwiftRuntime.ts";
-import { statementTerminates, walkAst } from "../ast/AstTraversal.ts";
+import {
+  hasLoopContinue,
+  statementSequence,
+  statementTerminates,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   functionAttributeNotes,
   variadicParameterName,
@@ -455,7 +461,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         return `${pad}__reflow_branch(to: ${JSON.stringify(n.label)})`;
       }
       case AstKind.ExprStmt: {
-        const expr = (node as any).expr as ExprNode;
+        const expr = (node as ExprStmtNode).expr as ExprNode;
         return `${pad}${this.generateExpression(expr)}`;
       }
       case AstKind.Assignment: {
@@ -544,12 +550,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
    */
   private generateForLoop(n: LoopNode, indentLevel: number): string {
     const pad = " ".repeat(indentLevel * this.indentSize);
-    const iters = this.iterStatements(n.iter);
+    const iters = statementSequence(n.iter);
     const parts: string[] = [];
     if (n.init) parts.push(this.generateStatement(n.init, indentLevel));
     const cond = n.condition ? this.condition(n.condition as ExprNode) : "true";
 
-    const needsLabel = iters.length > 0 && this.containsContinue(n.body);
+    const needsLabel = iters.length > 0 && hasLoopContinue(n.body);
     let body: string;
     let bodyLevel = indentLevel + 1;
     if (needsLabel) {
@@ -567,32 +573,6 @@ export class SwiftCodeGenerator implements CodeGenerator {
     }
     parts.push(`${pad}while ${cond} {\n${body}${pad}}`);
     return parts.join("\n");
-  }
-
-  /** Continue statements belonging to THIS loop (not nested ones). */
-  private containsContinue(node: AstNode): boolean {
-    if (node.kind === AstKind.Continue) return true;
-    if (node.kind === AstKind.Loop) return false;
-    for (const value of Object.values(node as any)) {
-      if (Array.isArray(value)) {
-        if (
-          value.some((v) => v?.kind !== undefined && this.containsContinue(v))
-        ) {
-          return true;
-        }
-      } else if (
-        value && typeof value === "object" && (value as any).kind !== undefined
-      ) {
-        if (this.containsContinue(value as AstNode)) return true;
-      }
-    }
-    return false;
-  }
-
-  private iterStatements(iter: AstNode | undefined): AstNode[] {
-    if (!iter) return [];
-    if (iter.kind === AstKind.Block) return (iter as BlockNode).statements;
-    return [iter];
   }
 
   private pattern(pattern: SwiftCasePattern): string {
@@ -751,7 +731,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Const: {
         const n = node as ConstExpr;
         // A boolean-typed 0/1 reads as false/true.
-        const tn = (n.typeInfo as any)?.name;
+        const tn = n.typeInfo?.name;
         if ((tn === "double" || tn === "Double") && Object.is(n.value, -0)) {
           return "-0.0";
         }
@@ -918,7 +898,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Deref: {
         const runtime = this.runtimeLoad(node);
         if (runtime) return runtime;
-        const obj = (node as any).expr as ExprNode;
+        const obj = (node as MemExpr).expr;
         return `(${this.generateExpression(obj)}).pointee`;
       }
       case AstKind.Conditional: {

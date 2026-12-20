@@ -52,6 +52,7 @@ import {
   elseIfChain,
   returnGuardChain,
 } from "../ast/BranchPatterns.ts";
+import { hasLoopContinue, statementSequence } from "../ast/AstTraversal.ts";
 import { isPureValue } from "../semantics/KotlinDataFlow.ts";
 import {
   hasMethodFlag,
@@ -637,7 +638,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         return `${pad}return ${this.generateReturnValue(n.expr as ExprNode)}`;
       }
       case AstKind.Break:
-        return `${pad}break`;
+        return this.wrappedLoop ? `${pad}break@outer` : `${pad}break`;
       case AstKind.Continue:
         return `${pad}continue`;
       case AstKind.Label:
@@ -720,16 +721,16 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       }
       case AstKind.Loop: {
         const snapshot = new Map(this.current);
-        const text = this.generateLoop(node as LoopNode, indentLevel);
-        this.current = this.joinFamilies(snapshot, [
-          { finals: new Map(this.current), fallsThrough: true },
-          { finals: snapshot, fallsThrough: true },
-        ]);
-        // Registers the body wrote keep the body's family: the loop is
-        // expected to run.
-        const bodyFinals = this.lastArmFinals ?? new Map<string, LocalInfo>();
-        for (const [register, info] of bodyFinals) {
-          this.current.set(register, info);
+        const loop = node as LoopNode;
+        const outer = this.wrappedLoop;
+        this.wrappedLoop = false;
+        const text = this.generateLoop(loop, indentLevel);
+        this.wrappedLoop = outer;
+        if (loop.loopType !== LoopType.DoWhile) {
+          this.current = this.joinFamilies(snapshot, [
+            { finals: this.current, fallsThrough: true },
+            { finals: snapshot, fallsThrough: true },
+          ]);
         }
         return text;
       }
@@ -744,7 +745,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     }
   }
 
-  private lastArmFinals?: Map<string, LocalInfo>;
+  private wrappedLoop = false;
 
   private fallsThrough(block: BlockNode): boolean {
     const last = block.statements[block.statements.length - 1];
@@ -984,7 +985,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     switch (n.loopType) {
       case LoopType.DoWhile: {
         const body = this.generateBlock(n.body, indentLevel + 1);
-        this.lastArmFinals = new Map(this.current);
         return `${pad}do {\n${body}${pad}} while (${
           this.condition(n.condition as ExprNode)
         })`;
@@ -1004,10 +1004,21 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         // No C-style for in Kotlin: init before, iteration at the body end.
         let out = "";
         if (n.init) out += this.inlineStatement(n.init, indentLevel);
-        out += `${pad}while (${
+        // A continue in the one-shot inner loop reaches the update even
+        // through finally. A source break must exit the outer loop.
+        this.wrappedLoop = !!n.iter && hasLoopContinue(n.body);
+        const label = this.wrappedLoop ? "outer@ " : "";
+        out += `${pad}${label}while (${
           n.condition ? this.condition(n.condition as ExprNode) : "true"
         }) {\n`;
-        out += this.generateBlock(n.body, indentLevel + 1);
+        if (this.wrappedLoop) out += `${this.pad(indentLevel + 1)}do {\n`;
+        out += this.generateBlock(
+          n.body,
+          indentLevel + (this.wrappedLoop ? 2 : 1),
+        );
+        if (this.wrappedLoop) {
+          out += `${this.pad(indentLevel + 1)}} while (false)\n`;
+        }
         if (n.iter) out += this.inlineStatement(n.iter, indentLevel + 1);
         out += `${pad}}`;
         return out;
@@ -1035,9 +1046,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   }
 
   private inlineStatement(node: AstNode, indentLevel: number): string {
-    const statements = node.kind === AstKind.Block
-      ? (node as BlockNode).statements
-      : [node];
+    const statements = statementSequence(node);
     return statements.map((stmt) => {
       const text = this.renderStatement(stmt, indentLevel);
       return text === undefined ? "" : text + "\n";
