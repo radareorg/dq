@@ -171,4 +171,17 @@ for (
       ? "static int[] mix(long p0, double p2, int[] p4) {\n    return p4;\n}\n"
       : "@JvmStatic\nfun mix(p0: Long, p2: Double, p4: IntArray?): IntArray = p4\n",
   );
+
+  fn.name = "mix";
+  fn.signature.parameters.length = 3;
+  fn.body = new BlockNode(range, []);
+  equal(
+    `${Generator.name} missing argument after receiver and wide parameter`,
+    new Generator(true, () => "Lexample/Test.method.mix(JI)V").generateFunction(
+      fn,
+    ).split(" {")[0],
+    column === 2
+      ? "void mix(long p1, int arg1)"
+      : "open fun mix(p1: Long, arg1: Int)",
+  );
 }

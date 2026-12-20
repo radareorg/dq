@@ -46,10 +46,10 @@ import {
   javaSourceType,
   jvmAllocationWrite,
   jvmConstructorCall,
+  jvmFunctionLayout,
   logicalArgs,
   methodNameFromFlag,
   methodOwnerFromFlag,
-  parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
 
 export type JavaMethodResolver = JvmMethodResolver;
@@ -70,48 +70,35 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
   generateFunction(fn: FunctionNode): string {
     const sig = fn.signature as FunctionType;
     const rawMethod = this.methodResolver?.(fn.addrRange?.[0]) ?? fn.name;
-    const method = parseJavaMethodDescriptor(rawMethod);
-    const isStatic = hasMethodFlag(fn.name, "static");
-    const isClassInit = method?.name === "<clinit>" ||
-      /\.method\._clinit_/.test(fn.name);
-    const isConstructor = !isClassInit && (method?.name === "<init>" ||
-      hasMethodFlag(fn.name, "constructor"));
+    const {
+      method,
+      isStatic,
+      isClassInit,
+      isConstructor,
+      machineParams,
+      receiverRegister,
+      parameterRegisters,
+    } = jvmFunctionLayout(fn, rawMethod);
     this.currentOwner = method?.owner || "";
     this.referencedTypes.clear();
 
     this.aliases.clear();
     this.families.clear();
     this.current.clear();
-    const machineParams = [...(sig.parameters || [])];
-    if (method && !isStatic && machineParams.length > 0) {
-      const receiver = machineParams.shift()!;
-      this.aliases.set(receiver.name, "this");
-      this.registerLocal(receiver.name, "this", method.owner);
+    if (method && receiverRegister) {
+      this.aliases.set(receiverRegister, "this");
+      this.registerLocal(receiverRegister, "this", method.owner);
     }
-
-    let machineParameterIndex = 0;
-    const params = method
-      ? method.parameterTypes.map((type, index) => {
-        this.referencedTypes.add(type);
-        const source = machineParams[machineParameterIndex];
-        const descriptor = method.parameterDescriptors[index];
-        machineParameterIndex += descriptor === "J" || descriptor === "D"
-          ? 2
-          : 1;
-        const rawName = source?.name || `arg${index}`;
-        const name = javaIdentifier(rawName);
-        this.aliases.set(rawName, name);
-        this.registerLocal(rawName, name, type);
-        return `${type} ${name}`;
-      })
-      : machineParams.map((param, index) => {
-        const rawName = param.name || `arg${index}`;
-        const name = javaIdentifier(rawName);
-        this.aliases.set(rawName, name);
-        const type = this.sourceType(param.type?.name);
-        this.registerLocal(rawName, name, type);
-        return `${type} ${name}`;
-      });
+    const params = parameterRegisters.map((rawName, index) => {
+      const type = method
+        ? method.parameterTypes[index]
+        : this.sourceType(machineParams[index].type?.name);
+      if (method) this.referencedTypes.add(type);
+      const name = javaIdentifier(rawName);
+      this.aliases.set(rawName, name);
+      this.registerLocal(rawName, name, type);
+      return `${type} ${name}`;
+    });
 
     this.returnType = isConstructor
       ? "void"
@@ -595,9 +582,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
   ): string {
     const kind = String(call.callKind || "").toLowerCase();
     const isConstructor = method.name === "<init>";
-    const isStatic = kind.includes("static") ||
-      (!kind && call.args.length === method.parameterTypes.length);
-    const { receiver, args: logical } = logicalArgs(call, method, isStatic);
+    const { receiver, args: logical } = logicalArgs(call, method);
     const args = logical.map((arg) => this.generateExpression(arg)).join(
       ", ",
     );

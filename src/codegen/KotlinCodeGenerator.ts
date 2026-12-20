@@ -55,6 +55,7 @@ import {
 } from "../ast/AstTraversal.ts";
 import {
   hasMethodFlag,
+  isStaticCall,
   type JavaMethodDescriptor,
   jvmAllocationWrite,
   jvmConstructorCall,
@@ -2534,8 +2535,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   ): string {
     const kind = String(call.callKind || "").toLowerCase();
     const isConstructor = method.name === "<init>";
-    const isStatic = kind.includes("static") ||
-      (!kind && call.args.length === method.parameterTypes.length);
+    const isStatic = isStaticCall(call, method);
     const { receiver, args: logical } = logicalArgs(
       call,
       method,

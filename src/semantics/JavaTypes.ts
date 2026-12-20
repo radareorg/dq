@@ -12,6 +12,7 @@ import {
   CallExpr,
   ExprNode,
   ExprStmtNode,
+  FunctionNode,
   VariableDeclNode,
 } from "../ast/HighLevelAST.ts";
 import { variableWrite } from "../ast/AstTraversal.ts";
@@ -89,6 +90,45 @@ export function parseJavaMethodDescriptor(
     parameterTypes: parameterDescriptors.map(javaSourceType),
     returnDescriptor,
     returnType: javaSourceType(returnDescriptor),
+  };
+}
+
+/** Map DEX parameter slots to logical parameters, skipping wide high words. */
+export function jvmFunctionLayout(fn: FunctionNode, rawMethod = fn.name) {
+  const method = parseJavaMethodDescriptor(rawMethod);
+  const isStatic = hasMethodFlag(fn.name, "static");
+  const isClassInit = method?.name === "<clinit>" ||
+    /\.method\._clinit_/.test(fn.name);
+  const isConstructor = !isClassInit &&
+    (method?.name === "<init>" || hasMethodFlag(fn.name, "constructor"));
+  const machineParams = [...fn.signature.parameters ?? []];
+  let receiverRegister: string | undefined;
+  if (method && !isStatic && !isClassInit && machineParams.length > 0) {
+    receiverRegister = machineParams.shift()!.name;
+  }
+  const parameterRegisters: string[] = [];
+  if (method) {
+    let slot = 0;
+    for (const descriptor of method.parameterDescriptors) {
+      parameterRegisters.push(
+        machineParams[slot]?.name || `arg${parameterRegisters.length}`,
+      );
+      slot += descriptor === "J" || descriptor === "D" ? 2 : 1;
+    }
+  } else {
+    for (const param of machineParams) {
+      parameterRegisters.push(param.name || `arg${parameterRegisters.length}`);
+    }
+  }
+
+  return {
+    method,
+    isStatic,
+    isClassInit,
+    isConstructor,
+    machineParams,
+    receiverRegister,
+    parameterRegisters,
   };
 }
 

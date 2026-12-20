@@ -44,9 +44,9 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isReferenceDescriptor, isReferenceTypeName } from "./KotlinTypes.ts";
 import {
-  hasMethodFlag,
   type JavaMethodDescriptor,
   javaSourceType,
+  jvmFunctionLayout,
   parseJavaMethodDescriptor,
 } from "./JavaTypes.ts";
 import {
@@ -81,31 +81,9 @@ import {
 
 export type { KotlinFunctionFacts } from "./KotlinRuntime.ts";
 
-/** Map machine slots before running idiom recovery, including two-slot
- * parameters and the implicit receiver. This stage owns AST mutations. */
 export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
-  const method = parseJavaMethodDescriptor(rawMethod);
-  const isStatic = hasMethodFlag(fn.name, "static");
-  const isClassInit = method?.name === "<clinit>" ||
-    /\.method\._clinit_/.test(fn.name);
-  const isConstructor = !isClassInit &&
-    (method?.name === "<init>" || hasMethodFlag(fn.name, "constructor"));
-  const machineParams = [...fn.signature.parameters ?? []];
-  let receiverRegister: string | undefined;
-  if (method && !isStatic && !isClassInit && machineParams.length > 0) {
-    receiverRegister = machineParams.shift()!.name;
-  }
-  const parameterRegisters: string[] = [];
-  if (method) {
-    let slot = 0;
-    for (const descriptor of method.parameterDescriptors) {
-      parameterRegisters.push(machineParams[slot]?.name ?? `arg${slot}`);
-      slot += descriptor === "J" || descriptor === "D" ? 2 : 1;
-    }
-  } else {
-    for (const param of machineParams) parameterRegisters.push(param.name);
-  }
-
+  const layout = jvmFunctionLayout(fn, rawMethod);
+  const { method, parameterRegisters, receiverRegister } = layout;
   const facts = recoverKotlinIdioms(
     fn,
     method,
@@ -115,13 +93,7 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
   return {
     fn,
     body: fn.body,
-    method,
-    isStatic,
-    isClassInit,
-    isConstructor,
-    machineParams,
-    receiverRegister,
-    parameterRegisters,
+    ...layout,
     facts,
   };
 }
