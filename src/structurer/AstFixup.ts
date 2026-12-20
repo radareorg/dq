@@ -465,33 +465,50 @@ export class AstFixup {
     }
   }
 
-  private removeOverwrittenRegisterAssignments(
+  /** Track guaranteed overwrites within each straight-line run. Reads of
+   * any overlapping view keep the earlier value live. A full write also
+   * kills narrower views, but a partial write keeps the parent live. */
+  removeOverwrittenRegisterAssignments(
     stmts: AstNode[],
     arch: ArchModel,
   ): void {
     forEachStatementList(stmts, (list) => {
+      const overwritten = new Set<string>();
       for (let i = list.length - 1; i >= 0; i--) {
-        const assignment = list[i];
+        const stmt = list[i];
         if (
-          !(assignment instanceof AssignmentNode) ||
-          !(assignment.target instanceof VarRefExpr) ||
-          !arch.isRegister(assignment.target.name) ||
-          containsObservableEffect(assignment.value)
-        ) continue;
-        const name = assignment.target.name;
-        for (let j = i + 1; j < list.length; j++) {
-          const next = list[j];
-          if (arch.isRead(name, variableReadNames(next))) {
-            break;
-          }
+          !(stmt instanceof AssignmentNode ||
+            stmt instanceof VariableDeclNode) ||
+          containsObservableEffect(stmt) || containsStateBarrier(stmt)
+        ) {
+          overwritten.clear();
+          continue;
+        }
+        const assignment = stmt instanceof AssignmentNode;
+        const name = assignment
+          ? stmt.target instanceof VarRefExpr ? stmt.target.name : undefined
+          : stmt.name;
+        const value = assignment ? stmt.value : stmt.initializer;
+        const reads = variableReadNames(stmt);
+        if (
+          name && value &&
+          (arch.isRegister(name) || arch.isFlagRegister(name))
+        ) {
           if (
-            !(next instanceof AssignmentNode) ||
-            !(next.target instanceof VarRefExpr) ||
-            containsObservableEffect(next.value)
-          ) break;
-          if (arch.registerWriteCovers(next.target.name, name)) {
-            list.splice(i, 1);
-            break;
+            overwritten.has(name) &&
+            !(arch.isFlagRegister(name) && arch.isRead(name, reads))
+          ) {
+            if (assignment) list.splice(i, 1);
+            else stmt.initializer = undefined;
+            continue;
+          }
+          for (const view of arch.overlappingRegisters(name)) {
+            if (arch.registerWriteCovers(name, view)) overwritten.add(view);
+          }
+        }
+        for (const read of reads) {
+          for (const view of arch.overlappingRegisters(read)) {
+            overwritten.delete(view);
           }
         }
       }

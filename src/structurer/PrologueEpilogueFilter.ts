@@ -1589,50 +1589,6 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  /** Track guaranteed overwrites within each straight-line run. Reads of
-   * any overlapping view keep the earlier value live. Only an exact write
-   * proves that a named AST local is replaced before width canonicalization. */
-  removeOverwrittenRegisterStores(stmts: AstNode[]): void {
-    if (this.preserveMachineState) return;
-    forEachStatementList(stmts, (list) => {
-      const overwritten = new Set<string>();
-      for (let i = list.length - 1; i >= 0; i--) {
-        const stmt = list[i];
-        if (
-          !(stmt instanceof AssignmentNode ||
-            stmt instanceof VariableDeclNode) ||
-          containsObservableEffect(stmt) || containsStateBarrier(stmt)
-        ) {
-          overwritten.clear();
-          continue;
-        }
-        const assignment = stmt instanceof AssignmentNode;
-        const name = assignment ? this.assignmentTargetName(stmt) : stmt.name;
-        const value = assignment ? stmt.value : stmt.initializer;
-        const reads = variableReadNames(stmt);
-        if (
-          name && value &&
-          (this.arch.isRegister(name) || this.arch.isFlagRegister(name))
-        ) {
-          if (
-            overwritten.has(name) &&
-            !(this.arch.isFlagRegister(name) && this.arch.isRead(name, reads))
-          ) {
-            if (assignment) list.splice(i, 1);
-            else stmt.initializer = undefined;
-            continue;
-          }
-          overwritten.add(name);
-        }
-        for (const read of reads) {
-          for (const view of this.arch.overlappingRegisters(read)) {
-            overwritten.delete(view);
-          }
-        }
-      }
-    });
-  }
-
   /**
    * Remove epilogue restores of callee-saved registers: assignments that
    * load a register from a named stack slot which is never written anywhere

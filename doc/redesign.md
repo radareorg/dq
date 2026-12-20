@@ -3020,3 +3020,7 @@ InstructionMapper now receives a comparison kind and its inputs. Ordinary compar
 ### LIFT-1 · Require a write before discarding an input
 
 A partial ESIL parse lost a parameter because a nonempty string counted as a complete lift. Keep reported inputs unless a fully lifted straight-line leaf demonstrates the full write and no previous read. Check the original case and a profile with a different scratch register. This replaces a hardcoded rax check. Seven focused suites and the build pass.
+
+### REGION-1 · Reuse the overwrite proof after temporary propagation
+
+A third scan in AstFixup handled a full write over a narrower view. Use that storage rule in the same reverse traversal after temporary propagation and at the final cleanup boundary. Added full and partial write tests. Both placements remain because inlining creates new neighbors. Five focused suites pass.

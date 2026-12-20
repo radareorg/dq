@@ -937,7 +937,9 @@ export class Structurer {
         // Resolved return tails expose counter uses that were hidden by gotos.
         this.prologueFilter.dropInstrumentationCounters(reduced);
       }
-      this.prologueFilter.removeOverwrittenRegisterStores(reduced);
+      if (!customFrame) {
+        this.astFixup.removeOverwrittenRegisterAssignments(reduced, arch);
+      }
       if (!customFrame && /^(?:c|cpp|c\+\+|cxx)$/.test(outputLanguage)) {
         foldStackProtector(reduced, arch, this.currentInsts);
       }

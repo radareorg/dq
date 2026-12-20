@@ -17,7 +17,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -32,7 +32,7 @@ const arch = ArchModel.fromRegisterProfile({
     type_str: "gpr",
   })).concat([{ name: "low", size: 32, offset: 64, type_str: "gpr" }]),
 });
-const filter = new PrologueEpilogueFilter(arch);
+const filter = new AstFixup();
 const r: [number, number] = [0x1000, 0x1004];
 const ref = (name: string) => new VarRefExpr(r, name);
 const set = (name: string, value: ExprNode) =>
@@ -41,7 +41,7 @@ const page = () =>
   new UnaryExpr(r, UnaryOperator.AddressOf, ref("global.page"));
 const load = () => new MemExpr(r, new ConstExpr(r, 0x101564da0));
 const run = (stmts: AstNode[]) => {
-  filter.removeOverwrittenRegisterStores(stmts);
+  filter.removeOverwrittenRegisterAssignments(stmts, arch);
   return stmts;
 };
 
@@ -84,6 +84,14 @@ const branch = run([
   set("x8", load()),
 ]);
 assert("control flow in between keeps the store", branch.length === 3);
+assert(
+  "a full write replaces the low view",
+  run([set("low", page()), set("x8", load())]).length === 1,
+);
+assert(
+  "a partial write cannot replace the parent",
+  run([set("x8", page()), set("low", load())]).length === 2,
+);
 const aliasRead = run([
   set("x8", page()),
   set("x9", ref("low")),
