@@ -5,6 +5,7 @@
 // The `this;` marker is metadata, not a source parameter. Generic commas and
 // array suffixes mean signature splitting must be nesting-aware.
 
+import { CallExpr, ConstExpr } from "../ast/HighLevelAST.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { splitTopLevel } from "../utils/DelimitedText.ts";
 import { cSourceType } from "./CSourceTypes.ts";
@@ -63,6 +64,33 @@ export interface CSharpMethodSignature {
   isInstance: boolean;
   isConstructor: boolean;
   isStaticConstructor: boolean;
+}
+
+/** newobj constructs its own receiver. Instance calls consume one input. */
+export function managedReceiverSlots(
+  method: CSharpMethodSignature,
+  kind?: string,
+) {
+  return method.isInstance && kind?.toLowerCase() !== "newobj" ? 1 : 0;
+}
+
+/** Preserve unexpected inputs. Only native IL2CPP calls can have the
+ * additional null MethodInfo pointer beyond the declared parameters. */
+export function managedArguments(
+  call: CallExpr,
+  method: CSharpMethodSignature,
+  il2cpp: boolean,
+) {
+  const offset = managedReceiverSlots(method, call.callKind);
+  const end = method.parameters.length + offset;
+  const last = call.args.at(-1);
+  const hidden = il2cpp && call.args.length === end + 1 &&
+    last instanceof ConstExpr && last.value === 0;
+  return {
+    receiver: offset ? call.args[0] : undefined,
+    args: call.args.slice(offset, hidden ? end : undefined),
+    exact: hidden || call.args.length === end,
+  };
 }
 
 /** Split only at top-level delimiters, preserving generic and array commas. */

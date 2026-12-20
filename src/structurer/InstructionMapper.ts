@@ -125,6 +125,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import {
   csharpSourceType,
+  managedReceiverSlots,
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import {
@@ -2713,10 +2714,7 @@ export class InstructionMapper {
         const retType = this.parseCType(sourceType);
         if (retType) this.setCallReturnType(callNode, retType);
         callNode.csharpType = sourceType;
-        const offset = csharp.isInstance &&
-            String(callNode.callKind || "").toLowerCase() !== "newobj"
-          ? 1
-          : 0;
+        const offset = managedReceiverSlots(csharp, callNode.callKind);
         for (
           let index = 0;
           index < csharp.parameters.length &&

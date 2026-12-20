@@ -44,6 +44,8 @@ import {
   csharpQualifiedName,
   csharpSimpleTypeName,
   csharpSourceType,
+  managedArguments,
+  managedReceiverSlots,
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 import { isRegisterCallTarget } from "../utils/SymbolName.ts";
@@ -76,6 +78,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private returnType = "void";
   private currentOwner = "";
+  private il2cpp = false;
   private callOwners = new Set<string>();
   private aliases = new Map<string, string>();
   private variableTypes = new Map<string, string>();
@@ -140,6 +143,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       ? !method.isInstance
       : this.hasFlag(fn.name, "static");
     this.currentOwner = method?.owner || "";
+    this.il2cpp = !!il2cppMethodDisplayName(fn.name);
     this.callOwners.clear();
     this.returnType = isConstructor || isStaticConstructor
       ? "void"
@@ -487,14 +491,11 @@ export class CSharpCodeGenerator implements CodeGenerator {
     method: CSharpMethodSignature,
   ): string {
     this.callOwners.add(method.owner);
-    const rawArgs = [...call.args];
-    const receiver = method.isInstance &&
-        String(call.callKind || "").toLowerCase() !== "newobj"
-      ? rawArgs.shift()
-      : undefined;
-    // IL2CPP appends a hidden `const MethodInfo*` after the managed
-    // parameters; it has no source spelling.
-    rawArgs.splice(method.parameters.length);
+    const { receiver, args: rawArgs, exact } = managedArguments(
+      call,
+      method,
+      this.il2cpp,
+    );
     const args = rawArgs.map((arg, index) => {
       const parameter = method.parameters[index];
       const value = parameter
@@ -504,6 +505,9 @@ export class CSharpCodeGenerator implements CodeGenerator {
     });
     const target = receiver ? this.generateExpression(receiver) : method.owner;
 
+    if (!exact) {
+      return `${target}.${csharpMemberName(method.name)}(${args.join(", ")})`;
+    }
     if (method.isConstructor) {
       if (target === "this") {
         return method.owner === this.currentOwner
@@ -548,9 +552,12 @@ export class CSharpCodeGenerator implements CodeGenerator {
     const call = expression as CallExpr;
     const method = parseCSharpMethodSignature(call.func);
     if (!method?.isConstructor || call.args.length === 0) return "";
-    const receiver = this.generateExpression(call.args[0]);
-    if (receiver !== "this") return "";
-    const args = call.args.slice(1).map((arg) => this.generateExpression(arg));
+    const layout = managedArguments(call, method, this.il2cpp);
+    if (
+      !layout.exact || !(layout.receiver instanceof VarRefExpr) ||
+      this.aliases.get(layout.receiver.name) !== "this"
+    ) return "";
+    const args = layout.args.map((arg) => this.generateExpression(arg));
     this.constructorCall = statement;
     const target = method.owner === this.currentOwner ? "this" : "base";
     return ` : ${target}(${args.join(", ")})`;
@@ -732,10 +739,7 @@ export class CSharpCodeGenerator implements CodeGenerator {
       const call = node;
       const method = parseCSharpMethodSignature(call.func);
       if (method) {
-        const offset = method.isInstance &&
-            String(call.callKind || "").toLowerCase() !== "newobj"
-          ? 1
-          : 0;
+        const offset = managedReceiverSlots(method, call.callKind);
         method.parameters.forEach((parameter, index) => {
           if (!parameter.byRef) return;
           const argument = call.args[index + offset];

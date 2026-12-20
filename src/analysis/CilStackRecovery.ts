@@ -27,6 +27,7 @@ import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { isComparisonOperator } from "../ast/Condition.ts";
 import {
   csharpSourceType,
+  managedReceiverSlots,
   parseCSharpMethodSignature,
 } from "../semantics/CSharpTypes.ts";
 
@@ -425,7 +426,7 @@ export class CilStackRecovery {
     if (!method) return;
 
     const consumed = method.parameters.length +
-      (method.isInstance && mnemonic !== "newobj" ? 1 : 0);
+      managedReceiverSlots(method, mnemonic);
     const args = new Array<ExprNode>(consumed);
     for (let index = consumed - 1; index >= 0; index--) {
       args[index] = popOrUnknown(stack, range);

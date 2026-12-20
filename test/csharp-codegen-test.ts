@@ -323,3 +323,18 @@ console.log("csharp-codegen: all assertions passed");
     !text.includes("arg_10h = 9") && text.includes("x0 = 9"),
   );
 }
+
+{
+  const generator = new CSharpCodeGenerator();
+  const method = "Example.Foo(int:x):int";
+  const extra = new CallExpr(range, "sideEffect", []);
+  for (const tail of [extra, new ConstExpr(range, 0)]) {
+    const call = new CallExpr(range, method, [new ConstExpr(range, 1), tail]);
+    call.callKind = "call";
+    assert(
+      "unproven trailing CIL input stays visible",
+      generator.generateExpression(call) ===
+        `Example.Foo(1, ${tail === extra ? "sideEffect()" : "0"})`,
+    );
+  }
+}
