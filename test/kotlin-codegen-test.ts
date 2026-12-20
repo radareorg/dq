@@ -11,11 +11,14 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   type ExprNode,
   ExprStmtNode,
   FunctionNode,
   IfNode,
+  LoopNode,
+  LoopType,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -415,4 +418,56 @@ assert(
     unrelated.includes("return v1"),
     unrelated,
   );
+}
+
+{
+  const ref = (name: string) => new VarRefExpr(range, name);
+  const iterator = (method: string) =>
+    call(
+      "Ljava/util/Iterator.method." + method,
+      [ref("it")],
+      "invoke-interface",
+    );
+  for (const mode of ["nested", "conditional", "live"]) {
+    const next = iterator("next()Ljava/lang/Object;");
+    const use = mode === "conditional"
+      ? new ConditionalExpr(range, ref("flag"), next, ref("fallback"))
+      : next;
+    const loop = new LoopNode(
+      range,
+      LoopType.While,
+      undefined,
+      iterator("hasNext()Z"),
+      undefined,
+      new BlockNode(range, [
+        new ExprStmtNode(
+          range,
+          call("use", [call("convert", [use], "static")], "static"),
+        ),
+      ]),
+    );
+    const ast = fn("static.run", ["item", "values"], [
+      new AssignmentNode(
+        range,
+        ref("it"),
+        call("Ljava/util/List.method.iterator()Ljava/util/Iterator;", [
+          ref("values"),
+        ], "invoke-interface"),
+      ),
+      loop,
+      ...(mode === "live" ? [new ReturnNode(range, ref("it"))] : []),
+    ]);
+    prepareKotlinFunction(ast);
+    if (mode === "nested") {
+      assert(
+        "iterator becomes a for-in before rendering and avoids parameter names",
+        ast.body.statements[0] === loop && loop.loopType === LoopType.ForIn &&
+          loop.iterationVariable instanceof VarRefExpr &&
+          loop.iterationVariable.name === "item2",
+      );
+    } else {assert(
+        "keep iterator for " + mode + " use",
+        loop.loopType === LoopType.While && ast.body.statements[1] === loop,
+      );}
+  }
 }

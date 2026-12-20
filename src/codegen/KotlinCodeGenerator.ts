@@ -9,6 +9,7 @@
 // The body is rendered twice: the first pass learns which locals are read,
 // the second drops pure writes to locals nobody reads.
 
+import { withoutCasts } from "../semantics/JvmLoops.ts";
 import { renderCallCallee } from "./codegen.ts";
 import {
   JvmCodeGenerator,
@@ -51,7 +52,6 @@ import {
   astChildren,
   countAst,
   rewriteExpressions,
-  walkAst,
 } from "../ast/AstTraversal.ts";
 import {
   hasMethodFlag,
@@ -472,12 +472,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       if (pending.consume(stmt)) continue;
       if (options.staticInit && this.isStaticSetup(stmt)) continue;
 
-      // Iterator loops consume the `it = x.iterator()` statement before them.
       const next = statements[index + 1];
-      if (
-        next?.kind === AstKind.Loop &&
-        this.iteratorLoopInfo(next as LoopNode, stmt)
-      ) continue;
       this.recordLengthSource(stmt);
 
       const monitor = this.monitorCall(stmt, "__monitor_enter");
@@ -520,7 +515,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       const text = this.renderStatement(
         stmt,
         indentLevel,
-        statements[index - 1],
       );
       if (text !== undefined) out += text + "\n";
     }
@@ -769,7 +763,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private renderStatement(
     node: AstNode,
     indentLevel: number,
-    previous?: AstNode,
   ): string | undefined {
     const pad = this.pad(indentLevel);
     switch (node.kind) {
@@ -878,7 +871,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       }
       case AstKind.Loop: {
         const snapshot = new Map(this.current);
-        const text = this.generateLoop(node as LoopNode, indentLevel, previous);
+        const text = this.generateLoop(node as LoopNode, indentLevel);
         this.current = this.joinFamilies(snapshot, [
           { finals: new Map(this.current), fallsThrough: true },
           { finals: snapshot, fallsThrough: true },
@@ -1147,7 +1140,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   private generateLoop(
     n: LoopNode,
     indentLevel: number,
-    previous?: AstNode,
   ): string {
     const pad = this.pad(indentLevel);
     switch (n.loopType) {
@@ -1159,21 +1151,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         })`;
       }
       case LoopType.While: {
-        const iterator = this.iteratorLoopInfo(n, previous);
-        if (iterator) {
-          const info = this.familyFor(
-            iterator.element,
-            iterator.elementType,
-            false,
-          );
-          info.declared = true;
-          this.current.set(iterator.element, info);
-          this.loopVariables.add(info.name);
-          const source = this.generateExpression(iterator.source);
-          return `${pad}for (${info.name} in ${source}) {\n${
-            this.generateBlock(iterator.body, indentLevel + 1)
-          }${pad}}`;
-        }
         return `${pad}while (${this.condition(n.condition as ExprNode)}) {\n${
           this.generateBlock(n.body, indentLevel + 1)
         }${pad}}`;
@@ -1196,12 +1173,25 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
         out += `${pad}}`;
         return out;
       }
-      case LoopType.ForIn:
-        return `${pad}for (${
-          this.generateExpression(n.iterationVariable as ExprNode)
-        } in ${this.generateExpression(n.iterable as ExprNode)}) {\n${
+      case LoopType.ForIn: {
+        const target = n.iterationVariable!;
+        const source = this.generateExpression(n.iterable!);
+        let name: string;
+        if (target instanceof VarRefExpr) {
+          const info = this.familyFor(
+            target.name,
+            target.javaType ? this.sourceType(target.javaType) : undefined,
+            false,
+          );
+          info.declared = true;
+          this.current.set(target.name, info);
+          this.loopVariables.add(info.name);
+          name = info.name;
+        } else name = this.generateExpression(target);
+        return `${pad}for (${name} in ${source}) {\n${
           this.generateBlock(n.body, indentLevel + 1)
         }${pad}}`;
+      }
     }
   }
 
@@ -1374,140 +1364,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (binary.op === BinaryOperator.Add) return amount;
     if (binary.op === BinaryOperator.Sub) return -amount;
     return undefined;
-  }
-
-  /**
-   * `it = x.iterator(); while (it.hasNext()) { e = it.next(); ... }` is
-   * `for (e in x)`. `previous` is the statement before the loop.
-   */
-  private iteratorLoopInfo(
-    n: LoopNode,
-    previous: AstNode | undefined,
-  ): {
-    element: string;
-    elementType?: string;
-    source: ExprNode;
-    body: BlockNode;
-  } | undefined {
-    if (n.loopType !== LoopType.While || !n.condition) return undefined;
-    const call = this.unwrapTruth(n.condition as ExprNode);
-    const method = call?.kind === AstKind.Call
-      ? parseJavaMethodDescriptor((call as CallExpr).func)
-      : undefined;
-    if (!method || method.name !== "hasNext") return undefined;
-    const iterator = this.varName((call as CallExpr).args[0]);
-    const first = n.body.statements[0];
-    if (!iterator) return undefined;
-    if (first?.kind !== AstKind.Assignment) {
-      // `it.next()` folded into its single use: name the element ourselves.
-      const nextCalls = this.collectNextCalls(n.body, iterator);
-      if (nextCalls.length !== 1 || countRefs(n.body, iterator) !== 1) {
-        return undefined;
-      }
-      const source = this.iteratorSourceOf(previous, iterator);
-      if (!source) return undefined;
-      const element = this.freshName("item");
-      const body = cloneAst(n.body);
-      const [only] = this.collectNextCalls(body, iterator);
-      rewriteExpressions(
-        body,
-        (expression) =>
-          expression === only
-            ? new VarRefExpr(only.addrRange, element, only.typeInfo)
-            : expression,
-      );
-      return { element, elementType: this.valueType(only), source, body };
-    }
-    const assignment = first as AssignmentNode;
-    const produced = this.stripCasts(assignment.value as ExprNode);
-    const next = produced.kind === AstKind.Call
-      ? parseJavaMethodDescriptor((produced as CallExpr).func)
-      : undefined;
-    if (
-      !next || next.name !== "next" ||
-      this.varName((produced as CallExpr).args[0]) !== iterator
-    ) {
-      return undefined;
-    }
-    const element = this.varName(assignment.target);
-    if (!element) return undefined;
-    const rest = new BlockNode(n.body.addrRange, n.body.statements.slice(1));
-    if (countRefs(rest, iterator) > 0) return undefined;
-    const source = this.iteratorSourceOf(previous, iterator);
-    if (!source) return undefined;
-    return {
-      element,
-      elementType: this.valueType(assignment.value),
-      source,
-      body: rest,
-    };
-  }
-
-  /** `it = x.iterator()` right before the loop names the iterable. */
-  private iteratorSourceOf(
-    previous: AstNode | undefined,
-    iterator: string,
-  ): ExprNode | undefined {
-    let source: ExprNode | undefined;
-    if (
-      previous?.kind === AstKind.Assignment ||
-      previous?.kind === AstKind.VariableDecl
-    ) {
-      const target = previous.kind === AstKind.Assignment
-        ? this.varName((previous as AssignmentNode).target)
-        : (previous as VariableDeclNode).name;
-      const value = previous.kind === AstKind.Assignment
-        ? (previous as AssignmentNode).value
-        : (previous as VariableDeclNode).initializer;
-      const producer = value?.kind === AstKind.Call
-        ? parseJavaMethodDescriptor((value as CallExpr).func)
-        : undefined;
-      if (
-        target === iterator && producer?.name === "iterator" &&
-        producer.parameterDescriptors.length === 0
-      ) {
-        source = this.stripCasts((value as CallExpr).args[0]);
-      }
-    }
-    return source;
-  }
-
-  private collectNextCalls(node: AstNode, iterator: string): CallExpr[] {
-    const out: CallExpr[] = [];
-    walkAst(node, (candidate) => {
-      if (candidate instanceof CallExpr) {
-        const method = parseJavaMethodDescriptor(candidate.func);
-        if (
-          method?.name === "next" &&
-          this.varName(candidate.args[0]) === iterator
-        ) {
-          out.push(candidate);
-        }
-      }
-    });
-    return out;
-  }
-
-  private stripCasts(node: ExprNode): ExprNode {
-    let current = node;
-    while (current.kind === AstKind.Cast) {
-      current = (current as CastExpr).expr as ExprNode;
-    }
-    return current;
-  }
-
-  private unwrapTruth(expr: ExprNode): ExprNode {
-    if (expr.kind === AstKind.Binary) {
-      const binary = expr as BinaryExpr;
-      if (
-        binary.op === BinaryOperator.Ne &&
-        binary.right.kind === AstKind.Const &&
-        (binary.right as ConstExpr).value === 0
-      ) {
-        return binary.left as ExprNode;
-      }
-    }
-    return expr;
   }
 
   private generateSwitch(
@@ -2526,7 +2382,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
           if ((bits & (1 << index)) === 0) kept.push(text);
         });
         const receiverText = this.generateExpression(
-          this.stripCasts(logical[0]),
+          withoutCasts(logical[0]),
         );
         const target = receiverText === "this"
           ? ""

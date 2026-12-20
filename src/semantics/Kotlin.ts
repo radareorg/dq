@@ -41,6 +41,7 @@ import {
   negateExpression as negate,
 } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
+import { recoverJvmIteratorLoops } from "./JvmLoops.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isReferenceDescriptor, isReferenceTypeName } from "./KotlinTypes.ts";
 import {
@@ -90,6 +91,10 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
     parameterRegisters,
     receiverRegister,
   );
+  recoverJvmIteratorLoops(fn, deadAfter, [
+    ...parameterRegisters,
+    ...facts.parameterNames.values(),
+  ]);
   return {
     fn,
     body: fn.body,
