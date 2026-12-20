@@ -203,7 +203,8 @@ any other desired radare2 analysis explicitly beforehand; decompilation does not
 run radare2 analysis or type inference automatically.
 
 Use `pdq* main` to print [analysis commands for replay](doc/analysis-export.md)
-without changing the session. Set `pdqe.export.analysis=true` to let ordinary
+without changing the session. Use `pdq** main` to preview only missing analysis
+facts and conflicts. Set `pdqe.export.analysis=true` to let ordinary
 export fill missing analysis metadata after rendering. This extra step is off
 by default.
 

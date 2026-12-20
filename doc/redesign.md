@@ -332,12 +332,18 @@ width and one member of the named enum. Preserve the integer for analysis.
 Keep return and frame hints visible as annotations. They cannot prove an
 unconditional result or the stack delta along a particular path.
 
-[Analysis export](analysis-export.md) runs after rendering. Keep replay
-and live writes distinct. Replay can describe the original annotations.
-Live export compares with the destination and fills gaps. Derive new
-stack references from decoded operands at the original instruction, since
-a propagated expression may now appear at a different address. Exercise
-both modes in `test/scripts/check-analysis-export.ts`.
+[Analysis export](analysis-export.md) runs after rendering. Use one command
+builder for replay (`pdq*`), pending changes with conflict comments (`pdq**`)
+and opt-in live writes. Gather evidence before emitting definitions, ABI
+metadata, variables and references in dependency order. Share record
+declarations with C output, including padding and arrays of records.
+
+Use entry register liveness for both tagged argument types and register
+reads. Derive stack references at the original instruction. A propagated
+expression can appear at a different address. Require an exact function
+target for an indirect call and consistent access widths for a new global.
+Exercise the full cycle in `test/scripts/check-analysis-export.ts`. Check
+that a second decompilation uses the new facts and leaves no pending writes.
 
 ### Values from outside the binary
 

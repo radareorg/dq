@@ -26,17 +26,23 @@ pdq main
 ```
 
 The script assumes the same loader symbols and base types. It includes
-referenced enums and simple structs and unions whose field sizes and
-offsets can be reproduced. Supply external typedefs, padded records and
-unsupported declarations separately. This is a function-level export.
+referenced enums, structs and unions whose field sizes and offsets can
+be reproduced, including explicit padding and arrays of records. Supply
+external typedefs and unsupported declarations separately. This is a function-level export.
 Use r2 projects to save the complete session.
 
 ## Fill missing facts in the current session
+
+Run `pdq** main` to preview pending analysis commands without writing them.
+Lines beginning with `# conflict` identify incompatible evidence that live
+export skips. The preview excludes ordinary signature and comment writes.
 
 ```text
 pdqe.export=true
 pdqe.export.analysis=true
 pdq main
+pdq main
+pdq** main
 avgj
 tlj
 afvxj @ main
@@ -50,12 +56,22 @@ see the effect of those writes. Set `pdqe.export.analysis=false` to stop
 the additional writes, or `pdqe.export=false` to disable both for ordinary
 decompilation. Scripts opt into metadata export separately.
 
-| Input | Replay commands | Live analysis export |
+| Input | Commands | Evidence for live export |
 | --- | --- | --- |
-| Global declarations and type links | `avg`, `tl` | Preserve existing declarations and links. Name an anonymous typed object, or use a consistent full-width access to a sized writable loader object. |
-| Structs, unions and enums | `td` | Use existing type definitions. Never guess a union layout from overlapping accesses. |
-| Local variables and references | `afvb`, `afvs`, `afvr` and their `g` and `s` forms | Restore missing references to known variables. Infer stack reads and writes only for a unique matching base, offset, width and access direction. |
-| Enum, return and frame hints | `ahie`, `ahr`, `ahF` | Fill absent hint fields supplied by IR. Keep existing hints at that address. |
+| Globals and type links | `avg`, `tl` | An anonymous typed object or consistent fixed-width access to writable data. Use a matching symbol or a generated name such as `global_1000`. |
+| Records and enums | `td` | An explicit argument type tag and observed accesses or comparisons. Preserve existing definitions. |
+| Function metadata | `afc`, `afia+` | A supported calling convention or missing attributes, including recovered no-return and forwarding facts. |
+| Arguments and references | `afvb`, `afvs`, `afvr` and their `g` and `s` forms | Known argument storage, matching stack operands or register reads while the entry value survives on every path. |
+| Hints | `ahie`, `ahr`, `ahF` | Enum comparison, a single-block constant return confirmed by the return register, or entry stack allocation matching r2's frame size. |
+| Cross-references | `axC`, `axd` | A register call resolved to a known function entry or an absolute data access to an identified object. |
+
+For example, if `arg1` has type `struct Pair *`, four-byte accesses at
+offsets zero and eight can produce `field_0`, four bytes of padding and
+`field_8`. A second decompilation can then show `arg1->field_8`.
+Overlapping accesses alone cannot establish a union. A tagged union needs
+two distinct widths at offset zero. Comparing an `enum Color` argument
+with 2 can produce `Color_2`. These generated names describe observations.
+The original names, trailing fields and unobserved enum values remain unknown.
 
 A named global created by `avg` already installs its type link on current
 r2. A plain `tl` link can exist without a global flag. For example, a link
