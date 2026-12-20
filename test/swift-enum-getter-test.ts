@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { swiftEnumValues } from "../src/semantics/SwiftEnumGetter.ts";
 import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
@@ -53,7 +54,7 @@ ir.callingConvention = { name: "swift", args: [], self: "x20", ret: "x0" };
 const fn = new FunctionNode([0x1000, 0x1028], ir.name, {
   name: ir.name,
   parameters: [],
-  returnType: { name: "int" },
+  returnType: new TypeInfo("int", 0),
 }, new BlockNode([0x1000, 0x1028]));
 fn.swiftWitnesses = ["id", "rawValue"];
 if (!recoverSwiftWitnessGetter(fn, ir, host)) throw Error("getter missed");
@@ -142,7 +143,7 @@ function helperGetter(code: string[], offsets?: number[], frame = wrapper) {
   const prop = new FunctionNode([0x1000, 0x1028], ir.name, {
     name: ir.name,
     parameters: [],
-    returnType: { name: "int" },
+    returnType: new TypeInfo("int", 0),
   }, new BlockNode([0x1000, 0x1028]));
   prop.swiftWitnesses = ["rawValue"];
   const machine = {

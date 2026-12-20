@@ -19,7 +19,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
-import { type TypeMetadata, UnaryOperator } from "../ir/IRTypes.ts";
+import { UnaryOperator } from "../ir/IRTypes.ts";
 import { structLayoutsFrom } from "../types/StructLayout.ts";
 import type { CallableCallFact } from "../structurer/CallSiteFact.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -45,7 +45,7 @@ function pointerBits(ctx: Context): number | undefined {
 }
 
 function aliasDeclaration(
-  type: TypeMetadata | string | undefined,
+  type: TypeInfo | string | undefined,
   ctx: Context,
 ): string | undefined {
   let text = typeof type === "string" ? type : type?.name;

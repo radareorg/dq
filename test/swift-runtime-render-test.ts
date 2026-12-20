@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // test/swift-runtime-render-test.ts
 // Swift runtime plumbing renders as metadata and value-witness accesses.
 
@@ -56,7 +57,7 @@ assertEq(
 );
 
 const r: [number, number] = [0, 0];
-const int = { name: "Int64", size: 64 };
+const int = new TypeInfo("Int64", 64);
 const add = (l: ExprNode, v: number) =>
   new BinaryExpr(r, BinaryOperator.Add, l, new ConstExpr(r, v));
 const accessor = () =>
@@ -81,7 +82,7 @@ const body = new BlockNode(r, [
 ]);
 const sig: FunctionType = {
   name: "f",
-  returnType: { name: "Void", size: 0 },
+  returnType: new TypeInfo("Void", 0),
   parameters: [],
 };
 const text = new SwiftCodeGenerator().generateFunction(

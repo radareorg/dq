@@ -75,8 +75,11 @@ const fn = (
     rawName,
     {
       name: rawName,
-      returnType: { name: ret },
-      parameters: params.map((name) => ({ name, type: { name: "int32_t" } })),
+      returnType: new TypeInfo(ret, 0),
+      parameters: params.map((name) => ({
+        name,
+        type: new TypeInfo("int32_t", 0),
+      })),
     },
     new BlockNode(range, body),
   );

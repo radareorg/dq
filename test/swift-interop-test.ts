@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // Swift interoperability lowering is independent from source formatting.
 
 import {
@@ -38,8 +39,8 @@ for (const variant of ["swift", "objc", "unproven", "argument", "failable"]) {
   }
   const fn = new FunctionNode(range, "Cases.Counter.init", {
     name: "init",
-    parameters: [{ name: "arg1", type: { name: "int64_t" } }],
-    returnType: { name: "void *" },
+    parameters: [{ name: "arg1", type: new TypeInfo("int64_t", 0) }],
+    returnType: new TypeInfo("void *", 0),
   }, new BlockNode(range, [new ReturnNode(range, send)]));
   recoverSwiftSuperInitializer(fn, info);
   const output = new SwiftCodeGenerator().generateFunction(fn);

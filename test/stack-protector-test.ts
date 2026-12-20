@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -48,7 +49,7 @@ function example(
   body = [assign("x10", new ConstExpr(r, 1))] as AstNode[],
 ) {
   const stmts = [
-    new VariableDeclNode(r, "slot", { name: "int64_t" }),
+    new VariableDeclNode(r, "slot", new TypeInfo("int64_t", 0)),
     ...load("x10"),
     assign("slot", v("x10")),
     ...body,
@@ -125,7 +126,7 @@ function tlsExample(offset = 40, target = 20, result = "rbx") {
   );
   jump.jump = target;
   const stmts = [
-    new VariableDeclNode(r, "slot", { name: "int64_t" }),
+    new VariableDeclNode(r, "slot", new TypeInfo("int64_t", 0)),
     assign("rax", new MemExpr(r, v("fs"))),
     assign("slot", v("rax")),
     assign("rax", new ConstExpr(r, 0)),

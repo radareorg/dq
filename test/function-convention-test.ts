@@ -479,7 +479,7 @@ const never = new FunctionNode(
   "stop",
   {
     name: "stop",
-    returnType: { name: "int" },
+    returnType: new TypeInfo("int", 0),
     parameters: [],
   },
   new BlockNode([0, 1]),

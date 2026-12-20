@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import {
@@ -76,7 +77,7 @@ function verify(change = "") {
   const ast = new FunctionNode(range, fn.name, {
     name: fn.name,
     parameters: [],
-    returnType: { name: "void" },
+    returnType: new TypeInfo("void", 0),
   }, new BlockNode(range));
   const symbol = "_$s5Cases5MeterC4fold_4withS2i_SitF";
   const applied = recoverSwiftObjCForwarder(ast, fn, {

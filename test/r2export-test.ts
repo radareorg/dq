@@ -52,8 +52,8 @@ const countBeforeTuple = cmds.length;
 const bridge = new FunctionNode(fn.addrRange, "objc_fold", {
   ...fn.signature,
   parameters: [
-    { name: "receiver", storage: "x0", type: { name: "Cases.Meter" } },
-    { name: "arg1", storage: "x2", type: { name: "Int" } },
+    { name: "receiver", storage: "x0", type: new TypeInfo("Cases.Meter", 0) },
+    { name: "arg1", storage: "x2", type: new TypeInfo("Int", 0) },
   ],
 }, new BlockNode(fn.addrRange));
 bridge.objcBridgeSelector = "fold:";
@@ -241,9 +241,7 @@ const exported = new FunctionNode(
     parameters: [{ name: "p", type: new TypeInfo("char *", 64, true) }],
   } as any,
   new BlockNode([0x1000, 0x1004], [
-    new VariableDeclNode([0x1000, 0x1004], "value", {
-      name: "int64_t",
-    }),
+    new VariableDeclNode([0x1000, 0x1004], "value", TypeInfo.integer(64)),
   ]),
 );
 exported.annotation = "export note";

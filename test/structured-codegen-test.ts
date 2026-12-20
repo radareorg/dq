@@ -92,11 +92,8 @@ function readDocument(text: string): any {
 }
 
 const range: A.AddrRange = [0x1000, 0x1010];
-const int = {
-  name: "int32_t",
-  size: 32,
-  signed: true,
-};
+const int = TypeInfo.integer(32);
+int.signed = true;
 const variable = () => new A.VarRefExpr(range, "x", int);
 const constant = (value: number | string = 1) =>
   new A.ConstExpr(range, value, int);

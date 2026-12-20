@@ -1,3 +1,4 @@
+import type { TypeInfo } from "../ir/IR.ts";
 // C++ backend backed by demangled symbols, RTTI class facts, and vtable slots.
 
 import {
@@ -21,12 +22,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { localFacts, walkAst } from "../ast/AstTraversal.ts";
-import {
-  BinaryOperator,
-  FunctionType,
-  type TypeMetadata,
-  UnaryOperator,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 import type { CPlusPlusFunctionResolver } from "../semantics/CPlusPlus.ts";
@@ -260,7 +256,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
   protected override generateValue(
     node: AstNode,
-    type: TypeMetadata | undefined,
+    type: TypeInfo | undefined,
     indent: number,
   ): string {
     if (node instanceof VarRefExpr && type) {
@@ -622,7 +618,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     node: ExprNode | undefined,
   ): number | undefined {
     if (!node) return undefined;
-    const typeBits = (type?: TypeMetadata): number | undefined => {
+    const typeBits = (type?: TypeInfo): number | undefined => {
       if (!type || type.isPointer || type.isArray) return undefined;
       const name = String(type.name ?? "");
       const width = Number(

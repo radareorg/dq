@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // test/dart-runtime-test.ts
 // Dart AOT runtime idioms folded by recoverDartRuntime: stack-overflow checks,
 // Smi boxing, compressed array elements and label/goto loops; plus the
@@ -37,7 +38,7 @@ const bin = (op: BinaryOperator, a: ExprNode, b: ExprNode) =>
 const set = (name: string, value: ExprNode) =>
   new AssignmentNode(r, v(name), value);
 const mem = (addr: ExprNode, bits = 64) =>
-  new MemExpr(r, addr, { name: `uint${bits}_t`, size: bits });
+  new MemExpr(r, addr, TypeInfo.integer(bits, false));
 const call = (name: string) => new CallExpr(r, name, []);
 
 function render(stmts: AstNode[]): string {

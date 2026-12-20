@@ -87,11 +87,11 @@ const fn = new FunctionNode(
   "f",
   {
     name: "f",
-    returnType: { name: "void" },
+    returnType: new TypeInfo("void", 0),
     parameters: [
-      { name: "arg1", type: { name: "int64_t" } },
-      { name: "arg2", type: { name: "double" } },
-      { name: "arg3", type: { name: "double" } },
+      { name: "arg1", type: new TypeInfo("int64_t", 0) },
+      { name: "arg2", type: new TypeInfo("double", 0) },
+      { name: "arg3", type: new TypeInfo("double", 0) },
     ],
   },
   new BlockNode(r, [select, convert, divide, max, add]),
@@ -136,7 +136,7 @@ const constant = new FunctionNode(
   "threshold",
   {
     name: "threshold",
-    returnType: { name: "Double" },
+    returnType: new TypeInfo("Double", 0),
     parameters: [],
   },
   new BlockNode(r, [quarter]),

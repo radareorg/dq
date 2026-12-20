@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { IRFunction } from "../src/ir/IR.ts";
@@ -37,7 +38,7 @@ function recover({
   const fn = new FunctionNode([0x1000, 0x1004], ir.name, {
     name: ir.name,
     parameters: [],
-    returnType: { name: "int" },
+    returnType: new TypeInfo("int", 0),
   }, new BlockNode([0x1000, 0x1004]));
   fn.swiftWitnesses = field && !shared ? ["A.S"] : ["A.S", "A.T"];
   const host = {

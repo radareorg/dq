@@ -48,7 +48,6 @@ import { TypeInfo } from "../ir/IR.ts";
 import {
   BinaryOperator,
   binaryOps,
-  type TypeMetadata,
   UnaryOperator,
   unaryOps,
 } from "../ir/IRTypes.ts";
@@ -90,7 +89,7 @@ export interface ExprMapperContext {
   /** Keep escaped stack storage as memory instead of independent scalar locals. */
   preserveStackMemory?: boolean;
   localVarMap: StackSlotNameMap;
-  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   getArgRegisters: () => string[];
   arch?: ArchModel;
   /** Fields of the class whose method is being decompiled (for self.field). */
@@ -823,7 +822,7 @@ export class ExprMapper {
    */
   private entryParameterSpilledTo(
     mr: IRMemoryRef,
-  ): { name: string; type?: TypeMetadata } | undefined {
+  ): { name: string; type?: TypeInfo } | undefined {
     const params = this.ctx.currentFunctionParams;
     const argRegs = this.ctx.getArgRegisters();
     const arch = this.archModel();

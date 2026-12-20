@@ -173,7 +173,11 @@ const facts = [
     {
       name: "select_value",
       returnType: { name: "int32_t" },
-      parameters: [{ name: "value", type: { name: "int" }, storage: "r0" }],
+      parameters: [{
+        name: "value",
+        type: new TypeInfo("int", 0),
+        storage: "r0",
+      }],
     } as any,
     new BlockNode(range, [
       new VariableDeclNode(range, "r0", TypeInfo.integer(32) as any),
@@ -199,7 +203,7 @@ const resolve = (addr: number | undefined, name: string) =>
       returnType: { name: "int32_t" },
       parameters: [
         { name: "this", type: { name: "geometry::Shape *" }, storage: "r0" },
-        { name: "scale", type: { name: "int" }, storage: "r1" },
+        { name: "scale", type: new TypeInfo("int", 0), storage: "r1" },
       ],
     } as any,
     new BlockNode(range, [
@@ -404,7 +408,7 @@ assert(
   const cleanup = new CallExpr(range, "release", [], new TypeInfo("void", 0));
   const fn = new FunctionNode(range, "drop", {
     name: "drop",
-    returnType: { name: "void" },
+    returnType: new TypeInfo("void", 0),
     parameters: [],
   }, new BlockNode(range, [new ReturnNode(range, cleanup)]));
   for (
@@ -436,8 +440,8 @@ assert(
       returnType: { name: "void" },
       parameters: [
         { name: "x0", type: { name: "geometry::Rectangle *" } },
-        { name: "width", type: { name: "int" } },
-        { name: "height", type: { name: "int" } },
+        { name: "width", type: new TypeInfo("int", 0) },
+        { name: "height", type: new TypeInfo("int", 0) },
       ],
     } as any,
     new BlockNode(constructorRange, [

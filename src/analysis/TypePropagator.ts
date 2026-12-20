@@ -44,12 +44,7 @@ import {
   rewriteExpressions,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import {
-  BinaryOperator,
-  FunctionType,
-  TypeMetadata,
-  UnaryOperator,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { parseCTypeShape, typeInfoFromCType } from "../types/CTypeParser.ts";
@@ -69,7 +64,7 @@ export interface TypePropagatorOptions {
   arch?: ArchModel;
   getFunctionType?: (name: string) => CallTypeEvidence | null | undefined;
   /** Parse semantic typedefs while preserving their public spelling. */
-  parseType?: (type: unknown) => TypeMetadata | undefined;
+  parseType?: (type: unknown) => TypeInfo | undefined;
   /** Target pointer width in bits (defaults to the common 64-bit ABI). */
   pointerBits?: number;
   /** Register-profile-aware return-register predicate. */
@@ -78,12 +73,12 @@ export interface TypePropagatorOptions {
   isRegister?: (name: string) => boolean;
   /** Optional domain-specific resolver for compatible named type facts. */
   resolveTypeConstraints?: (
-    types: readonly TypeMetadata[],
-  ) => TypeMetadata | undefined;
+    types: readonly TypeInfo[],
+  ) => TypeInfo | undefined;
   /** Optional domain-specific least-upper-bound resolver for value flow. */
   joinSemanticTypes?: (
-    types: readonly TypeMetadata[],
-  ) => TypeMetadata | undefined;
+    types: readonly TypeInfo[],
+  ) => TypeInfo | undefined;
   /** Register-profile-aware storage alias predicate (for example x0/w0). */
   sameRegister?: (left: string, right: string) => boolean;
   /** All equivalent storage names, including the written name itself. */
@@ -93,12 +88,12 @@ export interface TypePropagatorOptions {
   /** Optional language-specific source-literal type inference. */
   inferLiteralType?: (
     literal: ConstExpr,
-  ) => TypeMetadata | undefined;
+  ) => TypeInfo | undefined;
 }
 
 interface ResolvedCallType {
-  returnType?: TypeMetadata;
-  parameterTypes: Array<TypeMetadata | undefined>;
+  returnType?: TypeInfo;
+  parameterTypes: Array<TypeInfo | undefined>;
 }
 
 interface TypeFacts {
@@ -116,12 +111,12 @@ interface TypeFlowState extends TypeFacts {
 /** Null is the bottom element for pointer-valued memory flow. */
 const NULL_POINTER_FACT = Symbol("null-pointer-fact");
 const NO_ORIGINAL_TYPE = Symbol("no-original-type");
-type FlowValue = TypeMetadata | typeof NULL_POINTER_FACT;
+type FlowValue = TypeInfo | typeof NULL_POINTER_FACT;
 type MemoryValue = FlowValue | undefined;
 
 export class TypePropagator {
   private log = new Logger("TypePropagator");
-  private varTypes = new Map<string, TypeMetadata>();
+  private varTypes = new Map<string, TypeInfo>();
   // Names whose type is authoritative (r2 facts: signature params, afvj
   // declarations). Assignments never overwrite these.
   private declaredVars = new Set<string>();
@@ -132,7 +127,7 @@ export class TypePropagator {
   private declarations = new Map<string, VariableDeclNode>();
   private callTypes = new Map<string, ResolvedCallType | null>();
   private varConstants = new Map<string, number>();
-  private variableConstraints = new Map<string, Map<string, TypeMetadata>>();
+  private variableConstraints = new Map<string, Map<string, TypeInfo>>();
   private currentValueFacts = new Map<string, FlowValue>();
   private addresses = new FixedAddresses();
   private currentMemoryFacts = new Map<FixedAddress, MemoryValue>();
@@ -140,7 +135,7 @@ export class TypePropagator {
   private nextLabelFacts = new Map<string, TypeFacts[]>();
   private originalMemoryTypes = new WeakMap<
     MemExpr,
-    TypeMetadata | typeof NO_ORIGINAL_TYPE
+    TypeInfo | typeof NO_ORIGINAL_TYPE
   >();
 
   private readonly arch: ArchModel;
@@ -529,7 +524,7 @@ export class TypePropagator {
   /** Constrain the source-level storage that reaches this particular use. */
   private constrainValueAtUse(
     expr: AstNode | undefined,
-    expected: TypeMetadata,
+    expected: TypeInfo,
     block: BlockNode,
     index: number,
     seen = new Set<string>(),
@@ -627,7 +622,7 @@ export class TypePropagator {
 
   private knownExpressionType(
     expr: AstNode | undefined,
-  ): TypeMetadata | undefined {
+  ): TypeInfo | undefined {
     if (!expr) return undefined;
     if (expr instanceof VarRefExpr) {
       return this.varTypes.get(expr.name) ?? expr.typeInfo;
@@ -648,7 +643,7 @@ export class TypePropagator {
     expr: AstNode | undefined,
     block: BlockNode,
     index: number,
-  ): TypeMetadata | undefined {
+  ): TypeInfo | undefined {
     if (!(expr instanceof VarRefExpr) || this.stableVars.has(expr.name)) {
       return this.knownExpressionType(expr);
     }
@@ -677,7 +672,7 @@ export class TypePropagator {
     return this.knownExpressionType(expr);
   }
 
-  private memoryValueType(expr: MemExpr): TypeMetadata | undefined {
+  private memoryValueType(expr: MemExpr): TypeInfo | undefined {
     // MemExpr.typeInfo describes the value loaded from/stored through the
     // address, not the address itself. A pointer-valued load must therefore
     // remain a pointer (for example, loading `char *` from `char **`).
@@ -691,10 +686,8 @@ export class TypePropagator {
     return original === NO_ORIGINAL_TYPE ? undefined : original;
   }
 
-  private pointerTo(type: TypeMetadata | undefined): TypeInfo {
-    const pointee = type instanceof TypeInfo
-      ? type
-      : new TypeInfo(type?.name || "void", this.typeSize(type));
+  private pointerTo(type: TypeInfo | undefined): TypeInfo {
+    const pointee = type ?? new TypeInfo("void", 0);
     return new TypeInfo(
       `${pointee.name} *`,
       this.pointerBits(),
@@ -705,7 +698,7 @@ export class TypePropagator {
     );
   }
 
-  private refineVariable(name: string, expected: TypeMetadata): boolean {
+  private refineVariable(name: string, expected: TypeInfo): boolean {
     if (!expected?.name) return false;
     const current = this.varTypes.get(name);
     let replacement = expected;
@@ -739,8 +732,8 @@ export class TypePropagator {
   }
 
   private resolveVariableConstraints(
-    constraints: Map<string, TypeMetadata>,
-  ): TypeMetadata | undefined {
+    constraints: Map<string, TypeInfo>,
+  ): TypeInfo | undefined {
     const values = Array.from(constraints.values()).sort((left, right) =>
       String(left.name).localeCompare(String(right.name))
     );
@@ -748,18 +741,18 @@ export class TypePropagator {
   }
 
   private sameType(
-    left: TypeMetadata | undefined,
-    right: TypeMetadata | undefined,
+    left: TypeInfo | undefined,
+    right: TypeInfo | undefined,
   ): boolean {
     return left?.name === right?.name &&
       !!left?.isPointer === !!right?.isPointer;
   }
 
-  private isAbiWidthType(type: TypeMetadata | undefined): boolean {
+  private isAbiWidthType(type: TypeInfo | undefined): boolean {
     return /^u?int(?:8|16|32|64|128)_t$/.test(type?.name || "");
   }
 
-  private isVoidPointer(type: TypeMetadata | undefined): boolean {
+  private isVoidPointer(type: TypeInfo | undefined): boolean {
     return this.isPointerType(type) && /^void\s*\*/.test(type?.name || "");
   }
 
@@ -780,7 +773,7 @@ export class TypePropagator {
     return type;
   }
 
-  private isConflictingPointer(type: TypeMetadata | undefined): boolean {
+  private isConflictingPointer(type: TypeInfo | undefined): boolean {
     return !!type?.conflictingPointerTypes;
   }
 
@@ -1094,7 +1087,7 @@ export class TypePropagator {
     } else if (node instanceof ThrowNode) {
       node.typeInfo = this.inferExpr(node.expr);
     } else if (node instanceof VariableDeclNode) {
-      let initType: TypeMetadata | undefined;
+      let initType: TypeInfo | undefined;
       let constant: number | undefined;
       if (node.initializer) {
         initType = this.inferExpr(node.initializer);
@@ -1142,7 +1135,7 @@ export class TypePropagator {
     }
   }
 
-  private inferExpr(expr: AstNode): TypeMetadata {
+  private inferExpr(expr: AstNode): TypeInfo {
     if (expr instanceof ConstExpr) {
       const literalType = this.options.inferLiteralType?.(expr);
       if (literalType) return expr.typeInfo = literalType;
@@ -1266,7 +1259,7 @@ export class TypePropagator {
         this.recoverUnsignedSignBiasComparison(expr);
         return expr.typeInfo = TypeInfo.boolean();
       }
-      let res: TypeMetadata;
+      let res: TypeInfo;
       if (this.isPointerType(lt)) {
         res = lt;
       } else if (this.isPointerType(rt)) {
@@ -1339,7 +1332,7 @@ export class TypePropagator {
   /** Interpret bits at a known C integer conversion boundary, not at a register write. */
   private convertIntegerLiteral<T extends AstNode | undefined>(
     expr: T,
-    type: TypeMetadata | undefined,
+    type: TypeInfo | undefined,
   ): T | ConstExpr {
     if (
       !(expr instanceof ConstExpr) || !type ||
@@ -1374,7 +1367,7 @@ export class TypePropagator {
   /** ESIL encodes unsigned 64-bit ordering by biasing a signed comparison. */
   private recoverUnsignedSignBiasComparison(expr: BinaryExpr): void {
     if (!["<", "<=", ">", ">="].includes(expr.op)) return;
-    const signed64 = (type: TypeMetadata | undefined): boolean =>
+    const signed64 = (type: TypeInfo | undefined): boolean =>
       type?.name === "int64_t" && type.size === 64 &&
       !type.isPointer && !type.isArray;
     const unbias = (biased: ExprNode): ExprNode | undefined => {
@@ -1446,32 +1439,34 @@ export class TypePropagator {
     return resolved;
   }
 
-  private parseType(type: unknown): TypeMetadata | undefined {
+  private parseType(type: unknown): TypeInfo | undefined {
     if (type && typeof type === "object") {
       if ("name" in type && typeof type.name === "string") {
-        return type as TypeMetadata;
+        return type as TypeInfo;
       }
       return;
     }
     return this.options.parseType?.(type) ?? typeInfoFromCType(type);
   }
 
-  private isBooleanType(t: TypeMetadata | undefined): boolean {
+  private isBooleanType(t: TypeInfo | undefined): boolean {
     return t?.name === "bool" || t?.name === "Bool" ||
       t?.name === "Boolean" || t?.name === "int1_t";
   }
 
-  private isPointerType(t: TypeMetadata | undefined): t is TypeInfo {
-    return t instanceof TypeInfo && t.isPointer;
+  private isPointerType(
+    t: TypeInfo | undefined,
+  ): t is TypeInfo & { isPointer: true } {
+    return t?.isPointer === true;
   }
 
-  private typeSize(t: TypeMetadata | undefined): number {
+  private typeSize(t: TypeInfo | undefined): number {
     return typeof t?.size === "number" && t.size > 0 ? t.size : 32;
   }
 
   /** A non-pointer, non-array integer type (excludes float/double, structs). */
-  private isPlainInteger(t: TypeMetadata | undefined): boolean {
-    if (!(t instanceof TypeInfo) || t.isPointer || t.isArray) return false;
+  private isPlainInteger(t: TypeInfo | undefined): boolean {
+    if (!t || t.isPointer || t.isArray) return false;
     const name = (t.name || "").toLowerCase();
     return /^(?:unsigned |signed )?(?:u?int(?:8|16|32|64)?_t|char|short|int|long(?: long)?|size_t|ssize_t|ptrdiff_t|bool)$/
       .test(name);
@@ -1504,7 +1499,7 @@ export class TypePropagator {
 
   private recordValueFact(
     name: string,
-    valueType: TypeMetadata | undefined,
+    valueType: TypeInfo | undefined,
     isNull: boolean,
   ): void {
     const declared = this.varTypes.get(name);
@@ -1765,7 +1760,7 @@ export class TypePropagator {
     return;
   }
 
-  private inferConstType(expr: ConstExpr): TypeMetadata {
+  private inferConstType(expr: ConstExpr): TypeInfo {
     const value = expr.value;
     if (typeof value === "string") {
       return this.pointerTo(new TypeInfo("char", 8));
@@ -1845,7 +1840,7 @@ export class TypePropagator {
     // A successful allocation or list lookup can reach a pointer slot
     // through an untyped call or an integer load. If another path returns
     // null through that same slot, preserve the concrete pointer type.
-    const nullableSlots = new Map<string, TypeMetadata>();
+    const nullableSlots = new Map<string, TypeInfo>();
     if (refinable && writeWidth === this.pointerBits()) {
       for (const node of candidates) {
         if (
@@ -1894,19 +1889,19 @@ export class TypePropagator {
 
   /** Conservative, order-independent join for return/conditional values. */
   private joinTypes(
-    left: TypeMetadata | undefined,
-    right: TypeMetadata | undefined,
-  ): TypeMetadata | undefined {
+    left: TypeInfo | undefined,
+    right: TypeInfo | undefined,
+  ): TypeInfo | undefined {
     return this.mergeTypes([left, right]);
   }
 
   private mergeTypes(
-    types: readonly (TypeMetadata | undefined)[],
+    types: readonly (TypeInfo | undefined)[],
     semanticResolver = this.options.joinSemanticTypes,
-  ): TypeMetadata | undefined {
-    let firstPointer: TypeMetadata | undefined;
-    let concretePointers: Map<string, TypeMetadata> | undefined;
-    let bestScalar: TypeMetadata | undefined;
+  ): TypeInfo | undefined {
+    let firstPointer: TypeInfo | undefined;
+    let concretePointers: Map<string, TypeInfo> | undefined;
+    let bestScalar: TypeInfo | undefined;
     let bestSize = 0;
     let allBoolean = true;
     for (const type of types) {

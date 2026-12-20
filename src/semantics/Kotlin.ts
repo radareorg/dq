@@ -258,7 +258,7 @@ function buildTypeTable(
       if (!write?.value) continue;
       const { name: target, value } = write;
       const javaType = value.javaType;
-      const info = (value as ExprNode).typeInfo as TypeInfo | undefined;
+      const info = value.typeInfo;
       const known = typeof javaType === "string"
         ? javaType
         : info?.isPointer || info?.isArray
@@ -530,7 +530,7 @@ function safeCastOf(conditional: ConditionalExpr): ExprNode | undefined {
   if (whenTrue.kind === AstKind.VarRef && varName(whenTrue) === subject) {
     const cast = new CastExpr(
       conditional.addrRange,
-      { name: javaSourceType(typeName) },
+      new TypeInfo(javaSourceType(typeName), 0),
       whenTrue,
     );
     cast.safeCast = true;

@@ -1,3 +1,4 @@
+import type { TypeInfo } from "../ir/IR.ts";
 // src/codegen/CCodeGenerator.ts
 // -----------------------------------------------------------------------------
 // Default C backend for the CodeGenerator interface.
@@ -60,7 +61,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { BinaryOperator, FunctionType, TypeMetadata } from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType } from "../ir/IRTypes.ts";
 import { jniDispatchCallInfo } from "../semantics/JNI.ts";
 import {
   formatArguments,
@@ -119,8 +120,8 @@ export class CCodeGenerator implements CodeGenerator {
     return this.recompile ||
       (this.casts ?? GlobalConfig.getBoolean("casts") === true);
   }
-  private storageTypes = new Map<string, TypeMetadata>();
-  protected currentReturnType?: TypeMetadata;
+  private storageTypes = new Map<string, TypeInfo>();
+  protected currentReturnType?: TypeInfo;
   protected cArrayViews = true;
   /**
    * Set while generateFunctionWithLineAddrs runs: every rendered statement
@@ -773,7 +774,7 @@ ${pad}}`;
 
   protected generateValue(
     node: AstNode,
-    type: TypeMetadata | undefined,
+    type: TypeInfo | undefined,
     indent: number,
   ): string {
     const targetName = type?.name;
@@ -869,7 +870,7 @@ ${pad}}`;
 
   private integerLiteral(
     node: ConstExpr,
-    expected?: TypeMetadata,
+    expected?: TypeInfo,
   ): string | undefined {
     if (typeof node.value === "string") return undefined;
     const integer = exactInteger(node.value);

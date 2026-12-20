@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // Direct characterization tests for Kotlin type spelling and AST idiom recovery.
 
 import {
@@ -106,8 +107,8 @@ assert(
     "run",
     {
       name: "run",
-      returnType: { name: "void" },
-      parameters: [{ name: "v3", type: { name: "char *" } }],
+      returnType: new TypeInfo("void", 0),
+      parameters: [{ name: "v3", type: new TypeInfo("char *", 0) }],
     },
     new BlockNode(range, [
       new ExprStmtNode(range, check),
@@ -130,7 +131,7 @@ assert(
     "same",
     {
       name: "same",
-      returnType: { name: "boolean" },
+      returnType: new TypeInfo("boolean", 0),
       parameters: [],
     },
     new BlockNode(range, [new ReturnNode(range, equalityCall())]),
@@ -181,7 +182,7 @@ assert(
     "nested",
     {
       name: "nested",
-      returnType: { name: "void" },
+      returnType: new TypeInfo("void", 0),
       parameters: [],
     },
     new BlockNode(range, [
@@ -225,7 +226,7 @@ assert(
     "nullable",
     {
       name: "nullable",
-      returnType: { name: "char *" },
+      returnType: new TypeInfo("char *", 0),
       parameters: [],
     },
     new BlockNode(range, [
@@ -274,7 +275,7 @@ assert(
   );
   const fn = new FunctionNode(range, "caught", {
     name: "caught",
-    returnType: { name: "int" },
+    returnType: new TypeInfo("int", 0),
     parameters: [],
   }, new BlockNode(range, [live, write("v1"), attempt]));
   dropDeadWrites(fn, new Set());

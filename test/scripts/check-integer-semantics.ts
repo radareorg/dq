@@ -1,4 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
+import { TypeInfo } from "../../src/ir/IR.ts";
 import { GlobalConfig } from "../../src/utils/Config.ts";
 // Synthesized instruction samples, never rebuilt over committed test binaries.
 import { EsilParser } from "../../src/r2/esil.ts";
@@ -10,7 +11,6 @@ import {
   FunctionNode,
   ReturnNode,
 } from "../../src/ast/HighLevelAST.ts";
-import type { TypeMetadata } from "../../src/ir/IRTypes.ts";
 import { integerSemantics } from "../../src/ir/IntegerSemantics.ts";
 GlobalConfig.set("casts", true);
 
@@ -249,11 +249,8 @@ function esilCode(sample: Sample): string {
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => [],
   }).mapExpr(expression);
-  const type: TypeMetadata = {
-    name: "uint64_t",
-    size: 64,
-    signed: false,
-  };
+  const type = TypeInfo.integer(64, false);
+  type.signed = false;
   return new CCodeGenerator().generateFunction(
     new FunctionNode([0, 0], sample.name, {
       name: sample.name,

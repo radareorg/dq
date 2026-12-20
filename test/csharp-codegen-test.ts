@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // Focused tests for the CLR/C# renderer (`pdqe.lang=csharp`).
 
 import { CSharpCodeGenerator } from "../src/codegen/CSharpCodeGenerator.ts";
@@ -179,7 +180,7 @@ assert(
 // conversion, so the backend must emit a boolean negation.
 {
   const value = new VarRefExpr(range, "l0");
-  value.typeInfo = { name: "bool" };
+  value.typeInfo = new TypeInfo("bool", 0);
   const test = new BinaryExpr(
     range,
     BinaryOperator.Eq,
@@ -219,7 +220,7 @@ assert(
   const declaration = new VariableDeclNode(
     range,
     "l2",
-    { name: "int64_t" },
+    new TypeInfo("int64_t", 0),
   );
   assert(
     "unknown CIL locals remain type-safe",
@@ -273,7 +274,7 @@ assert(
       new VariableDeclNode(
         range,
         "l1",
-        { name: "int64_t" },
+        new TypeInfo("int64_t", 0),
         new ConstExpr(range, 0),
       ),
       new ExprStmtNode(range, use),

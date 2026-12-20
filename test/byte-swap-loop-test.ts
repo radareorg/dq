@@ -70,8 +70,8 @@ function sample(live = "", offset = 1, width = 8, second = "x11") {
   );
   const fn = new FunctionNode(r, "swap", {
     name: "swap",
-    returnType: { name: "void" },
-    parameters: [{ name: "bytes", type: { name: "int" } }],
+    returnType: new TypeInfo("void", 0),
+    parameters: [{ name: "bytes", type: new TypeInfo("int", 0) }],
   }, new BlockNode(r, [loop]));
   const ir = new IRFunction("swap", 4);
   const block = ir.createBlock(4), exit = ir.createBlock(36);

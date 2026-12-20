@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import {
   BinaryExpr,
   BlockNode,
@@ -27,7 +28,7 @@ function sample(name: string, call?: string) {
     {
       name,
       parameters: [],
-      returnType: { name: "void" },
+      returnType: new TypeInfo("void", 0),
     },
     new BlockNode(
       range,
@@ -42,8 +43,11 @@ function sample(name: string, call?: string) {
     target.render(new CCodeGenerator(false, true), fn).code;
   const divide = (name: string) => {
     const fn = sample(name);
-    fn.signature.returnType = { name: "int32_t" };
-    fn.signature.parameters.push({ name: "x", type: { name: "int32_t" } });
+    fn.signature.returnType = new TypeInfo("int32_t", 0);
+    fn.signature.parameters.push({
+      name: "x",
+      type: new TypeInfo("int32_t", 0),
+    });
     const value = new BinaryExpr(
       range,
       BinaryOperator.SDiv,
@@ -66,12 +70,12 @@ function sample(name: string, call?: string) {
   const callee = sample("bytes");
   callee.signature.parameters.push({
     name: "data",
-    type: { name: "uint8_t *" },
+    type: new TypeInfo("uint8_t *", 0),
   });
   generate(callee);
   const caller = sample("caller");
   caller.addrRange = [0x1100, 0x1110];
-  const text = { name: "char *" };
+  const text = new TypeInfo("char *", 0, true);
   caller.signature.parameters.push({ name: "str", type: text });
   const call = new CallExpr(range, "bytes", [
     new VarRefExpr(range, "str", text),
@@ -179,10 +183,10 @@ check("vala", sample("sample"), "using GLib;");
 check("js", sample("sample"), "");
 {
   const main = sample("main");
-  main.signature.returnType = { name: "int" };
+  main.signature.returnType = new TypeInfo("int", 0);
   main.signature.parameters.push(
-    { name: "argc", type: { name: "int" } },
-    { name: "argv", type: { name: "char **" } },
+    { name: "argc", type: new TypeInfo("int", 0) },
+    { name: "argv", type: new TypeInfo("char **", 0, true) },
   );
   const render = (lang: string) =>
     new SourceRenderer().render(createRenderer(lang, client), main).code;
@@ -222,7 +226,10 @@ check("js", sample("sample"), "");
   } as Radare2Client;
   const functionUsingNode = (name: string) => {
     const fn = sample(name);
-    fn.signature.parameters.push({ name: "node", type: { name: "Node *" } });
+    fn.signature.parameters.push({
+      name: "node",
+      type: new TypeInfo("Node *", 0),
+    });
     return fn;
   };
   const first = functionUsingNode("first");

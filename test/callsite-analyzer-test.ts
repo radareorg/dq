@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // test/callsite-analyzer-test.ts
 // Focused tests for reaching-def-backed callsite argument recovery.
 
@@ -1647,8 +1648,8 @@ const virtualFact = analyzer(
   cPlusPlusR2,
   undefined,
   [
-    { name: "shape", type: { name: "Shape const&" }, storage: "x0" },
-    { name: "scale", type: { name: "int" }, storage: "x1" },
+    { name: "shape", type: new TypeInfo("Shape const&", 0), storage: "x0" },
+    { name: "scale", type: new TypeInfo("int", 0), storage: "x1" },
   ],
 ).analyze().get(virtualCall.addr)!;
 assert(
@@ -1669,8 +1670,8 @@ const secondary = analyzer(
   cPlusPlusR2,
   undefined,
   [
-    { name: "tagged", type: { name: "Tagged const&" }, storage: "x0" },
-    { name: "id", type: { name: "int" }, storage: "x1" },
+    { name: "tagged", type: new TypeInfo("Tagged const&", 0), storage: "x0" },
+    { name: "id", type: new TypeInfo("int", 0), storage: "x1" },
   ],
 ).analyze().get(0x5008);
 assert(

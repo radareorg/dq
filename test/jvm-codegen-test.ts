@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import {
   dalvikArguments,
   parseJavaMethodDescriptor,
@@ -34,7 +35,7 @@ function equal(name: string, actual: string, expected: string): void {
 const range: [number, number] = [0x1000, 0x1010];
 const ref = (name: string) => new VarRefExpr(range, name);
 const literal = (value: number | string, name?: string) =>
-  new ConstExpr(range, value, name ? { name } : undefined);
+  new ConstExpr(range, value, name ? new TypeInfo(name, 0) : undefined);
 const clazz = literal("java.lang.String");
 clazz.literalKind = "class";
 const indirect = new CallExpr(range, "callback", [literal(1)]);
@@ -86,7 +87,7 @@ const cases: Array<[string, ExprNode, string, string]> = [
     "conditional",
     new ConditionalExpr(
       range,
-      new VarRefExpr(range, "flag", { name: "boolean" }),
+      new VarRefExpr(range, "flag", new TypeInfo("boolean", 0)),
       literal(1),
       literal(2),
     ),
@@ -117,14 +118,14 @@ for (
     new AssignmentNode(
       range,
       ref("v0"),
-      new CallExpr(range, name, [], { name: type }),
+      new CallExpr(range, name, [], new TypeInfo(type, 0)),
     );
   const fn = new FunctionNode(
     range,
     "static.reuse",
     {
       name: "reuse",
-      returnType: { name: "void" },
+      returnType: new TypeInfo("void", 0),
       parameters: [],
     },
     new BlockNode(range, [
@@ -165,7 +166,7 @@ for (
   fn.name = "static.mix";
   fn.signature.parameters = ["p0", "p1", "p2", "p3", "p4"].map((
     name,
-  ) => ({ name, type: { name: "int32_t" } }));
+  ) => ({ name, type: TypeInfo.integer(32) }));
   fn.body = new BlockNode(range, [new ReturnNode(range, ref("p4"))]);
   equal(
     `${Generator.name} wide parameters and array types`,

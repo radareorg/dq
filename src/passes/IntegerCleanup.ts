@@ -29,10 +29,9 @@ import { exactInteger } from "../ir/ConstantFolding.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { type TypeMetadata } from "../ir/IRTypes.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 
-function scalar(type?: TypeMetadata) {
+function scalar(type?: TypeInfo) {
   const shape = parseCTypeShape(type?.name);
   if (
     !shape || shape.pointerDepth || shape.arraySuffix ||
@@ -221,7 +220,7 @@ function simplify(expr: ExprNode): ExprNode {
   return expr;
 }
 
-function stored(value: ExprNode, type: TypeMetadata): ExprNode {
+function stored(value: ExprNode, type: TypeInfo): ExprNode {
   const shape = scalar(type)!;
   if (shape.category === "boolean") {
     if (
@@ -245,7 +244,7 @@ export function simplifyIntegerLocals(
   // No memory (including address-taking), unknown symbols, calls,
   // floating-point, loops or unstructured entries. Only plain integers
   // with local storage can be substituted or discarded here.
-  const types = new Map<string, TypeMetadata>();
+  const types = new Map<string, TypeInfo>();
   for (const p of fn.signature.parameters) {
     if (!scalar(p.type)) return;
     types.set(p.name, p.type);
@@ -294,7 +293,7 @@ export function simplifyIntegerLocals(
 
 function propagate(
   fn: FunctionNode,
-  types: ReadonlyMap<string, TypeMetadata>,
+  types: ReadonlyMap<string, TypeInfo>,
   modified: ReadonlySet<string>,
   isRegister: (name: string) => boolean,
 ): boolean {

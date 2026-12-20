@@ -793,9 +793,9 @@ export class AstFixup {
         ) return expression.expr.operand;
         if (expression.expr instanceof BinaryExpr) {
           const binary = expression.expr;
-          const leftPointer = (binary.left.typeInfo as TypeInfo | undefined)
+          const leftPointer = binary.left.typeInfo
             ?.isPointer;
-          const rightPointer = (binary.right.typeInfo as TypeInfo | undefined)
+          const rightPointer = binary.right.typeInfo
             ?.isPointer;
           const operands = leftPointer && !rightPointer
             ? [binary.left, binary.right]
@@ -803,14 +803,14 @@ export class AstFixup {
             ? [binary.right, binary.left]
             : undefined;
           if (operands) {
-            const pointee = (operands[0].typeInfo as TypeInfo | undefined)
+            const pointee = operands[0].typeInfo
               ?.underlyingType;
-            const width = (expression.typeInfo as TypeInfo | undefined)?.size;
+            const width = expression.typeInfo?.size;
             if (width && pointee?.size && width !== pointee.size) {
               return expression;
             }
             const index = this.elementIndex(
-              operands[0].typeInfo as TypeInfo | undefined,
+              operands[0].typeInfo,
               operands[1],
             );
             if (index === undefined) return expression;
@@ -971,7 +971,7 @@ export class AstFixup {
   renameInputRegisters(
     stmts: AstNode[],
     parameters: ReadonlyArray<
-      { name: string; storage?: VariableReference; type?: unknown }
+      { name: string; storage?: VariableReference; type?: TypeInfo }
     >,
     arch: ArchModel,
   ): void {
@@ -1063,8 +1063,8 @@ export class AstFixup {
       stmts.unshift(
         new AssignmentNode(
           [0, 0],
-          new VarRefExpr([0, 0], storage, parameter.type as TypeInfo),
-          new VarRefExpr([0, 0], parameter.name, parameter.type as TypeInfo),
+          new VarRefExpr([0, 0], storage, parameter.type),
+          new VarRefExpr([0, 0], parameter.name, parameter.type),
         ),
       );
     }
@@ -1093,7 +1093,7 @@ export class AstFixup {
           if (parameter?.name) {
             node.name = parameter.name;
             // The parameter's declared type outranks the register width.
-            if (parameter.type) node.typeInfo = parameter.type as TypeInfo;
+            if (parameter.type) node.typeInfo = parameter.type;
           }
         }
         return;
@@ -1247,7 +1247,7 @@ export class AstFixup {
           const bits = arch.registerBitWidth(target.name) || 64;
           assigned.set(
             target.name,
-            (target.typeInfo as TypeInfo | undefined) ?? TypeInfo.integer(bits),
+            target.typeInfo ?? TypeInfo.integer(bits),
           );
         }
       }

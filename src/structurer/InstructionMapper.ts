@@ -71,7 +71,6 @@ import {
 import {
   BinaryOperator,
   type StackArgumentLayout,
-  type TypeMetadata,
   UnaryOperator,
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
@@ -161,7 +160,7 @@ export interface InstructionMapperContext {
   exprMapper: ExprMapper;
   callArgRecovery: CallArgRecovery;
   callSiteFacts?: Map<number, CallSiteFact>;
-  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   /** ABI storage carrying this function's scalar return value. */
   currentFunctionReturnStorage?: string;
   /**
@@ -586,9 +585,8 @@ export class InstructionMapper {
     if (op.kind === "check-cast") {
       const type = dalvikTypeInfo(op.type);
       const value = new VarRefExpr(range, op.reg, type);
-      const cast = new CastExpr(range, { name: type.name }, value);
+      const cast = new CastExpr(range, type, value);
       cast.javaType = type.name;
-      cast.typeInfo = type;
       return new AssignmentNode(range, value, cast);
     }
 

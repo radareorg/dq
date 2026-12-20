@@ -1,3 +1,4 @@
+import type { TypeInfo } from "../ir/IR.ts";
 import {
   dalvikArguments,
   parseJavaMethodDescriptor,
@@ -40,11 +41,7 @@ import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { checkedCallResult } from "../semantics/CheckedCallResult.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
-import {
-  BinaryOperator,
-  type TypeMetadata,
-  UnaryOperator,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
@@ -117,7 +114,7 @@ export interface CallSiteAnalyzerContext {
   callArgRecovery: CallArgRecovery;
   argSnapshots?: Map<number, CallSiteSnapshot>;
   currentFunctionName?: string;
-  currentFunctionParams?: Array<LocatedFunctionParameter<TypeMetadata>>;
+  currentFunctionParams?: Array<LocatedFunctionParameter<TypeInfo>>;
   /** Basic-block identity for each flattened instruction address. */
   instructionBlocks?: ReadonlyMap<number, number>;
   basicBlocks?: ReadonlyMap<number, IRBasicBlock>;

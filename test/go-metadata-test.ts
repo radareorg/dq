@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { IRFunction } from "../src/ir/IR.ts";
 import { finishGoValues } from "../src/semantics/GoRecovery.ts";
 import {
@@ -259,7 +260,7 @@ for (const type of [iface, pairType, stringType]) {
         const fn = new FunctionNode(r, "f", {
           name: "f",
           parameters: [],
-          returnType: { name: "string" },
+          returnType: new TypeInfo("string", 0),
         }, new BlockNode(r, [ret]));
         finishGoValues(fn, new IRFunction("f", 1));
         return ret.expr;

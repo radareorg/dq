@@ -135,7 +135,9 @@ class ASTEncoder {
       kind: tag(AstKind[node.kind]),
       addrRange: node.addrRange.map((addr) => this.address(addr)),
     };
-    if (node.typeInfo !== undefined) out.typeInfo = this.typeRef(node.typeInfo);
+    const type = node.typeInfo ??
+      (node.kind === AstKind.Function ? source.signature : undefined);
+    if (type !== undefined) out.typeInfo = this.typeRef(type);
     for (
       const field of [
         "annotation",

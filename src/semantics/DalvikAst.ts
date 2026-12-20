@@ -19,6 +19,7 @@ import { javaSourceType } from "./JavaTypes.ts";
 import { type DalvikFieldRef } from "./DalvikParser.ts";
 import {
   annotateDalvikType as annotate,
+  dalvikTypeInfo,
   decodeDalvikDouble,
   decodeDalvikFloat,
   elementDescriptor,
@@ -178,16 +179,12 @@ export function dalvikOpaqueToAst(
     }
     case "check-cast":
     case "convert": {
-      const sourceType = expr.tag === "convert"
-        ? expr.descriptor
-        : javaSourceType(expr.descriptor);
       const resultType = expr.tag === "convert"
         ? primitiveDescriptor(expr.descriptor)
         : expr.descriptor;
-      return annotate(
-        new CastExpr(range, { name: sourceType }, operand(0)),
-        resultType,
-      );
+      const cast = new CastExpr(range, dalvikTypeInfo(resultType), operand(0));
+      cast.javaType = cast.toType.name;
+      return cast;
     }
     case "cmp": {
       const call = new CallExpr(range, "__compare", [operand(0), operand(1)]);

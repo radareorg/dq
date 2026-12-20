@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import {
   type AstNode,
   BlockNode,
@@ -40,7 +41,7 @@ const when = (name: string, ...body: AstNode[]) =>
 const fn = (...body: AstNode[]) =>
   new FunctionNode(range, "probe", {
     name: "probe",
-    returnType: { name: "void" },
+    returnType: new TypeInfo("void", 0),
     parameters: [],
   }, block(...body));
 function check(ok: boolean, msg: string) {
@@ -137,7 +138,7 @@ function crossing() {
   return fn(
     when("first", jump(20)),
     when("second", jump(30)),
-    new VariableDeclNode(range, "v", { name: "int32_t" }, call("work")),
+    new VariableDeclNode(range, "v", new TypeInfo("int32_t", 0), call("work")),
     label(20),
     run("middle"),
     label(30),
@@ -159,7 +160,7 @@ const cycle = () =>
     new VariableDeclNode(
       range,
       "flowState",
-      { name: "int32_t" },
+      new TypeInfo("int32_t", 0),
       new ConstExpr(range, 42),
     ),
     when("startRight", jump(30)),

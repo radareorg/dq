@@ -1,3 +1,4 @@
+import { TypeInfo } from "../ir/IR.ts";
 // src/structurer/TypedMemoryAccess.ts
 // Rewrites raw pointer dereferences into struct-field and array-index access
 // once types are known. `*(p + 4)` becomes `p->y` for a `Point *p`, `*(a + 8)`
@@ -29,14 +30,10 @@ import {
   forEachStatementList,
   rewriteExpressions,
 } from "../ast/AstTraversal.ts";
-import {
-  BinaryOperator,
-  type TypeMetadata,
-  UnaryOperator,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 /** Bare struct/scalar name a pointer type points at (`Point *` -> `Point`). */
-function pointeeName(type: TypeMetadata | undefined): string | undefined {
+function pointeeName(type: TypeInfo | undefined): string | undefined {
   if (!type) return undefined;
   const isPtr = type.isPointer === true ||
     (typeof type.name === "string" && type.name.includes("*"));
@@ -48,6 +45,10 @@ function pointeeName(type: TypeMetadata | undefined): string | undefined {
     ? type.name.replace("*", "")
     : undefined;
   if (!raw) return undefined;
+  return bareName(raw);
+}
+
+function bareName(raw: string) {
   return raw.replace(/\b(?:const|volatile|struct)\b/g, "").replace(/\s+/g, " ")
     .trim();
 }
@@ -71,14 +72,14 @@ export function structAccess(
     base.addrRange,
     base,
     field.name,
-    { name: field.type, size: field.size * 8 },
+    new TypeInfo(field.type, field.size * 8),
     arrow,
   );
   const sub = offset - field.offset;
   // A pointer field stores an address. Only embedded objects contain
   // their subfields at this same address.
   const fieldStruct = !field.type.includes("*") &&
-    pointeeName({ name: field.type + " *" });
+    bareName(field.type);
   if (fieldStruct && layouts.has(fieldStruct)) {
     return structAccess(member, fieldStruct, sub, layouts, false, accessBytes);
   }

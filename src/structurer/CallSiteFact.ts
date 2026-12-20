@@ -2,7 +2,6 @@
 // Typed callsite facts recovered before AST instruction mapping.
 
 import { CallExpr, ExprNode } from "../ast/HighLevelAST.ts";
-import type { TypeMetadata } from "../ir/IRTypes.ts";
 import type { NativeCallableSignature } from "../semantics/CallableNative.ts";
 import type { SwiftCallableSignature } from "../semantics/SwiftFunctionTypes.ts";
 import type { TypeInfo } from "../ir/IR.ts";
@@ -23,7 +22,7 @@ export type CallSiteProvenance =
   | "signature";
 
 type CallableSignature = NativeCallableSignature | SwiftCallableSignature;
-export interface CallableParameterType extends TypeMetadata {
+export interface CallableParameterType extends TypeInfo {
   callable?: CallableSignature;
 }
 

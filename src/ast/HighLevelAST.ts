@@ -14,12 +14,7 @@ import type {
   AddressSemantics,
   IntegerSemantics,
 } from "../ir/IntegerSemantics.ts";
-import {
-  BinaryOperator,
-  FunctionType,
-  TypeMetadata,
-  UnaryOperator,
-} from "../ir/IRTypes.ts";
+import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
 
 // Inclusive-exclusive address range: [start, end)
 export type AddrRange = [Addr, Addr];
@@ -108,7 +103,7 @@ export abstract class AstNode {
   abstract readonly kind: AstKind;
   constructor(
     public addrRange: AddrRange,
-    public typeInfo?: TypeMetadata,
+    public typeInfo?: TypeInfo,
     public annotation?: string,
   ) {}
   abstract toString(indent?: number): string;
@@ -179,7 +174,7 @@ export class FunctionNode extends AstNode {
     public body: BlockNode,
     annotation?: string,
   ) {
-    super(addrRange, signature, annotation);
+    super(addrRange, undefined, annotation);
   }
   toString(indent = 0): string {
     const pad = " ".repeat(indent);
@@ -214,14 +209,14 @@ export class BlockNode extends AstNode {
 
 export class VariableDeclNode extends AstNode {
   readonly kind = AstKind.VariableDecl;
-  declare typeInfo: TypeMetadata;
+  declare typeInfo: TypeInfo;
   declare weakType?: boolean;
   /** Source binding is initialized once, possibly in disjoint branches. */
   declare immutable?: boolean;
   constructor(
     addrRange: AddrRange,
     public name: string,
-    typeInfo: TypeMetadata,
+    typeInfo: TypeInfo,
     public initializer?: AstNode,
     annotation?: string,
   ) {
@@ -634,7 +629,7 @@ export class ConstExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public value: number | bigint | string,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -656,7 +651,7 @@ export class EnumConstExpr extends ExprNode {
     addrRange: AddrRange,
     public name: string,
     public enumName?: string,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -676,7 +671,7 @@ export class VarRefExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public name: string,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -694,7 +689,7 @@ export class MemberAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public object: ExprNode,
     public member: string,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
     /** Access through a pointer (`a->b`) rather than a value (`a.b`). */
     public arrow = false,
   ) {
@@ -711,7 +706,7 @@ export class ArrayAccessExpr extends ExprNode {
     addrRange: AddrRange,
     public array: ExprNode,
     public index: ExprNode,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -726,7 +721,7 @@ export class UnaryExpr extends ExprNode {
     addrRange: AddrRange,
     public op: UnaryOperator,
     public operand: ExprNode,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -747,7 +742,7 @@ export class BinaryExpr extends ExprNode {
     public op: BinaryOperator,
     public left: ExprNode,
     public right: ExprNode,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -778,7 +773,7 @@ export class CallExpr extends ExprNode {
   /** ABI register that receives this call's scalar result, when known. */
   returnStorage?: string;
   /** Parameter types supplied by a semantic adapter, independent of symbol names. */
-  parameterTypes?: Array<TypeMetadata | undefined>;
+  parameterTypes?: Array<TypeInfo | undefined>;
   /** Proven terminal operation, e.g. the kernel's exit syscall. */
   doesNotReturn?: boolean;
   /** Raw kernel metadata retained for visitors and custom renderers. */
@@ -822,7 +817,7 @@ export class CallExpr extends ExprNode {
     addrRange: AddrRange,
     public func: string,
     public args: ExprNode[],
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -840,7 +835,7 @@ export class CastExpr extends ExprNode {
   readonly kind = AstKind.Cast;
   constructor(
     addrRange: AddrRange,
-    public toType: TypeMetadata,
+    public toType: TypeInfo,
     public expr: ExprNode,
   ) {
     super(addrRange, toType);
@@ -858,7 +853,7 @@ export class MemExpr extends ExprNode {
   constructor(
     addrRange: AddrRange,
     public expr: ExprNode,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }
@@ -874,7 +869,7 @@ export class ConditionalExpr extends ExprNode {
     public condition: ExprNode,
     public whenTrue: ExprNode,
     public whenFalse: ExprNode,
-    typeInfo?: TypeMetadata,
+    typeInfo?: TypeInfo,
   ) {
     super(addrRange, typeInfo);
   }

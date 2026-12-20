@@ -7,7 +7,7 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import type { IRFunction } from "../ir/IR.ts";
+import { type IRFunction, TypeInfo } from "../ir/IR.ts";
 import type { NativeSourcePrototype } from "../r2/NativePrototype.ts";
 import { rustIdentifier, rustNonZeroOption } from "./RustTypes.ts";
 
@@ -116,9 +116,11 @@ export function recoverRustLeaf(
   const ops = insts.map((i) => i.disasm?.trim().toLowerCase() ?? "");
   if (ops.pop() !== "ret" || !insts.at(-1)!.isReturn()) return false;
   const range = fn.addrRange;
-  const values = args.map((a) =>
-    new VarRefExpr(range, a.name, { name: a.type })
-  );
+  const parameters = args.map((a) => ({
+    name: a.name,
+    type: new TypeInfo(a.type, 0),
+  }));
+  const values = parameters.map((a) => new VarRefExpr(range, a.name, a.type));
   const method = (base: ExprNode, name: string, params: ExprNode[] = []) => {
     const call = new CallExpr(range, name, params);
     call.callee = new MemberAccessExpr(range, base, name);
@@ -229,11 +231,8 @@ export function recoverRustLeaf(
     }
   }
   if (!value) return false;
-  fn.signature.parameters = args.map((a) => ({
-    name: a.name,
-    type: { name: a.type },
-  }));
-  fn.signature.returnType = value.typeInfo = { name: ret };
+  fn.signature.parameters = parameters;
+  fn.signature.returnType = value.typeInfo = new TypeInfo(ret, 0);
   fn.body.statements = [new ReturnNode(range, value)];
   return true;
 }

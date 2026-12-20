@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import {
@@ -120,11 +121,11 @@ function test(change: string, relative = false) {
   const range: [number, number] = [ir.addr, ops.at(-1)!.endAddr];
   const ast = new FunctionNode(range, ir.name, {
     name: ir.name,
-    returnType: { name: "int" },
+    returnType: new TypeInfo("int", 0),
     parameters: ["obj", "n"].map((name, i) => ({
       name,
       storage: "x" + i,
-      type: { name: "int" },
+      type: new TypeInfo("int", 0),
     })),
   }, new BlockNode(range));
   const ok = recoverSwiftVTableCall(
@@ -259,8 +260,8 @@ function testSuper(change: string, relative = false) {
   const range: [number, number] = [ir.addr, 0x108];
   const ast = new FunctionNode(range, ir.name, {
     name: ir.name,
-    returnType: { name: "int" },
-    parameters: [{ name: "n", storage: "x0", type: { name: "Int" } }],
+    returnType: new TypeInfo("int", 0),
+    parameters: [{ name: "n", storage: "x0", type: new TypeInfo("Int", 0) }],
   }, new BlockNode(range));
   const ok = recoverSwiftSuperCall(
     ast,

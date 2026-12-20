@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import {
   astChildren,
   childStatementLists,
@@ -74,7 +75,7 @@ const expressions = [
   new UnaryExpr(range, UnaryOperator.LogicalNot, variable),
   new BinaryExpr(range, BinaryOperator.Add, variable, constant),
   call,
-  new CastExpr(range, { name: "int" }, variable),
+  new CastExpr(range, new TypeInfo("int", 0), variable),
   new MemExpr(range, variable),
   new ConditionalExpr(range, variable, constant, variable),
 ];
@@ -90,7 +91,7 @@ const protectedRegion = new TryNode(
   [{ kind: "catch", body: new BlockNode(range) }],
 );
 const body = new BlockNode(range, [
-  new VariableDeclNode(range, "v", { name: "int" }, constant),
+  new VariableDeclNode(range, "v", new TypeInfo("int", 0), constant),
   new TupleAssignmentNode(range, [variable], call),
   new ExprStmtNode(range, new TupleExpr(range, [variable])),
   new ExprStmtNode(
@@ -121,7 +122,7 @@ const body = new BlockNode(range, [
 ]);
 const fn = new FunctionNode(range, "f", {
   name: "f",
-  returnType: { name: "void" },
+  returnType: new TypeInfo("void", 0),
   parameters: [],
 }, body);
 const program = new ProgramNode(range, [fn]);
@@ -224,7 +225,7 @@ const metadataCall = new CallExpr(range, "metadata", []);
 const carrier = new ConstExpr(
   range,
   0,
-  Object.assign({ name: "int" }, { metadataCall }),
+  Object.assign(new TypeInfo("int", 0), { metadataCall }),
 );
 assert(
   "metadata fields are excluded from structural queries",

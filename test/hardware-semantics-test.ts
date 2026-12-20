@@ -124,7 +124,7 @@ const body = new BlockNode(range, [
 ]);
 const signature: FunctionType = {
   name: "configure",
-  returnType: { name: "void" },
+  returnType: new TypeInfo("void", 0),
   parameters: [],
 };
 const fn = new FunctionNode(range, "configure", signature, body);

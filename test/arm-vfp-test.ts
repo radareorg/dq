@@ -98,7 +98,7 @@ function sample(a: number, b: number, condition: () => ExprNode): FunctionNode {
     "compare",
     {
       name: "compare",
-      returnType: { name: "int32_t" },
+      returnType: new TypeInfo("int32_t", 0),
       parameters: [],
     },
     new BlockNode(r, [

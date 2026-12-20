@@ -138,7 +138,7 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
         "UT32_MAX",
       ]]
     ) {
-      fn.signature.returnType = { name: type };
+      fn.signature.returnType = new TypeInfo(type, 0);
       const value = generator.generateFunction(fn);
       if (
         !value.includes(literal) ||

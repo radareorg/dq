@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { type FunctionParameter } from "../src/ir/IRTypes.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
@@ -20,7 +21,7 @@ function fn(attrs: string, ret = "int", parameters: FunctionParameter[] = []) {
     "sample",
     {
       name: "sample",
-      returnType: { name: ret },
+      returnType: new TypeInfo(ret, 0),
       parameters,
     },
     new BlockNode([0, 1]),
@@ -63,7 +64,7 @@ for (const [letter, name] of [["C", "constructor"], ["D", "destructor"]]) {
   assert(
     `${name} with incompatible parameters remains metadata`,
     !c.generateFunction(
-      fn(letter, "int", [{ name: "arg", type: { name: "int" } }]),
+      fn(letter, "int", [{ name: "arg", type: new TypeInfo("int", 0) }]),
     ).includes("__attribute__"),
   );
 }
@@ -90,9 +91,12 @@ assert(
   "verified purity receives a compiler annotation",
   c.generateFunction(verified).includes("__attribute__((pure))"),
 );
-const variadic = fn("V", "int", [{ name: "arguments", type: { name: "int" } }, {
+const variadic = fn("V", "int", [{
+  name: "arguments",
+  type: new TypeInfo("int", 0),
+}, {
   name: "...",
-  type: { name: "..." },
+  type: new TypeInfo("...", 0),
 }]);
 assert(
   "C variadics emit a single ellipsis",

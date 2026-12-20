@@ -158,21 +158,10 @@ export interface StackArgumentLayout {
 // -----------------------------------------------------------------------------
 //  TYPES AND SIGNATURES
 // -----------------------------------------------------------------------------
-/** Type facts shared by lifted values and source-level descriptors. */
-export interface TypeMetadata {
-  name: string;
-  size?: BitSize;
-  signed?: boolean;
-  isPointer?: boolean;
-  isArray?: boolean;
-  underlyingType?: TypeInfo;
-  conflictingPointerTypes?: boolean;
-}
-
 /** Function signature type */
 export interface FunctionParameter {
   name: string;
-  type: TypeMetadata;
+  type: TypeInfo;
   /** Register/stack location that carries the parameter at function entry. */
   storage?: VariableReference;
   /** ABI-width display fallback; semantic use may refine this type. */
@@ -181,14 +170,16 @@ export interface FunctionParameter {
   label?: string;
 }
 
-export interface FunctionType extends TypeMetadata {
-  returnType: TypeMetadata;
+export interface FunctionType {
+  name: string;
+  size?: BitSize;
+  returnType: TypeInfo;
   returnTypeSource?: "default" | "r2" | "swift-mangled";
   returnRegisterWriteWidth?: number;
   /** Register holding the caller's result buffer for a lifted return. */
   indirectResultStorage?: string;
   /** Source results occupying independently assigned ABI values. */
-  returnTypes?: TypeMetadata[];
+  returnTypes?: TypeInfo[];
   parameters: FunctionParameter[];
   /** Type parameters of a recovered generic Swift function. */
   swiftTypeParameters?: readonly string[];

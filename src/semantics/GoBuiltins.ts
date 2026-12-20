@@ -309,15 +309,14 @@ export function applyGoBuiltin(
   op: GoBuiltin,
 ) {
   const range = fn.addrRange;
-  const args = sig.parameters.map((p) =>
-    new VarRefExpr(range, p.name, { name: p.type.name })
-  );
+  const parameters = sig.parameters.map((p) => ({
+    name: p.name,
+    type: new TypeInfo(p.type.name, p.type.size * 8),
+  }));
+  const args = parameters.map((p) => new VarRefExpr(range, p.name, p.type));
   const shadows = new Set(args.map((a) => goIdentifier(a.name)));
   if (shadows.size !== args.length || shadows.has(op)) return;
-  fn.signature.parameters = sig.parameters.map((p) => ({
-    name: p.name,
-    type: { name: p.type.name },
-  }));
+  fn.signature.parameters = parameters;
   fn.signature.returnTypes = sig.results.map((t) =>
     new TypeInfo(t.name, t.size * 8)
   );
@@ -337,10 +336,10 @@ export function applyGoBuiltin(
     ? new ArrayAccessExpr(range, args[0], args[1], fn.signature.returnType)
     : call;
   if (sig.results.length >= 2) {
-    const vars = sig.results.slice(0, 2).map((t, i) => {
+    const vars = fn.signature.returnTypes.slice(0, 2).map((t, i) => {
       let name = i ? "ok" : "value";
       while (shadows.has(name)) name += "_";
-      return new VarRefExpr(range, name, { name: t.name });
+      return new VarRefExpr(range, name, t);
     });
     const assign = new TupleAssignmentNode(range, vars, expr);
     fn.body.statements = vars.map((v) =>

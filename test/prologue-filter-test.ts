@@ -538,7 +538,7 @@ const filter = new PrologueEpilogueFilter();
   declared[0] = new VariableDeclNode(
     r,
     "x8",
-    { name: "int64_t" },
+    new TypeInfo("int64_t", 0),
     (declared[0] as AssignmentNode).value,
   );
   cleanup.dropInstrumentationCounters(declared);
@@ -622,7 +622,7 @@ const filter = new PrologueEpilogueFilter();
     new VariableDeclNode(
       r,
       "x0",
-      { name: "int64_t" },
+      new TypeInfo("int64_t", 0),
       new UnaryExpr(r, UnaryOperator.AddressOf, ref("obj.___profc_main")),
     ),
     folded(),

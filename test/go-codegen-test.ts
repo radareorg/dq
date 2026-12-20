@@ -68,7 +68,7 @@ for (const kind of ["slice", "string"] as const) {
     undefined,
     kind,
   );
-  const cast = new CastExpr(r, { name: "*byte" }, expr);
+  const cast = new CastExpr(r, new TypeInfo("*byte", 0), expr);
   const projection = kind === "slice" ? "SliceData" : "StringData";
   assert(
     `Go ${kind} pointers stay live across pointer casts`,

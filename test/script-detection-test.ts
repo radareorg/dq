@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 import { ast, ir, Radare2Client } from "../src/api/index.ts";
 import type { Decompilation, R2Pipe } from "../src/api/index.ts";
 import { ScriptSession } from "../src/api/Script.ts";
@@ -33,7 +34,7 @@ function report(
     ast: new ast.FunctionNode(range, "subject", {
       name: "subject",
       parameters: [],
-      returnType: { name: "void" },
+      returnType: new TypeInfo("void", 0),
     }, new ast.BlockNode(range, nodes)),
     r2: client,
     language: "c",

@@ -1,3 +1,4 @@
+import { TypeInfo } from "../src/ir/IR.ts";
 // test/ternary-synthesizer-test.ts
 // Focused tests for fact-backed ternary synthesis.
 
@@ -310,7 +311,7 @@ function assertRejected(name: string, insts: IRInstruction[]): void {
   const declaration = new VariableDeclNode(
     [0, 0],
     "arg",
-    { name: "int64_t" },
+    new TypeInfo("int64_t", 0),
     original,
   );
   const statements = [declaration];
@@ -735,7 +736,7 @@ const existingInitializer = new ConstExpr([0, 0], "keep");
 const existingDeclaration = new VariableDeclNode(
   [0, 0],
   "arg",
-  { name: "int64_t" },
+  new TypeInfo("int64_t", 0),
   existingInitializer,
 );
 accepted.updateDeclWithTernary(

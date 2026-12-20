@@ -174,7 +174,7 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
   const declaration = new VariableDeclNode(
     [0x1010, 0x1014],
     "saved",
-    { name: "int64_t" },
+    new TypeInfo("int64_t", 0),
     new VarRefExpr([0x1010, 0x1014], "x0"),
   );
   const statements = [effect, declaration];

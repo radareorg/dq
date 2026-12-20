@@ -162,7 +162,7 @@ function recover(
   const fn = new FunctionNode(r, ir.name, {
     name: ir.name,
     parameters: [],
-    returnType: { name: "Bool" },
+    returnType: new TypeInfo("Bool", 0),
   }, new BlockNode(r, [new ReturnNode(r, constant(0))]));
   const before = generator.generateFunction(fn);
   const changed = recoverSwiftCollections(fn, ir, host);
