@@ -3237,3 +3237,14 @@ the ordered word index, source type and representation. Preserve the
 individual expressions when the sources differ. Apply the same rule to
 the final unsafe.String fold. The tests exercise both word orders and
 a mismatched representation. All six focused Go suites and make pass.
+
+### Go identity · Follow IR definitions without formatting them
+
+A saved stack address was lost when its register printed like the defining
+expression. Compare through sameIRValue in the register and memory walks.
+The regression covers that collision and a self-referencing register.
+Share the mapper's operator tables with Go recovery. Unsupported operators
+take the existing generic mapping path. Multiple return values now use
+the same TypeMetadata contract as a single result and parameters. Remove
+the remaining explicit any casts from Go recovery. Six Go suites and
+both expression mapper suites pass.

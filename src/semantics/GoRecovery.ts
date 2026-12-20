@@ -45,7 +45,8 @@ import {
   TypeInfo,
   UnaryOpExpression,
 } from "../ir/IR.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
+import { BinaryOperator, binaryOps, unaryOps } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   holdsEntryRegister,
@@ -298,7 +299,7 @@ export function recoverGoValues(
         range,
         Number.isSafeInteger(Number(expr.constant.value))
           ? Number(expr.constant.value)
-          : expr.constant.value as any,
+          : expr.constant.value,
         expr.constant.typeInfo,
       );
     }
@@ -316,19 +317,25 @@ export function recoverGoValues(
       return mapper.mapExpr(expr);
     }
     if (expr instanceof BinaryOpExpression) {
-      return new BinaryExpr(
-        range,
-        expr.op as any,
-        map(expr.left, inst, depth + 1, stores),
-        map(expr.right, inst, depth + 1, stores),
-      );
+      const op = binaryOps.get(expr.op);
+      if (op) {
+        return new BinaryExpr(
+          range,
+          op,
+          map(expr.left, inst, depth + 1, stores),
+          map(expr.right, inst, depth + 1, stores),
+        );
+      }
     }
     if (expr instanceof UnaryOpExpression) {
-      return new UnaryExpr(
-        range,
-        expr.op as any,
-        map(expr.operand, inst, depth + 1, stores),
-      );
+      const op = unaryOps.get(expr.op);
+      if (op) {
+        return new UnaryExpr(
+          range,
+          op,
+          map(expr.operand, inst, depth + 1, stores),
+        );
+      }
     }
     if (
       expr instanceof MemoryExpression && expr.memref.base && !expr.memref.index
@@ -346,7 +353,7 @@ export function recoverGoValues(
           origin,
           memoryBytes(mem),
         );
-      if (found && found.value.toString() !== expr.toString()) {
+      if (found && !sameIRValue(found.value, expr)) {
         if (found.store) stores?.add(found.store);
         return map(found.value, found.at, depth + 1, stores);
       }
@@ -547,14 +554,11 @@ export function finishGoValues(
     );
     fn.signature.parameters = signature.parameters.map((p) => ({
       name: p.name,
-      type: goTypeInfo(p.type) as any,
+      type: goTypeInfo(p.type),
     }));
-    fn.signature.returnTypes = signature.results.map((t) =>
-      goTypeInfo(t) as any
-    );
-    fn.signature.returnType = (signature.results.length
-      ? goTypeInfo(signature.results[0])
-      : new TypeInfo("void", 0)) as any;
+    fn.signature.returnTypes = signature.results.map(goTypeInfo);
+    fn.signature.returnType = fn.signature.returnTypes[0] ??
+      new TypeInfo("void", 0);
   }
   rewriteExpressions(fn.body, (expr) => {
     const unwrap = (value: ExprNode): ExprNode =>

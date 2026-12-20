@@ -14,6 +14,7 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -155,15 +156,14 @@ export class GoStackMemory {
         return { base: value.register.name, offset: 0 };
       }
       const known = this.register(value.register.name, at);
-      return known && known.toString() !== value.toString()
+      return known && !sameIRValue(known, value)
         ? this.address(known, at, depth + 1)
         : undefined;
     }
     if (
       value instanceof BinaryOpExpression &&
-      [BinaryOperator.Add, BinaryOperator.Sub].includes(
-        value.op as BinaryOperator,
-      ) && value.right instanceof ConstantExpression
+      (value.op === BinaryOperator.Add || value.op === BinaryOperator.Sub) &&
+      value.right instanceof ConstantExpression
     ) {
       const base = this.address(value.left, at, depth + 1);
       const offset = Number(value.right.constant.value) *

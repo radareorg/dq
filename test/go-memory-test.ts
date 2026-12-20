@@ -77,6 +77,18 @@ assert(
   "saved frame pointers and live SP use one coordinate system",
   location.offset === -24,
 );
+const displayAlias = reg("x2");
+displayAlias.toString = () => pointer.toString();
+assert(
+  "a display alias cannot hide the defining stack address",
+  memory.address(displayAlias, call)?.offset === -24,
+);
+snapshot.regs.set("x9", reg("x9"));
+assert(
+  "a register defined as itself stops the address walk",
+  memory.address(reg("x9"), call) === undefined,
+);
+
 const low = memory.read(location, call, 4),
   high = memory.read({ ...location, offset: location.offset + 4 }, call, 4);
 assert(

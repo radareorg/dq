@@ -47,8 +47,10 @@ import {
 import { TypeInfo } from "../ir/IR.ts";
 import {
   BinaryOperator,
+  binaryOps,
   type TypeMetadata,
   UnaryOperator,
+  unaryOps,
 } from "../ir/IRTypes.ts";
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -72,14 +74,6 @@ import {
   structLayoutsFrom,
   structSize,
 } from "../types/StructLayout.ts";
-
-// Extension lifters can supply operators outside the source AST vocabulary.
-const unaryOps = new Map<string, UnaryOperator>(
-  Object.values(UnaryOperator).map((op) => [op, op]),
-);
-const binaryOps = new Map<string, BinaryOperator>(
-  Object.values(BinaryOperator).map((op) => [op, op]),
-);
 
 /**
  * Context needed for expression mapping

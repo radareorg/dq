@@ -81,6 +81,14 @@ export enum BinaryOperator {
   Clz = "clz", // count leading zeroes in the specified low bits
 }
 
+// Extension lifters can supply operators outside the source AST vocabulary.
+export const unaryOps: ReadonlyMap<string, UnaryOperator> = new Map(
+  Object.values(UnaryOperator).map((op) => [op, op]),
+);
+export const binaryOps: ReadonlyMap<string, BinaryOperator> = new Map(
+  Object.values(BinaryOperator).map((op) => [op, op]),
+);
+
 /** true if op is commutative */
 export function isCommutative(op: BinaryOperator): boolean {
   switch (op) {
@@ -307,7 +315,7 @@ export interface FunctionType extends TypeDescriptor {
   /** Register holding the caller's result buffer for a lifted return. */
   indirectResultStorage?: string;
   /** Source results occupying independently assigned ABI values. */
-  returnTypes?: TypeDescriptor[];
+  returnTypes?: TypeMetadata[];
   parameters: FunctionParameter[];
   callConv?: CallingConvention;
   /** Type parameters of a recovered generic Swift function. */
