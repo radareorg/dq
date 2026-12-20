@@ -295,8 +295,7 @@ export function recoverSwiftEnumSwitch(
     fn.body.statements = rest;
   }
   for (const [i, p] of params.entries()) {
-    p.type =
-      (inputs.get(p.name)?.type ?? new TypeInfo(info.params[i], 64)) as any;
+    p.type = inputs.get(p.name)?.type ?? new TypeInfo(info.params[i], 64);
     p.weakType = false;
   }
   if (self) {

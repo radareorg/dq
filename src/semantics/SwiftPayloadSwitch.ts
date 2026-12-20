@@ -313,9 +313,9 @@ export function recoverSwiftPayloadSwitch(
       name: "input",
       label: info.labels[0],
       storage: "x0",
-      type: argType as any,
+      type: argType,
     }];
-    ast.signature.returnType = int as any;
+    ast.signature.returnType = int;
     if (
       cases.length === 2 &&
       cases.filter((c) => c.swiftPattern!.fields.length).length === 1

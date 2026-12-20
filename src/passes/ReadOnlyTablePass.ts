@@ -1,3 +1,4 @@
+import type { TypeInfo } from "../ir/IR.ts";
 import { parseCTypeShape } from "../types/CTypeParser.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import {
@@ -21,7 +22,7 @@ import type { Radare2Interface } from "../r2/RadareInterface.ts";
 
 const uncast = (e: ExprNode): ExprNode =>
   e instanceof CastExpr ? uncast(e.expr) : e;
-const unsignedType = (type: any) =>
+const unsignedType = (type?: TypeInfo) =>
   type?.signed === false ||
   parseCTypeShape(type?.name ?? "")?.scalar?.unsigned === true;
 const same = (a: ExprNode, b: ExprNode) =>
@@ -60,7 +61,7 @@ export function recoverReadOnlyTables(
       ) continue;
       if (
         index instanceof CastExpr &&
-        (index.toType as any).size !== index.expr.typeInfo?.size
+        index.toType.size !== index.expr.typeInfo?.size
       ) continue;
       const [base, result] = guard.thenBlock.statements;
       if (

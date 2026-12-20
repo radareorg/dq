@@ -88,7 +88,7 @@ export class MemoryInitializationPass {
       ) {
         const location = address(statement.target.expr);
         const integer = value(statement.value);
-        const bits = Number((statement.target.typeInfo as any)?.size);
+        const bits = Number(statement.target.typeInfo?.size);
         const type = parseCTypeShape(statement.target.typeInfo?.name);
         if (
           location && integer !== undefined && !type?.pointerDepth &&
@@ -244,7 +244,7 @@ export class MemoryInitializationPass {
             BinaryOperator.Add,
             new CastExpr(
               range,
-              new TypeInfo("uint8_t *", this.pointerBits, true) as any,
+              new TypeInfo("uint8_t *", this.pointerBits, true),
               base,
             ),
             new ConstExpr(range, offset),

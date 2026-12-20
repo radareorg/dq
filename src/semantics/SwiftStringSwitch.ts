@@ -134,9 +134,9 @@ export function recoverSwiftStringSwitch(
       name: input,
       label: info.labels[0],
       storage: "x0",
-      type: type as any,
+      type,
     }];
-    ast.signature.returnType = returnType as any;
+    ast.signature.returnType = returnType;
     if (initializer) ast.swiftFailableInitializer = info.path[1];
     const cases = [...mapped.values, mapped.miss].map((value, index) => {
       const expr = typeof value === "bigint"
@@ -199,7 +199,7 @@ function preserveLookup(
     name: "input",
     label: info.labels[0],
     storage: "x0",
-    type: type as any,
+    type,
   }];
   const cases = keys
     ? new CompositeExpr(

@@ -72,7 +72,7 @@ export function indexedByteAddress(
     // A signed source parameter may carry an unsigned machine register view.
     index = new CastExpr(
       index.addrRange,
-      TypeInfo.integer(index.integer.bits, false) as any,
+      TypeInfo.integer(index.integer.bits, false),
       index,
     );
   }

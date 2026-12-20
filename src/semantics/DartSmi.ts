@@ -90,7 +90,7 @@ class SmiAnalysis {
         // With compressed pointers every tagged slot is 32 bits wide; a 64-bit
         // read of an object field is an unboxed int (or double).
         const m = e as MemExpr;
-        const bits = (m.typeInfo as any)?.size;
+        const bits = m.typeInfo?.size;
         const base = m.expr.kind === AstKind.Binary
           ? (m.expr as BinaryExpr).left
           : m.expr;

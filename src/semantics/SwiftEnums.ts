@@ -57,7 +57,7 @@ export function recoverSwiftEnums(
       p.storage === "x0" || p.storage === "w0"
     );
     if (cases && arg) {
-      arg.type = new TypeInfo(name, 8) as any;
+      arg.type = new TypeInfo(name, 8);
       arg.weakType = false;
       tags.set(arg.name, {
         value: new VarRefExpr(fn.addrRange, arg.name, arg.type),

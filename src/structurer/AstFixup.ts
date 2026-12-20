@@ -793,18 +793,15 @@ export class AstFixup {
         ) return expression.expr.operand;
         if (expression.expr instanceof BinaryExpr) {
           const binary = expression.expr;
-          const leftPointer = binary.left.typeInfo
-            ?.isPointer;
-          const rightPointer = binary.right.typeInfo
-            ?.isPointer;
+          const leftPointer = binary.left.typeInfo?.isPointer;
+          const rightPointer = binary.right.typeInfo?.isPointer;
           const operands = leftPointer && !rightPointer
             ? [binary.left, binary.right]
             : rightPointer && !leftPointer
             ? [binary.right, binary.left]
             : undefined;
           if (operands) {
-            const pointee = operands[0].typeInfo
-              ?.underlyingType;
+            const pointee = operands[0].typeInfo?.underlyingType;
             const width = expression.typeInfo?.size;
             if (width && pointee?.size && width !== pointee.size) {
               return expression;

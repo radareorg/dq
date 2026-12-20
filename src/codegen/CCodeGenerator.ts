@@ -687,15 +687,18 @@ ${pad}}`;
           return h.name;
         }
         const inner = this.generateExpression(n.expr, indentLevel);
-        const bits = (n.typeInfo as any)?.size;
-        const indexed = this.cArrayViews && [8, 16, 32, 64].includes(bits)
+        const bits = n.typeInfo?.size ?? 0;
+        if (![8, 16, 32, 64].includes(bits)) {
+          return `*(${this.stripOuterParens(inner)})`;
+        }
+        const elementType = n.typeInfo?.name === "float" ||
+            n.typeInfo?.name === "double"
+          ? n.typeInfo.name
+          : `uint${bits}_t`;
+        const indexed = this.cArrayViews
           ? indexedByteAddress(n.expr, bits / 8)
           : undefined;
         if (indexed) {
-          const elementType = n.typeInfo?.name === "float" ||
-              n.typeInfo?.name === "double"
-            ? n.typeInfo.name
-            : `uint${bits}_t`;
           return `((${elementType} *)${
             this.generatePointerAddress(indexed.base, indentLevel)
           })[${this.generateExpression(indexed.index, indentLevel)}]`;
@@ -706,19 +709,13 @@ ${pad}}`;
           !/^(?:0x[0-9a-f]+$|obj\.|global\.|str\.|section\.)/i.test(
             address.base.name,
           ) &&
-          [8, 16, 32, 64].includes(bits) &&
           address.offset % (bits / 8) === 0
         ) {
-          const elementType = n.typeInfo?.name === "float" ||
-              n.typeInfo?.name === "double"
-            ? n.typeInfo.name
-            : `uint${bits}_t`;
           return `((${elementType} *)${
             this.generatePointerAddress(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }
         if (
-          [8, 16, 32, 64].includes(bits) &&
           (!n.expr.typeInfo?.isPointer || n.expr.address ||
             n.expr instanceof BinaryExpr && n.expr.op === "+" &&
               n.expr.left instanceof VarRefExpr &&
@@ -726,10 +723,6 @@ ${pad}}`;
               n.expr.right instanceof VarRefExpr &&
               this.hasIntegerStorage(n.expr.right))
         ) {
-          const elementType = n.typeInfo?.name === "float" ||
-              n.typeInfo?.name === "double"
-            ? n.typeInfo.name
-            : `uint${bits}_t`;
           return `*((${elementType} *)(${
             this.stripOuterParens(
               this.generatePointerAddress(n.expr, indentLevel),

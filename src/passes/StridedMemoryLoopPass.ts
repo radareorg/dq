@@ -188,9 +188,7 @@ export class StridedMemoryLoopPass {
         const step = new BinaryExpr(
           range,
           BinaryOperator.Mul,
-          wide
-            ? new CastExpr(range, TypeInfo.integer(64) as any, counter)
-            : counter,
+          wide ? new CastExpr(range, TypeInfo.integer(64), counter) : counter,
           new ConstExpr(range, best!.stride / scale),
         );
         return offset
@@ -233,11 +231,11 @@ export class StridedMemoryLoopPass {
               true,
               false,
               undefined,
-              type as any,
+              type,
             );
             return new ArrayAccessExpr(
               expression.addrRange,
-              new CastExpr(expression.addrRange, pointer as any, address.base),
+              new CastExpr(expression.addrRange, pointer, address.base),
               dynamicOffset(address.offset, bytes),
               type,
             );
@@ -269,7 +267,7 @@ export class StridedMemoryLoopPass {
                 expression.addrRange,
                 new CastExpr(
                   expression.addrRange,
-                  pointer as any,
+                  pointer,
                   address.base,
                 ),
                 dynamicOffset(address.offset, 1),
@@ -286,7 +284,7 @@ export class StridedMemoryLoopPass {
         new VariableDeclNode(
           range,
           index,
-          TypeInfo.integer(32) as any,
+          TypeInfo.integer(32),
           new ConstExpr(range, 0),
         ),
         new BinaryExpr(

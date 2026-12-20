@@ -100,7 +100,7 @@ export function recoverSwiftGetterPairs(
         "optional",
       );
     call.sourceStatement = new BlockNode(range, [
-      new VariableDeclNode(range, name, type as any, value),
+      new VariableDeclNode(range, name, type, value),
       new AssignmentNode(range, new VarRefExpr(range, "x0"), part(0)),
       new AssignmentNode(range, new VarRefExpr(range, "w1"), part(1)),
     ]);

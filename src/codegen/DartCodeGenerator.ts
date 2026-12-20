@@ -416,7 +416,7 @@ export class DartCodeGenerator implements CodeGenerator {
   }
 
   private generateConst(n: ConstExpr): string {
-    const tn = (n.typeInfo as any)?.name;
+    const tn = n.typeInfo?.name;
     if (
       (tn === "bool" || tn === "int1_t") && (n.value === 0 || n.value === 1)
     ) {

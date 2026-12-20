@@ -111,7 +111,7 @@ export function recoverSwiftParameters(
       part.parts === 1 &&
       (isSwiftIndirectParameter(type) || /^\[.+\]$/.test(type))
     ) {
-      payload.type = new TypeInfo(type, 64) as any;
+      payload.type = new TypeInfo(type, 64);
       payload.weakType = false;
       continue;
     }
@@ -126,7 +126,7 @@ export function recoverSwiftParameters(
           [tag.name, payload.name].includes(n.target.name),
       )
     ) continue;
-    payload.type = new TypeInfo(type, 72) as any;
+    payload.type = new TypeInfo(type, 72);
     payload.weakType = false;
     fn.signature.parameters = fn.signature.parameters.filter((p) => p !== tag);
     for (const [word, name] of [payload.name, tag.name].entries()) {
@@ -197,7 +197,7 @@ export function recoverSwiftDirectParameter(
     params[0].type = new TypeInfo(
       layout.type,
       layout.fields.length * 64 + 8,
-    ) as any;
+    );
     params[0].weakType = false;
     fn.signature.parameters = [params[0]];
     return true;
@@ -267,7 +267,7 @@ export function recoverSwiftDirectParameter(
   if (!present) return false;
   const absent = swiftDirectScalar(fallback, result);
   if (!absent) return false;
-  params[0].type = type as any;
+  params[0].type = type;
   params[0].weakType = false;
   fn.signature.parameters = [params[0]];
   choice.condition = new BinaryExpr(

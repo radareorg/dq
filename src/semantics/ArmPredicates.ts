@@ -256,7 +256,7 @@ export function captureArmComparisons(
           if (!unsigned) return v;
           const cast = new CastExpr(
             range,
-            TypeInfo.integer(bits, false) as any,
+            TypeInfo.integer(bits, false),
             v,
           );
           cast.registerTruncation = true;
@@ -274,7 +274,7 @@ export function captureArmComparisons(
         cmp.sourceStatement = new VariableDeclNode(
           range,
           name,
-          TypeInfo.boolean() as any,
+          TypeInfo.boolean(),
           test,
         );
         use.sourceCondition = new VarRefExpr(range, name, TypeInfo.boolean());
