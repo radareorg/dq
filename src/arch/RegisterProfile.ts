@@ -71,7 +71,9 @@ export function readRegisterProfile(raw?: unknown): RegisterProfile {
     const bank = String(reg.type_str ?? reg.type ?? "");
     if (bank === "flg") flagRegs.add(name);
     if (reg.offset === -1) zeroRegs.add(name);
-    if (typeof reg.size === "number") registerSizes.set(name, reg.size);
+    if (Number.isSafeInteger(reg.size) && reg.size > 0) {
+      registerSizes.set(name, reg.size);
+    }
     const names = new Set([name]);
     const parent = typeof reg.parent === "string" ? reg.parent : name;
     names.add(parent);

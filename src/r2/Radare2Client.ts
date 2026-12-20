@@ -3374,16 +3374,16 @@ export class Radare2Client implements Radare2Interface {
       if (match) config.set(match[1], match[2]);
     }
     const profile = this.getRegisterProfile();
-    const registers: any[] = profile?.reg_info ?? [];
+    const arch = this.registerModel(profile);
+    const sizes = arch.getRegisterSizes();
     const values = new Map<string, bigint>();
     const parse = (text: string | undefined): bigint | undefined => {
       if (!text || !/^(?:0x[\da-f]+|\d+|-\d+)$/i.test(text)) return;
       return BigInt(text);
     };
-    const known = (name: string) => registers.find((reg) => reg.name === name);
     for (const name of (config.get("anal.roregs") ?? "").split(",")) {
       const register = name.trim();
-      if (!/^[\w$]+$/.test(register) || !known(register)) continue;
+      if (!/^[\w$]+$/.test(register) || !sizes.has(register)) continue;
       const value = parse(this.query(`ar ${register}`).trim());
       if (value !== undefined) values.set(register, value);
     }
@@ -3396,26 +3396,20 @@ export class Radare2Client implements Radare2Interface {
         profile?.alias_info?.find((alias: any) => alias.role_str === role)
           ?.reg ||
         (key === "anal.gp" ? "gp" : "gp2");
-      if (known(register)) values.set(register, value);
+      if (sizes.has(register)) values.set(register, value);
     }
     // Include contained storage views (V850 gp/r4, MIPS gp/r28, x86 rax/eax).
     const aliases = new Map<string, bigint>();
     for (const [name, value] of values) {
-      const reg = known(name);
-      if (!Number.isSafeInteger(reg?.size) || reg.size <= 0) continue;
-      aliases.set(name, BigInt.asUintN(reg.size, value));
-      for (const view of registers) {
-        if (
-          !Number.isSafeInteger(reg.offset) || reg.offset < 0 ||
-          !Number.isSafeInteger(view.offset) ||
-          !Number.isSafeInteger(view.size) || view.size <= 0 ||
-          view.type !== reg.type || view.offset < reg.offset ||
-          view.offset + view.size > reg.offset + reg.size
-        ) continue;
-        aliases.set(
-          view.name,
-          BigInt.asUintN(view.size, value >> BigInt(view.offset - reg.offset)),
-        );
+      aliases.set(name, BigInt.asUintN(sizes.get(name)!, value));
+      for (const view of arch.overlappingRegisters(name)) {
+        const offset = arch.registerBitOffset(view, name);
+        if (offset !== undefined) {
+          aliases.set(
+            view,
+            BigInt.asUintN(sizes.get(view)!, value >> BigInt(offset)),
+          );
+        }
       }
     }
     return aliases;

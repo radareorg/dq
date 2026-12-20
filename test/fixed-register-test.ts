@@ -1,3 +1,4 @@
+import { testClient } from "./harness/client.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -74,17 +75,17 @@ function lift(esils: string[], values = fixed, registerProfile = profile) {
     opcode: "mov gp, r8",
     esil,
   }));
-  const host: any = {
+  const host = testClient({
     getRegisterProfile: () => registerProfile,
     getFixedRegisterValues: () => values,
-    getFunctions: () => [{ name: "fixed", addr: 0x1000, size: ops.length * 4 }],
+    getFunctionAt: () => ({
+      name: "fixed",
+      addr: 0x1000,
+      size: ops.length * 4,
+      callconv: "",
+    }),
     getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
-    getFunctionVars: () => [],
-    getComments: () => [],
-    getStrings: () => [],
-    getStructsJson: () => [],
-    getEnumsJson: () => ({}),
-  };
+  });
   return [
     ...new IRBuilder(host).buildIRForFunctionAt(0x1000)!.basicBlocks.values(),
   ][0]
@@ -128,10 +129,12 @@ assert(
 
 const wideProfile = {
   reg_info: [
-    { name: "base", size: 64, offset: 0, type: 0 },
-    { name: "lo", size: 32, offset: 0, type: 0 },
-    { name: "hi", size: 8, offset: 8, type: 0 },
+    { name: "base", size: 64, offset: 0, type_str: "gpr" },
+    { name: "lo", size: 32, offset: 0, type_str: "gpr" },
+    { name: "hi", size: 8, offset: 8, type_str: "gpr" },
     { name: "unrelated", size: 64, offset: 0, type: 1 },
+    { name: "flags", size: 8, offset: 0, type_str: "flg" },
+    { name: "partial", size: 32, offset: 48, type_str: "gpr" },
   ],
 };
 const wide = new Radare2Client(
@@ -147,7 +150,8 @@ const wide = new Radare2Client(
 assert(
   "readonly 64-bit values remain exact and respect alias widths and banks",
   wide.get("base") === 0xfedcba9876543210n && wide.get("lo") === 0x76543210n &&
-    wide.get("hi") === 0x32n && !wide.has("unrelated"),
+    wide.get("hi") === 0x32n && !wide.has("unrelated") && !wide.has("flags") &&
+    !wide.has("partial"),
 );
 
 const mixed = lift(
