@@ -1309,7 +1309,7 @@ export class CallSiteAnalyzer {
     for (const register of requiredRegisters) {
       if (
         recovery.getFoundRegister(found, register) ||
-        !this.entryRegisterReaches(register, callIdx)
+        this.previousRegisterDefinition(register, callIdx) !== undefined
       ) {
         continue;
       }
@@ -1441,32 +1441,6 @@ export class CallSiteAnalyzer {
       }
     }
     return false;
-  }
-
-  private entryRegisterReaches(register: string, callIdx: number): boolean {
-    const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
-      register,
-    );
-    for (let index = 0; index < callIdx; index++) {
-      const inst = this.ctx.currentInsts[index];
-      if (inst.opcode === IROpcode.Call || inst.isCall()) return false;
-      const effects = instructionExprs(inst);
-      if (
-        !effects.length && inst.opcode === IROpcode.Assign &&
-        inst.operands[0] instanceof IRRegister &&
-        overlaps.has(inst.operands[0].name)
-      ) return false;
-      for (const effect of effects) {
-        if (!(effect instanceof AssignExpression)) continue;
-        if (
-          effect.dst instanceof RegisterExpression &&
-          overlaps.has(effect.dst.register.name)
-        ) {
-          return false;
-        }
-      }
-    }
-    return true;
   }
 
   private isStraightLineEntryPrefix(callIdx: number): boolean {

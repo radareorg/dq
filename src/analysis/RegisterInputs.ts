@@ -20,6 +20,7 @@ import {
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
+  IRRegister,
   isPlainValue,
   MemoryExpression,
   RegisterExpression,
@@ -313,6 +314,14 @@ export function registerWriteBefore(
       continue;
     }
     const effects = instructionExprs(inst);
+    // Operand-only moves still kill the entry value even without a replayable source.
+    const operand = inst.operands[0];
+    if (
+      !effects.length && inst.opcode === IROpcode.Assign &&
+      operand instanceof IRRegister &&
+      (overlap.has(operand.name) ||
+        options.stopAtStackWrite && arch.isStackPointer(operand.name))
+    ) return null;
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
       if (e instanceof ConditionalEffectExpression) {

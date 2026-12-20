@@ -223,3 +223,11 @@ stream[10].expr = write("wide", 99);
 if (registerWriteIndex(stream, arch).read("wide", 30)?.idx !== 10) {
   throw Error("new run reused stale write");
 }
+const raw = new IRInstruction(8, 12, IROpcode.Assign, [
+  new IRRegister("byte", 8),
+  new IRConstant(7, 8),
+]);
+if (
+  registerDefinitionBefore([raw, use], 1, "wide", arch) !== null ||
+  registerDefinitionBefore([first, raw, use], 2, "wide", arch) !== null
+) throw Error("operand-only alias must hide entry and earlier values");
