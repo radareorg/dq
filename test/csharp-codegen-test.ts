@@ -179,7 +179,7 @@ assert(
 // conversion, so the backend must emit a boolean negation.
 {
   const value = new VarRefExpr(range, "l0");
-  value.typeInfo = { name: "bool" } as any;
+  value.typeInfo = { name: "bool" };
   const test = new BinaryExpr(
     range,
     BinaryOperator.Eq,
@@ -219,7 +219,7 @@ assert(
   const declaration = new VariableDeclNode(
     range,
     "l2",
-    { name: "int64_t" } as any,
+    { name: "int64_t" },
   );
   assert(
     "unknown CIL locals remain type-safe",
@@ -273,7 +273,7 @@ assert(
       new VariableDeclNode(
         range,
         "l1",
-        { name: "int64_t" } as any,
+        { name: "int64_t" },
         new ConstExpr(range, 0),
       ),
       new ExprStmtNode(range, use),
