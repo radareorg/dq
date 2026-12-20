@@ -11,6 +11,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   TypeInfo,
+  UnknownValueExpression,
 } from "../src/ir/IR.ts";
 import { recoverVoidReturn } from "../src/semantics/VoidReturn.ts";
 
@@ -87,7 +88,14 @@ check(
 check("missing prototype", ({ call }) => call.callTarget = "untyped");
 check("guessed prototype", ({ call }) => call.callTarget = "guess");
 check("value-returning callee", ({ call }) => call.callTarget = "value");
-check("conditional call", ({ call }) => call.conditionalCall = true);
+check(
+  "conditional call",
+  ({ call }) =>
+    call.conditionalCall = new UnknownValueExpression(
+      "call condition",
+      call.addr,
+    ),
+);
 check(
   "preserved result register",
   ({ call }) =>

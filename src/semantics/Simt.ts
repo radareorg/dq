@@ -12,6 +12,7 @@ import {
   RegisterExpression,
   TypeInfo,
   UnaryOpExpression,
+  UnknownValueExpression,
 } from "../ir/IR.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
@@ -49,24 +50,24 @@ export function simtBranchCondition(
     op.jump === undefined || !isAddress(op.jump) ||
     op.fail !== op.addr + op.size
   ) return;
-  const condition = transferGuard(simt, arch);
-  return condition instanceof IRExpression ? condition : undefined;
+  return transferGuard(simt, arch, op.addr);
 }
 
 function transferGuard(
   simt: NonNullable<DecodedOperandDetails["simt"]>,
   arch: ArchModel,
-) {
+  addr: number,
+): IRExpression | undefined {
   let condition: IRExpression | undefined;
   for (const name of [simt.predicate, simt.target_predicate]) {
     const test = predicate(name, arch);
     if (test === true) continue;
-    if (!test) return;
+    if (!test) return new UnknownValueExpression("transfer predicate", addr);
     condition = condition
       ? new BinaryOpExpression(BinaryOperator.LogAnd, condition, test)
       : test;
   }
-  return condition ?? true;
+  return condition;
 }
 
 const word = integerSemantics(32);
@@ -83,8 +84,9 @@ export function liftSimtEffects(
   const complete = op.size === 16 && hasInstructionBytes(op);
   if (inst.isCall()) {
     // Register calls can be predicated even when r2 supplies no fail edge.
-    const guard = complete ? transferGuard(simt, arch) : undefined;
-    if (guard !== true) inst.conditionalCall = guard ?? true;
+    inst.conditionalCall = complete
+      ? transferGuard(simt, arch, inst.addr)
+      : new UnknownValueExpression("call condition", inst.addr);
     return;
   }
   if (!complete || simt.target_predicate !== undefined) return;

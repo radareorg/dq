@@ -401,12 +401,9 @@ export class InstructionMapper {
       if (folded) return folded;
       const call = new ExprStmtNode(range, this.mapCallExpr(inst, range));
       if (!inst.conditionalCall) return call;
-      const guard = inst.conditionalCall === true
-        ? new UnknownValueExpression("call condition", inst.addr)
-        : inst.conditionalCall;
       return new IfNode(
         range,
-        this.ctx.exprMapper.mapExpr(guard),
+        this.ctx.exprMapper.mapExpr(inst.conditionalCall),
         new BlockNode(range, [call]),
       );
     }

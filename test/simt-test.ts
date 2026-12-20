@@ -390,10 +390,16 @@ for (const type of ["ccall", "rcall", "uccall"]) {
       " executes once on participating lanes and falls through on skipped lanes",
   );
 }
-check(
-  lift({ predicate: "p0" }, callOp).conditionalCall === true,
-  "missing target predicate keeps the call conditional",
-);
+for (const type of ["ccall", "rcall", "uccall"]) {
+  const call = lift({ predicate: "p0" }, { ...callOp, type });
+  const guard = call.conditionalCall;
+  const mapped = mapperFor(callArch, [call]).mapInstruction(call);
+  check(
+    guard instanceof UnknownValueExpression && guard.addr === call.addr &&
+      mapped instanceof IfNode && mapped.thenBlock.statements.length === 1,
+    type + " keeps a missing predicate explicit from lifting through mapping",
+  );
+}
 check(
   !lift({ predicate: "pt", target_predicate: "pt" }, {
     ...callOp,

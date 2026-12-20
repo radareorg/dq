@@ -1,6 +1,11 @@
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { pruneNonReturningCalls } from "../src/analysis/FunctionSummary.ts";
-import { IRFunction, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import {
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  UnknownValueExpression,
+} from "../src/ir/IR.ts";
 import type { SignatureArgument } from "../src/r2/RadareInterface.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -76,7 +81,12 @@ function graph(conditional = false) {
   const fn = new IRFunction("caller", 0x1000);
   const call = new IRInstruction(0x1000, 0x1004, IROpcode.Call);
   call.callSummary = summary;
-  call.conditionalCall = conditional;
+  if (conditional) {
+    call.conditionalCall = new UnknownValueExpression(
+      "call condition",
+      call.addr,
+    );
+  }
   fn.addInstruction(call, 0x1000);
   fn.addInstruction(new IRInstruction(0x1004, 0x1008, IROpcode.Ret), 0x1000);
   fn.addInstruction(new IRInstruction(0x1010, 0x1014, IROpcode.Ret), 0x1010);

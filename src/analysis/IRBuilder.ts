@@ -1312,7 +1312,12 @@ export class IRBuilder {
       return;
     }
     if (inst.opcode !== IROpcode.Call) return;
-    inst.conditionalCall = op.type === "ccall" || op.type === "uccall";
+    if (op.type === "ccall" || op.type === "uccall") {
+      inst.conditionalCall = new UnknownValueExpression(
+        "call condition",
+        inst.addr,
+      );
+    }
     const callRef = Array.isArray(op?.refs)
       ? op.refs.find((ref) =>
         String(ref?.type || "").toUpperCase() === "CALL" &&

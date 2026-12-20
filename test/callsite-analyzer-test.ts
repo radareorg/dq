@@ -34,6 +34,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnknownValueExpression,
 } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
@@ -1775,7 +1776,12 @@ assert(
 for (const guarded of ["producer", "consumer", "both"]) {
   const producer = call(0x30e4, "sym.imp.CFStringGetLength");
   const consumer = call(0x30ec, "sym.imp.CFStringGetMaximumSizeForEncoding");
-  if (guarded !== "consumer") producer.conditionalCall = true;
+  if (guarded !== "consumer") {
+    producer.conditionalCall = new UnknownValueExpression(
+      "call condition",
+      producer.addr,
+    );
+  }
   if (guarded !== "producer") {
     consumer.conditionalCall = new RegisterExpression(reg("p0"));
   }
