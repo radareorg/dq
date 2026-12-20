@@ -13,7 +13,6 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConditionalEffectExpression,
-  ConditionalExpression,
   ConstantExpression,
   hasFixedBaseOffset,
   instructionExprs,
@@ -28,9 +27,9 @@ import {
   MemoryExpression,
   memoryReference,
   RegisterExpression,
+  someIRExpression,
   storeFromOperands,
   storeReference,
-  UnaryOpExpression,
   walkIRExpression,
 } from "../ir/IR.ts";
 import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
@@ -1775,24 +1774,15 @@ export class CallSiteAnalyzer {
       }
       return false;
     };
-    if (!expr) return false;
-    if (expr instanceof RegisterExpression) return stale(expr.register);
-    if (expr instanceof BinaryOpExpression) {
-      return this.readsStaleRegister(expr.left, callIdx) ||
-        this.readsStaleRegister(expr.right, callIdx);
-    }
-    if (expr instanceof UnaryOpExpression) {
-      return this.readsStaleRegister(expr.operand, callIdx);
-    }
-    if (expr instanceof ConditionalExpression) {
-      return this.readsStaleRegister(expr.condition, callIdx) ||
-        this.readsStaleRegister(expr.whenTrue, callIdx) ||
-        this.readsStaleRegister(expr.whenFalse, callIdx);
-    }
-    if (expr instanceof MemoryExpression) {
-      return stale(expr.memref.base) || stale(expr.memref.index);
-    }
-    return false;
+    return !!expr &&
+      someIRExpression(
+        expr,
+        (node) =>
+          node instanceof RegisterExpression
+            ? stale(node.register)
+            : node instanceof MemoryExpression &&
+              (stale(node.memref.base) || stale(node.memref.index)),
+      );
   }
 
   private snapshotRegisterValue(
@@ -2179,97 +2169,33 @@ export class CallSiteAnalyzer {
     if (!this.ctx.r2?.getNameAt) return undefined;
     const callIdx = this.ctx.currentInsts.indexOf(callInst);
     if (callIdx < 0) return undefined;
-    return this.resolveObjectiveCTargetRegister(
-      register,
-      callIdx,
-      new Set<string>(),
-    );
-  }
-
-  private resolveObjectiveCTargetRegister(
-    register: string,
-    beforeIdx: number,
-    visited: Set<string>,
-  ): string | undefined {
-    const key = `target:${register}:${beforeIdx}`;
-    if (visited.has(key)) return undefined;
-    visited.add(key);
-
-    const definition = this.previousRegisterDefinition(register, beforeIdx);
-    if (!definition) return undefined;
-    return this.resolveObjectiveCTargetExpression(
-      definition.src,
-      definition.idx,
-      visited,
-    );
-  }
-
-  private resolveObjectiveCTargetExpression(
-    expr: IRExpression,
-    beforeIdx: number,
-    visited: Set<string>,
-  ): string | undefined {
-    if (expr instanceof RegisterExpression) {
-      return this.resolveObjectiveCTargetRegister(
-        expr.register.name,
-        beforeIdx,
-        visited,
-      );
+    // Each copy or spill steps strictly backwards. Once we reach the
+    // dispatch slot, only register copies of a constant base are valid.
+    let def = this.previousRegisterDefinition(register, callIdx);
+    let offset: number | undefined;
+    while (def) {
+      const { src, idx } = def;
+      if (src instanceof ConstantExpression) {
+        const address = this.safeAddress(src.constant.value);
+        if (address !== undefined) {
+          return this.objectiveCTargetAt(address + (offset ?? 0));
+        }
+        return;
+      }
+      if (src instanceof RegisterExpression) {
+        def = this.previousRegisterDefinition(src.register.name, idx);
+        continue;
+      }
+      if (offset !== undefined || !(src instanceof MemoryExpression)) return;
+      const ref = src.memref;
+      if (stackSlotFromMemoryRef(ref, this.ctx.callArgRecovery.archModel())) {
+        def = this.previousStackStore(ref, idx);
+      } else {
+        if (!ref.base || ref.index) return;
+        offset = ref.offset;
+        def = this.previousRegisterDefinition(ref.base.name, idx);
+      }
     }
-    if (expr instanceof ConstantExpression) {
-      return this.objectiveCTargetAt(this.safeAddress(expr.constant.value));
-    }
-    if (!(expr instanceof MemoryExpression)) return undefined;
-
-    const slot = stackSlotFromMemoryRef(
-      expr.memref,
-      this.ctx.callArgRecovery.archModel(),
-    );
-    if (slot) {
-      const stored = this.previousStackStore(expr.memref, beforeIdx);
-      return stored
-        ? this.resolveObjectiveCTargetExpression(
-          stored.src,
-          stored.idx,
-          visited,
-        )
-        : undefined;
-    }
-
-    const ref = expr.memref;
-    if (!ref.base || ref.index) return undefined;
-    const base = this.resolveConstantRegister(
-      ref.base.name,
-      beforeIdx,
-      visited,
-    );
-    return base === undefined
-      ? undefined
-      : this.objectiveCTargetAt(base + (ref.offset || 0));
-  }
-
-  private resolveConstantRegister(
-    register: string,
-    beforeIdx: number,
-    visited: Set<string>,
-  ): number | undefined {
-    const key = `constant:${register}:${beforeIdx}`;
-    if (visited.has(key)) return undefined;
-    visited.add(key);
-
-    const definition = this.previousRegisterDefinition(register, beforeIdx);
-    if (!definition) return undefined;
-    if (definition.src instanceof ConstantExpression) {
-      return this.safeAddress(definition.src.constant.value);
-    }
-    if (definition.src instanceof RegisterExpression) {
-      return this.resolveConstantRegister(
-        definition.src.register.name,
-        definition.idx,
-        visited,
-      );
-    }
-    return undefined;
   }
 
   private previousRegisterDefinition(
