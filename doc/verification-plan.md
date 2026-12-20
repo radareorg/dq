@@ -24,7 +24,7 @@ Use `m0`, `m1`, etc. for contents and `in.m0` for the original value.
 Equal addresses share initial contents and writes. The checker first
 rules out any reachable access outside the declared cells. A satisfiable
 coverage violation is inconclusive for all subsequent properties.
-Supported operations are A64 unsigned-offset LDR and STR of X registers.
+Supported operations include A64 unsigned-offset LDR and STR of X registers.
 Independent-register checks with memory are unsupported.
 
 For `str x1, [x0]` followed by RET, use
@@ -38,7 +38,10 @@ This covers integer register preservation only. It excludes SIMD, unwind
 metadata and platform-specific X18 rules. Use `sp` and `in.sp` in 64-bit
 expressions. For a 16-byte frame with a saved register at its bottom,
 declare `"memory":["sp - 16"]`. SP-based accesses require 16-byte SP
-alignment. Immediate ADD/SUB support SP. Paired saves are unsupported.
+alignment. Immediate ADD/SUB support SP. For 64-bit STP/LDP with offset, pre-indexed or post-indexed addressing,
+declare both cells. For example, `stp x29, x30, [sp, -16]!` requires
+`"memory":["sp - 16","sp - 8"]`. Unpredictable register overlap gives
+INCONCLUSIVE.
 
 ## Loops
 

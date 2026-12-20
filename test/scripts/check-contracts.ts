@@ -447,3 +447,26 @@ await check(
   2,
   "cannot infer",
 );
+const frame = "hex://fd7bbfa9fd03009103000094fd7bc1a8c0035fd600040091c0035fd6";
+const saved: Contract = {
+  bits: 64,
+  abi: "aapcs64",
+  memory: ["sp - 16", "sp - 8"],
+  calls: [{ address: 20, returns: "x0 + 1" }],
+  returns: "x0 + 1",
+};
+await check("paired frame and call", frame, saved, 0, "PROVED preserve");
+await check(
+  "paired frame missing slot",
+  frame,
+  { ...saved, memory: ["sp - 16"] },
+  2,
+  "outside declared memory",
+);
+await check(
+  "paired swapped restore",
+  "hex://fd7bbfa9fe77c1a8c0035fd6",
+  { bits: 64, abi: "aapcs64", memory: ["sp - 16", "sp - 8"] },
+  1,
+  "REFUTED preserve",
+);

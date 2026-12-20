@@ -186,7 +186,10 @@ export function execute(
           ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), bits)
           : b;
         state.cmp = [lhs, rhs];
-      } else if (matches(0xff800000, 0xf9000000) && bounds?.cells.length) {
+      } else if (
+        bounds?.cells.length && (matches(0xff800000, 0xf9000000) ||
+          (matches(0xff000000, 0xa9000000) || matches(0xff800000, 0xa8800000)))
+      ) {
         if (rn === 31) {
           bounds.violations.push(
             `(and ${state.guard} (distinct (bvand ${state.regs[31]} ${
@@ -194,20 +197,36 @@ export function execute(
             }) ${bv(0, 64)}))`,
           );
         }
-        const address = `(bvadd ${state.regs[rn]} ${
-          bv(((word >>> 10) & 4095) * 8, 64)
-        })`;
+        const pair = word >>> 24 !== 0xf9;
+        const mode = (word >>> 23) & 3;
+        const writeback = pair && mode !== 2;
         const load = !!(word & 0x400000);
-        const value = memoryAccess(
-          bounds,
-          state.guard,
-          state.regs,
-          address,
-          load ? undefined : read(rd),
-          define,
-        );
-        if (load) result = value;
-        else if (snapshot) snapshot.after = [...state.regs];
+        const rt2 = (word >>> 10) & 31;
+        if (
+          pair &&
+          ((load && rd === rt2) ||
+            (writeback && rn !== 31 && (rn === rd || rn === rt2)))
+        ) throw Error("unpredictable pair overlap" + where);
+        const displacement = pair
+          ? ((word << 10) >> 25) * 8
+          : ((word >>> 10) & 4095) * 8;
+        // Freeze both addresses before a load can overwrite its base.
+        const adjusted = `(bvadd ${state.regs[rn]} ${bv(displacement, 64)})`;
+        const base = pair && mode === 1 ? state.regs[rn] : adjusted;
+        for (const [index, reg] of (pair ? [rd, rt2] : [rd]).entries()) {
+          const address = index === 0 ? base : `(bvadd ${base} ${bv(8, 64)})`;
+          const value = memoryAccess(
+            bounds,
+            state.guard,
+            state.regs,
+            address,
+            load ? undefined : read(reg),
+            define,
+          );
+          if (load && reg !== 31) state.regs[reg] = define(value);
+        }
+        if (writeback) state.regs[rn] = define(adjusted);
+        if (snapshot) snapshot.after = [...state.regs];
       } else if (matches(0x7fe00c00, 0x1a800000)) {
         result = `(ite ${condition((word >>> 12) & 15, state.cmp)} ${a} ${b})`;
       } else if (word !== 0xd503201f) {
