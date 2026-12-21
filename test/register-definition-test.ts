@@ -227,9 +227,21 @@ visits = 0;
 reader.read("wide", 31);
 reader.read("wide", 20);
 if (visits > 2) throw Error("distant prefix scanned again");
-stream[10].expr = write("wide", 99);
-if (registerWriteIndex(stream, arch).read("wide", 30)?.idx !== 10) {
-  throw Error("new run reused stale write");
+const previous = stream[10];
+reader.position(previous);
+stream[10] = new IRInstruction(
+  1000,
+  1001,
+  IROpcode.Assign,
+  [],
+  write("wide", 99),
+);
+reader.invalidate();
+if (
+  reader.position(previous) !== -1 || reader.position(1000) !== 10 ||
+  reader.read("wide", 30)?.src !== (stream[10].expr as AssignExpression).src
+) {
+  throw Error("in-place replacement retained stale positions or values");
 }
 const raw = new IRInstruction(8, 12, IROpcode.Assign, [
   new IRRegister("byte", 8),

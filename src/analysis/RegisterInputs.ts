@@ -229,7 +229,8 @@ function definition(write: ReturnType<typeof registerWriteBefore>) {
   return write.src ? { src: write.src, idx: write.idx } : null;
 }
 
-/** One reader per immutable instruction list and query policy. Remember
+/** One reader per instruction list and query policy. Call invalidate after
+ * in-place rewrites. Insertions and removals invalidate on length change. Remember
  * only the last long interval per spelling. A later use scans the new
  * suffix first, so a clobber or a partial write still stops the query. */
 export function registerWriteIndex(
@@ -240,13 +241,12 @@ export function registerWriteIndex(
   type Span = { end: number; write: ReturnType<typeof registerWriteBefore> };
   let spans: Map<string, Span> | undefined;
   let length = insts.length;
-  function refresh() {
-    if (length === insts.length) return;
+  function invalidate() {
     length = insts.length;
     spans = positions = undefined;
   }
   function read(name: string, before: number) {
-    refresh();
+    if (length !== insts.length) invalidate();
     const span = spans?.get(name);
     const reuse = span && before > (span.write?.idx ?? -1) ? span : undefined;
     if (reuse && before <= reuse.end) return reuse.write;
@@ -271,7 +271,7 @@ export function registerWriteIndex(
   // or a frozen read address. Match indexOf/findIndex on duplicate keys.
   let positions: Map<IRInstruction | number, number> | undefined;
   function position(key: IRInstruction | number) {
-    refresh();
+    if (length !== insts.length) invalidate();
     if (!positions) {
       positions = new Map();
       for (let i = insts.length - 1; i >= 0; i--) {
@@ -282,6 +282,7 @@ export function registerWriteIndex(
     return positions.get(key) ?? -1;
   }
   return {
+    invalidate,
     read,
     position,
     definition: (name: string, before: number) =>

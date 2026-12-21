@@ -4184,3 +4184,9 @@ Lower each predicate at its own machine width and scope it with bv32
 or bv64 when the return width differs. Radius2 proved both directions
 through pdqvd. Keep rejecting missing widths, insufficient parameter
 storage and cross-width memory reads. Contract plugin checks passed.
+
+### P1 · Invalidate indexed definitions explicitly
+
+The register reader exposes invalidate for equal-length replacements.
+The same operation clears write spans and instruction positions when
+length changes. The regression replaces a producer without resizing.
