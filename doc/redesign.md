@@ -4551,3 +4551,11 @@ Accept Swift Double and Float in the existing parameter width check.
 An optimized Double-to-Int overload now converts the parameter directly
 instead of treating its floating value as an integer bit pattern. Apply
 the same evidence to comparisons with annotated floating constants.
+
+### Swift · Bind proven scalar tail returns to the destination overload
+
+For an already recovered direct return, match the terminal ARM64 branch,
+unique target, module, result and parameter before spelling Int or UInt.
+The optimized Double example now returns display(Int(arg1)) or
+display(Int(0)). A missing call, ambiguous symbol or internal edge stays
+untouched. This does not resolve the example's earlier FP guard flags.

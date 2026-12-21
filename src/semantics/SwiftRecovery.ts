@@ -30,7 +30,10 @@ import { recoverSwiftSuperInitializer } from "./SwiftInterop.ts";
 import { recoverSwiftLiteralPrint } from "./SwiftPrint.ts";
 import { recoverSwiftIndirectResult } from "./SwiftIndirectResult.ts";
 import { swiftDirectValue } from "./SwiftDirect.ts";
-import { recoverSwiftDirectCalls } from "./SwiftDirectCalls.ts";
+import {
+  bindSwiftTailOverloads,
+  recoverSwiftDirectCalls,
+} from "./SwiftDirectCalls.ts";
 import { recoverSwiftDirectResult } from "./SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "./SwiftGetters.ts";
 import {
@@ -131,6 +134,9 @@ export function prepareSwiftRecovery(
   }
   function afterTypes(astFn: FunctionNode) {
     reuseSwiftBranchCalls(astFn.body);
+    if (direct && swiftArm64 && untouched) {
+      bindSwiftTailOverloads(astFn.body, irFn, swift, r2Client);
+    }
     if (swiftArm64 && !collections) {
       recoverSwiftLiteralPrint(astFn, irFn, r2Client);
     }

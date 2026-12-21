@@ -1,4 +1,7 @@
-import { recoverSwiftDirectCalls } from "../src/semantics/SwiftDirectCalls.ts";
+import {
+  bindSwiftTailOverloads,
+  recoverSwiftDirectCalls,
+} from "../src/semantics/SwiftDirectCalls.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import {
   IRConstant,
@@ -8,7 +11,12 @@ import {
   IRRegister,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { BlockNode, ReturnNode } from "../src/ast/HighLevelAST.ts";
+import {
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ReturnNode,
+} from "../src/ast/HighLevelAST.ts";
 import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 
 const wrapper = swiftSymbolInfo("$s6Shapes5wholeySdSi_S2dtF")!;
@@ -221,5 +229,40 @@ for (
     (ok && tail.sourceStatement?.toString() !== "return Shapes.consume(x0);")
   ) {
     throw Error("unsafe thunk " + mode + " " + tail.sourceStatement);
+  }
+}
+
+for (const variant of ["tail", "alias", "internal", "result", "address"]) {
+  const fn = new IRFunction("display", 16);
+  const branch = new IRInstruction(
+    16,
+    20,
+    IROpcode.Jmp,
+    [new IRConstant(32, 64)],
+    undefined,
+    undefined,
+    "b",
+  );
+  branch.jump = 32;
+  fn.createBlock(16).addInstruction(branch);
+  if (variant === "internal") fn.createBlock(32);
+  const r: [number, number] = [16, 20];
+  const call = new CallExpr(r, "target", [new ConstExpr(r, 0)]);
+  call.targetAddr = variant === "address" ? 48 : 32;
+  const target = variant === "result"
+    ? "$s5Cycle7displayyS2iF"
+    : "$s5Cycle7displayySSSiF";
+  bindSwiftTailOverloads(
+    new BlockNode(r, [new ReturnNode(r, call)]),
+    fn,
+    swiftSymbolInfo("$s5Cycle7displayySSSdF")!,
+    {
+      getMangledName: () => target,
+      getMangledNames: () => variant === "alias" ? [target, maker] : [target],
+    },
+  );
+  const result = new SwiftCodeGenerator().generateExpression(call);
+  if (result !== (variant === "tail" ? "Cycle.display(Int(0))" : "target(0)")) {
+    throw Error(variant + " " + result);
   }
 }

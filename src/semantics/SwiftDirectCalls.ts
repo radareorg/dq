@@ -1,7 +1,10 @@
+import { walkAst } from "../ast/AstTraversal.ts";
+import { swiftSourceType } from "./SwiftTypes.ts";
 import {
   AssignmentNode,
   BlockNode,
   CallExpr,
+  CastExpr,
   type ExprNode,
   ReturnNode,
   VarRefExpr,
@@ -71,6 +74,49 @@ export function swiftDirectCall(
   expr.targetAddr = callee.addr;
   expr.argumentLabels = callee.info.labels.map((l) => l ?? "_");
   return expr;
+}
+
+/** Keep a tail return bound to its destination overload. In particular
+ * display(Double) must call display(Int), even for an untyped zero. */
+export function bindSwiftTailOverloads(
+  body: BlockNode,
+  fn: IRFunction,
+  info: SwiftSymbolInfo,
+  symbols: Symbols,
+) {
+  if (info.owner || info.path.length !== 2 || info.params.length !== 1) return;
+  const exits = new Map<number, IRInstruction>();
+  for (const block of fn.basicBlocks.values()) {
+    const exit = block.instructions.at(-1);
+    if (
+      !block.successors.size && exit?.mnemonic === "b" &&
+      exit.jump !== undefined
+    ) exits.set(exit.addr, exit);
+  }
+  if (!exits.size) return;
+  walkAst(body, (node) => {
+    if (!(node instanceof ReturnNode && node.expr instanceof CallExpr)) return;
+    const call = node.expr, exit = exits.get(call.addrRange[0]);
+    if (
+      call.callee || call.args.length !== 1 || !exit ||
+      exit.jump !== call.targetAddr
+    ) return;
+    const target = swiftDirectTarget(fn, exit, symbols)?.info;
+    if (
+      !target || target.path.join(".") !== info.path.join(".") ||
+      target.result !== info.result || target.params.length !== 1
+    ) return;
+    const type = target.params[0], arg = call.args[0];
+    if (type === info.params[0] || !/^(?:Int|UInt)$/.test(type)) return;
+    const value = arg instanceof CastExpr && !arg.registerTruncation &&
+        swiftSourceType(arg.toType) === type + "64"
+      ? arg.expr
+      : swiftDirectScalar(arg, type);
+    if (!value) return;
+    call.args[0] = new CastExpr(arg.addrRange, new TypeInfo(type, 64), value);
+    call.func = target.path.join(".");
+    call.argumentLabels = target.labels.map((l) => l ?? "_");
+  });
 }
 
 // These operations leave both Swift argument/result banks untouched.
