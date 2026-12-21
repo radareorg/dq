@@ -87,7 +87,7 @@ export interface ExprMapperContext {
   currentInsts: IRInstruction[];
   currentInstruction?: IRInstruction;
   instructionBlocks?: ReadonlyMap<number, number>;
-  stackSnapshots?: ReadonlyMap<
+  addressSnapshots?: ReadonlyMap<
     number,
     { regs: ReadonlyMap<string, IRExpression | null> }
   >;
@@ -1203,11 +1203,11 @@ export class ExprMapper {
   // Require the very same reaching frame definition and an exact-width
   // access, so an adjusted stack or a subfield cannot name the whole slot.
   private indirectStackLocal(expr: MemoryExpression): VarRefExpr | undefined {
-    const { stackSnapshots, currentInstruction: inst, localVarFacts } =
+    const { addressSnapshots, currentInstruction: inst, localVarFacts } =
       this.ctx;
     const mr = expr.memref;
     if (
-      !stackSnapshots || !localVarFacts?.length ||
+      !addressSnapshots || !localVarFacts?.length ||
       this.ctx.preserveStackMemory ||
       !inst || !hasFixedBaseOffset(mr) || mr.hardwareRegister ||
       !expr.integer?.bits || !(inst.expr instanceof AssignExpression) ||
@@ -1219,7 +1219,7 @@ export class ExprMapper {
       mr.base.size !== arch.stackSlotSize() * 8 ||
       arch.isStackBase(mr.base.name)
     ) return;
-    const regs = stackSnapshots.get(inst.addr)?.regs;
+    const regs = addressSnapshots.get(inst.addr)?.regs;
     if (!regs) return;
     const key = arch.canonicalRegister(mr.base.name) ?? mr.base.name;
     const address = constantAdjustment(regs.get(key));
@@ -1451,7 +1451,20 @@ export class ExprMapper {
         ? mr.offset
         : undefined;
     }
-    const src = this.baseDefinition(mr.base)?.src;
+    let src = this.baseDefinition(mr.base)?.src;
+    const at = mr.base.readAt ?? this.ctx.currentInstruction?.addr;
+    if (
+      !src && !mr.base.entry && at !== undefined && this.ctx.addressSnapshots &&
+      mr.addressMask === undefined
+    ) {
+      const key = this.archModel().canonicalRegister(mr.base.name) ??
+        mr.base.name;
+      const reaching = this.ctx.addressSnapshots.get(at)?.regs.get(key);
+      if (
+        reaching instanceof ConstantExpression &&
+        reaching.constant.size === mr.base.size
+      ) src = reaching;
+    }
     if (!(src instanceof ConstantExpression)) return;
     const value = src.constant.value;
     if (typeof value !== "number" && typeof value !== "bigint") return;

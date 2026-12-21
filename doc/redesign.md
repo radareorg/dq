@@ -4114,3 +4114,10 @@ in the flattened fallback scan. Invalidate positions and cached writes
 when the stream length changes. Test single-use unsigned bounds and
 genuine two-read predicates separately. Rebuild the index for in-place
 edits that leave the instruction count unchanged.
+
+### P2 · Resolve global bases across blocks
+
+Reuse the C address snapshots already supplied for stack accesses.
+A full-width reaching constant can resolve an unmasked base at the
+actual read. Unknown joins, entry reads and narrower constants stay
+unresolved. This removes repeated page-register indexing in /bin/ls.

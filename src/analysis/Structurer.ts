@@ -1212,7 +1212,9 @@ export class Structurer {
         )
         : undefined,
       localVarFacts: irf.localVarFacts,
-      stackSnapshots: this.settings.language === "c" ? argSnapshots : undefined,
+      addressSnapshots: this.settings.language === "c"
+        ? argSnapshots
+        : undefined,
     });
     this.instMapper.updateContext({
       currentInsts: this.currentInsts,

@@ -138,6 +138,37 @@ function assert(name: string, ok: boolean): void {
       new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, bits)),
       write,
     );
+  const regs = new Map<string, ConstantExpression | null>([[
+    "x9",
+    new ConstantExpression(new IRConstant(48, 64)),
+  ]]);
+  const joined = new ExprMapper({
+    r2: testClient({ getObjCSelectorAt: (addr) => "selector" + addr }),
+    currentInsts: [use],
+    currentInstruction: use,
+    addressSnapshots: new Map([[use.addr, { regs }]]),
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const load = () =>
+    joined.mapExpr(
+      new MemoryExpression(new IRMemoryRef(base, 8, undefined, 1, 64)),
+    );
+  const resolved = load();
+  assert(
+    "a reaching constant resolves a page across blocks",
+    resolved instanceof ConstExpr && resolved.value === "selector56",
+  );
+  regs.set("x9", new ConstantExpression(new IRConstant(48, 32)));
+  assert(
+    "a narrower base cannot resolve the page",
+    !(load() instanceof ConstExpr),
+  );
+  regs.set("x9", null);
+  assert(
+    "conflicting base values keep the register",
+    !(load() instanceof ConstExpr),
+  );
   const frozen = new IRRegister("x9", 64);
   frozen.readAt = 8;
   const frozenLoad = () =>

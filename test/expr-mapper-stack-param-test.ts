@@ -259,7 +259,7 @@ assert(
     currentInsts: [],
     localVarMap: new StackSlotNameMap(arch),
     getArgRegisters: () => [],
-    stackSnapshots: new Map([[4, { regs }]]),
+    addressSnapshots: new Map([[4, { regs }]]),
     localVarFacts: [{
       name: "inRegister",
       kind: "local",
