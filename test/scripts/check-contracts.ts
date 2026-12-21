@@ -1,4 +1,5 @@
 // Run from the repository root with deno run --allow-read --allow-run test/scripts/check-contracts.ts
+import { logicalMask } from "../../src/verify/IntegerIR.ts";
 import type { Contract } from "../../src/verify/Contract.ts";
 const inc = "hex://00040011c0035fd6";
 const ret = "hex://c0035fd6";
@@ -33,6 +34,62 @@ async function check(
   }
   console.log("PASS", name);
 }
+await check(
+  "logical repeated mask",
+  "hex://e09f00b2c0035fd6",
+  { bits: 64, returns: "0xff00ff00ff00ff" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "logical rotated mask",
+  "hex://e00301b2c0035fd6",
+  { bits: 64, returns: "0x8000000080000000" },
+  0,
+  "PROVED returns",
+);
+// Enumerate all N:immr:imms encodings, including reserved values that
+// radare2 may reject before the contract checker sees the instruction.
+if (!Deno.args[0] || new RegExp(Deno.args[0]).test("logical masks")) {
+  for (const bits of [32, 64]) {
+    const masks = new Set<bigint>();
+    let valid = 0;
+    for (let imm = 0; imm < 8192; imm++) {
+      const word = (bits === 64 ? 0x92000000 : 0x12000000) | (imm << 10);
+      try {
+        masks.add(logicalMask(word));
+        valid++;
+      } catch (e) {
+        if (
+          !(e instanceof Error) || !e.message.startsWith("reserved logical")
+        ) throw e;
+      }
+    }
+    if (
+      valid !== (bits === 64 ? 7680 : 3648) ||
+      masks.size !== (bits === 64 ? 5334 : 1302)
+    ) {
+      throw Error(
+        `unexpected ${bits}-bit masks: ${valid} encodings, ${masks.size} values`,
+      );
+    }
+    console.log("PASS logical masks", bits);
+  }
+}
+await check(
+  "logical movk",
+  "hex://0001a872c0035fd6",
+  { bits: 32, returns: "(w0 & 65535) | 0x40080000" },
+  0,
+  "PROVED returns",
+);
+await check(
+  "logical bic",
+  "hex://0000210ac0035fd6",
+  { bits: 32, returns: "w0 & (w1 ^ 0xffffffff)" },
+  0,
+  "PROVED returns",
+);
 await check(
   "increment",
   inc,

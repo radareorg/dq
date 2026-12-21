@@ -72,6 +72,27 @@ export function integerTerm(expr: IRExpression, values: string[]): string {
   throw Error("unsupported integer IR");
 }
 
+// AArch64 DecodeBitMasks for logical immediates. N:NOT(imms) selects
+// the element width. Rotate the run of ones before replicating it.
+export function logicalMask(word: number): bigint {
+  const bits = word >>> 31 ? 64 : 32;
+  const s = (word >>> 10) & 63;
+  const selector = ((word >>> 16) & 64) | (~s & 63);
+  const width = 1 << (31 - Math.clz32(selector));
+  if (width < 2 || width > bits) throw Error("reserved logical element width");
+  const ones = (s & (width - 1)) + 1;
+  if (ones === width) throw Error("reserved logical mask");
+  const rotate = BigInt((word >>> 16) & (width - 1));
+  const run = (1n << BigInt(ones)) - 1n;
+  const element = BigInt.asUintN(
+    width,
+    (run >> rotate) | (run << (BigInt(width) - rotate)),
+  );
+  let mask = element;
+  for (let n = width; n < bits; n *= 2) mask |= mask << BigInt(n);
+  return mask;
+}
+
 export function armArithmetic(word: number): IntegerWrite | undefined {
   const bits = word >>> 31 ? 64 : 32;
   const rd = word & 31, rn = (word >>> 5) & 31, rm = (word >>> 16) & 31;
@@ -100,6 +121,36 @@ export function armArithmetic(word: number): IntegerWrite | undefined {
         bits,
       ),
     };
+  }
+  if ((word & 0x1f800000) === 0x12000000) {
+    const op = ["&", "|", "^"][(word >>> 29) & 3];
+    if (!op) return; // ANDS also writes NZCV.
+    return {
+      destination: rd,
+      value: binary(op, read(rn), literal(logicalMask(word), bits), bits),
+    };
+  }
+  if ((word & 0x7f800000) === 0x72800000) {
+    const shift = ((word >>> 21) & 3) * 16;
+    if (shift >= bits) throw Error("invalid MOVK shift");
+    const keep = literal(
+      BigInt.asUintN(bits, ~(65535n << BigInt(shift))),
+      bits,
+    );
+    const insert = literal(BigInt((word >>> 5) & 65535) << BigInt(shift), bits);
+    return {
+      destination,
+      value: binary("|", binary("&", read(rd), keep, bits), insert, bits),
+    };
+  }
+  if ((word & 0x7fe0fc00) === 0x0a200000) {
+    const inverted = binary(
+      "^",
+      read(rm),
+      literal(BigInt.asUintN(bits, -1n), bits),
+      bits,
+    );
+    return { destination, value: binary("&", read(rn), inverted, bits) };
   }
   let op: string | undefined;
   if ((word & 0x3fe0fc00) === 0x0b000000) op = word & 0x40000000 ? "-" : "+";
