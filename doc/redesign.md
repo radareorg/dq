@@ -4944,3 +4944,9 @@ Resolve standard iterator signatures and preserve eager evaluation order.
 Allow a separate counter initializer. Keep casts inside the loop and carry
 the element reference type into null checks. Fresh DEX output compiled and
 ran in both languages with nulls, numeric zero and an empty collection.
+
+### C# · Recompile actual CLR methods
+
+Run make -C test csharp-binary with mcs and Mono. Resolve three methods
+by symbol in a fresh optimized assembly, recompile the emitted methods
+unchanged and compare outputs for six inputs including signed extremes.
