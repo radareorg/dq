@@ -169,6 +169,19 @@ function binary(
     : undefined;
 }
 
+/** In Dart ARM64 compressed mode the heap register supplies the high word. */
+export function dartCompressedValue(
+  expr: AstNode | undefined,
+): ExprNode | undefined {
+  if (!(expr instanceof BinaryExpr) || expr.op !== BinaryOperator.Add) return;
+  const heap = (node: AstNode) =>
+    node instanceof BinaryExpr && node.op === BinaryOperator.Shl &&
+    node.left instanceof VarRefExpr && node.left.name === "x28" &&
+    node.right instanceof ConstExpr && node.right.value === 32;
+  if (heap(expr.right)) return expr.left as ExprNode;
+  if (heap(expr.left)) return expr.right as ExprNode;
+}
+
 /** `[addr]` as either a MemExpr or a `*addr` unary. */
 function loadAddress(e: AstNode | undefined): AstNode | undefined {
   const u = unwrap(e);
@@ -486,12 +499,9 @@ function foldArrayElements(stmts: AstNode[]): void {
         } else (next as AssignmentNode).value = access;
         // `x = decompress(x)` right after is part of reading the element.
         const after = list[i + 2] && write(list[i + 2]);
-        const dec = after && binary(after.value, "+");
         if (
-          after?.name === nw!.name && dec &&
-          varName(dec.left) === nw!.name &&
-          binary(dec.right, "<<") &&
-          /^[wx]28$/i.test(varName(binary(dec.right, "<<")!.left) ?? "")
+          after?.name === nw!.name &&
+          varName(dartCompressedValue(after.value)) === nw!.name
         ) list.splice(i + 2, 1);
       } else {
         (next as AssignmentNode).target = access;

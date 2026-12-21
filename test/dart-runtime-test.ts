@@ -10,6 +10,7 @@ import {
 // constant decisions DartSmi makes for untagged values.
 
 import {
+  dartCompressedValue,
   recoverDartBooleanSelections,
   recoverDartCall,
   recoverDartRuntime,
@@ -428,4 +429,25 @@ for (const kind of ["Constructor", "RegularFunction"]) {
       ? invoke.callStorage?.argumentRegisters.join() === "x1,x2"
       : !invoke.callStorage,
   );
+}
+
+for (
+  const [reg, bits, valid] of [["x28", 32, true], ["x28", 31, false], [
+    "w28",
+    32,
+    false,
+  ], ["x27", 32, false]] as const
+) {
+  const input = v("x0"), shift = bin(BinaryOperator.Shl, v(reg), c(bits));
+  for (
+    const sum of [
+      bin(BinaryOperator.Add, shift, input),
+      bin(BinaryOperator.Add, input, shift),
+    ]
+  ) {
+    assert(
+      "compressed heap base " + reg + " shift " + bits,
+      (dartCompressedValue(sum) === input) === valid,
+    );
+  }
 }

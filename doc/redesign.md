@@ -5278,3 +5278,10 @@ R1, including a frame spill of R0. A matched two-register constructor setup
 uses R1 and R2. Keep the explicit null input and avoid adding R0 as a third
 argument. The first Android sample now emits the console call separately
 and each codeUnits call once.
+
+### Dart · Share compressed pointer recognition
+
+Use one semantic check for array folding and expression rendering.
+Require a full x28 shifted by exactly 32, allow either addend order and
+retain other shifts as arithmetic. Previously array folding ignored the
+shift amount and could silently delete a calculation.
