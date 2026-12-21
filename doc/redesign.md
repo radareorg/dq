@@ -4334,3 +4334,10 @@ Allow a width-matched absolute address in a select arm and combine
 same-width bitwise register operations when the second replaces the
 first. Reindex the rewritten assignment to keep earlier reads visible.
 The lifetime still closes at an overwrite and stops at control flow.
+
+### P2 · Use prototype evidence for stack names
+
+Apply names after declarations, alongside input-buffer naming. An
+auto-named local passed by address can take a pointer parameter's
+role when the available direct calls agree. Preserve explicit names,
+ambiguous roles, shadowed locals and collisions. Leave types intact.

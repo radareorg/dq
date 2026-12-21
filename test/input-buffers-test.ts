@@ -4,9 +4,11 @@ import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   ConstExpr,
   ExprStmtNode,
+  FunctionNode,
   GotoNode,
   MemExpr,
   ReturnNode,
@@ -18,7 +20,10 @@ import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverStandardStreams } from "../src/semantics/StandardStreams.ts";
-import { recoverInputBuffers } from "../src/structurer/InputBuffers.ts";
+import {
+  nameNativeLocals,
+  recoverInputBuffers,
+} from "../src/structurer/InputBuffers.ts";
 import { PrologueEpilogueFilter } from "../src/structurer/PrologueEpilogueFilter.ts";
 
 const arch = ArchModel.fromRegisterProfile({
@@ -146,4 +151,38 @@ const exits = [
 new PrologueEpilogueFilter(arch).eliminateDeadCode(exits);
 if (!exits.includes(first)) {
   throw Error("lost an exit status at a shared return");
+}
+
+for (const mode of ["known", "conflict", "inferred", "collision", "named"]) {
+  const slot = mode === "named" ? "saved" : "var_8h";
+  const decl = new VariableDeclNode(r, slot, TypeInfo.integer(32));
+  const ref = v(slot);
+  const body = new BlockNode(r, [
+    decl,
+    ...["first", "second"].map((f) =>
+      new ExprStmtNode(
+        r,
+        new CallExpr(r, f, [new UnaryExpr(r, UnaryOperator.AddressOf, ref)]),
+      )
+    ),
+    new ReturnNode(r, v(mode === "collision" ? "local_count" : slot)),
+  ]);
+  const fn = new FunctionNode(r, "example", {
+    name: "example",
+    parameters: [],
+    returnType: TypeInfo.integer(32),
+  }, body);
+  nameNativeLocals(fn, undefined, {
+    getFunctionType: (f) => ({
+      reflowInferredSignature: mode === "inferred",
+      args: [{
+        name: mode === "conflict" && f === "second" ? "length" : "count",
+        type: "int *",
+      }],
+    }),
+  });
+  if (
+    decl.name !== (mode === "known" ? "local_count" : slot) ||
+    ref.name !== decl.name
+  ) throw Error(mode);
 }

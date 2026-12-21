@@ -74,7 +74,7 @@ import { Logger } from "../utils/Logger.ts";
 import { type AnalysisOptions, analysisOptions } from "../utils/Config.ts";
 import { foldStackProtector } from "../structurer/StackProtector.ts";
 import {
-  nameInputBuffers,
+  nameNativeLocals,
   recoverInputBuffers,
 } from "../structurer/InputBuffers.ts";
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
@@ -1025,7 +1025,7 @@ export class Structurer {
     if (!customFrame && this.settings.elideArc) {
       removeRuntimeNoiseCalls(reduced);
     }
-    if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);
+    if (simplifyNative) nameNativeLocals(fnNode, bufferNames, this.r2);
     if (native) bindPairedSelect(fnNode, irf);
 
     return fnNode;

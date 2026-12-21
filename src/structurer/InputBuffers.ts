@@ -1,3 +1,4 @@
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { entryFrame } from "./StackSlot.ts";
 import {
   ArrayAccessExpr,
@@ -164,25 +165,61 @@ export function recoverInputBuffers(
 }
 
 /** Apply names after register aliases have been merged and declared. */
-export function nameInputBuffers(
+export function nameNativeLocals(
   fn: FunctionNode,
-  names: ReadonlyMap<string, string>,
+  buffers: ReadonlyMap<string, string> = new Map(),
+  r2?: Pick<Radare2Interface, "getFunctionType">,
 ) {
+  const names = new Map(buffers);
+  const declared = new Set<string>();
   const taken = new Set(fn.signature.parameters.map((p) => p.name));
+  const parameters = new Set(taken);
   walkAst(fn.body, (n) => {
     if (n instanceof VariableDeclNode || n instanceof VarRefExpr) {
       taken.add(n.name);
     }
-    if (n instanceof CallExpr) taken.add(n.func.replace(/^.*\./, ""));
+    if (n instanceof VariableDeclNode) {
+      if (parameters.has(n.name) || declared.has(n.name)) names.set(n.name, "");
+      declared.add(n.name);
+    }
+    if (!(n instanceof CallExpr)) return;
+    taken.add(n.func.replace(/^.*\./, ""));
+    n.args.forEach((arg, i) => {
+      if (
+        !(arg instanceof UnaryExpr && arg.op === "&" &&
+          arg.operand instanceof VarRefExpr)
+      ) return;
+      const slot = arg.operand.name;
+      if (
+        !isAutoNamedSlot(slot) || buffers.has(slot) || names.get(slot) === ""
+      ) return;
+      const sig = n.callee ? undefined : r2?.getFunctionType?.(n.func);
+      const param = sig?.args?.[i];
+      const role =
+        !sig?.reflowInferredSignature && typeof param?.type === "string" &&
+          param.type.includes("*") && param.name &&
+          /^[a-zA-Z]\w*$/.test(param.name) &&
+          !/^arg_?\d+$/.test(param.name)
+          ? "local_" + param.name
+          : "";
+      names.set(slot, !names.has(slot) || names.get(slot) === role ? role : "");
+    });
   });
+  const used = new Set<string>();
+  for (const label of names.values()) {
+    if (used.has(label)) taken.add(label);
+    used.add(label);
+  }
+  if (!names.size) return;
   walkAst(fn.body, (n) => {
     if (!(n instanceof VariableDeclNode || n instanceof VarRefExpr)) return;
     const label = names.get(n.name);
-    if (label && !taken.has(label)) {
+    if (label && declared.has(n.name) && !taken.has(label)) {
+      const pointer = buffers.has(n.name);
       n.name = label;
       // The pointer is a distinct local. An assignment of an array to
       // this local decays to a pointer, not a second array declaration.
-      if (n instanceof VariableDeclNode) n.weakType = false;
+      if (pointer && n instanceof VariableDeclNode) n.weakType = false;
     }
   });
 }
