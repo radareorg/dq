@@ -550,6 +550,11 @@ export class GoCodeGenerator implements CodeGenerator {
             this.generateExpression(n.args[1])
           }`;
         }
+        if (n.callKind === "go-make") {
+          return `make(${this.sourceType(n.typeInfo)}, ${
+            n.args.map((a) => this.generateExpression(a)).join(", ")
+          })`;
+        }
         if (n.func === "__go_reslice" && n.args.length === 2) {
           return `${this.generateExpression(n.args[0])}[:${
             this.generateExpression(n.args[1])

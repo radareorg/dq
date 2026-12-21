@@ -318,3 +318,69 @@ for (
     "call",
   ]
 ) if (countWords(change)) throw Error("unsafe range " + change);
+
+const byte = {
+  name: "uint8",
+  kind: GoKind.Uint8,
+  size: 1,
+  runtimeAddress: 0x1234,
+};
+const slice = { name: "[]uint8", kind: GoKind.Slice, size: 24, element: byte };
+const allocation = [
+  "str x0, [sp, 0x38]",
+  "mov x1, x0",
+  "mov x2, x1",
+  "adrp x0, 0x1000",
+  "add x0, x0, 0x234",
+];
+const reload = ["ldr x1, [sp, 0x38]", "mov x2, x1"];
+if (
+  detect("runtime.makeslice", [int], [slice], allocation, reload) !== "make" ||
+  detect("runtime.makeslice", [int], [slice], allocation, reload.slice(1)) ||
+  detect("runtime.makeslice", [int], [slice], [
+    ...allocation.slice(0, -1),
+    "add x0, x0, 1",
+  ], reload)
+) throw new Error("slice allocation");
+function cut(branch: string) {
+  const block = (addr: number, succs: number[], text: string[]) => ({
+    addr,
+    succs,
+    ops: text.map((opcode, i) => ({
+      addr: addr + i * 4,
+      opcode,
+      jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
+    })),
+  });
+  return identifyGoBuiltin(
+    {
+      blocks: [
+        block(0x100, [0x200, 0x300], [
+          "str x30, [sp, -0x10]!",
+          "stur x29, [sp, -8]",
+          "sub x29, sp, 8",
+          "str x0, [sp, 0x18]",
+          "cmp x2, x3",
+          branch + " 0x200",
+        ]),
+        block(0x200, [], ["bl 0x2000"]),
+        block(0x300, [], [
+          "mov x1, x3",
+          "ldur x29, [sp, -8]",
+          "ldr x30, [sp], 0x10",
+          "ret",
+        ]),
+      ],
+    },
+    0x100,
+    {
+      name: "main.Cut",
+      parameters: [{ name: "a", type: slice }, { name: "n", type: int }],
+      results: [slice],
+    },
+    (addr) => ({ addr, name: "runtime.panicBounds" }),
+  );
+}
+if (cut("b.lo") !== "__go_reslice" || cut("b.lt")) {
+  throw new Error("unsigned slice capacity check");
+}

@@ -4801,3 +4801,10 @@ zero representation and the present path replaces it without reading it.
 Keep the call on its original path. The optimized guard sample recompiled
 with warnings denied and overflow checks enabled. None returned zero and
 Some executed the callback once per input.
+
+### Go · Slice allocation and bounds
+
+ARM64 wrappers recover make with optional capacity from the element descriptor
+and length and capacity reloads. A checked prefix slice needs an unsigned
+capacity comparison and a bounds panic exit. Recompiled Go probes verified
+nil, aliasing through spare capacity, zero lengths and invalid bounds.

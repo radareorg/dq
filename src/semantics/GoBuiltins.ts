@@ -29,6 +29,8 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
+  | "make"
+  | "__go_reslice"
   | "len"
   | "cap"
   | "close"
@@ -136,21 +138,21 @@ function mapSetup(
     );
   }
   if (!exact(ops.slice(0, setup.length).map(code), ...setup)) return false;
-  return mapDescriptor(ops.slice(setup.length), arm, map);
+  return typeDescriptor(ops.slice(setup.length), arm, map);
 }
 
-function mapDescriptor(addr: InstructionInfo[], arm: boolean, map: GoType) {
-  if (!map.runtimeAddress) return false;
+function typeDescriptor(addr: InstructionInfo[], arm: boolean, type: GoType) {
+  if (!type.runtimeAddress) return false;
   if (!arm) {
     return addr.length === 1 &&
       /^lea rax, \[rip [+-] (?:0x[\da-f]+|\d+)\]$/.test(code(addr[0])) &&
-      addr[0].ptr === map.runtimeAddress;
+      addr[0].ptr === type.runtimeAddress;
   }
   if (addr.length !== 2) return false;
   const page = /^adrp x0, (0x[\da-f]+)$/.exec(code(addr[0]));
   const offset = /^add x0, x0, (0x[\da-f]+|\d+)$/.exec(code(addr[1]));
   return !!page && !!offset &&
-    Number(page[1]) + Number(offset[1]) === map.runtimeAddress;
+    Number(page[1]) + Number(offset[1]) === type.runtimeAddress;
 }
 
 type Lookup = (addr: number) => GoFunctionFact | undefined;
@@ -230,7 +232,7 @@ function stringMapRange(
       "ldp x2, x3, [x1]",
       "mov x1, x0",
     ) ||
-    !mapDescriptor(ops.slice(4, 6), true, map) ||
+    !typeDescriptor(ops.slice(4, 6), true, map) ||
     runtimeTarget(ops[6], at) !== "runtime.mapassign_faststr" ||
     !armMapStore(loop.slice(7, 10)) ||
     !exact(
@@ -251,7 +253,7 @@ function stringMapRange(
       "mov x2, x4",
       "mov x3, x5",
     ) ||
-      !mapDescriptor(exit.slice(3, 5), true, map) ||
+      !typeDescriptor(exit.slice(3, 5), true, map) ||
       runtimeTarget(exit[5], at) !== "runtime.mapaccess2_faststr" ||
       exit[6]?.opcode !== "ldr x0, [x0]")
   ) return;
@@ -270,9 +272,7 @@ export function identifyGoBuiltin(
   const params = sig.parameters, results = sig.results;
   const container = params[0]?.type;
   if (
-    !container || ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
-    container.size !== 8 ||
-    params.length > (container.kind === GoKind.Map ? 3 : 2) ||
+    !container || params.length > 3 ||
     results.length > 3 || cfg.blocks.length > 5 ||
     cfg.exceptionHandlers?.length
   ) return;
@@ -284,6 +284,68 @@ export function identifyGoBuiltin(
   const ops = body.ops.filter(meaningful), text = ops.map(code);
   const stack = frame(text);
   if (!stack) return;
+  const count = cfg.blocks.length - Number(split);
+  const slice = results[0];
+  if (
+    stack.arm && results.length === 1 && slice.kind === GoKind.Slice &&
+    slice.size === 24 && slice.element
+  ) {
+    const { size, restore } = stack;
+    const integer = (t: GoType) =>
+      t.kind === GoKind.Int && t.size === 8 && t.name === "int";
+    const pair = params.length === 2;
+    if (
+      count === 1 && !body.succs.length && size === 48 &&
+      (pair || params.length === 1) && params.every((p) => integer(p.type))
+    ) {
+      const call = pair ? 9 : 8;
+      if (
+        runtimeTarget(ops[call], at) === "runtime.makeslice" &&
+        typeDescriptor(ops.slice(call - 2, call), true, slice.element) &&
+        exact(
+          text.slice(3, call - 2),
+          "str x0, [sp, 0x38]",
+          ...(pair
+            ? ["str x1, [sp, 0x40]", "mov x2, x1", "mov x1, x0"]
+            : ["mov x1, x0", "mov x2, x1"]),
+        ) &&
+        exact(
+          text.slice(call + 1),
+          "ldr x1, [sp, 0x38]",
+          pair ? "ldr x2, [sp, 0x40]" : "mov x2, x1",
+          ...restore,
+        )
+      ) return "make";
+    }
+    if (
+      count !== 3 || !pair || !sameType(container, slice) ||
+      body.succs.length !== 2
+    ) return;
+    const [taken, fall] = body.succs.map((addr) =>
+      cfg.blocks.find((b) => b.addr === addr)
+    );
+    if (!taken || !fall || taken === fall || taken === body || fall === body) {
+      return;
+    }
+    const branch = (cond: string) =>
+      "b." + cond + " 0x" + taken.addr.toString(16);
+    const target = taken.ops.filter(meaningful),
+      next = fall.ops.filter(meaningful);
+    if (
+      size === 16 && integer(params[1].type) && !taken.succs.length &&
+      !fall.succs.length &&
+      exact(text.slice(3), "str x0, [sp, 0x18]", "cmp x2, x3", branch("lo")) &&
+      target.length === 1 &&
+      runtimeTarget(target[0], at) === "runtime.panicBounds" &&
+      exact(next.map(code), "mov x1, x3", ...restore)
+    ) return "__go_reslice";
+    return;
+  }
+  if (
+    ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
+    container.size !== 8 ||
+    params.length > (container.kind === GoKind.Map ? 3 : 2)
+  ) return;
   if (cfg.blocks.length === Number(split) + 4) {
     return stringMapRange(cfg.blocks, body, sig, stack, at);
   }
@@ -509,6 +571,7 @@ export function applyGoBuiltin(
     expr = new ArrayAccessExpr(range, args[0], args.at(-1)!, results[0]);
   } else {
     const call = new CallExpr(range, op, args, fn.signature.returnType);
+    if (op === "make") call.callKind = "go-make";
     if (op === "send") call.callKind = "go-send";
     if (op === "receive") call.callKind = "go-receive";
     if (op === "tryReceive") call.callKind = "go-select-receive";
