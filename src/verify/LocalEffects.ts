@@ -80,29 +80,29 @@ function comparison(
   word: number,
   tokens: string[],
   bits: number,
-  immediate: boolean,
+  immediate?: number,
 ): Effect {
   const [right, left] = tokens;
   const sign = bits - 1;
   const rn = (word >>> 5) & 31, rm = (word >>> 16) & 31;
   const name = (i: number) => (bits === 64 ? "x" : "w") + (i === 31 ? "zr" : i);
   requireForm(
-    left === (immediate && rn === 31 ? "sp" : name(rn)) &&
-      (rn !== 31 || !immediate || bits === 64),
+    left === (immediate !== undefined && rn === 31 ? "sp" : name(rn)) &&
+      (rn !== 31 || immediate === undefined || bits === 64),
   );
   requireForm(
     tokens.join(",") ===
       `${right},${left},==,$z,zf,:=,${sign},$s,nf,:=,${bits},$b,!,cf,:=,${sign},${right},${left},^,${right},${left},-,${left},^,&,>>,1,&,vf,:=`,
   );
-  if (immediate) {
+  if (immediate !== undefined) {
     requireForm(
       /^(0x[0-9a-f]+|[0-9]+)$/i.test(right) &&
         BigInt(right) < (1n << BigInt(bits)),
     );
   } else requireForm(right === name(rm));
-  const expected = immediate
-    ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), 64)
-    : operand(name(rm));
+  const expected = immediate === undefined
+    ? operand(name(rm))
+    : bv(immediate, 64);
   return { kind: "flags", equal: `(= ${expected} ${operand(right)})` };
 }
 
@@ -170,9 +170,46 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       equal: equal(bv(logicalMask(word), 64), operand(mask)),
     };
   }
+  if ((word & 0x7fe00c10) === 0x7a400800 && rn !== 31) {
+    // CCMP immediate. The false arm replaces only PSTATE.NZCV. Decode
+    // the comparison immediate from bits 20:16 instead of CMP's imm12.
+    const start = tokens.indexOf("?{"), otherwise = tokens.indexOf("}{");
+    requireForm(
+      start > 0 && otherwise > start &&
+        tokens.slice(0, start).join(",") === conditions[(word >>> 12) & 15] &&
+        tokens.slice(otherwise + 1).join(",") ===
+          `pstate,1,28,1,<<,-,&,28,${word & 15},<<,|,pstate,:=,}`,
+    );
+    return comparison(
+      word,
+      tokens.slice(start + 1, otherwise),
+      bits,
+      (word >>> 16) & 31,
+    );
+  }
+  // SBFM Xd,Xn,#shift,#63 is the 64-bit ASR immediate alias.
+  if (((word & 0xffc0fc00) >>> 0) === 0x9340fc00 && rd !== 31 && rn !== 31) {
+    destination(tokens, rd, 64);
+    requireForm(
+      tokens.length === 3 && tokens[2] === "ASR" &&
+        tokens[1] === registers[rn] && /^[0-9]{1,2}$/.test(tokens[0]) &&
+        Number(tokens[0]) < 64,
+    );
+    return {
+      kind: "register",
+      equal: equal(bv((word >>> 16) & 63, 64), operand(tokens[0])),
+    };
+  }
   const cmpImmediate = (word & 0x7f80001f) === 0x7100001f;
   if (cmpImmediate || (word & 0x7fe0fc1f) === 0x6b00001f) {
-    return comparison(word, tokens, bits, cmpImmediate);
+    return comparison(
+      word,
+      tokens,
+      bits,
+      cmpImmediate
+        ? ((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1)
+        : undefined,
+    );
   }
 
   const set = (word & 0x7fff0fe0) === 0x1a9f07e0;
