@@ -2322,6 +2322,18 @@ export class CallSiteAnalyzer {
       if (!this.arch.isRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
       if (!prevCall || prevCall.shared) continue;
+      // A repeated argument reads one materialized result, even if both
+      // slots are copies that the intervening-read check can skip.
+      if (
+        args.some((other, i) =>
+          i !== index && other instanceof VarRefExpr &&
+          this.arch.sameRegister(other.name, arg.name)
+        )
+      ) {
+        const fact = this.facts?.get(prevCall.producer.addr);
+        if (fact) fact.materializeResult = arg.name;
+        continue;
+      }
       args[index] = this.callResult(prevCall.producer);
       consumedAddrs?.add(prevCall.producer.addr);
     }
@@ -2371,7 +2383,13 @@ export class CallSiteAnalyzer {
     const result = this.findPreviousCallResult(callIdx, retReg);
     if (!result) return;
     const prevCall = result.producer;
-    if (result.shared) {
+    if (
+      result.shared ||
+      [...found.values()].some((arg) =>
+        arg instanceof VarRefExpr &&
+        this.arch.sameRegister(arg.name, retReg)
+      )
+    ) {
       // Other readers share the result: it stays a statement of its own and
       // this call reads the register it defined, never an older value.
       found.set(

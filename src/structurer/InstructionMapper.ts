@@ -415,7 +415,16 @@ export class InstructionMapper {
     if (inst.opcode === IROpcode.Call) {
       const folded = this.mapDalvikInvoke(inst, range, bb, idx);
       if (folded) return folded;
-      const call = new ExprStmtNode(range, this.mapCallExpr(inst, range));
+      const expr = this.mapCallExpr(inst, range);
+      const storage = this.callSiteFact(inst)?.materializeResult;
+      if (storage && !inst.conditionalCall && expr.typeInfo?.name !== "void") {
+        return new AssignmentNode(
+          range,
+          new VarRefExpr(range, storage, expr.typeInfo),
+          expr,
+        );
+      }
+      const call = new ExprStmtNode(range, expr);
       if (!inst.conditionalCall) return call;
       return new IfNode(
         range,

@@ -5255,3 +5255,10 @@ and the return edge before removing either end.
 Use the common expression walker and dereference helper for absolute
 pool slots. Preserve write destinations, address-taking, casts and device
 accesses. A load and store at the same address require just one lookup.
+
+### Calls · Materialize a repeated register argument once
+
+An implicit return argument and a copy in another ABI slot can both
+read the same result. Keep its producer as an assignment and reference
+the register twice. The Android Dart fixture exposed this independently
+of its incorrect C argument bank.

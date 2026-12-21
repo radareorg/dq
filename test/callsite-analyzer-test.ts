@@ -2011,3 +2011,20 @@ for (const guarded of ["producer", "consumer", "both"]) {
     arg instanceof VarRefExpr && arg.name === "x0",
   );
 }
+{
+  const source = call(0x3800, "take");
+  const sink = call(0x380c, "send");
+  const facts = analyzer([
+    source,
+    assignReg(0x3804, "x2", new RegisterExpression(reg("x0"))),
+    assignReg(0x3808, "x1", numberConst(1)),
+    sink,
+  ]).analyze();
+  const site = facts.get(sink.addr)!;
+  assert(
+    "a copied and implicit return argument read one materialized result",
+    facts.get(source.addr)?.materializeResult === "x0" &&
+      site.args.map(String).join(",") === "x0,1,x0" &&
+      !site.consumedAddrs?.includes(source.addr),
+  );
+}
