@@ -1024,7 +1024,7 @@ export class PrologueEpilogueFilter {
     liveOut: ReadonlySet<string>,
     start = 0,
   ): Set<string> {
-    const live = new Set(liveOut);
+    let live = new Set(liveOut);
     for (let index = start; index < stmts.length; index++) {
       const kind = stmts[index].kind;
       if (kind !== AstKind.Goto && kind !== AstKind.Label) continue;
@@ -1035,19 +1035,15 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[index];
       if (stmt instanceof IfNode) {
         const yes = this.continuationReads(stmt.thenBlock.statements, live);
-        const no = this.continuationReads(
-          stmt.elseBlock?.statements ?? [],
-          live,
-        );
-        live.clear();
-        for (const name of [...yes, ...no]) live.add(name);
+        if (stmt.elseBlock) {
+          live = this.continuationReads(stmt.elseBlock.statements, live);
+        }
+        for (const name of yes) live.add(name);
         this.collectReadNames(stmt.condition, live);
         continue;
       }
       if (stmt instanceof BlockNode) {
-        const before = this.continuationReads(stmt.statements, live);
-        live.clear();
-        for (const name of before) live.add(name);
+        live = this.continuationReads(stmt.statements, live);
         continue;
       }
       if (stmt instanceof TryNode) {
@@ -1055,7 +1051,7 @@ export class PrologueEpilogueFilter {
           stmt.finallyBlock?.statements ?? [],
           live,
         );
-        const before = this.continuationReads(stmt.tryBlock.statements, after);
+        live = this.continuationReads(stmt.tryBlock.statements, after);
         // A native exception handler receives fresh ABI registers. Its raw
         // caller-clobbered inputs are not the normal call result of the try.
         for (const child of childStatementLists(stmt)) {
@@ -1067,11 +1063,9 @@ export class PrologueEpilogueFilter {
             if (
               this.managedCalls || !this.arch.isRegister(name) ||
               this.arch.isPreservedAcrossCalls(name)
-            ) before.add(name);
+            ) live.add(name);
           }
         }
-        live.clear();
-        for (const name of before) live.add(name);
         continue;
       }
       if (childStatementLists(stmt).length) {
@@ -1081,17 +1075,11 @@ export class PrologueEpilogueFilter {
       if (stmt instanceof ReturnNode || stmt.kind === AstKind.Throw) {
         live.clear();
       }
-      const target = variableWrite(stmt)?.name;
-      if (target) this.killWrite(target, live);
       const value = stmt instanceof AssignmentNode
         ? stmt.value
-        : stmt instanceof VariableDeclNode
-        ? stmt.initializer
-        : stmt instanceof ExprStmtNode
+        : stmt instanceof ExprStmtNode || stmt instanceof ReturnNode
         ? stmt.expr
-        : stmt instanceof ReturnNode
-        ? stmt.expr
-        : undefined;
+        : variableWrite(stmt)?.value;
       // A nested call can be conditional (`enabled && replace()`). Only a
       // direct call supplies a definite result on every path through this node.
       if (
@@ -1104,7 +1092,7 @@ export class PrologueEpilogueFilter {
           this.arch.primaryReturnRegisterName();
         if (storage) this.killWrite(storage, live);
       }
-      this.collectReadNames(stmt, live);
+      this.recordLiveness(stmt, live);
     }
     return live;
   }
@@ -1633,7 +1621,7 @@ export class PrologueEpilogueFilter {
           const stmt = list[i];
           if (stmt.kind !== AstKind.Assignment) continue;
           const assignment = stmt as AssignmentNode;
-          const name = this.assignmentTargetName(assignment);
+          const name = variableWrite(assignment)?.name;
           if (!name || !isFlagRegister(name)) continue;
           if (reads.has(name)) continue;
           if (containsObservableEffect(assignment.value)) continue;
@@ -1667,7 +1655,7 @@ export class PrologueEpilogueFilter {
           continue;
         }
         if (!epilogue) continue;
-        const target = this.assignmentTargetName(stmt);
+        const target = variableWrite(stmt)?.name;
         if (!target || !this.arch.isRegister(target)) continue;
         const src = stmt.value;
         // An escaped slot can have been filled through a pointer.
@@ -1719,7 +1707,7 @@ export class PrologueEpilogueFilter {
           call && stmt instanceof AssignmentNode &&
           !containsObservableEffect(stmt)
         ) {
-          const name = this.assignmentTargetName(stmt);
+          const name = variableWrite(stmt)?.name;
           const index = name ? argumentIndex(name) : -1;
           if (name && index >= 0 && !this.arch.isRead(name, blocked)) {
             const slot = call.argumentStorage
@@ -1764,7 +1752,7 @@ export class PrologueEpilogueFilter {
         const assignment = stmt as AssignmentNode;
         if (assignment.indirectStore === true) continue;
         if (containsObservableEffect(assignment.value)) continue;
-        const name = this.assignmentTargetName(assignment);
+        const name = variableWrite(assignment)?.name;
         if (name && this.isReadBeforeOverwrite(list, i + 1, name)) {
           continue;
         }
@@ -1804,13 +1792,13 @@ export class PrologueEpilogueFilter {
 
       if (stmt.kind === AstKind.Assignment) {
         const assignment = stmt as AssignmentNode;
-        const target = this.assignmentTargetName(assignment);
+        const target = variableWrite(assignment)?.name;
         if (
-          this.shouldKeepAssignment(assignment, live) ||
+          this.shouldKeepAssignment(assignment, target, live) ||
           (hasGotos && target &&
             this.isReadBeforeOverwrite(retained, i + 1, target))
         ) {
-          this.recordAssignmentLiveness(assignment, live);
+          this.recordLiveness(assignment, live);
           out.push(stmt);
         } else {
           retained.splice(i, 1);
@@ -1844,7 +1832,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[i];
       if (stmt.kind !== AstKind.Assignment) continue;
       const assignment = stmt as AssignmentNode;
-      const targetName = this.assignmentTargetName(assignment);
+      const targetName = variableWrite(assignment)?.name;
       if (!targetName || !this.arch.isRegister(targetName)) continue;
       if (!(assignment.value instanceof ConstExpr)) continue;
       const value = assignment.value.value;
@@ -1954,7 +1942,7 @@ export class PrologueEpilogueFilter {
           state && stmt instanceof AssignmentNode &&
           !containsObservableEffect(stmt)
         ) {
-          const name = this.assignmentTargetName(stmt);
+          const name = variableWrite(stmt)?.name;
           if (
             name && stmt.value instanceof UnaryExpr && stmt.value.op === "&" &&
             stmt.value.address?.absolute !== undefined &&
@@ -1965,7 +1953,7 @@ export class PrologueEpilogueFilter {
             !this.arch.isRead(name, state.live)
           ) {
             list.splice(i, 1);
-          } else this.recordAssignmentLiveness(stmt, state.live);
+          } else this.recordLiveness(stmt, state.live);
           continue;
         }
         state = boundary(
@@ -2097,7 +2085,7 @@ export class PrologueEpilogueFilter {
       if (
         stmt.kind === AstKind.Assignment &&
         this.arch.registerWriteCovers(
-          this.assignmentTargetName(stmt as AssignmentNode),
+          variableWrite(stmt)?.name,
           name,
         )
       ) continue;
@@ -2144,16 +2132,12 @@ export class PrologueEpilogueFilter {
 
   private shouldKeepAssignment(
     assignment: AssignmentNode,
+    name: string | undefined,
     live: Set<string>,
   ): boolean {
-    if (assignment.indirectStore === true) return true;
-    if (containsObservableEffect(assignment.value)) return true;
-    // Assigning through any source-level lvalue has an observable effect.
-    // Besides raw dereferences this includes object fields, properties and
-    // array elements recovered from managed bytecode.
-    if (assignment.target.kind !== AstKind.VarRef) return true;
-    const targetName = this.assignmentTargetName(assignment);
-    return !!targetName && this.arch.isRead(targetName, live);
+    // All indirect lvalues are observable, including fields and elements.
+    return !name || this.arch.isRead(name, live) ||
+      containsObservableEffect(assignment.value);
   }
 
   /** Only a write covering every bit of a later read kills its old value. */
@@ -2170,20 +2154,10 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  private recordAssignmentLiveness(
-    assignment: AssignmentNode,
-    live: Set<string>,
-  ): void {
-    const targetName = this.assignmentTargetName(assignment);
-    if (targetName) this.killWrite(targetName, live);
-
-    this.collectReadNames(assignment, live);
-  }
-
-  private assignmentTargetName(assignment: AssignmentNode): string | undefined {
-    return !assignment.indirectStore && assignment.target instanceof VarRefExpr
-      ? assignment.target.name
-      : undefined;
+  private recordLiveness(stmt: AstNode, live: Set<string>): void {
+    const target = variableWrite(stmt)?.name;
+    if (target) this.killWrite(target, live);
+    this.collectReadNames(stmt, live);
   }
 
   private isMeaningfulStatement(stmt: AstNode): boolean {
@@ -2278,7 +2252,7 @@ export class PrologueEpilogueFilter {
           !/^u?int(?:8|16|32|64)_t$/.test(store.target.typeInfo?.name || "") ||
           load.value.typeInfo?.size !== width ||
           store.target.typeInfo?.size !== width ||
-          this.assignmentTargetName(update) !== name ||
+          variableWrite(update)?.name !== name ||
           !(update.value.left instanceof VarRefExpr) ||
           update.value.left.name !== name ||
           !(update.value.right instanceof ConstExpr) ||
@@ -2350,24 +2324,17 @@ export class PrologueEpilogueFilter {
         // A jump can bypass the following writes and reach the same
         // return with a different value. Only scan the linear suffix.
         if (someAst(stmt, (n) => n instanceof GotoNode)) break;
-        if (
-          stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
-          !stmt.indirectStore
-        ) {
-          const name = stmt.target.name;
-          const value = stmt.value;
-          const isLive = this.arch.isRead(name, live);
-          const hasEffect = containsObservableEffect(value) ||
-            !this.isRemovableDeadValue(value, name);
-          if (!isLive && !hasEffect) {
+        if (stmt instanceof AssignmentNode) {
+          const name = variableWrite(stmt)?.name;
+          if (
+            name && !this.shouldKeepAssignment(stmt, name, live) &&
+            this.isRemovableDeadValue(stmt.value, name)
+          ) {
             list.splice(i, 1);
             continue;
           }
-
-          this.recordAssignmentLiveness(stmt, live);
-          continue;
         }
-        this.collectReadNames(stmt, live);
+        this.recordLiveness(stmt, live);
       }
     });
   }
@@ -2420,7 +2387,7 @@ export class PrologueEpilogueFilter {
       for (const stmt of list) {
         const self = stmt instanceof AssignmentNode &&
             !containsObservableEffect(stmt.value)
-          ? this.assignmentTargetName(stmt)
+          ? variableWrite(stmt)?.name
           : undefined;
         for (const name of machineReads(stmt, this.arch, "statement")) {
           if (name !== self) reads.add(name);
@@ -2631,7 +2598,7 @@ export class PrologueEpilogueFilter {
         const isOne = (node: AstNode) =>
           node instanceof ConstExpr && node.value === 1;
         if (
-          this.assignmentTargetName(inc) !== t ||
+          variableWrite(inc)?.name !== t ||
           !(update instanceof BinaryExpr) || update.op !== "+" ||
           !((readsTemporary(update.left) && isOne(update.right)) ||
             (isOne(update.left) && readsTemporary(update.right))) ||

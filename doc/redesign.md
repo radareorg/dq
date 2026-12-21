@@ -3983,3 +3983,11 @@ Move flag preservation into condition analysis. Use the same alias,
 device-read and store checks for branches, selects and returned values.
 This also catches operand-only stores and writes inside guarded effects.
 Seven focused suites pass and /bin/ls output is unchanged.
+
+### P1 · Share assignment liveness across cleanup passes
+
+Use variableWrite for direct bindings and a common transfer for live
+reads and full overwrites. Terminal-store cleanup shares the effect
+and liveness decision with statement reduction while keeping its
+stricter removable-value rule. Join branches into the returned live
+set directly. Filter, join and live-out tests pass.
