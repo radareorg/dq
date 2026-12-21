@@ -154,7 +154,7 @@ export function recoverGoStackSplit(
     }
     if (
       !slow.ops.every((op) =>
-        /^(?:mov|str|ldr|stp|ldp|stur|ldur|b|bl|call|jmp|nop)\b/.test(
+        /^(?:mov|strb?|ldrb?|stp|ldp|stur|ldur|b|bl|call|jmp|nop)\b/.test(
           op.opcode ?? "",
         )
       )

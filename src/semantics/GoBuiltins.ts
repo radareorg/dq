@@ -29,6 +29,7 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
+  | "append"
   | "make"
   | "__go_reslice"
   | "len"
@@ -141,7 +142,12 @@ function mapSetup(
   return typeDescriptor(ops.slice(setup.length), arm, map);
 }
 
-function typeDescriptor(addr: InstructionInfo[], arm: boolean, type: GoType) {
+function typeDescriptor(
+  addr: InstructionInfo[],
+  arm: boolean,
+  type: GoType,
+  register = "x0",
+) {
   if (!type.runtimeAddress) return false;
   if (!arm) {
     return addr.length === 1 &&
@@ -149,10 +155,10 @@ function typeDescriptor(addr: InstructionInfo[], arm: boolean, type: GoType) {
       addr[0].ptr === type.runtimeAddress;
   }
   if (addr.length !== 2) return false;
-  const page = /^adrp x0, (0x[\da-f]+)$/.exec(code(addr[0]));
-  const offset = /^add x0, x0, (0x[\da-f]+|\d+)$/.exec(code(addr[1]));
-  return !!page && !!offset &&
-    Number(page[1]) + Number(offset[1]) === type.runtimeAddress;
+  const page = /^adrp (x[04]), (0x[\da-f]+)$/.exec(code(addr[0]));
+  const offset = /^add (x[04]), \1, (0x[\da-f]+|\d+)$/.exec(code(addr[1]));
+  return page?.[1] === register && offset?.[1] === register &&
+    Number(page[2]) + Number(offset[2]) === type.runtimeAddress;
 }
 
 type Lookup = (addr: number) => GoFunctionFact | undefined;
@@ -339,6 +345,27 @@ export function identifyGoBuiltin(
       runtimeTarget(target[0], at) === "runtime.panicBounds" &&
       exact(next.map(code), "mov x1, x3", ...restore)
     ) return "__go_reslice";
+    if (
+      size === 96 && slice.element.kind === GoKind.Uint8 &&
+      slice.element.size === 1 &&
+      sameType(slice.element, params[1].type) &&
+      sameType(container.element, slice.element) &&
+      !taken.succs.length && fall.succs.length === 1 &&
+      fall.succs[0] === taken.addr &&
+      exact(
+        text.slice(3),
+        "str x0, [sp, 0x68]",
+        "add x1, x1, 1",
+        "cmp x2, x1",
+        branch("hs"),
+      ) &&
+      next.length === 6 && code(next[0]) === "strb w3, [sp, 0x80]" &&
+      code(next[1]) === "orr x3, xzr, 1" &&
+      typeDescriptor(next.slice(2, 4), true, slice.element, "x4") &&
+      runtimeTarget(next[4], at) === "runtime.growslice" &&
+      code(next[5]) === "ldrb w3, [sp, 0x80]" &&
+      exact(target.map(code), "sub x4, x1, 1", "strb w3, [x0, x4]", ...restore)
+    ) return "append";
     return;
   }
   if (

@@ -4808,3 +4808,9 @@ ARM64 wrappers recover make with optional capacity from the element descriptor
 and length and capacity reloads. A checked prefix slice needs an unsigned
 capacity comparison and a bounds panic exit. Recompiled Go probes verified
 nil, aliasing through spare capacity, zero lengths and invalid bounds.
+
+### Go · Single byte append
+
+Check the in-place branch and the growth path together. Both must reach
+the same byte store at the old length. Verify the element descriptor and
+byte spill across growslice. A recompiled probe checked nil, reuse and growth.

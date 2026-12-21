@@ -342,16 +342,16 @@ if (
     "add x0, x0, 1",
   ], reload)
 ) throw new Error("slice allocation");
+const block = (addr: number, succs: number[], text: string[]) => ({
+  addr,
+  succs,
+  ops: text.map((opcode, i) => ({
+    addr: addr + i * 4,
+    opcode,
+    jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
+  })),
+});
 function cut(branch: string) {
-  const block = (addr: number, succs: number[], text: string[]) => ({
-    addr,
-    succs,
-    ops: text.map((opcode, i) => ({
-      addr: addr + i * 4,
-      opcode,
-      jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
-    })),
-  });
   return identifyGoBuiltin(
     {
       blocks: [
@@ -383,4 +383,46 @@ function cut(branch: string) {
 }
 if (cut("b.lo") !== "__go_reslice" || cut("b.lt")) {
   throw new Error("unsigned slice capacity check");
+}
+function push(store: string) {
+  return identifyGoBuiltin(
+    {
+      blocks: [
+        block(0x100, [0x200, 0x300], [
+          "str x30, [sp, -0x60]!",
+          "stur x29, [sp, -8]",
+          "sub x29, sp, 8",
+          "str x0, [sp, 0x68]",
+          "add x1, x1, 1",
+          "cmp x2, x1",
+          "b.hs 0x200",
+        ]),
+        block(0x300, [0x200], [
+          "strb w3, [sp, 0x80]",
+          "orr x3, xzr, 1",
+          "adrp x4, 0x1000",
+          "add x4, x4, 0x234",
+          "bl 0x2000",
+          "ldrb w3, [sp, 0x80]",
+        ]),
+        block(0x200, [], [
+          "sub x4, x1, 1",
+          store,
+          "ldur x29, [sp, -8]",
+          "ldr x30, [sp], 0x60",
+          "ret",
+        ]),
+      ],
+    },
+    0x100,
+    {
+      name: "main.Push",
+      parameters: [{ name: "a", type: slice }, { name: "x", type: byte }],
+      results: [slice],
+    },
+    (addr) => ({ addr, name: "runtime.growslice" }),
+  );
+}
+if (push("strb w3, [x0, x4]") !== "append" || push("strb w3, [x0, x1]")) {
+  throw new Error("append index");
 }
