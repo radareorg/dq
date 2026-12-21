@@ -17,6 +17,17 @@ function record(name: string, addr: number, fields = pair) {
 }
 
 const classes = [
+  {
+    classname: "Cases.Conflict",
+    lang: "swift",
+    fields: [{ name: "flag", offset: 8 }],
+    methods: [{ name: "read()", addr: 0x3600 }],
+  },
+  {
+    classname: "Conflict",
+    lang: "objc",
+    fields: [{ name: "flag", offset: 16 }],
+  },
   record("Pair", 0x3000),
   record("RepeatedField", 0x3100, [...pair, pair[0]]),
   record("First", 0x3200, [{ ...pair[0], offset: 8 }, pair[1]]),
@@ -233,4 +244,8 @@ assert(
   !recoverField(0x3500, 0).includes("self."),
 );
 
+assert(
+  "conflicting field offsets do not pick the first declaration",
+  !recoverField(0x3600, 8).includes("self.flag"),
+);
 console.log("swift-metadata: all assertions passed");

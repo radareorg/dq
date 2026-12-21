@@ -32,3 +32,30 @@ assert(
   method?.name === name && method.parameterTypes.length === 0 &&
     method.isStatic && method.owner === owner,
 );
+
+const scoped = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command: string) {
+      if (command === "icj") {
+        return JSON.stringify(
+          ["first.Item", "second.Item"].map((classname, i) => ({
+            classname,
+            lang: "java",
+            fields: [{ name: "value", offset: 4 + i * 4 }],
+            methods: [{ name: "read", addr: 0x2000 + i * 16 }],
+          })),
+        );
+      }
+      return "[]";
+    },
+  } as unknown as R2Pipe),
+).getClassFacts();
+assert(
+  "equal class basenames in distinct packages keep separate methods and fields",
+  scoped.length === 2 &&
+    scoped.every((cls, i) =>
+      cls.methods.length === 1 && cls.methods[0].owner === cls.name &&
+      cls.fields[0].offset === 4 + i * 4
+    ),
+);

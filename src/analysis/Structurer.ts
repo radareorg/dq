@@ -1191,7 +1191,9 @@ export class Structurer {
         );
       }
     }
-    if (!cls?.fields || cls.swiftLayoutConflict) return undefined;
+    if (!cls?.fields || cls.swiftLayoutConflict || cls.fieldLayoutConflict) {
+      return;
+    }
     const fields = cls.fields.flatMap(({ name, offset }) =>
       typeof name === "string" && offset !== undefined &&
         Number.isSafeInteger(offset) && offset >= 0

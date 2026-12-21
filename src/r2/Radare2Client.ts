@@ -2404,7 +2404,7 @@ export class Radare2Client implements Radare2Interface {
     for (const cls of Array.isArray(runtime) ? runtime : []) {
       const name = String(cls?.name || "");
       if (!name) continue;
-      const key = name.split(".").pop()!;
+      const key = name;
       const known = byName.get(key);
       const fact: CPlusPlusClassFact = known ? owned(key, known) : {
         name,
@@ -2561,11 +2561,9 @@ export class Radare2Client implements Radare2Interface {
     for (const cls of Array.isArray(raw) ? raw : []) {
       const rawName = String(cls?.classname || "");
       if (!rawName) continue;
-      const key = cls.lang === "swift"
-        ? rawName
-        : cls.lang === "objc"
-        ? (unique.get(rawName) ?? rawName)
-        : rawName.split(".").pop()!;
+      const key = cls.lang === "objc"
+        ? unique.get(rawName) ?? rawName
+        : rawName;
       const fact: CPlusPlusClassFact = byName.get(key) ||
         {
           name: rawName,
@@ -2623,7 +2621,10 @@ export class Radare2Client implements Radare2Interface {
           entry.type = entry.type ?? f.type;
         }
         if (Number.isSafeInteger(f.offset) && f.offset >= 0) {
-          entry.offset = entry.offset ?? f.offset;
+          if (entry.offset !== undefined && entry.offset !== f.offset) {
+            fact.fieldLayoutConflict = true;
+          }
+          entry.offset ??= f.offset;
         }
       }
       if (swiftValue && fact.fields.length !== (cls.fields?.length ?? 0)) {

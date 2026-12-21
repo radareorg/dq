@@ -59,6 +59,8 @@ export interface CPlusPlusClassFact {
   swiftDescriptor?: number | null;
   /** Merged records do not describe one ordered Swift value layout. */
   swiftLayoutConflict?: boolean;
+  /** Contradictory offsets for the same field prevent receiver lifting. */
+  fieldLayoutConflict?: boolean;
   fields: Array<{
     name: string;
     type?: string;
