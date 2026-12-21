@@ -431,6 +431,74 @@ export function localFacts(body: AstNode) {
   return { declarations, referenced, assigned, addressTaken };
 }
 
+/** Report reads of uninitialized, non-escaping locals on structured paths.
+ * A terminating arm cannot reach the join. Stop tracking at unknown edges. */
+export function unassignedLocalReads(
+  body: BlockNode,
+  arch: ArchModel,
+): Set<number> {
+  const sites = new Set<number>();
+  const locals = new Set(
+    body.statements.filter((n): n is VariableDeclNode =>
+      n instanceof VariableDeclNode && !n.initializer &&
+      !arch.isRegister(n.name)
+    ).map((n) => n.name),
+  );
+  if (!locals.size) return sites;
+  walkAst(body, (node) => {
+    if (
+      node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf &&
+      node.operand instanceof VarRefExpr
+    ) locals.delete(node.operand.name);
+  });
+  const visit = (block: BlockNode, pending: Set<string>): Set<string> => {
+    for (const stmt of block.statements) {
+      if (
+        block === body && stmt instanceof VariableDeclNode &&
+        !stmt.initializer &&
+        locals.has(stmt.name)
+      ) {
+        pending.add(stmt.name);
+        continue;
+      }
+      if (!pending.size) continue;
+      if (stmt instanceof BlockNode) {
+        pending = visit(stmt, pending);
+        continue;
+      }
+      if (
+        !(stmt instanceof IfNode) && (childStatementLists(stmt).length ||
+          stmt.kind === AstKind.Label || stmt instanceof TupleAssignmentNode ||
+          containsStateBarrier(stmt))
+      ) {
+        pending.clear();
+        continue;
+      }
+      for (
+        const read of variableReads(
+          stmt instanceof IfNode ? stmt.condition : stmt,
+        )
+      ) {
+        if (pending.has(read.name)) {
+          sites.add(read.addrRange[0] || stmt.addrRange[0]);
+        }
+      }
+      if (stmt instanceof IfNode) {
+        const yes = visit(stmt.thenBlock, new Set(pending));
+        if (stmt.elseBlock) pending = visit(stmt.elseBlock, pending);
+        for (const name of yes) pending.add(name);
+      } else {
+        const write = variableWrite(stmt);
+        if (write?.value) pending.delete(write.name);
+      }
+      if (statementTerminates(stmt)) return new Set();
+    }
+    return pending;
+  };
+  if (locals.size) visit(body, new Set());
+  return sites;
+}
+
 export interface VariableWrite {
   name: string;
   value?: AstNode;

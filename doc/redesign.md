@@ -3726,3 +3726,11 @@ now receives x8 holding &var_60h, and errx receives x23 for its %s.
 
 A store through a pointer reads its address. Keep both *p = value and
 *p = p even when p has a pending declaration.
+
+### P0 · Diagnose missing local assignments
+
+Track non-escaping top-level locals through structured branches. A read
+is suspect when any continuing arm lacks a write. Report the site without
+inventing an initializer. Stop at unsupported control flow and exclude
+registers and address-taken locals. The /bin/ls error slot is explicitly
+zeroed before the first branch.

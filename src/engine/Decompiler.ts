@@ -1,5 +1,5 @@
 import { annotateObservations } from "../analysis/ExternalFacts.ts";
-import { walkAst } from "../ast/AstTraversal.ts";
+import { unassignedLocalReads, walkAst } from "../ast/AstTraversal.ts";
 import { CallExpr, GotoNode } from "../ast/HighLevelAST.ts";
 import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
@@ -445,6 +445,10 @@ function transformFunction(
     report("unresolved Swift error path", swift.pendingErrors);
   }
   report("unknown values", missing);
+  report(
+    "possibly uninitialized local reads",
+    unassignedLocalReads(astFn.body, arch),
+  );
   for (const addr of opaque) unlifted.delete(addr);
   report("unlifted ESIL tokens", unlifted);
   report("unknown effects", opaque);

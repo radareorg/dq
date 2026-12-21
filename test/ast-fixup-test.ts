@@ -1,3 +1,4 @@
+import { unassignedLocalReads } from "../src/ast/AstTraversal.ts";
 // test/ast-fixup-test.ts
 // Focused tests for non-semantic AST fixups.
 
@@ -1501,5 +1502,42 @@ assert(
       load.expr instanceof UnaryExpr &&
       load.expr.op === UnaryOperator.AddressOf && call.args[1] === outside &&
       call.args[2] instanceof UnaryExpr,
+  );
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({ alias_info: [], reg_info: [] });
+  const r: [number, number] = [4, 8];
+  const local = () => new VarRefExpr(r, "value");
+  const write = () => new AssignmentNode(r, local(), new ConstExpr(r, 1));
+  const check = (other?: AstNode) =>
+    unassignedLocalReads(
+      new BlockNode(r, [
+        new VariableDeclNode(r, "value", TypeInfo.integer(32)),
+        new IfNode(
+          r,
+          new VarRefExpr(r, "flag"),
+          new BlockNode(r, [write()]),
+          other ? new BlockNode(r, [other]) : undefined,
+        ),
+        new ReturnNode(r, local()),
+      ]),
+      arch,
+    );
+  assert("one missing assignment reaches the read", check().has(4));
+  assert(
+    "both definitions and an exiting arm protect the read",
+    !check(write()).size && !check(new ReturnNode(r)).size,
+  );
+  assert(
+    "an escaped address may have been initialized externally",
+    !check(
+      new ExprStmtNode(
+        r,
+        new CallExpr(r, "fill", [
+          new UnaryExpr(r, UnaryOperator.AddressOf, local()),
+        ]),
+      ),
+    ).size,
   );
 }
