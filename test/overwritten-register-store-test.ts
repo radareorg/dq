@@ -80,10 +80,22 @@ assert("a call in between keeps the store", call.length === 3);
 
 const branch = run([
   set("x8", page()),
-  new IfNode(r, ref("x9"), new BlockNode(r, [])),
+  new IfNode(
+    r,
+    ref("x9"),
+    new BlockNode(r, [set("x1", ref("x8"))]),
+  ),
   set("x8", load()),
 ]);
-assert("control flow in between keeps the store", branch.length === 3);
+assert("a read in a branch in between keeps the store", branch.length === 3);
+assert(
+  "a branch that never reads the register does not keep the store",
+  run([
+    set("x8", page()),
+    new IfNode(r, ref("x9"), new BlockNode(r, [])),
+    set("x8", load()),
+  ]).length === 2,
+);
 assert(
   "a full write replaces the low view",
   run([set("low", page()), set("x8", load())]).length === 1,
@@ -100,8 +112,8 @@ const aliasRead = run([
 assert("a read of the low half keeps a wide write", aliasRead.length === 3);
 const guarded = run([
   set("vf", ref("x8")),
-  new IfNode(r, ref("x9"), new BlockNode(r, [])),
+  new IfNode(r, ref("x9"), new BlockNode(r, [set("x1", ref("vf"))])),
   set("vf", ref("x9")),
 ]);
-assert("control flow also protects flags", guarded.length === 3);
+assert("a read in a branch also protects flags", guarded.length === 3);
 console.log("overwritten-register-store: all assertions passed");
