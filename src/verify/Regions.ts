@@ -9,6 +9,7 @@ interface Step {
   kind?: Effect["kind"];
   status: Status;
   reason?: string;
+  boundary?: string;
 }
 function status(items: { status: Status }[]): Status {
   if (items.some((i) => i.status === "REFUTED")) return "REFUTED";
@@ -84,7 +85,24 @@ export function regions(
         const effect = localEffect(code.get(op.addr)!, op.addr, op.esil ?? "");
         step.kind = effect.kind;
         const last = i === b.ops.length - 1;
-        if (effect.kind === "branch" || effect.kind === "return") {
+        if (effect.kind === "call") {
+          if (
+            op.jump !== effect.jump || op.fail !== op.addr + 4 ||
+            (last &&
+              (b.fail !== undefined ||
+                (b.jump !== undefined && b.jump !== op.addr + 4)))
+          ) {
+            throw Error("inconsistent call target or continuation");
+          }
+          step.boundary = last && b.jump === undefined
+            ? "call without CFG continuation"
+            : "callee effects unchecked";
+        } else if (effect.kind === "indirect") {
+          if (!last || b.jump !== undefined || b.fail !== undefined) {
+            throw Error("unverified indirect CFG edge");
+          }
+          step.boundary = "indirect destination set unchecked";
+        } else if (effect.kind === "branch" || effect.kind === "return") {
           if (!last || effect.jump !== b.jump || effect.fail !== b.fail) {
             throw Error("inconsistent CFG transfer");
           }
@@ -107,7 +125,8 @@ export function regions(
   const count = (items: { status: Status }[]) =>
     items.filter((s) => s.status === "PROVED").length;
   const edges = steps.filter((s) =>
-    s.kind === "branch" || s.kind === "call" || s.kind === "return"
+    s.kind === "branch" || s.kind === "indirect" || s.kind === "call" ||
+    s.kind === "return"
   );
   return {
     scope: "AArch64 local byte/ESIL effects",

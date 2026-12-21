@@ -62,9 +62,11 @@ export function regionCommand(
     }
     if (mode !== "f") {
       for (const s of b.steps) {
-        if (mode === "b" || s.status !== "PROVED") {
+        if (mode === "b" || s.status !== "PROVED" || s.boundary) {
           r2.log(
-            `${s.status} ${hex(s.addr)} ${s.opcode}  ${s.reason ?? s.kind}`,
+            `${s.status} ${hex(s.addr)} ${s.opcode}  ${
+              s.reason ?? s.boundary ?? s.kind
+            }`,
           );
         }
       }

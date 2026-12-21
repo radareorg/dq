@@ -138,7 +138,15 @@ function stackPair(word: number, tokens: string[]): Effect {
 }
 
 export interface Effect {
-  kind: "flags" | "register" | "load" | "store" | "branch" | "call" | "return";
+  kind:
+    | "flags"
+    | "register"
+    | "load"
+    | "store"
+    | "branch"
+    | "indirect"
+    | "call"
+    | "return";
   equal: string;
   jump?: number;
   fail?: number;
@@ -328,6 +336,13 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       equal: `(and ${same} ${
         equal(view(source, size * 8), view(value, size * 8))
       })`,
+    };
+  }
+  if (((word & 0xfffffc1f) >>> 0) === 0xd61f0000 && rn !== 31) {
+    requireForm(tokens.length === 3 && tokens.slice(1).join(",") === "pc,:=");
+    return {
+      kind: "indirect",
+      equal: equal(registers[rn], operand(tokens[0])),
     };
   }
   if (word === 0xd65f03c0) {

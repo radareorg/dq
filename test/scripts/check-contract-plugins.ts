@@ -53,6 +53,19 @@ for (
     const checked = JSON.parse(run("pdqvj", bytes));
     if (checked.status !== "PROVED") throw Error(JSON.stringify(checked));
   }
+  for (
+    const [bytes, reason] of [["00021fd6", "indirect destination"], [
+      "02000094c0035fd6c0035fd6",
+      "callee effects",
+    ]]
+  ) {
+    const result = run("pdqvx", bytes);
+    if (!result.includes("PROVED 0x0") || !result.includes(reason)) {
+      throw Error(result);
+    }
+  }
+  const wrongTarget = run("ahe x17,pc,:=;pdqvb", "00021fd6");
+  if (!wrongTarget.includes("REFUTED 0x0")) throw Error(wrongTarget);
   const wrongShift = run("ahe 8,x8,ASR,x8,=;pdqvb", "08fd4993c0035fd6");
   if (!wrongShift.includes("REFUTED 0x0")) throw Error(wrongShift);
   const badScale = run(
