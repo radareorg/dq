@@ -69,11 +69,13 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     },
     new BlockNode(r, [
       new ExprStmtNode(r, new CallExpr(r, "use", [select(test, 1)])),
+      new AssignmentNode(r, input, select(test, 1)),
       new ReturnNode(r, select(test, 1)),
     ]),
   );
   const direct = generator.generateFunction(predicate);
   if (
+    !direct.includes("value = (value != 0);") ||
     !direct.includes("return (value != 0);") ||
     !direct.includes("use(((value != 0) ? 1 : 0))")
   ) throw Error(direct);
@@ -83,7 +85,7 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     if (!output.includes(" ? ")) throw Error(output);
   }
   console.log(
-    `PASS ${generator.constructor.name} simplifies only boolean comparison returns`,
+    `PASS ${generator.constructor.name} simplifies integer stores and returns without changing arguments`,
   );
   const max = () => new ConstExpr(r, 0xffffffff);
   const fn = new FunctionNode(

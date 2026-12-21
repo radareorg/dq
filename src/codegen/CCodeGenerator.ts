@@ -305,7 +305,7 @@ export class CCodeGenerator implements CodeGenerator {
         const n = node as VariableDeclNode;
         this.storageTypes.set(n.name, n.typeInfo);
         const init = n.initializer
-          ? ` = ${this.generateValue(n.initializer, n.typeInfo, indentLevel)}`
+          ? ` = ${this.storedValue(n.initializer, n.typeInfo, indentLevel)}`
           : "";
         return `${pad}${
           this.parameterDeclaration(n.typeInfo.name, n.name)
@@ -319,29 +319,9 @@ export class CCodeGenerator implements CodeGenerator {
         ) {
           return this.renderCallAndReturn(n, n.expr, indentLevel);
         }
-        // A comparison already yields zero or one in an integer return.
-        // Keep explicit selects for other values and argument overloads.
-        if (
-          n.expr instanceof ConditionalExpr &&
-          n.expr.condition instanceof BinaryExpr &&
-          isComparisonOperator(n.expr.condition.op) &&
-          n.expr.whenTrue instanceof ConstExpr && n.expr.whenTrue.value === 1 &&
-          n.expr.whenFalse instanceof ConstExpr && n.expr.whenFalse.value === 0
-        ) {
-          const type = typeShape(this.currentReturnType);
-          if (
-            type?.pointerDepth === 0 &&
-            (type.scalar?.category === "integer" ||
-              type.scalar?.category === "boolean")
-          ) {
-            return `${pad}return ${
-              this.generateExpression(n.expr.condition, indentLevel)
-            };`;
-          }
-        }
         const expr = n.expr
           ? " " +
-            this.generateValue(n.expr, this.currentReturnType, indentLevel)
+            this.storedValue(n.expr, this.currentReturnType, indentLevel)
           : "";
         return `${pad}return${expr};`;
       }
@@ -383,7 +363,7 @@ export class CCodeGenerator implements CodeGenerator {
           } ${rhs.op}= ${this.generateExpression(rhs.right, indentLevel)};`;
         }
         return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
-          this.generateValue(
+          this.storedValue(
             n.value,
             n.target instanceof VarRefExpr
               ? this.storageTypes.get(n.target.name) ?? n.target.typeInfo
@@ -764,6 +744,30 @@ ${pad}}`;
 
   protected integerPointer(value: string, type: string): string {
     return this.showCasts() ? `(${type})(uintptr_t)${value}` : value;
+  }
+
+  // Comparisons and logical operators already yield zero or one.
+  // Leave call arguments alone to preserve overload resolution.
+  private storedValue(
+    node: AstNode,
+    type: TypeInfo | undefined,
+    indent: number,
+  ): string {
+    if (
+      node instanceof ConditionalExpr && node.condition instanceof BinaryExpr &&
+      (isComparisonOperator(node.condition.op) || node.condition.op === "&&" ||
+        node.condition.op === "||") &&
+      node.whenTrue instanceof ConstExpr && node.whenTrue.value === 1 &&
+      node.whenFalse instanceof ConstExpr && node.whenFalse.value === 0
+    ) {
+      const target = typeShape(type);
+      if (
+        target?.pointerDepth === 0 &&
+        (target.scalar?.category === "integer" ||
+          target.scalar?.category === "boolean")
+      ) node = node.condition;
+    }
+    return this.generateValue(node, type, indent);
   }
 
   protected generateValue(

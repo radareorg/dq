@@ -4099,3 +4099,10 @@ For resolved closed arms, move a pure select to each fallthrough
 and let the existing guard recovery handle the exits. Reject loads,
 effectful calls, scoped declarations and alternate entries. On /bin/ls
 the comparator choice lost six gotos and retained both priority orders.
+
+### P2 · Simplify Boolean stores
+
+Use the same zero-or-one rule for integer initializers, assignments
+and returns in C and C++. Preserve selects in arguments for overloads.
+The integer mask tests passed. A separate cset test reproduced a stale
+call in both the baseline and this revision.
