@@ -22,3 +22,36 @@ func Filter(values []int) []int {
 	}
 	return result
 }
+
+//go:noinline
+func below(values []int) []int {
+	result := make([]int, 0, len(values))
+	for _, v := range values {
+		if v < 7 {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+//go:noinline
+func nonzero(values []int) []int {
+	result := make([]int, 0, len(values))
+	for _, v := range values {
+		if v != 0 {
+			result = append(result, v)
+		}
+	}
+	return result
+}
+
+//go:noinline
+func negative(values []int) []int {
+	result := make([]int, 0, len(values))
+	for _, v := range values {
+		if v < 0 {
+			result = append(result, v)
+		}
+	}
+	return result
+}

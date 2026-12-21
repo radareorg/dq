@@ -5113,3 +5113,9 @@ Record typed exports in the active binary context. Mark matching host
 names, signatures and local types as inferred after cache refresh. Preserve
 independent source prototypes. A changed value no longer matches. No
 durable lock or origin is assumed across sessions.
+
+### Go · Recover the filter predicate from the skip edge
+
+Decode signed comparisons, zero branches and sign-bit tests only inside
+the verified append loop. The slice roundtrip compares positive, below-seven,
+nonzero and negative filters in default and unoptimized builds.

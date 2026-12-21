@@ -1,3 +1,8 @@
+import {
+  conditionCodeToOperator,
+  zeroBranchOperator,
+} from "../arch/Instructions.ts";
+import { invertComparisonOperator } from "../ast/Condition.ts";
 import { transferStackWord } from "./StackWord.ts";
 import {
   ArrayAccessExpr,
@@ -31,7 +36,7 @@ import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
   | "append"
-  | "filterPositive"
+  | { kind: "filter"; comparison: BinaryOperator; limit: number }
   | "make"
   | "__go_reslice"
   | "len"
@@ -378,7 +383,37 @@ function onlyEdge(from: BasicBlockInfo, to: BasicBlockInfo) {
   return from.succs.length === 1 && from.succs[0] === to.addr;
 }
 
-function positiveRange(
+// The taken edge skips the append. Decode its complement, including
+// the sign-bit and zero-test forms that do not materialize flags.
+function filterCondition(
+  block: BasicBlockInfo,
+  skip: string,
+): GoBuiltin | undefined {
+  const [load, test, branch, ...rest] = block.ops.filter(meaningful).map(code);
+  if (rest.length || load !== "ldr x6, [x5, x3, lsl 3]" || !test) return;
+  if (!branch) {
+    if (test === `tbz x6, 0x3f, ${skip}`) {
+      return { kind: "filter", comparison: BinaryOperator.Lt, limit: 0 };
+    }
+    if (test === `tbnz x6, 0x3f, ${skip}`) {
+      return { kind: "filter", comparison: BinaryOperator.Ge, limit: 0 };
+    }
+  }
+  const n = /^cmp x6, (0x[0-9a-f]+|[0-9]+)$/.exec(test);
+  const cc = branch && /^b\.(gt|ge|lt|le|ne|eq) /.exec(branch)?.[1];
+  const zero = /^(cbz|cbnz) x6, /.exec(test)?.[1];
+  const taken = branch
+    ? cc && n && branch === "b." + cc + " " + skip &&
+      conditionCodeToOperator(cc)
+    : zero && test === zero + " x6, " + skip && zeroBranchOperator(zero);
+  const comparison = taken && invertComparisonOperator(taken);
+  const limit = n ? Number(n[1]) : 0;
+  if (comparison && Number.isSafeInteger(limit)) {
+    return { kind: "filter", comparison, limit };
+  }
+}
+
+function filteredRange(
   blocks: BasicBlockInfo[],
   entry: BasicBlockInfo,
   element: GoType,
@@ -390,7 +425,7 @@ function positiveRange(
   const bounds = header && branchArms(blocks, header);
   const test = bounds && branchArms(blocks, bounds.fall);
   const append = test && branchArms(blocks, test.fall);
-  if (!header || !bounds || !test || !append) return false;
+  if (!header || !bounds || !test || !append) return;
   const step = blocks.find((b) => onlyEdge(test.taken, b));
   if (
     !step || !onlyEdge(step, header) || !onlyEdge(append.taken, step) ||
@@ -406,7 +441,7 @@ function positiveRange(
         append.taken,
         append.fall,
       ]).size !== 9
-  ) return false;
+  ) return;
   const jump = (b: BasicBlockInfo) => "0x" + b.addr.toString(16);
   const matches = (b: BasicBlockInfo, ...expected: string[]) =>
     exact(b.ops.filter(meaningful).map(code), ...expected);
@@ -429,15 +464,10 @@ function positiveRange(
       "mov x2, xzr",
       "b " + jump(header),
     )
-  ) return false;
+  ) return;
   const grow = append.fall.ops.filter(meaningful);
-  return matches(header, "cmp x1, x3", "b.le " + jump(bounds.taken)) &&
-    matches(
-      bounds.fall,
-      "ldr x6, [x5, x3, lsl 3]",
-      "cmp x6, 0",
-      "b.le " + jump(test.taken),
-    ) &&
+  if (
+    matches(header, "cmp x1, x3", "b.le " + jump(bounds.taken)) &&
     matches(test.taken, "mov x7, x2", "b " + jump(step)) &&
     matches(
       test.fall,
@@ -469,7 +499,8 @@ function positiveRange(
       "b " + jump(step),
     ) &&
     matches(step, "add x3, x3, 1", "mov x2, x7") &&
-    matches(bounds.taken, "mov x1, x2", "mov x2, x4", ...restore);
+    matches(bounds.taken, "mov x1, x2", "mov x2, x4", ...restore)
+  ) return filterCondition(bounds.fall, jump(test.taken));
 }
 
 export function identifyGoBuiltin(
@@ -515,9 +546,8 @@ export function identifyGoBuiltin(
     ) return;
     if (
       count === 9 && size === 112 && params.length === 1 &&
-      integer(slice.element) &&
-      positiveRange(cfg.blocks, body, slice.element, restore, at)
-    ) return "filterPositive";
+      integer(slice.element)
+    ) return filteredRange(cfg.blocks, body, slice.element, restore, at);
     const indices = params.length - 1;
     if (
       size === 16 && indices && count === 2 * indices + 1 &&
@@ -764,11 +794,10 @@ export function applyGoBuiltin(
   }));
   const args = parameters.map((p) => new VarRefExpr(range, p.name, p.type));
   const names = new Set(args.map((a) => goIdentifier(a.name)));
-  if (names.size !== args.length || names.has(op)) return;
-  if (
-    op === "filterPositive" &&
-    ["make", "append", "len", "int"].some((n) => names.has(n))
-  ) return;
+  const reserved = typeof op === "string"
+    ? [op]
+    : ["make", "append", "len", "int"];
+  if (names.size !== args.length || reserved.some((n) => names.has(n))) return;
   fn.signature.parameters = parameters;
   const results = sig.results.map(sourceType);
   fn.signature.returnTypes = results;
@@ -781,7 +810,7 @@ export function applyGoBuiltin(
     body.push(new VariableDeclNode(range, name, type));
     return new VarRefExpr(range, name, type);
   };
-  if (op === "filterPositive") {
+  if (typeof op !== "string") {
     const integer = sourceType(sig.results[0].element!);
     const out = local("result", results[0]), item = local("item", integer);
     const alloc = new CallExpr(range, "make", [
@@ -798,9 +827,9 @@ export function applyGoBuiltin(
         range,
         new BinaryExpr(
           range,
-          BinaryOperator.Gt,
+          op.comparison,
           item,
-          new ConstExpr(range, 0),
+          new ConstExpr(range, op.limit),
           TypeInfo.boolean(),
         ),
         new BlockNode(range, [new AssignmentNode(range, out, append)]),
