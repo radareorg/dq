@@ -348,6 +348,13 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
     );
   }
   const word = store(0x4000, 0, 64);
+  const absolute = store(0x4000, 0, 64);
+  const target = (absolute.expr as AssignExpression).dst as MemoryExpression;
+  target.memref.address = { bits: 64, unit: "bytes", absolute: 0 };
+  assert(
+    "absolute zero cannot supply a stack argument",
+    !snapshotWords(snapshotAfter([absolute]), () => true, 64).size,
+  );
   const edited = store(0x4000, 16, 64);
   const beforeEdit = snapshotAfter([edited]);
   const destination = (edited.expr as AssignExpression).dst as MemoryExpression;

@@ -10,7 +10,6 @@ import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
   ConstantExpression,
-  hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
   IRConstant,
@@ -29,6 +28,7 @@ import { Logger } from "../utils/Logger.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import {
+  fixedStorage,
   mayAlias,
   privateSpill,
   sameStorage,
@@ -149,7 +149,7 @@ export class MemoryLiftingPass implements OptimizationPass {
     width: number;
   } | undefined {
     if (
-      !hasFixedBaseOffset(ref) || ref.base.temporary || ref.hardwareRegister ||
+      !fixedStorage(ref) ||
       !this.arch.isStackBase(ref.base.name)
     ) return undefined;
     const width = storageBitWidth(ref);

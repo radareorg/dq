@@ -156,15 +156,23 @@ function relation(a: Storage, b: Storage, arch?: ArchModel): Relation {
     : Relation.Disjoint;
 }
 
+/** A fixed displacement from a live base, never a resolved absolute address. */
+export function fixedStorage(
+  ref: IRMemoryRef,
+): ref is IRMemoryRef & { base: IRRegister } {
+  return hasFixedBaseOffset(ref) && !ref.base.temporary &&
+    !ref.hardwareRegister &&
+    ref.address.absolute === undefined && ref.address.unit === "bytes";
+}
+
 export function privateSpill(
   ref: IRMemoryRef,
   bytes: number | undefined,
 ): boolean {
   if (
-    !bytes || !hasFixedBaseOffset(ref) || ref.base.name !== "sp" ||
-    ref.address.absolute || ref.address.unit !== "bytes" ||
+    !bytes || !fixedStorage(ref) || ref.base.name !== "sp" ||
     ref.address.bits !== 64 ||
-    ref.hardwareRegister || ref.offset < 0
+    ref.offset < 0
   ) return false;
   const bits = storageBitWidth(ref);
   return !!bits && ref.offset + bits / 8 <= bytes;

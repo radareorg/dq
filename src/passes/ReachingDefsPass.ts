@@ -11,7 +11,6 @@ import {
   ConstantExpression,
   ConversionExpression,
   expressionHasHardwareRead,
-  hasFixedBaseOffset,
   instructionExprs,
   IRBasicBlock,
   IRConstant,
@@ -35,6 +34,7 @@ import {
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import {
+  fixedStorage,
   mayAlias,
   privateSpill,
   registerSlice,
@@ -614,7 +614,7 @@ export class ReachingDefsPass {
   /** Intern fixed addresses per function so predecessor maps share keys. */
   private memorySlot(ref: IRMemoryRef): Slot | undefined {
     if (
-      !hasFixedBaseOffset(ref) || ref.base.temporary || ref.hardwareRegister
+      !fixedStorage(ref)
     ) return;
     const offset = storageOffset(ref);
     if (offset === undefined) return;

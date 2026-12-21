@@ -5165,3 +5165,9 @@ signature, no stack address materialization and a straight-line prefix.
 Reaching definitions keep constants. Memory lifting also checks source
 register preservation. Escapes, partial overwrites, inferred signatures,
 stack arguments and out-of-frame references have negative tests.
+
+### P1 · Fixed storage eligibility
+
+Memory lifting, spill protection and reaching definitions share the same
+base-relative storage check. Even absolute address zero is distinct from
+a stack argument at displacement zero.
