@@ -3919,3 +3919,32 @@ Only invalidate the reader when replacing the instruction list, register
 model or block map. A counted lookup guards against rebuilding the
 index on cursor changes. Local /bin/ls elapsed time went from about
 4.04 s with repeated invalidation to 3.62 s with reuse.
+
+### P2 · Output and cost check against f9b8dec
+
+Compared the baseline and 966756c with separate local bundles, existing
+fixtures and serial runs. Used `r2 -NNq -e scr.color=false -i BUNDLE
+-c 's main;af;pdq' BINARY`, substituting `sym.delay_sparc_call` on SPARC.
+Times include process startup. One sample per build is too little to
+claim a speedup. The optimization-level comparison covers ARM64 only.
+
+| Target and fixture | Output lines before / after | Elapsed ms before / after | Output |
+| --- | ---: | ---: | --- |
+| ARM64 cpp-templates -O0 | 6 / 6 | 340 / 347 | identical |
+| ARM64 cpp-templates -O2 | 5 / 5 | 331 / 340 | identical |
+| ARM64 switch-calls -O2 | 42 / 42 | 553 / 562 | identical |
+| ARM64 switch-calls -Oz | 39 / 39 | 460 / 461 | identical |
+| Linux x86-64 loop-for | 9 / 9 | 349 / 357 | identical |
+| SPARC32 sparc32-slots.o | 15 / 15 | 312 / 314 | identical |
+| Darwin ARM64 /bin/ls | 725 / 673 | 3645 / 3620 | changed |
+
+In /bin/ls, 37 x9 and 15 x8 page assignments disappeared. Gotos to
+generated labels fell from 50 to 44 and numeric x/w register mentions
+from 488 to 442. The printed call-name counts match. The lone free
+zf disappeared and the op capability call now feeds both consumers.
+These checks cannot establish runtime equivalence. Anonymous globals
+such as global_common144 still need symbol evidence.
+
+Production TypeScript grew by 128 lines across nine files (381 added,
+253 removed). The shared comparisons reduced code, while the control
+flow and liveness proofs account for most of the added implementation.
