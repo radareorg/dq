@@ -1,3 +1,4 @@
+import { callSetupAST } from "./CallSetup.ts";
 import { flowContract } from "./FlowEquivalence.ts";
 import { earlyReturns } from "./EarlyReturns.ts";
 import { ReturnNode } from "../ast/HighLevelAST.ts";
@@ -16,7 +17,7 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
-  "pdqvd                Check AArch64 returns, reads, tail arguments or scoped assertions",
+  "pdqvd                Check AArch64 returns, reads, tail arguments or call setup",
   "pdqvi                Infer and check a return, read flow, tail or scoped contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
@@ -42,7 +43,11 @@ function solve(r2: R2Pipe, smt: string): string {
   return output.join("\n");
 }
 
-function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
+function decompiledContract(
+  r2: R2Pipe,
+  entry: number,
+  code: ReadonlyMap<number, number>,
+) {
   const level = Logger.level;
   try {
     Logger.setLevel("WARN");
@@ -54,7 +59,7 @@ function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
         : statementContract(ast);
     } catch (error) {
       const partial = flowContract(ast) ?? earlyReturns(code, entry, ast) ??
-        prologue(code, entry, ast);
+        prologue(code, entry, ast) ?? callSetupAST(ast, code, entry, r2);
       if (partial) return partial;
       throw error;
     }
@@ -92,7 +97,7 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     }
     const code = instructions(fn);
     const contract = mode === "d"
-      ? decompiledReturn(entry, code)
+      ? decompiledContract(r2, entry, code)
       : mode === "i"
       ? infer(code, entry, spec.arch)
       : spec;
@@ -118,7 +123,8 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
       }
       if (mode === "d") {
         q.label = "decompiled " +
-          (contract.flow || contract.prologue || contract.early
+          (contract.callSetup || contract.flow || contract.prologue ||
+              contract.early
             ? "AST "
             : contract.bits + "-bit AST ") +
           q.label;

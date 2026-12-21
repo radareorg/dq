@@ -5,12 +5,13 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { armArithmetic, integerTerm } from "./IntegerIR.ts";
+import { pageAddress } from "./AArch64.ts";
 import { view } from "./Machine.ts";
 import type { Contract, Query } from "./Contract.ts";
 
 // Only track X0-X28. Frame setup can change SP, FP and LR, so keep
 // all three unavailable to subsequent arithmetic in this projection.
-function frameInstruction(w: number, first: boolean) {
+export function frameInstruction(w: number, first: boolean) {
   if (w === 0xd503201f || (first && (w === 0xd503237f || w === 0xd503233f))) {
     return "hint";
   }
@@ -118,25 +119,7 @@ export function checkPrologue(
     end > entry + 256 || !saves || typeof saves !== "object" ||
     !Object.keys(saves).length
   ) throw Error("invalid prologue contract");
-  const regs = variables.slice(0, 29);
-  const defs = [
-    "(set-logic QF_BV)",
-    ...variables.map((v) => `(declare-const ${v} (_ BitVec 64))`),
-  ];
-  for (let pc = entry; pc < end; pc += 4) {
-    const w = code.get(pc);
-    if (w === undefined) throw Error("missing prologue instruction");
-    if (frameInstruction(w, pc === entry)) continue;
-    const a = armArithmetic(w);
-    if (!a || !(w >>> 31) || a.destination === null || a.destination > 28) {
-      throw Error("unsupported prologue instruction at 0x" + pc.toString(16));
-    }
-    const name = "v" + (pc - entry);
-    defs.push(
-      `(define-fun ${name} () (_ BitVec 64) ${integerTerm(a.value, regs)})`,
-    );
-    regs[a.destination] = name;
-  }
+  const { regs, defs } = projectRegisters(code, entry, end, variables);
   return Object.entries(saves).map(([dst, src]) => {
     if (
       !/^x(19|2[0-8])$/.test(dst) || typeof src !== "string" ||
@@ -154,4 +137,38 @@ export function checkPrologue(
         .join("\n"),
     };
   });
+}
+
+export function projectRegisters(
+  code: ReadonlyMap<number, number>,
+  entry: number,
+  end: number,
+  variables: string[],
+) {
+  const regs = variables.slice(0, 29);
+  const defs = [
+    "(set-logic QF_BV)",
+    ...variables.map((v) => `(declare-const ${v} (_ BitVec 64))`),
+  ];
+  for (let pc = entry; pc < end; pc += 4) {
+    const w = code.get(pc);
+    if (w === undefined) throw Error("missing prologue instruction");
+    if (frameInstruction(w, pc === entry)) continue;
+    if (((w & 0x9f000000) >>> 0) === 0x90000000 && (w & 31) < 29) {
+      regs[w & 31] = pageAddress(w, pc);
+      continue;
+    }
+    const a = armArithmetic(w);
+    if (!a || a.destination === null || a.destination > 28) {
+      throw Error("unsupported prologue instruction at 0x" + pc.toString(16));
+    }
+    const name = "v" + (pc - entry);
+    const term = integerTerm(a.value, regs);
+    const value = w >>> 31 ? term : `((_ zero_extend 32) ${term})`;
+    defs.push(
+      `(define-fun ${name} () (_ BitVec 64) ${value})`,
+    );
+    regs[a.destination] = name;
+  }
+  return { regs, defs };
 }

@@ -698,3 +698,48 @@ await check(
   0,
   '"args":["(x1 + 104)","(x0 + 104)"]',
 );
+const setupBytes =
+  "hex://7f2303d5fd7bbfa9fd030091010000902190009120008052020000941f2003d5c0035fd66674735f7265616400000000";
+const callSetup = { at: "0x18", target: "0x20", args: ["0x1", "0x24"] };
+await check(
+  "call setup infer",
+  setupBytes,
+  "--infer aarch64",
+  0,
+  '"args":["0x1","0x24"]',
+);
+await check(
+  "call setup replay",
+  setupBytes,
+  { bits: 64, callSetup },
+  0,
+  "PROVED call setup only",
+);
+await check(
+  "call setup wrong target",
+  setupBytes,
+  { bits: 64, callSetup: { ...callSetup, target: "0x28" } },
+  1,
+  "REFUTED",
+);
+await check(
+  "call setup wrong address",
+  setupBytes,
+  { bits: 64, callSetup: { ...callSetup, args: ["0x1", "0x20"] } },
+  1,
+  "REFUTED",
+);
+await check(
+  "call setup rejects mixed claims",
+  setupBytes,
+  { bits: 64, callSetup, returns: "x0" },
+  2,
+  "standalone",
+);
+await check(
+  "call setup rejects earlier branch",
+  setupBytes.replace("fd030091", "02000014"),
+  { bits: 64, callSetup },
+  2,
+  "unsupported prologue",
+);

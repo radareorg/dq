@@ -1,3 +1,4 @@
+import { type CallSetup, checkCallSetup } from "./CallSetup.ts";
 import { checkReadFlow, type ReadFlow } from "./ReadFlow.ts";
 import { checkEarly, type EarlyReturns } from "./EarlyReturns.ts";
 import { checkPrologue } from "./Prologue.ts";
@@ -10,6 +11,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  callSetup?: CallSetup;
   flow?: ReadFlow;
   early?: EarlyReturns;
   prologue?: { before: string; saves: Record<string, string> };
@@ -77,6 +79,7 @@ export function queries(
         "loops",
         "calls",
         "tail",
+        "callSetup",
         "flow",
         "early",
         "prologue",
@@ -95,6 +98,13 @@ export function queries(
     initial: string[],
     current = initial,
   ) => parseExpression(target, text, bits, initial, current);
+  if (c.callSetup !== undefined) {
+    if (
+      target.arch !== "aarch64" || bits !== 64 ||
+      Object.keys(c).some((k) => !["arch", "bits", "callSetup"].includes(k))
+    ) throw Error("expected a standalone call setup");
+    return checkCallSetup(code, entry, c.callSetup, target.registers);
+  }
   if (c.flow !== undefined) {
     if (
       target.arch !== "aarch64" || bits !== 64 ||

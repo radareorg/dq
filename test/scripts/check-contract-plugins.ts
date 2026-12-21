@@ -66,6 +66,23 @@ for (
     const verdict = run("pdqvd", bytes);
     if (!verdict.includes(expected)) throw Error(bytes + " " + verdict);
   }
+  const setup = (cmd: string) =>
+    run(
+      cmd,
+      "7f2303d5fd7bbfa9fd030091010000902190009120008052020000941f2003d5c0035fd66674735f7265616400",
+      "arm",
+      "af sym.imp.err @ 32;tn 32;af",
+    );
+  const direct = setup("pdqvd");
+  if (
+    !direct.includes(
+      "PROVED decompiled AST call setup only at 0x18, BL 0x20 (x0 = 0x1, x1 = 0x24)",
+    )
+  ) throw Error(direct);
+  const wrongStatus = setup("ahe 2,w0,=,w0,x0,= @ 20;pdqvd");
+  if (!wrongStatus.includes("REFUTED decompiled AST call setup only")) {
+    throw Error(wrongStatus);
+  }
   const compareBytes =
     "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a10191020000141f2003d50000018bc0035fd6";
   const compare = run(

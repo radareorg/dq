@@ -3,6 +3,11 @@ import { isAddress } from "../r2/AddressRange.ts";
 import { bv, type Snapshot, view } from "./Machine.ts";
 import { armArithmetic, integerTerm } from "./IntegerIR.ts";
 
+export function pageAddress(word: number, pc: number) {
+  const pages = ((word << 8) >> 13) * 4 + ((word >>> 29) & 3);
+  return bv(pc - pc % 4096 + pages * 4096, 64);
+}
+
 export interface LoopChecks {
   limits: Map<number, number>;
   excess: string[];
@@ -223,8 +228,7 @@ export function execute(
         state.cmp = [lhs, rhs];
       } else if (calls?.trace && matches(0x9f000000, 0x90000000)) {
         // ADRP uses the page containing this instruction.
-        const pages = ((word << 8) >> 13) * 4 + ((word >>> 29) & 3);
-        result = bv(pc - pc % 4096 + pages * 4096, 64);
+        result = pageAddress(word, pc);
       } else if (calls?.trace && matches(0xbfc00000, 0xb9400000) && rn !== 31) {
         // LDR Wt/Xt, [Xn, #imm]. Give each dynamic read its own value.
         const width = word >>> 30 === 3 ? 64 : 32;
