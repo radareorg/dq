@@ -223,14 +223,23 @@ export function buildSwitchFacts(
       continue;
     }
 
-    const defaultBlock = resolveDefaultSwitchBlock(
-      block,
-      blocks,
-      caseTargets,
-      switchOp.defaultAddr,
-    );
+    const defaultBlock = switchOp.defaultAddr === undefined
+      ? inferredDefault(block, caseTargets)
+      : irf.basicBlocks.get(switchOp.defaultAddr) ?? null;
     const arms = new Set(caseBlocks.values());
     if (defaultBlock) arms.add(defaultBlock);
+    // Tables can supply missing edges, but never erase a known successor.
+    if (
+      defaultBlock === null ||
+      [...block.successors].some((target) => !arms.has(target))
+    ) {
+      diagnostics.push({
+        phase: "switch-facts",
+        addr: block.addr,
+        message: "skipped switch with unresolved default or extra successor",
+      });
+      continue;
+    }
     const joinBlock = findCommonSwitchJoin(block, [...arms], irf.basicBlocks);
     // A nested dispatch or a loop may only acquire a join once the
     // surrounding graph is structured. Keep the selector and edges for
@@ -239,8 +248,7 @@ export function buildSwitchFacts(
       [...arms].some((arm) => !isTerminalSwitchArm(arm, irf.basicBlocks)));
     if (
       requiresRegions && (!defaultBlock ||
-        arms.size !== block.successors.size ||
-        [...arms].some((arm) => !block.successors.has(arm)))
+        arms.size !== block.successors.size)
     ) {
       diagnostics.push({
         phase: "switch-facts",
@@ -401,10 +409,9 @@ function isTerminalSwitchArm(
 }
 
 function terminalJumpTarget(block: IRBasicBlock): number | undefined {
-  const lastJump = [...block.instructions].reverse().find((inst) =>
-    inst.opcode === IROpcode.Jmp
-  );
-  if (!lastJump) return undefined;
+  const lastJump = block.instructions.at(-1);
+  if (lastJump?.opcode !== IROpcode.Jmp) return;
+  if (lastJump.jump !== undefined) return lastJump.jump;
 
   const operand = lastJump.operands?.[0];
   if (operand instanceof IRConstant) return Number(operand.value);
@@ -425,27 +432,20 @@ function terminalJumpTarget(block: IRBasicBlock): number | undefined {
   return undefined;
 }
 
-function resolveDefaultSwitchBlock(
-  switchBlock: IRBasicBlock,
-  blocks: IRBasicBlock[],
-  caseTargets: Set<number>,
-  r2DefaultAddr?: number,
-): IRBasicBlock | undefined {
-  if (r2DefaultAddr !== undefined && Number.isFinite(r2DefaultAddr)) {
-    const r2Default = blocks.find((b) => b.addr === r2DefaultAddr);
-    if (r2Default) return r2Default;
-  }
-
-  for (const pred of switchBlock.predecessors) {
-    const targets = Array.from(pred.successors)
-      .map((s) => s.addr)
-      .filter((addr) => addr !== switchBlock.addr && !caseTargets.has(addr));
-    if (targets.length === 1) {
-      const block = blocks.find((b) => b.addr === targets[0]);
-      if (block) return block;
+function inferredDefault(
+  dispatch: IRBasicBlock,
+  cases: Set<number>,
+): IRBasicBlock | undefined | null {
+  let candidate: IRBasicBlock | undefined;
+  for (const pred of dispatch.predecessors) {
+    if (pred.successors.size !== 2) continue;
+    for (const target of pred.successors) {
+      if (target === dispatch || cases.has(target.addr)) continue;
+      if (candidate && target !== candidate) return null;
+      candidate = target;
     }
   }
-  return undefined;
+  return candidate;
 }
 
 function recoverSwitchExpressionFact(

@@ -390,6 +390,39 @@ assert(
     terminalSwitch.cases[1].body.statements[0]?.kind === AstKind.Return,
 );
 
+{
+  const fn = new IRFunction("unaccounted_switch_exit", 0x100);
+  const dispatch = fn.createBlock(0x100);
+  dispatch.addInstruction(switchBlock.instructions[0]);
+  dispatch.switchOp = { ...switchBlock.switchOp };
+  for (const target of [0x120, 0x130, 0x140]) fn.addEdge(target, 0x200);
+  assert(
+    "complete common join is accepted",
+    buildFunctionFacts(fn).switches.length === 1,
+  );
+  dispatch.switchOp.defaultAddr = 0x150;
+  assert(
+    "missing explicit default invalidates even a common join",
+    !buildFunctionFacts(fn).switches.length,
+  );
+  dispatch.switchOp.defaultAddr = 0x140;
+  fn.addEdge(dispatch.addr, 0x150);
+  assert(
+    "an extra dispatch exit cannot disappear into the common tail",
+    !buildFunctionFacts(fn).switches.length,
+  );
+  delete dispatch.switchOp.defaultAddr;
+  dispatch.successors.clear();
+  for (const [pred, other] of [[0x80, 0x140], [0x90, 0x150]]) {
+    fn.addEdge(pred, dispatch.addr);
+    fn.addEdge(pred, other);
+  }
+  assert(
+    "disagreeing entry guards cannot choose a default",
+    !buildFunctionFacts(fn).switches.length,
+  );
+}
+
 switchBlock.switchOp.confidence = "low";
 const lowSwitchDiagnostics = buildFunctionFacts(switchFn).diagnostics;
 assert(

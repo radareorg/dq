@@ -5051,3 +5051,10 @@ Resolve aliases to the active profile's stack and frame registers.
 Outgoing argument scans stop on operand-only and direct SP writes,
 unlifted instructions and undecodable stores. Both call-site recovery
 paths use the same barrier.
+
+### Control flow · Switch exit coverage
+
+Reject missing explicit defaults, conflicting entry guards and dispatch
+edges omitted by the proposed switch, even with a common tail. Use the
+terminal instruction and its resolved target for explicit jump edges.
+A matching shared continuation still structures normally.
