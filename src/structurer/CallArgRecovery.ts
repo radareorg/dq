@@ -58,8 +58,6 @@ export interface RegisterArgRecoveryOptions {
   candidateRegisters?: readonly string[];
   /** Stop once this many leading ABI argument registers have values. */
   minimumArgs?: number;
-  /** Caller-saved argument values cannot be sourced from before another call. */
-  stopAtCall?: boolean;
   /** ABI registers that belong to this call, including intentional gaps. */
   requiredRegisters?: string[];
 }
@@ -496,12 +494,7 @@ export class CallArgRecovery {
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
       if (prev.unlifted?.length || instructionHasStateBarrier(prev)) break;
-      if (
-        options.stopAtCall &&
-        (prev.opcode === IROpcode.Call || prev.isCall())
-      ) {
-        break;
-      }
+      if (prev.isCall()) break;
       if (prev.opcode === IROpcode.Cmov) {
         // The conditional move is this register's last definition; an
         // older plain definition behind it is only one arm. Leave the slot

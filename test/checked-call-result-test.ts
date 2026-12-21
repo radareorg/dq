@@ -135,14 +135,14 @@ function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
 type Sample = ReturnType<typeof sample>;
 
 // The same result can be the first of several arguments before AST construction.
-function pointerArgs({ a, b, ir, arch, invoke, slot }: Sample) {
+function pointerArgs({ a, b, ir, arch, invoke, slot }: Sample, typed = true) {
   invoke.callTarget = "consume";
   invoke.callStorage ??= { argumentRegisters: [slot, "x1"] };
   const r2 = new Radare2Client(
     new MetadataContext({
       fload: () => "",
       cmd: (command) =>
-        command === "afcfj consume"
+        typed && command === "afcfj consume"
           ? '[{"return":"void","args":[{"type":"char * const"},{"type":"int"}]}]'
           : "[]",
     }),
@@ -194,6 +194,35 @@ function check(f: Sample, expected: boolean, label: string) {
     !(args[0] instanceof VarRefExpr) || args[0].name !== f.slot ||
     !(args[1] instanceof ConstExpr) || args[1].value !== 12
   ) throw Error("lost checked pointer before the second argument: " + label);
+}
+{
+  const f = sample();
+  f.a.instructions.unshift(
+    new IRInstruction(
+      0,
+      4,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("x0", 64)),
+        new ConstantExpression(new IRConstant(123, 64)),
+      ),
+    ),
+  );
+  const args = pointerArgs(f, false);
+  if (
+    !(args[0] instanceof VarRefExpr) || args[0].name !== "x0" ||
+    args.length !== 2
+  ) {
+    throw Error(
+      "checked result precedes a prepared second slot without a prototype",
+    );
+  }
+  const join = sample();
+  join.ir.createBlock(100).addSuccessor(join.b);
+  if (pointerArgs(join, false).length) {
+    throw Error("a join cannot prove the checked result");
+  }
 }
 check(sample(), true, "ARM64");
 check(sample("a0", "beqz"), true, "RISC-V");

@@ -3649,3 +3649,12 @@ Use the same operand fallback for entry facts and replay. Comparing a
 register or jumping through it leaves its incoming value live. A later
 assignment to an alias invalidates it. Include conditional-call guards in
 the shared explicit read set.
+
+### P0 · Separate call inputs from checked return values
+
+The scan reused the input string of getenv after a branch on its result.
+Stop register argument scans at calls. When a unique predecessor checks
+the result and the successor prepares the next argument, keep the first
+register live even without a prototype. On /bin/ls the second strtonum
+now reads x0 assigned from env_columns2 and retains all four arguments.
+The producer executes once. A second predecessor blocks this inference.

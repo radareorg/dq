@@ -1115,8 +1115,6 @@ export class CallSiteAnalyzer {
     let found = recovery.recoverRegisterArgs(scan, {
       candidateRegisters: argRegNames,
       minimumArgs: probeArgs,
-      stopAtCall: !!callInst.callStorage || isObjCMessage ||
-        coreFoundation !== undefined || !!jni,
       requiredRegisters: isObjCMessage
         ? argRegNames
         : coreFoundation
@@ -1186,11 +1184,16 @@ export class CallSiteAnalyzer {
 
     const first = argRegNames[0];
     if (
-      this.ctx.sourceLanguage === "c" && arity && arity > 1 &&
-      arity <= argRegNames.length && !callInst.callSummary?.variadic &&
-      parseCTypeShape(paramTypes?.[0])?.pointerDepth &&
+      argRegNames.length > 1 && !callInst.callSummary?.variadic &&
+      !callInst.conditionalCall &&
       !recovery.getFoundRegister(found, first) &&
-      this.firstPointerReachesCall(callInst, argRegNames.slice(0, arity))
+      recovery.getFoundRegister(found, argRegNames[1]) &&
+      this.firstArgumentReachesCall(
+        callInst,
+        argRegNames,
+        arity,
+        !!parseCTypeShape(paramTypes?.[0])?.pointerDepth,
+      )
     ) {
       found.set(
         first,
@@ -1215,7 +1218,6 @@ export class CallSiteAnalyzer {
       found = recovery.recoverRegisterArgs(scan, {
         candidateRegisters: argRegNames,
         minimumArgs: message.requiredCallArgs,
-        stopAtCall: true,
         requiredRegisters: argRegNames.slice(0, message.requiredCallArgs),
       });
       this.recoverCallResultArgument(
@@ -1393,13 +1395,16 @@ export class CallSiteAnalyzer {
     }
   }
 
-  // The scan stops at a branch. A unique predecessor may already have
+  // A unique predecessor may already have
   // loaded the pointer or tested a returned pointer before preparing the
   // remaining arguments. Refer to its register to avoid replaying the load.
-  private firstPointerReachesCall(
+  private firstArgumentReachesCall(
     call: IRInstruction,
     args: string[],
+    arity: number | undefined,
+    pointer: boolean,
   ): boolean {
+    if (arity !== undefined && (arity < 2 || arity > args.length)) return false;
     const start = this.ctx.instructionBlocks?.get(call.addr);
     const block = start === undefined
       ? undefined
@@ -1410,7 +1415,7 @@ export class CallSiteAnalyzer {
     const bits = arch.stackSlotSize() * 8;
     if (arch.registerBitWidth(first) !== bits) return false;
     const overlaps = arch.overlappingRegisters(first);
-    const pending = new Set(args.slice(1));
+    const pending = new Set(args.slice(1, arity));
     for (const inst of block.instructions) {
       if (inst.addr === call.addr) break;
       const effect = inst.expr;
@@ -1426,7 +1431,9 @@ export class CallSiteAnalyzer {
       const arg = args.find((name) => arch.registerWriteDefines(dst, name));
       if (!arg || !pending.delete(arg)) return false;
     }
-    if (pending.size) return false;
+    if (arity !== undefined && pending.size || pending.has(args[1])) {
+      return false;
+    }
     const [pred] = block.predecessors;
     const branch = pred.instructions.at(-1);
     if (!branch?.isJump() || branch.unlifted?.length || pred === block) {
@@ -1437,6 +1444,7 @@ export class CallSiteAnalyzer {
       return test.op === BinaryOperator.Eq && branch.fail === start &&
         test.reg.size === bits && arch.sameRegister(test.reg.name, first);
     }
+    if (!pointer || !arity || this.ctx.sourceLanguage !== "c") return false;
     for (let k = pred.instructions.length - 2; k >= 0; k--) {
       const inst = pred.instructions[k];
       if (
