@@ -194,7 +194,8 @@ export function armFlagResult(prev: IRInstruction): IRRegister | undefined {
     dst.size !== (dst.name[0] === "w" ? 32 : 64) ||
     prev.expr.dst.register.name !== dst.name ||
     instructionExprs(prev).length !== 1 ||
-    !(prev.mnemonic === "subs" && prev.expr.src.op === BinaryOperator.Sub ||
+    !((prev.mnemonic === "subs" || prev.mnemonic === "negs") &&
+        prev.expr.src.op === BinaryOperator.Sub ||
       prev.mnemonic === "adds" && prev.expr.src.op === BinaryOperator.Add ||
       prev.mnemonic === "ands" && prev.expr.src.op === BinaryOperator.And)
   ) return;
@@ -233,6 +234,39 @@ export enum ComparisonKind {
  * exactly like the compare of its operands while also overwriting the
  * destination.
  */
+const X86_RESULT_FLAGS = new Map<string, BinaryOperator>([
+  ["add", BinaryOperator.Add],
+  ["inc", BinaryOperator.Add],
+  ["and", BinaryOperator.And],
+  ["or", BinaryOperator.Or],
+  ["xor", BinaryOperator.Xor],
+]);
+
+/** The register whose new value defines ZF and SF. SUB and DEC keep their
+ * own path because comparing the original operands reads better. */
+export function flagResultRegister(
+  prev: IRInstruction,
+): IRRegister | undefined {
+  const arm = armFlagResult(prev);
+  if (arm) return arm;
+  const op = X86_RESULT_FLAGS.get(prev.mnemonic?.toLowerCase() ?? "");
+  const dst = prev.operands[0];
+  if (
+    !op || !prev.setsFlags || prev.sourceStatement || prev.unlifted?.length ||
+    instructionHasStateBarrier(prev) || !(dst instanceof IRRegister) ||
+    ![8, 16, 32, 64].includes(dst.size) ||
+    !(/^(?:[re]?[abcd]x|[abcd][lh]|[re]?[sd]i|[sd]il|[re]?bp|bpl|r\d+[dwb]?)$/
+      .test(dst.name)) ||
+    !(prev.expr instanceof AssignExpression) ||
+    !(prev.expr.dst instanceof RegisterExpression) ||
+    instructionExprs(prev).some((effect) =>
+      !(effect instanceof AssignExpression) ||
+      !(effect.dst instanceof RegisterExpression)
+    )
+  ) return;
+  return dst;
+}
+
 export function selectComparison(
   inst: IRInstruction,
   code = "eq",
@@ -279,6 +313,18 @@ export function selectComparison(
     inst.expr.src.op === BinaryOperator.Sub && operands.length >= 2
   ) {
     const three = operands.length >= 3;
+    if (inst.mnemonic === "negs") {
+      return {
+        left: new IRConstant(
+          0,
+          inst.expr.dst instanceof RegisterExpression
+            ? inst.expr.dst.register.size
+            : 64,
+        ),
+        right: operands[1],
+        kind: ComparisonKind.Subtract,
+      };
+    }
     return {
       left: three ? operands[1] : operands[0],
       right: three ? operands[2] : operands[1],

@@ -8,6 +8,7 @@
 // operation; $s/$c/$b/$o additionally pop a bit-index constant.
 // -----------------------------------------------------------------------------
 
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import {
   BinaryOperator,
   ESIL_TO_BINARY,
@@ -27,6 +28,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  someIRExpression,
   TypeInfo,
   UnaryOpExpression,
   UnknownEffectExpression,
@@ -206,6 +208,7 @@ interface ParserState {
 interface ParsedConditionalBranch extends ParserState {
   effects: IRExpression[];
   value?: IRExpression;
+  statements: IRExpression[];
   retainedValues: number;
   wroteFlags: boolean;
 }
@@ -710,7 +713,17 @@ export class EsilParser {
         const hasValues = thenBranch.value !== undefined ||
           elseBranch.value !== undefined;
 
-        if (hasEffects && hasValues && thenBranch.value && elseBranch.value) {
+        // Flag writes are not effects by default, but dropping only the
+        // conditional one would leave the flag always clear.
+        const bit = hasValues || elseBranch.statements.length
+          ? undefined
+          : this.conditionalBit(stack.at(-1), cond, thenBranch.statements);
+        if (bit) {
+          stack.pop();
+          stack.push(bit);
+        } else if (
+          hasEffects && hasValues && thenBranch.value && elseBranch.value
+        ) {
           // Computed values were frozen by capturePendingValues before
           // conflicting writes. Bind the selected result inside each arm,
           // without testing the (possibly overwritten) guard a second time.
@@ -1867,7 +1880,40 @@ export class EsilParser {
       value: values[retainedValues],
       retainedValues,
       wroteFlags: stack.some((expr) => this.expressionWritesFlags(expr)),
+      statements: stack.filter((expr) => this.isStatement(expr)),
     };
+  }
+
+  /** `0,cf,:=,cond,?{,1,cf,:=,}` (x86 `bt`) computes one bit: `cond != 0`. */
+  private conditionalBit(
+    clear: IRExpression | undefined,
+    cond: IRExpression,
+    effects: readonly IRExpression[],
+  ): AssignExpression | undefined {
+    const writes = (expr: IRExpression | undefined, value: bigint) =>
+      expr instanceof AssignExpression &&
+        expr.dst instanceof RegisterExpression &&
+        expr.dst.register.size === 1 &&
+        expr.src instanceof ConstantExpression &&
+        exactInteger(expr.src.constant.value) === value
+        ? expr.dst
+        : undefined;
+    const flag = writes(clear, 0n);
+    if (
+      !flag || effects.length !== 1 ||
+      writes(effects[0], 1n)?.register.name !== flag.register.name ||
+      someIRExpression(cond, (expr) =>
+        expr instanceof RegisterExpression &&
+        expr.register.name === flag.register.name)
+    ) return;
+    return new AssignExpression(
+      flag,
+      this.integerBinary(
+        BinaryOperator.Ne,
+        cond,
+        new ConstantExpression(new IRConstant(0, 64)),
+      ),
+    );
   }
 
   /** Merge only branch-local parser state that agrees on every path. */

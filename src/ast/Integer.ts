@@ -8,6 +8,7 @@ import {
   ConstExpr,
   ExprNode,
 } from "./HighLevelAST.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/Operands.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 
@@ -26,6 +27,21 @@ export function truncateInteger(value: ExprNode, bits: number): ExprNode {
     value instanceof ConstExpr && typeof value.value !== "string" &&
     BigInt(value.value) >= 0n && BigInt(value.value) < (1n << BigInt(bits))
   ) return value;
+  // C has no one-bit integer. A comparison is already a single bit.
+  if (bits === 1) {
+    if (
+      value instanceof BinaryExpr &&
+      /^(?:==|!=|<=?|>=?|&&|\|\|)$/.test(String(value.op))
+    ) return value;
+    const low = new BinaryExpr(
+      value.addrRange,
+      BinaryOperator.And,
+      value,
+      new ConstExpr(value.addrRange, 1),
+    );
+    low.integer = integerSemantics(width);
+    return low;
+  }
   const type = TypeInfo.integer(bits, false);
   type.signed = false;
   const cast = new CastExpr(value.addrRange, type, value);

@@ -86,9 +86,10 @@ import { allocationSignature } from "../analysis/AllocationWrapper.ts";
 import { swiftNameFromMangled } from "../semantics/SwiftMangling.ts";
 import {
   addressOperand,
-  armFlagResult,
   ComparisonKind,
+  conditionCodeFact,
   conditionCodeToOperator,
+  flagResultRegister,
   isConditionalCompare,
   selectComparison,
   selectConditionCode,
@@ -1390,21 +1391,26 @@ export class InstructionMapper {
       }
       // MI/PL test the sign bit of the wrapped result, not the signed
       // ordering of the operands (which also depends on overflow).
-      const sign = code === "mi" || code === "pl";
-      const result = (sign || code === "eq" || code === "ne") &&
-        armFlagResult(prev);
+      const kind = conditionCodeFact(code)?.kind;
+      const sign = kind === "sign";
+      const result = (sign || kind === "zero") && flagResultRegister(prev);
       if (result) {
         const range: AddrRange = [prev.addr, inst.endAddr];
         const value = this.storedResult(result, range, true);
-        if (stale(value)) return;
-        const test = new BinaryExpr(
-          range,
-          conditionCodeToOperator(code)!,
-          value,
-          new ConstExpr(range, 0),
-        );
-        if (sign) test.integer = integerSemantics(result.size, true);
-        return test;
+        // Once the result is gone, only a rebuilt difference can tell.
+        if (!stale(value)) {
+          const test = new BinaryExpr(
+            range,
+            conditionCodeToOperator(code)!,
+            value,
+            new ConstExpr(range, 0),
+          );
+          if (sign) test.integer = integerSemantics(result.size, true);
+          return test;
+        }
+        if (selectComparison(prev, code)?.kind !== ComparisonKind.Subtract) {
+          return;
+        }
       }
       const cmp = selectComparison(prev, code);
       if (!cmp) {
@@ -1450,7 +1456,7 @@ export class InstructionMapper {
         if (
           cmp.kind === ComparisonKind.SignedZeroTest &&
           cmp.left instanceof IRRegister &&
-          /^(?:g|ge|l|le)$/.test(code)
+          /^(?:g|ge|l|le|s|ns)$/.test(code)
         ) {
           const range: AddrRange = [prev.addr, prev.endAddr];
           const test = new BinaryExpr(
@@ -2005,8 +2011,8 @@ export class InstructionMapper {
     if (fact) {
       const code = recovery.conditionCode(branch);
       const armResult = fact.cmpIdx < index &&
-        (code === "eq" || code === "ne") &&
-        armFlagResult(fact.cmp);
+        conditionCodeFact(code ?? "")?.kind === "zero" &&
+        flagResultRegister(fact.cmp);
       // Conditional chains validate each input at its producer.
       if (isConditionalCompare(fact.cmp)) return fact.condition;
       const producerStart = fact.cmpIdx;

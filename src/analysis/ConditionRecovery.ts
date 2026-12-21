@@ -248,6 +248,27 @@ function operandBits(op: IROperand): number | undefined {
 
 /** The flag producer fixes the comparison width independently of the
  * selected values and the eventual source parameter declarations. */
+/** The sign of the wrapped difference, not the order of the operands. */
+function signTest(
+  range: [number, number],
+  op: BinaryOperator,
+  operand: IROperand,
+  left: ExprNode,
+  right: ExprNode,
+): BinaryExpr | undefined {
+  const bits = operandBits(operand);
+  if (!bits || ![8, 16, 32, 64].includes(bits)) return;
+  let result = left;
+  if (!(right instanceof ConstExpr) || Number(right.value) !== 0) {
+    const difference = new BinaryExpr(range, BinaryOperator.Sub, left, right);
+    difference.integer = integerSemantics(bits);
+    result = difference;
+  }
+  const test = new BinaryExpr(range, op, result, new ConstExpr(range, 0));
+  test.integer = integerSemantics(bits, true);
+  return test;
+}
+
 export function integerComparison(
   range: [number, number],
   code: string,
@@ -256,8 +277,9 @@ export function integerComparison(
   right: ExprNode,
 ) {
   const fact = conditionCodeFact(code);
-  if (!fact || fact.kind === "sign") return;
+  if (!fact) return;
   const { op } = fact;
+  if (fact.kind === "sign") return signTest(range, op, operand, left, right);
   const bits = operandBits(operand);
   const signed = fact.kind === "signed";
   const test = new BinaryExpr(range, op, left, right);
@@ -536,6 +558,9 @@ export class ConditionRecovery {
 
     let left = this.mapOperandFn(operands[0]),
       right = this.mapOperandFn(operands[1]);
+    if (conditionCodeFact(code!)?.kind === "sign") {
+      return signTest(range, op, operands[0], left, right);
+    }
     // A spill load is a bit pattern. On x86 the jump chooses signed or
     // unsigned ordering, even if an earlier mov zero-extended that load.
     // The ESIL subtraction itself may have the host word width.

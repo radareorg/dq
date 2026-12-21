@@ -66,9 +66,13 @@ function reg(name: string): IRRegister {
       generator.generateExpression(test, 0) === `((${type})a > (${type})b)`,
     );
   }
+  const sign = integerComparison([0, 4], "js", word, a, b)!;
   assert(
-    "sign alone cannot order subtraction operands",
-    !integerComparison([0, 4], "js", word, a, b),
+    "a sign test reads the wrapped difference, not the operand order",
+    sign.op === "<" && sign.integer?.signed === true &&
+      sign.left instanceof BinaryExpr && sign.left.op === "-" &&
+      sign.left.integer?.bits === 32 &&
+      (sign.right as ConstExpr).value === 0,
   );
   const min = integerComparison(
     [0, 4],

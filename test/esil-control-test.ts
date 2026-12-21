@@ -5,6 +5,14 @@ import {
 } from "../src/ir/IR.ts";
 
 const p = new EsilParser(new Map([["cf", 1]]), "pc", true);
+// x86 `bt`: the flag must keep its conditional half, with or without flags.
+for (const keepFlags of [false, true]) {
+  const lift = new EsilParser(new Map([["cf", 1]]), "pc", keepFlags)
+    .liftAll("0,cf,:=,a,b,&,?{,1,cf,:=,}");
+  if (!lift.complete || lift.effects.join("; ") !== "cf = ((b & a) != 0)") {
+    throw Error("conditional flag: " + lift.effects);
+  }
+}
 for (
   const [esil, expected] of [
     ["1,a,=,BREAK,2,b,=,0,1,TRAP", "a = 1"],
