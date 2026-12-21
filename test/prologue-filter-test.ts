@@ -1085,6 +1085,27 @@ const primaryStatements = [
   primaryConsumer,
 ];
 const resultFilter = new PrologueEpilogueFilter(multiReturnArch);
+for (const reg of ["x1", "w0"]) {
+  const call = new CallExpr([0, 4], "f", []);
+  call.returnStorage = "x0";
+  const ret = new ReturnNode([8, 12]);
+  const body = [
+    new ExprStmtNode([0, 4], call),
+    new AssignmentNode(
+      [4, 8],
+      new VarRefExpr([4, 8], reg),
+      new ConstExpr([4, 8], 1),
+    ),
+    ret,
+  ];
+  resultFilter.forwardFrameResult(body, "x0");
+  assert(
+    "custom epilogue keeps only live call results across " + reg,
+    reg === "x1"
+      ? body[0] instanceof AssignmentNode && ret.expr?.toString() === "x0"
+      : !ret.expr,
+  );
+}
 resultFilter.foldCallResultsIntoAssignments(primaryStatements);
 assert(
   "secondary return-slot writes do not clobber a scalar R0 result",

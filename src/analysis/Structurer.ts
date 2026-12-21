@@ -684,6 +684,16 @@ export class Structurer {
     );
     this.trace("removeDeadFlagAssignments", fnNode.body.statements);
 
+    if (
+      customFrame && irf.attributes.naked && !hasKnownReturnType &&
+      !irf.attributes.interrupt && blocks.length === 1 &&
+      this.currentInsts.at(-1)?.sourceReturn === undefined
+    ) {
+      this.prologueFilter.forwardFrameResult(
+        fnNode.body.statements,
+        this.currentFunctionReturnStorage,
+      );
+    }
     // Ensure local declarations exist
     const parameterNames = new Set(sig.parameters.map((param) => param.name));
     const declareLocals = (body: AstNode[], refs?: ReadonlySet<string>) =>

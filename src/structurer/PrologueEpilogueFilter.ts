@@ -1374,6 +1374,21 @@ export class PrologueEpilogueFilter {
     );
   }
 
+  /** Preserve a forwarded result at its call site, before restoring a custom frame. */
+  forwardFrameResult(stmts: AstNode[], storage?: string): void {
+    const ret = stmts.at(-1);
+    if (!storage || !(ret instanceof ReturnNode) || ret.expr) return;
+    const producer = this.findPriorCall(stmts, stmts.length - 1);
+    const call = producer?.call;
+    if (
+      !producer || !call?.returnStorage || call.doesNotReturn ||
+      call.typeInfo?.name === "void" ||
+      !this.arch.sameRegister(call.returnStorage, storage)
+    ) return;
+    this.anchorCallResult(stmts, producer.index, call);
+    ret.expr = new VarRefExpr(ret.addrRange, call.returnStorage, call.typeInfo);
+  }
+
   private findPriorCall(
     stmts: AstNode[],
     idx: number,

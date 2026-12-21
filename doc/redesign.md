@@ -4169,3 +4169,11 @@ a speedup. Mixed-width select proofs remain outside the checked subset.
 Use the same call eligibility check for arguments, conditions and returns.
 A guarded, already materialized or nonreturning producer cannot become a
 fresh unconditional call. The cset and callsite regressions passed.
+
+### P0 · Preserve a forwarded result across a custom epilogue
+
+For a single naked block with an unknown return type and explicit ABI
+result storage, keep the call before frame restoration and return the
+live register. An intervening alias write prevents forwarding. The
+existing SPARC binary now calls delay_sparc_identity(12) once, restores
+o7 and sp, then returns o0.
