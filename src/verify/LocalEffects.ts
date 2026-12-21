@@ -1,0 +1,133 @@
+import { pageAddress } from "./AArch64.ts";
+import { armArithmetic, integerTerm, operations } from "./IntegerIR.ts";
+import { bv, inputs, view } from "./Machine.ts";
+
+export const registers = [...inputs, "sp"];
+const alias = (s: string) => s === "fp" ? "x29" : s === "lr" ? "x30" : s;
+function requireForm(ok: boolean) {
+  if (!ok) throw Error("unsupported ESIL effect or destination");
+}
+
+function operand(s: string): string {
+  if (/^(0x[0-9a-f]{1,16}|-?[0-9]{1,20})$/i.test(s)) return bv(BigInt(s), 64);
+  if (s === "xzr" || s === "wzr") return bv(0, 64);
+  if (registers.includes(s)) return s;
+  if (/^w([0-9]|[12][0-9]|30)$/.test(s)) {
+    return `((_ zero_extend 32) ${view("x" + s.slice(1), 32)})`;
+  }
+  throw Error("unsupported ESIL operand");
+}
+
+// ESIL pops the left operand first. Only these modular operators commute
+// with truncating to the low word at the final assignment.
+function expression(tokens: string[]) {
+  const stack: string[] = [];
+  for (const t of tokens) {
+    const op = operations.get(t);
+    if (!op) stack.push(operand(t));
+    else {
+      requireForm(stack.length >= 2);
+      stack.push(`(${op} ${stack.pop()} ${stack.pop()})`);
+    }
+  }
+  requireForm(stack.length === 1);
+  return stack[0];
+}
+
+function destination(tokens: string[], rd: number, bits: number) {
+  const dst = bits === 64 ? registers[rd] : "w" + rd;
+  if (bits === 32) {
+    requireForm(
+      rd !== 31 && tokens.splice(-3).join(",") === dst + ",x" + rd + ",=",
+    );
+  }
+  requireForm(tokens.splice(-2).join(",") === dst + ",=");
+}
+
+export interface Effect {
+  kind: "register" | "load" | "store" | "branch" | "call" | "return";
+  equal: string;
+  jump?: number;
+  fail?: number;
+}
+
+export function localEffect(word: number, pc: number, esil: string): Effect {
+  if (!esil || esil.length > 512) throw Error("missing or oversized ESIL");
+  const tokens = esil.split(",").map(alias);
+  const rd = word & 31, rn = (word >>> 5) & 31;
+  const bits = word >>> 31 ? 64 : 32;
+  const equal = (a: string, b: string) => `(= ${a} ${b})`;
+  const write = armArithmetic(word);
+  if (write || word >>> 31 && (word & 0x1f000000) === 0x10000000 && rd !== 31) {
+    if (write?.destination === null) throw Error("discarded register write");
+    destination(tokens, rd, bits);
+    return {
+      kind: "register",
+      equal: equal(
+        write ? integerTerm(write.value, registers) : pageAddress(word, pc),
+        view(expression(tokens), bits),
+      ),
+    };
+  }
+  // Compare a single memory event. tmp is ESIL scratch, not architectural state.
+  if ((word & 0x3f800000) === 0x39000000) {
+    const size = 1 << (word >>> 30), load = !!(word & 0x400000);
+    const address = `(bvadd ${registers[rn]} ${
+      bv(((word >>> 10) & 4095) * size, 64)
+    })`;
+    if (load) {
+      requireForm(rd !== 31);
+      destination(tokens, rd, size === 8 ? 64 : 32);
+    }
+    requireForm(
+      tokens.splice(-4).join(",") === `DUP,tmp,=,${load ? "" : "="}[${size}]`,
+    );
+    const value = load ? undefined : operand(tokens.shift() ?? "");
+    const same = equal(address, expression(tokens));
+    if (!value) return { kind: "load", equal: same };
+    const source = rd === 31 ? bv(0, 64) : registers[rd];
+    return {
+      kind: "store",
+      equal: `(and ${same} ${
+        equal(view(source, size * 8), view(value, size * 8))
+      })`,
+    };
+  }
+  if (word === 0xd65f03c0) {
+    requireForm(tokens.join(",") === "x30,pc,:=");
+    return { kind: "return", equal: "true" };
+  }
+  if ((word & 0x7c000000) === 0x14000000) {
+    const jump = pc + ((word << 6) >> 4);
+    const call = !!(word >>> 31);
+    if (call) requireForm(tokens.splice(0, 3).join(",") === "pc,x30,:=");
+    requireForm(tokens.length === 3 && tokens.slice(1).join(",") === "pc,:=");
+    return {
+      kind: call ? "call" : "branch",
+      jump,
+      equal: equal(bv(jump, 64), operand(tokens[0])),
+    };
+  }
+  if ((word & 0x7e000000) === 0x34000000) {
+    const jump = pc + ((word << 8) >> 11);
+    const nonzero = !!(word & 0x1000000);
+    const source = operand(tokens.shift() ?? "");
+    if (!nonzero) requireForm(tokens.shift() === "!");
+    requireForm(
+      tokens.length === 5 && tokens[0] === "?{" &&
+        tokens.slice(2).join(",") === "pc,:=,}",
+    );
+    const expected = rd === 31 ? bv(0, bits) : view(registers[rd], bits);
+    const predicate = equal(
+      equal(source, bv(0, 64)),
+      equal(expected, bv(0, bits)),
+    );
+    return {
+      kind: "branch",
+      jump,
+      fail: pc + 4,
+      equal: `(and ${predicate} ${equal(bv(jump, 64), operand(tokens[1]))})`,
+    };
+  }
+  throw Error("unsupported instruction");
+}

@@ -1,0 +1,125 @@
+import type { FunctionCFG } from "../r2/RadareInterface.ts";
+import { instructions } from "./Machine.ts";
+import { type Effect, localEffect, registers } from "./LocalEffects.ts";
+
+type Status = "PROVED" | "REFUTED" | "INCONCLUSIVE" | "PARTIAL";
+interface Step {
+  addr: number;
+  opcode: string;
+  kind?: Effect["kind"];
+  status: Status;
+  reason?: string;
+}
+function status(items: { status: Status }[]): Status {
+  if (items.some((i) => i.status === "REFUTED")) return "REFUTED";
+  if (items.length && items.every((i) => i.status === "PROVED")) {
+    return "PROVED";
+  }
+  return items.some((i) => i.status === "PROVED" || i.status === "PARTIAL")
+    ? "PARTIAL"
+    : "INCONCLUSIVE";
+}
+
+const header = [
+  "(set-logic QF_BV)",
+  ...registers.map((r) => `(declare-const ${r} (_ BitVec 64))`),
+].join("\n");
+
+// All steps quantify over arbitrary incoming state. Sharing inputs in a
+// disjunction of mismatches preserves validity of every individual equality.
+function check(batch: [Step, string][], solve: (query: string) => string) {
+  if (!batch.length) return;
+  const claims = batch.map(([, eq]) => eq);
+  const all = claims.length === 1
+    ? claims[0]
+    : "(and " + claims.join(" ") + ")";
+  let result;
+  try {
+    result =
+      JSON.parse(solve(header + "\n(assert (not " + all + "))\n(check-sat)"))
+        .status;
+    if (result !== "sat" && result !== "unsat") {
+      throw Error("solver returned unknown");
+    }
+  } catch (e) {
+    for (const [step] of batch) step.reason = String(e);
+    return;
+  }
+  if (result === "unsat") {
+    for (const [step] of batch) step.status = "PROVED";
+  } else if (batch.length === 1) {
+    batch[0][0].status = "REFUTED";
+    batch[0][0].reason = "byte and ESIL effects differ";
+  } else {
+    const mid = batch.length >> 1;
+    check(batch.slice(0, mid), solve);
+    check(batch.slice(mid), solve);
+  }
+}
+
+export function regions(
+  fn: FunctionCFG & { addr: number; name: string },
+  solve: (query: string) => string,
+  seek?: number,
+) {
+  const selected = fn.blocks.filter((b) =>
+    seek === undefined ||
+    b.ops.some((op) => seek >= op.addr && seek < op.addr + 4)
+  );
+  if (!selected.length || seek !== undefined && selected.length !== 1) {
+    throw Error("no unique analyzed block at seek");
+  }
+  const code = instructions({ blocks: selected });
+  const batch: [Step, string][] = [];
+  const pending = selected.map((b) => {
+    if (
+      !b.ops.length || b.size !== 4 * b.ops.length ||
+      b.ops.some((op, i) => op.addr !== b.addr + i * 4)
+    ) throw Error("incomplete block at " + b.addr);
+    const steps = b.ops.map((op, i) => {
+      const step: Step = {
+        addr: op.addr,
+        opcode: op.opcode ?? "?",
+        status: "INCONCLUSIVE",
+      };
+      try {
+        const effect = localEffect(code.get(op.addr)!, op.addr, op.esil ?? "");
+        step.kind = effect.kind;
+        const last = i === b.ops.length - 1;
+        if (effect.kind === "branch" || effect.kind === "return") {
+          if (!last || effect.jump !== b.jump || effect.fail !== b.fail) {
+            throw Error("inconsistent CFG transfer");
+          }
+        } else if (last && (b.fail !== undefined || b.jump !== op.addr + 4)) {
+          throw Error("unconfirmed CFG fallthrough");
+        }
+        batch.push([step, effect.equal]);
+      } catch (e) {
+        step.reason = e instanceof Error ? e.message : String(e);
+      }
+      return step;
+    });
+    return { addr: b.addr, steps };
+  });
+  for (let i = 0; i < batch.length; i += 48) {
+    check(batch.slice(i, i + 48), solve);
+  }
+  const blocks = pending.map((b) => ({ ...b, status: status(b.steps) }));
+  const steps = blocks.flatMap((b) => b.steps);
+  const count = (items: { status: Status }[]) =>
+    items.filter((s) => s.status === "PROVED").length;
+  const edges = steps.filter((s) =>
+    s.kind === "branch" || s.kind === "call" || s.kind === "return"
+  );
+  return {
+    scope: "AArch64 local byte/ESIL effects",
+    name: fn.name,
+    addr: fn.addr,
+    status: status(steps),
+    proved: count(steps),
+    total: steps.length,
+    completeBlocks: count(blocks),
+    transfers: count(edges),
+    blocks,
+  };
+}
