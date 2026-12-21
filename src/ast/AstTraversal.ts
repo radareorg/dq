@@ -530,6 +530,7 @@ function collectReads(
   add: (node: VarRefExpr) => void,
   reset: () => void,
   visitCall?: (call: CallExpr) => void,
+  scope: "all" | "statement" = "all",
 ): void {
   let tupleTargets: Set<object> | undefined;
   const read = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
@@ -540,16 +541,21 @@ function collectReads(
       !(parent && tupleTargets?.has(parent))
     ) add(node);
   };
-  walkAst(root, (node, parent, key) => {
-    if (node instanceof TupleAssignmentNode) {
-      (tupleTargets ??= new Set()).add(node.targets);
-    } else if (node instanceof CallExpr) visitCall?.(node);
-    else read(node, parent, key);
-  });
+  walkAst(
+    root,
+    (node, parent, key) => {
+      if (node instanceof TupleAssignmentNode) {
+        (tupleTargets ??= new Set()).add(node.targets);
+      } else if (node instanceof CallExpr) visitCall?.(node);
+      else read(node, parent, key);
+    },
+    "pre",
+    scope,
+  );
   if (tupleTargets) {
     // A shared array can appear before the tuple that identifies it as targets.
     reset();
-    walkAst(root, read);
+    walkAst(root, read, "pre", scope);
   }
 }
 
@@ -585,6 +591,7 @@ export function variableReadNames(
 export function machineReads(
   root: AstNode | readonly AstNode[] | undefined,
   arch: ArchModel,
+  scope: "all" | "statement" = "all",
 ): string[] {
   const reads: string[] = [];
   let implicit: string[] | undefined;
@@ -603,7 +610,7 @@ export function machineReads(
         }
       }
     }
-  });
+  }, scope);
   return implicit ? reads.concat(implicit) : reads;
 }
 

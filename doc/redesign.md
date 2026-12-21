@@ -3795,3 +3795,10 @@ Use the statement-list visitor for nested address cleanup and trailing
 returns, including catch clauses. Share direct write recognition across
 spills, instrumentation and write-only removal. Indirect stores never
 qualify as plain register copies.
+
+### P2 · Consolidate reads before overwrite
+
+Count result and copy uses with the same alias scan. The shared machine
+read traversal now supports statement scope, including selectors and
+case guards without revisiting their bodies. Reuse direct writes for
+hoisted initializer cleanup.

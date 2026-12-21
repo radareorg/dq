@@ -882,7 +882,14 @@ export class PrologueEpilogueFilter {
           assignment && targetName && valueName && aliases.has(valueName) &&
           this.arch.isRegister(targetName)
         ) {
-          if (this.readCountBeforeOverwrite(stmts, j + 1, targetName) > 1) {
+          if (
+            this.aliasReadCount(
+              stmts,
+              j + 1,
+              this.arch.aliasesOf(targetName),
+              false,
+            ) > 1
+          ) {
             assignment.value = call;
             folded = true;
             break;
@@ -1382,35 +1389,6 @@ export class PrologueEpilogueFilter {
     return new Set(storage ? this.arch.returnStorageAliases(storage) : []);
   }
 
-  private readCountBeforeOverwrite(
-    stmts: AstNode[],
-    start: number,
-    name: string,
-  ): number {
-    const aliases = this.arch.aliasesOf(name);
-    let reads = 0;
-    for (let index = start; index < stmts.length; index++) {
-      const stmt = stmts[index];
-      if (containsObservableEffect(stmt) || this.isControlBoundary(stmt)) break;
-      reads += this.countAliasReads(stmt, aliases);
-      const target = stmt instanceof AssignmentNode &&
-          stmt.target instanceof VarRefExpr
-        ? stmt.target.name
-        : stmt instanceof VariableDeclNode
-        ? stmt.name
-        : undefined;
-      if (
-        target &&
-        Array.from(aliases).some((alias) =>
-          this.arch.sameRegister(alias, target)
-        )
-      ) {
-        break;
-      }
-    }
-    return reads;
-  }
-
   private countAliasReads(
     node: AstNode | undefined,
     aliases: Set<string>,
@@ -1422,37 +1400,26 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     start: number,
     aliases: Set<string>,
+    includeFirstEffect = true,
   ): number {
     let reads = 0;
     for (let index = start; index < stmts.length; index++) {
       const stmt = stmts[index];
-      if (index > start && this.isJoinTarget(stmt)) {
+      if (includeFirstEffect && index > start && this.isJoinTarget(stmt)) {
         // Reads past a join see this definition too; never fold into one.
         const live = this.continuationReads(stmts, new Set(), index);
         if ([...aliases].some((alias) => live.has(alias))) reads++;
         break;
       }
       if (
-        index > start &&
+        (!includeFirstEffect || index > start) &&
         (containsObservableEffect(stmt) || this.isControlBoundary(stmt))
       ) {
         break;
       }
       reads += this.countAliasReads(stmt, aliases);
-      const target = stmt instanceof AssignmentNode &&
-          stmt.target instanceof VarRefExpr
-        ? stmt.target.name
-        : stmt instanceof VariableDeclNode
-        ? stmt.name
-        : undefined;
-      if (
-        target &&
-        Array.from(aliases).some((alias) =>
-          this.arch.sameRegister(alias, target)
-        )
-      ) {
-        break;
-      }
+      const target = variableWrite(stmt)?.name;
+      if (target && this.writesAnyName(target, aliases)) break;
     }
     return reads;
   }
@@ -2360,49 +2327,20 @@ export class PrologueEpilogueFilter {
     }
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
-      const isDecl = stmt.kind === AstKind.VariableDecl;
-      const isAssign = stmt.kind === AstKind.Assignment;
-      const target = variableWrite(stmt)?.name;
-      const value = isDecl
-        ? (stmt as VariableDeclNode).initializer
-        : isAssign
-        ? (stmt as AssignmentNode).value
-        : undefined;
-      const markDefined = () => {
-        if (!target) return;
-        for (
-          const alias of this.arch.isRegister(target)
-            ? this.arch.aliasesOf(target)
-            : [target]
-        ) {
-          defined.add(alias);
-        }
-      };
-
-      const storeThroughPointer = isAssign &&
-        (stmt as AssignmentNode).target.kind !== AstKind.VarRef;
+      const write = variableWrite(stmt);
+      if (!write?.value) continue;
+      const { name, value } = write;
       if (
-        !target || !value || storeThroughPointer ||
-        this.arch.isRead(target, reads) ||
-        containsObservableEffect(value)
+        !this.arch.isRead(name, reads) && !containsObservableEffect(value) &&
+        machineReads(value, this.arch).some((n) =>
+          n !== name && this.arch.isRegister(n) &&
+          !defined.has(n) && !this.arch.isPrologueOrSpecialRegister(n)
+        )
       ) {
-        if (value !== undefined) markDefined();
+        stmts.splice(i--, 1);
         continue;
       }
-
-      const rnames = new Set<string>();
-      this.collectReadNames(value, rnames);
-      rnames.delete(target);
-      const usesUndefinedRegister = Array.from(rnames).some((n) =>
-        this.arch.isRegister(n) && !defined.has(n) &&
-        !this.arch.isPrologueOrSpecialRegister(n)
-      );
-      if (usesUndefinedRegister) {
-        stmts.splice(i, 1);
-        i--;
-        continue;
-      }
-      markDefined();
+      this.addAlias(defined, name);
     }
   }
 
@@ -2416,46 +2354,16 @@ export class PrologueEpilogueFilter {
     const reads = new Set<string>();
     forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
-        if (stmt.kind === AstKind.Assignment) {
-          const a = stmt as AssignmentNode;
-          const self = this.assignmentTargetName(a);
-          const here = new Set<string>();
-          this.collectReadNames(a, here);
-          const consumesPriorTarget = containsObservableEffect(a.value);
-          for (const n of here) {
-            if (n !== self || consumesPriorTarget) reads.add(n);
-          }
-          continue;
+        const self = stmt instanceof AssignmentNode &&
+            !containsObservableEffect(stmt.value)
+          ? this.assignmentTargetName(stmt)
+          : undefined;
+        for (const name of machineReads(stmt, this.arch, "statement")) {
+          if (name !== self) reads.add(name);
         }
-        // Non-assignment statement reads count fully (but do not recurse
-        // into nested lists here — forEachStatementList already does).
-        const here = new Set<string>();
-        this.collectShallowReads(stmt, here);
-        for (const n of here) reads.add(n);
       }
     });
     return reads;
-  }
-
-  /** Reads of a statement, not descending into nested statement lists. */
-  private collectShallowReads(node: AstNode, out: Set<string>): void {
-    // forEachStatementList visits the bodies, but selectors and pattern
-    // guards are evaluated outside those lists.
-    if (node instanceof SwitchNode) {
-      this.collectReadNames(node.expr, out);
-      for (const arm of node.cases) {
-        this.collectReadNames(arm.whereCondition, out);
-      }
-    } else if (node instanceof LoopNode) {
-      this.collectReadNames(node.init, out);
-      this.collectReadNames(node.condition, out);
-      this.collectReadNames(node.iter, out);
-      this.collectReadNames(node.iterable, out);
-    } else if (node instanceof IfNode) {
-      this.collectReadNames(node.condition, out);
-    } else if (!(node instanceof TryNode)) {
-      this.collectReadNames(node, out);
-    }
   }
 
   /**
