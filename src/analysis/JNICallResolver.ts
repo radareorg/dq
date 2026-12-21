@@ -63,6 +63,10 @@ interface AddressKey {
  * definitions, so such candidates are left unresolved.
  */
 export class JNICallResolver {
+  private get arch() {
+    return this.ctx.callArgRecovery.archModel();
+  }
+
   constructor(private ctx: JNICallResolverContext) {}
 
   resolve(callInst: IRInstruction): string | undefined {
@@ -114,7 +118,7 @@ export class JNICallResolver {
     const interfaceKind = this.chooseInterfaceKind(root);
     if (!interfaceKind) return undefined;
 
-    const pointerBits = this.ctx.callArgRecovery.pointerSizeForRegister(
+    const pointerBits = this.arch.pointerSizeForRegister(
       tableRegister,
     ) * 8;
     return jniDispatchCallAtOffset(
@@ -128,9 +132,7 @@ export class JNICallResolver {
     const name = operandName(
       callInst.displayOperands?.[0] ?? callInst.operands[0],
     );
-    return name && this.ctx.callArgRecovery.archModel().isRegister(name)
-      ? name
-      : undefined;
+    return name && this.arch.isRegister(name) ? name : undefined;
   }
 
   /** Follow register-to-register copies until the defining memory load. */
@@ -199,7 +201,7 @@ export class JNICallResolver {
     const parameterIndex = functionParameterIndexForRegister(
       this.ctx.currentFunctionParams ?? [],
       register,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     if (parameterIndex < 0) return {};
     return {
@@ -218,7 +220,7 @@ export class JNICallResolver {
       this.ctx.currentInsts,
       beforeIdx,
       register,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
       { fallthrough: true },
     );
   }
@@ -232,11 +234,10 @@ export class JNICallResolver {
     register: string,
     beforeIdx: number,
   ) {
-    const recovery = this.ctx.callArgRecovery;
     if (
-      recovery.getArgumentIndex(register) >= 0 ||
-      recovery.isReturnRegister(register) ||
-      !recovery.isCalleeSavedRegister(register)
+      this.arch.argumentIndex(register) >= 0 ||
+      this.arch.isReturnRegister(register) ||
+      !this.arch.isCalleeSavedRegister(register)
     ) {
       return undefined;
     }
@@ -244,7 +245,7 @@ export class JNICallResolver {
       this.ctx.currentInsts,
       beforeIdx,
       register,
-      recovery.archModel(),
+      this.arch,
       { preserved: true },
     );
     return def?.src instanceof RegisterExpression ? def : undefined;
@@ -317,7 +318,7 @@ export class JNICallResolver {
     const ref = load.memref;
     if (!ref.base || ref.index) return undefined;
     return {
-      base: this.ctx.callArgRecovery.archModel().canonicalRegister(
+      base: this.arch.canonicalRegister(
         ref.base.name,
       ) ?? ref.base.name,
       offset: Number(ref.offset) || 0,
@@ -327,7 +328,7 @@ export class JNICallResolver {
   private expressionAddressKey(expr: IRExpression): AddressKey | undefined {
     if (expr instanceof RegisterExpression) {
       return {
-        base: this.ctx.callArgRecovery.archModel().canonicalRegister(
+        base: this.arch.canonicalRegister(
           expr.register.name,
         ) ?? expr.register.name,
         offset: 0,
@@ -382,7 +383,7 @@ export class JNICallResolver {
     const address = this.memoryAddressKey(load);
     if (
       !address || !load.memref.base ||
-      !this.ctx.callArgRecovery.archModel().isStackBase(load.memref.base.name)
+      !this.arch.isStackBase(load.memref.base.name)
     ) {
       return {};
     }

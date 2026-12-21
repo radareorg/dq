@@ -4301,3 +4301,10 @@ overlap. Use the existing storage relation for both arithmetic inputs
 and call arguments. An adjacent store preserves the load, while a
 partial overlap, unknown base or device read keeps the register live.
 Check operand-only stores and multi-effect packets as well.
+
+### P1 · Query architecture facts directly
+
+Remove the second register API from CallArgRecovery. Argument recovery
+owns argument placement, while the architecture model answers register,
+width, overlap and result-bank queries. Structuring, callsite and JNI
+consumers use the same model. Focused ABI and return checks passed.

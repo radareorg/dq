@@ -145,6 +145,10 @@ interface RecoveredArgs {
 }
 
 export class CallSiteAnalyzer {
+  private get arch() {
+    return this.ctx.callArgRecovery.archModel();
+  }
+
   private log = new Logger("CallSiteAnalyzer");
   private entryReads?: ReturnType<typeof visitEntryReads>;
   private writes?: ReturnType<typeof registerWriteIndex>;
@@ -159,7 +163,7 @@ export class CallSiteAnalyzer {
     this.entryReads = undefined;
     const writes = this.writes = registerWriteIndex(
       this.ctx.currentInsts,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     this.indirectTargetProbes.clear();
     this.facts = new Map<number, CallSiteFact>();
@@ -225,7 +229,7 @@ export class CallSiteAnalyzer {
       ) {
         const callableContext: CallableRecoveryContext = {
           ...this.ctx,
-          arch: this.ctx.callArgRecovery.archModel(),
+          arch: this.arch,
           fact,
           machineArgs: fact.args,
           mapExpr: (expression, at) =>
@@ -378,7 +382,7 @@ export class CallSiteAnalyzer {
     }
     | undefined {
     const target = this.callTargetName(call);
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     if (!target || !arch.isRegister(target)) return undefined;
     const callIndex = this.writes?.position(call) ??
       this.ctx.currentInsts.indexOf(call);
@@ -627,9 +631,9 @@ export class CallSiteAnalyzer {
     // BEFORE it (args are contiguous from x0), so truncate the scan there —
     // otherwise the loaded function pointer is mis-recovered as an extra arg.
     const target = this.callTargetName(callInst);
-    if (target && this.ctx.callArgRecovery.archModel().isRegister(target)) {
+    if (target && this.arch.isRegister(target)) {
       const ti = argRegNames.findIndex((r) =>
-        this.ctx.callArgRecovery.sameRegister(r, target)
+        this.arch.sameRegister(r, target)
       );
       if (ti >= 0) argRegNames = argRegNames.slice(0, ti);
     }
@@ -670,7 +674,7 @@ export class CallSiteAnalyzer {
     // arguments still occupy ordinary slots on a stack-varargs ABI.
     const format = formatCall(target);
     const registers = format &&
-      this.ctx.callArgRecovery.archModel().registerVarargs(callInst);
+      this.arch.registerVarargs(callInst);
     const cf = target ? coreFoundationCallInfo(target) : undefined;
     const variadic = format !== undefined || cf?.variadic || params?.variadic ||
       callInst.callSummary?.variadic;
@@ -776,7 +780,7 @@ export class CallSiteAnalyzer {
     recovered: RecoveredArgs,
   ): void {
     if (slots.some(({ slot }) => slot === FormatSlot.LongDouble)) return;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const generalValues = recovered.args;
     recovered.args = generalValues.slice(0, fixed);
     const widths = new Map<number, number>();
@@ -836,7 +840,7 @@ export class CallSiteAnalyzer {
    * pushes (allocation and runtime stubs) keep register recovery.
    */
   private recoverDartStackArgs(callIdx: number): RecoveredArgs | undefined {
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     if (!arch.isStackPointer("x15") || arch.isStackPointer("sp")) return;
     if (!this.ctx.r2?.isDartSnapshot?.()) return;
     const insts = this.ctx.currentInsts;
@@ -1005,7 +1009,7 @@ export class CallSiteAnalyzer {
             chased,
             this.ctx.currentInsts,
             callIdx,
-            this.ctx.callArgRecovery.archModel(),
+            this.arch,
           )
         ) {
           const mapped = this.mapArgExpr(chased);
@@ -1138,7 +1142,7 @@ export class CallSiteAnalyzer {
     // keeping the existing two-slot scan bound rather than interpreting
     // unrelated arithmetic in later argument registers as extra arguments.
     const indirectEntryArity = !arity && probeArgs === 2 &&
-        recovery.archModel().isRegister(target) &&
+        this.arch.isRegister(target) &&
         recovery.getFoundRegister(found, argRegNames[1]) &&
         !recovery.getFoundRegister(found, argRegNames[0]) &&
         this.isStraightLineEntryPrefix(callIdx)
@@ -1309,7 +1313,7 @@ export class CallSiteAnalyzer {
     provenance: CallSiteProvenance[],
   ): void {
     const recovery = this.ctx.callArgRecovery;
-    const arch = recovery.archModel();
+    const arch = this.arch;
     const addr = this.ctx.currentInsts[callIdx].addr;
     for (const register of requiredRegisters) {
       if (recovery.getFoundRegister(found, register)) continue;
@@ -1355,26 +1359,25 @@ export class CallSiteAnalyzer {
   ): void {
     const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
     if (!snapshot) return;
-    const recovery = this.ctx.callArgRecovery;
     for (const [register, arg] of found) {
       if (
         !(arg instanceof VarRefExpr) ||
-        !recovery.sameRegister(arg.name, register)
+        !this.arch.sameRegister(arg.name, register)
       ) continue;
       const value = this.snapshotRegisterValue(snapshot.regs, register);
       if (!(value instanceof RegisterExpression) || !value.register.entry) {
         continue;
       }
-      const width = recovery.archModel().registerBitWidth(register);
+      const width = this.arch.registerBitWidth(register);
       if (
-        !recovery.sameRegister(value.register.name, register) &&
+        !this.arch.sameRegister(value.register.name, register) &&
         (!width ||
-          recovery.archModel().registerBitWidth(value.register.name) !== width)
+          this.arch.registerBitWidth(value.register.name) !== width)
       ) continue;
       const mapped = this.mapArgExpr(value);
       if (
         !(mapped instanceof VarRefExpr) ||
-        recovery.archModel().isRegister(mapped.name)
+        this.arch.isRegister(mapped.name)
       ) continue;
       found.set(register, mapped);
       if (!provenance.includes("entry-parameter")) {
@@ -1398,7 +1401,7 @@ export class CallSiteAnalyzer {
       ? undefined
       : this.ctx.basicBlocks?.get(start);
     if (!block || block.predecessors.size !== 1) return false;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const first = args[0];
     const bits = arch.stackSlotSize() * 8;
     if (arch.registerBitWidth(first) !== bits) return false;
@@ -1484,7 +1487,7 @@ export class CallSiteAnalyzer {
 
   private variadicOnStack(call: IRInstruction): boolean | undefined {
     return call.callSummary?.variadicOnStack ??
-      (this.ctx.callArgRecovery.archModel().registerVarargs(call)
+      (this.arch.registerVarargs(call)
         ? false
         : this.ctx.r2?.variadicOnStack?.());
   }
@@ -1528,7 +1531,7 @@ export class CallSiteAnalyzer {
         arg = arg.operand;
       }
       return arg instanceof VarRefExpr &&
-        this.ctx.callArgRecovery.archModel().isRegister(arg.name) &&
+        this.arch.isRegister(arg.name) &&
         !this.ctx.currentFunctionParams?.some((param) =>
           param.name === arg.name
         );
@@ -1553,7 +1556,7 @@ export class CallSiteAnalyzer {
     } = this.ctx;
     const aggregates = callArgRecovery.recompile?.stackObjects;
     if (!aggregates?.size && !pointerArgument) return;
-    const arch = callArgRecovery.archModel();
+    const arch = this.arch;
     const start = instructionBlocks?.get(insts[index].addr);
     if (start === undefined) return;
     for (
@@ -1639,7 +1642,7 @@ export class CallSiteAnalyzer {
         if (
           copy instanceof RegisterExpression && !copy.register.entry &&
           copy.register.size ===
-            this.ctx.callArgRecovery.archModel().registerBitWidth(reg) &&
+            this.arch.registerBitWidth(reg) &&
           this.snapshotRegisterValue(snapshot.regs, copy.register.name) === expr
         ) {
           args.push(this.ctx.exprMapper.mapOperand(copy.register));
@@ -1658,7 +1661,7 @@ export class CallSiteAnalyzer {
           chased,
           this.ctx.currentInsts,
           callIdx,
-          this.ctx.callArgRecovery.archModel(),
+          this.arch,
         )
       ) break;
 
@@ -1708,14 +1711,14 @@ export class CallSiteAnalyzer {
     regs: Map<string, IRExpression | null>,
     wanted: string,
   ): IRExpression | undefined {
-    return this.ctx.callArgRecovery.archModel().registerValue(regs, wanted);
+    return this.arch.registerValue(regs, wanted);
   }
 
   private recoverSnapshotStackArgs(
     snapshot: CallSiteSnapshot,
   ): RecoveredArgs {
     const args: ExprNode[] = [];
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const slotSize = arch.stackSlotSize();
     const stores = snapshotWords(
       snapshot,
@@ -1769,7 +1772,7 @@ export class CallSiteAnalyzer {
     recovered: RecoveredArgs,
   ): boolean {
     const found = this.varargSpills(callIdx);
-    const stride = this.ctx.callArgRecovery.archModel().stackSlotSize();
+    const stride = this.arch.stackSlotSize();
     for (let offset = 0;; offset += stride) {
       const spill = found.get(offset);
       if (!spill) return offset !== 0;
@@ -1786,7 +1789,7 @@ export class CallSiteAnalyzer {
     const found = new Map<number, VarargSpill>();
     const recovery = this.ctx.callArgRecovery;
     const slots = new OutgoingStackSlots(
-      recovery.archModel(),
+      this.arch,
       recovery.retainedStackEffects,
     );
     const block = this.ctx.instructionBlocks?.get(
@@ -1824,7 +1827,7 @@ export class CallSiteAnalyzer {
         if (
           this.ctx.callArgRecovery.recompile && arg instanceof VarRefExpr &&
           e.src instanceof RegisterExpression &&
-          this.ctx.callArgRecovery.sameRegister(
+          this.arch.sameRegister(
             arg.name,
             e.src.register.name,
           ) &&
@@ -1875,7 +1878,7 @@ export class CallSiteAnalyzer {
       for (let i = def.idx + 1; i < call; i++) {
         const store = stackStoreSlotFromInstruction(
           currentInsts[i],
-          this.ctx.callArgRecovery.archModel(),
+          this.arch,
         );
         if (store && localVarMap.getSlot(store) === name) return;
       }
@@ -1925,7 +1928,7 @@ export class CallSiteAnalyzer {
     try {
       const count = countedStackVarargs(
         r2.getFunctionCFG(target),
-        this.ctx.callArgRecovery.archModel().stackSlotSize(),
+        this.arch.stackSlotSize(),
       );
       if (count !== recovered.args.length) return;
       recovered.args.unshift(new ConstExpr([call.addr, call.endAddr], count));
@@ -1940,7 +1943,7 @@ export class CallSiteAnalyzer {
     beforeIdx: number,
   ): IRRegister | undefined {
     // Each copy moves strictly backwards, even when a register is reused.
-    while (!this.ctx.callArgRecovery.isStackPointer(register.name)) {
+    while (!this.arch.isStackPointer(register.name)) {
       const def = this.previousRegisterDefinition(
         register.name,
         beforeIdx,
@@ -1967,7 +1970,7 @@ export class CallSiteAnalyzer {
     src: IRExpression,
   ): boolean {
     if (!(src instanceof RegisterExpression)) return false;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const regName = src.register.name;
     const baseName = memref.base?.name;
 
@@ -1993,7 +1996,7 @@ export class CallSiteAnalyzer {
   /** True when the stored value is a frame register (SP/FP/LR/PC role). */
   private isFrameRegisterValue(src: IRExpression): boolean {
     if (!(src instanceof RegisterExpression)) return false;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const name = src.register.name;
     return arch.isStackBase(name) || arch.isLinkRegister(name) ||
       arch.isProgramCounter(name);
@@ -2006,7 +2009,7 @@ export class CallSiteAnalyzer {
   ): ExprNode | undefined {
     const slot = stackSlotFromMemoryRef(
       memref,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     const name = slot ? this.ctx.localVarMap.getSlot(slot) : undefined;
     if (name && this.ctx.consumedInstAddrs?.has(store.addr)) {
@@ -2057,7 +2060,7 @@ export class CallSiteAnalyzer {
     }
     if (inst.callTarget) return name;
     if (
-      this.ctx.callArgRecovery.archModel().isRegister(name) &&
+      this.arch.isRegister(name) &&
       !this.indirectTargetProbes.has(inst)
     ) {
       this.indirectTargetProbes.add(inst);
@@ -2108,7 +2111,7 @@ export class CallSiteAnalyzer {
       }
       if (offset !== undefined || !(src instanceof MemoryExpression)) return;
       const ref = src.memref;
-      if (stackSlotFromMemoryRef(ref, this.ctx.callArgRecovery.archModel())) {
+      if (stackSlotFromMemoryRef(ref, this.arch)) {
         def = this.previousStackStore(ref, idx);
       } else {
         if (!ref.base || ref.index) return;
@@ -2130,13 +2133,13 @@ export class CallSiteAnalyzer {
       this.ctx.currentInsts,
       beforeIdx,
       register,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
       { stopAtStackWrite },
     );
   }
 
   private previousStackStore(wanted: IRMemoryRef, beforeIdx: number) {
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const insts = this.ctx.currentInsts;
     const blocks = this.ctx.instructionBlocks;
     const block = blocks?.get(insts[beforeIdx]?.addr);
@@ -2211,7 +2214,7 @@ export class CallSiteAnalyzer {
       const select = recoverSelect(
         this.ctx.currentInsts,
         j,
-        this.ctx.callArgRecovery.archModel(),
+        this.arch,
         (expr: IRExpression) => this.ctx.exprMapper.mapExpr(expr),
         (op) =>
           this.ctx.exprMapper.mapConditionOperand(
@@ -2255,11 +2258,11 @@ export class CallSiteAnalyzer {
       if (
         !(next instanceof AssignExpression) ||
         !(next.dst instanceof RegisterExpression) ||
-        !this.ctx.callArgRecovery.sameRegister(next.dst.register.name, name)
+        !this.arch.sameRegister(next.dst.register.name, name)
       ) return;
       const matches = recovered.args.filter((arg) =>
         arg instanceof VarRefExpr &&
-        this.ctx.callArgRecovery.sameRegister(arg.name, name)
+        this.arch.sameRegister(arg.name, name)
       );
       if (matches.length !== 1) return;
       const slot = recovered.args.indexOf(matches[0]);
@@ -2300,8 +2303,8 @@ export class CallSiteAnalyzer {
     ) return false;
     const storage = inst.callStorage?.returnRegister;
     return storage
-      ? this.ctx.callArgRecovery.sameRegister(storage, register)
-      : this.ctx.callArgRecovery.isPrimaryReturnRegister(register);
+      ? this.arch.sameRegister(storage, register)
+      : this.arch.isPrimaryReturnRegister(register);
   }
 
   private callResult(producer: IRInstruction): CallExpr {
@@ -2326,7 +2329,7 @@ export class CallSiteAnalyzer {
       // register struct returns), so a spurious x3 leftover arg must not be
       // mistaken for a call result — doing so consumes (deletes) the preceding
       // call, e.g. dropping `snprintf(...)` before a `puts(buf)`.
-      if (!this.ctx.callArgRecovery.archModel().isRegister(arg.name)) continue;
+      if (!this.arch.isRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
       if (!prevCall || prevCall.shared) continue;
       args[index] = this.callResult(prevCall.producer);
@@ -2372,7 +2375,7 @@ export class CallSiteAnalyzer {
       ) return;
     }
     const retReg = consumer.callStorage?.returnRegister ??
-      argRegNames.find((reg) => this.ctx.callArgRecovery.isReturnRegister(reg));
+      argRegNames.find((reg) => this.arch.isReturnRegister(reg));
     if (!retReg) return;
 
     const result = this.findPreviousCallResult(callIdx, retReg);
@@ -2401,10 +2404,9 @@ export class CallSiteAnalyzer {
     register: string,
     callIdx: number,
   ): IRInstruction | undefined {
-    const recovery = this.ctx.callArgRecovery;
     if (
       this.ctx.currentInsts[callIdx].conditionalCall ||
-      !recovery.archModel().isRegister(register)
+      !this.arch.isRegister(register)
     ) return;
     const copy = this.previousRegisterDefinition(register, callIdx);
     if (
@@ -2435,10 +2437,7 @@ export class CallSiteAnalyzer {
     start: number,
     end: number,
   ): boolean {
-    const recovery = this.ctx.callArgRecovery;
-    const views = registers.map((name) =>
-      recovery.archModel().overlappingRegisters(name)
-    );
+    const views = registers.map((name) => this.arch.overlappingRegisters(name));
     const matches = (register?: IRRegister) =>
       !!register && views.some((view) => view.has(register.name));
     for (let index = start; index < end; index++) {
@@ -2449,8 +2448,8 @@ export class CallSiteAnalyzer {
         copy.src instanceof RegisterExpression &&
         instructionExprs(this.ctx.currentInsts[index]).length === 1 &&
         matches(copy.src.register) && !matches(copy.dst.register) &&
-        recovery.getArgumentIndex(copy.dst.register.name) >= 0 &&
-        !recovery.archModel().isPreservedByCall(
+        this.arch.argumentIndex(copy.dst.register.name) >= 0 &&
+        !this.arch.isPreservedByCall(
           this.ctx.currentInsts[end],
           copy.dst.register.name,
         ) &&
@@ -2474,7 +2473,7 @@ export class CallSiteAnalyzer {
     inst: IRInstruction,
     matches: (register?: IRRegister) => boolean,
   ): boolean {
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const effects = instructionExprs(inst);
     const temps = new Set<string>();
     let movesStack = false;
@@ -2521,7 +2520,7 @@ export class CallSiteAnalyzer {
       this.ctx.currentInsts,
       callIdx,
       retReg,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
       this.ctx.instructionBlocks,
     );
     if (j < 0) return;
@@ -2553,7 +2552,7 @@ export class CallSiteAnalyzer {
 
       const slot = stackStoreSlotFromInstruction(
         prev,
-        this.ctx.callArgRecovery.archModel(),
+        this.arch,
       );
       if (!slot) continue;
 

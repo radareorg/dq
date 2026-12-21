@@ -122,7 +122,6 @@ import {
 } from "../semantics/CoreFoundation.ts";
 import { jniDispatchCallInfo, jniTypeInfo } from "../semantics/JNI.ts";
 import {
-  javaSourceType,
   logicalArgs,
   parseJavaMethodDescriptor,
 } from "../semantics/JavaTypes.ts";
@@ -195,17 +194,20 @@ const MAX_IN_PLACE_CHAIN = 16;
  * Maps IR instructions to AST statement nodes.
  */
 export class InstructionMapper {
+  private get arch() {
+    return this.ctx.callArgRecovery.archModel();
+  }
+
   private log = new Logger("InstructionMapper");
   private inPlaceDepth = 0;
   private ctx: InstructionMapperContext;
   private writes?: ReturnType<typeof registerWriteIndex>;
 
   private registerWrites() {
-    const { currentInsts, callArgRecovery, instructionBlocks: blocks } =
-      this.ctx;
+    const { currentInsts, instructionBlocks: blocks } = this.ctx;
     return this.writes ??= registerWriteIndex(
       currentInsts,
-      callArgRecovery.archModel(),
+      this.arch,
       { blocks },
     );
   }
@@ -294,7 +296,7 @@ export class InstructionMapper {
       exprs.slice(0, -1).every((effect) =>
         effect instanceof AssignExpression &&
         (!(effect.dst instanceof RegisterExpression) ||
-          !this.isProgramCounter(effect.dst.register.name))
+          !this.arch.isProgramCounter(effect.dst.register.name))
       )
     ) {
       this.ctx.exprMapper.updateContext({ currentInstruction: inst });
@@ -469,7 +471,7 @@ export class InstructionMapper {
       const dst = effect.dst;
       if (
         dst instanceof RegisterExpression &&
-        this.isProgramCounter(dst.register.name)
+        this.arch.isProgramCounter(dst.register.name)
       ) {
         const target = this.constantJumpTarget(effect.src);
         if (target !== undefined) return new GotoNode(range, target);
@@ -661,7 +663,7 @@ export class InstructionMapper {
       if (!(branchEffect instanceof AssignExpression)) return false;
       const dst = branchEffect.dst;
       return dst instanceof RegisterExpression &&
-        this.isProgramCounter(dst.register.name);
+        this.arch.isProgramCounter(dst.register.name);
     });
     return allProgramCounterWrites
       ? branchEffects[0] as AssignExpression
@@ -679,7 +681,7 @@ export class InstructionMapper {
       if (!(branchEffect instanceof AssignExpression)) return false;
       const dst = branchEffect.dst;
       return dst instanceof RegisterExpression &&
-        this.ctx.callArgRecovery.isFlagRegister(dst.register.name);
+        this.arch.isFlagRegister(dst.register.name);
     });
   }
 
@@ -697,7 +699,7 @@ export class InstructionMapper {
     // path's own assignment stays live and the tail inliner folds it.
     if (bb.predecessors.size > 1) {
       const primary = this.ctx.currentFunctionReturnStorage ??
-        this.ctx.callArgRecovery.returnValueRegisters()[0];
+        this.arch.primaryReturnRegisterName();
       return primary
         ? this.ctx.exprMapper.mapOperand(new IRRegister(primary, 64))
         : undefined;
@@ -717,8 +719,8 @@ export class InstructionMapper {
       if (scanned) return scanned;
     }
     const primary = this.ctx.currentFunctionReturnStorage ??
-      this.ctx.callArgRecovery.returnValueRegisters()[0];
-    const arch = this.ctx.callArgRecovery.archModel();
+      this.arch.primaryReturnRegisterName();
+    const arch = this.arch;
     const incoming = this.ctx.argSnapshots?.get(ret.addr)?.regs;
     if (
       primary &&
@@ -781,7 +783,7 @@ export class InstructionMapper {
     insts: IRInstruction[],
     idx: number,
   ): ExprNode | undefined {
-    const resultRegisters = this.ctx.callArgRecovery.returnValueRegisters();
+    const resultRegisters = this.arch.returnValueRegisters();
     const multi = this.ctx.multiRegisterReturn;
     if (multi && resultRegisters.length >= multi.registerCount) {
       const parts = resultRegisters.slice(0, multi.registerCount).map((reg) =>
@@ -805,7 +807,7 @@ export class InstructionMapper {
     idx: number,
     allowCallResult = false,
   ): ExprNode | undefined {
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const matches = (name?: string) =>
       arch.registerWriteDefines(name, readRegister);
     for (const j of localProducers(insts, idx, this.ctx.instructionBlocks)) {
@@ -818,7 +820,7 @@ export class InstructionMapper {
         ) return undefined;
         const convention = this.ctx.r2?.getSyscallConvention?.();
         return convention?.returnRegister &&
-            this.ctx.callArgRecovery.sameRegister(
+            this.arch.sameRegister(
               convention.returnRegister,
               readRegister,
             )
@@ -936,7 +938,7 @@ export class InstructionMapper {
         }
         if (
           allowCallResult && effect.src instanceof RegisterExpression &&
-          !this.ctx.callArgRecovery.sameRegister(
+          !this.arch.sameRegister(
             rname,
             effect.src.register.name,
           )
@@ -1012,7 +1014,7 @@ export class InstructionMapper {
         (node) => node instanceof MemExpr && !!node.hardwareRegister,
       )
     ) return true;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const reads = machineReads(value, arch).filter((name) =>
       arch.isRegister(name)
     );
@@ -1052,7 +1054,7 @@ export class InstructionMapper {
     idx: number,
     allowCallResult: boolean,
   ): ExprNode | undefined {
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const dstName = destination.name;
     const selfReads = variableReads(mapped).filter((read) =>
       arch.overlappingRegisters(dstName).has(read.name)
@@ -1250,7 +1252,7 @@ export class InstructionMapper {
     const recovery = new ConditionRecovery(
       insts,
       (op) => this.ctx.exprMapper.mapOperand(op),
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     const fact = recovery.branchFactAt(insts.length - 1);
     if (!fact) return;
@@ -1274,14 +1276,14 @@ export class InstructionMapper {
       ) ||
       gap.some((inst) =>
         inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-        !preservesConditionFlags(inst, this.ctx.callArgRecovery.archModel())
+        !preservesConditionFlags(inst, this.arch)
       )
     ) return;
     return fact;
   }
 
   private writesRegisterView(inst: IRInstruction, name: string): boolean {
-    const overlaps = this.ctx.callArgRecovery.archModel().overlappingRegisters(
+    const overlaps = this.arch.overlappingRegisters(
       name,
     );
     return someRegisterWrite(inst, (written) => overlaps.has(written));
@@ -1336,7 +1338,7 @@ export class InstructionMapper {
     return new ConditionRecovery(
       this.ctx.currentInsts,
       (op) => this.mapConditionOperand(consumer, op),
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
       this.ctx.instructionBlocks,
     );
   }
@@ -1346,7 +1348,7 @@ export class InstructionMapper {
     code: string,
   ): BinaryExpr | undefined {
     const insts = this.ctx.currentInsts;
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
@@ -1468,7 +1470,7 @@ export class InstructionMapper {
         const parameter = functionParameterForRegister(
           this.ctx.currentFunctionParams,
           input,
-          this.ctx.callArgRecovery.archModel(),
+          this.arch,
         );
         if (
           (rightValue === 1 || rightValue === 1n) &&
@@ -1512,7 +1514,7 @@ export class InstructionMapper {
         this.registerWrites().position(producer),
         op,
         this.ctx.instructionBlocks,
-        this.ctx.callArgRecovery.archModel(),
+        this.arch,
       );
     return src
       ? this.ctx.exprMapper.mapExpr(src)
@@ -1525,7 +1527,7 @@ export class InstructionMapper {
     const parameter = functionParameterForRegister(
       this.ctx.currentFunctionParams,
       name,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     if (
       parameter &&
@@ -1549,7 +1551,7 @@ export class InstructionMapper {
   private isSyscallInstruction(inst: IRInstruction): boolean {
     return (this.ctx.options?.syscalls ??
       GlobalConfig.getBoolean("syscalls") !== false) &&
-      isInlineSyscall(inst, this.ctx.callArgRecovery.archModel());
+      isInlineSyscall(inst, this.arch);
   }
 
   /**
@@ -1623,7 +1625,7 @@ export class InstructionMapper {
       convention,
       argRegisters,
       firstArgument,
-      this.ctx.callArgRecovery.archModel().stackSlotSize(),
+      this.arch.stackSlotSize(),
     );
     const expanded = operation && this.vectorArguments(inst, operation.layout);
     if (expanded && operation) {
@@ -1678,7 +1680,7 @@ export class InstructionMapper {
     const values = recoverStackArguments(
       this.ctx.currentInsts.slice(start, end),
       layout,
-      this.ctx.callArgRecovery.archModel(),
+      this.arch,
     );
     return values?.map((value) => {
       if (value instanceof RegisterExpression) {
@@ -1696,7 +1698,7 @@ export class InstructionMapper {
     const idx = this.registerWrites().position(before);
     if (idx < 0) return undefined;
 
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const insts = this.ctx.currentInsts;
     const write = this.registerWrites().read(regName, idx);
     if (!write) return;
@@ -1735,7 +1737,7 @@ export class InstructionMapper {
   /** Preserve the machine width without inferring a source-level prototype. */
   private liveRegister(range: AddrRange, name: string): VarRefExpr {
     const read = new VarRefExpr(range, name);
-    const width = this.ctx.callArgRecovery.archModel().registerBitWidth(name);
+    const width = this.arch.registerBitWidth(name);
     if (Number.isInteger(width) && width > 0 && width <= 128) {
       read.integer = integerSemantics(width);
     }
@@ -1749,7 +1751,7 @@ export class InstructionMapper {
   ): ExprNode | undefined {
     const snapshot = this.ctx.argSnapshots?.get(inst.addr);
     if (!snapshot) return this.resolveRegisterValueBefore(reg, inst);
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const key = arch.canonicalRegister(reg) ?? reg;
     const value = snapshot.regs.get(key);
     if (!value) return undefined;
@@ -1807,7 +1809,7 @@ export class InstructionMapper {
     // Detect pseudo-call: assignment to PC
     if (dstExpr instanceof RegisterExpression) {
       const dname = dstExpr.register.name;
-      if (this.isProgramCounter(dname)) {
+      if (this.arch.isProgramCounter(dname)) {
         const tailCall = this.tryMapTailCall(inst, range);
         if (tailCall) return tailCall;
 
@@ -1877,7 +1879,7 @@ export class InstructionMapper {
     // flag/table name that address carries instead of `rip + X`.
     if (
       memory.base && !memory.index &&
-      this.ctx.callArgRecovery.archModel().isProgramCounter(memory.base.name) &&
+      this.arch.isProgramCounter(memory.base.name) &&
       typeof memory.offset === "number"
     ) {
       return this.ctx.exprMapper.mapExpr(
@@ -2002,7 +2004,7 @@ export class InstructionMapper {
       // The masked or decremented result supplies Z for Eq/Ne. Read its stored result
       // instead of replaying pre-operation inputs (which may already have
       // changed or have been loaded from memory).
-      const arch = this.ctx.callArgRecovery.archModel();
+      const arch = this.arch;
       const readableResult = (reg: IRRegister): boolean =>
         arch.isRegister(reg.name) && arch.registerBank(reg.name) === "gpr" &&
         !arch.isZeroRegister(reg.name) && !arch.isProgramCounter(reg.name) &&
@@ -2094,14 +2096,14 @@ export class InstructionMapper {
 
   mapConditionOperand(branch: IRInstruction, op: IROperand): ExprNode {
     const regName = operandName(op);
-    if (!regName || !this.ctx.callArgRecovery.archModel().isRegister(regName)) {
+    if (!regName || !this.arch.isRegister(regName)) {
       return this.ctx.exprMapper.mapOperand(op);
     }
 
     const idx = this.registerWrites().position(branch);
     if (idx < 0) return this.ctx.exprMapper.mapOperand(op);
 
-    const arch = this.ctx.callArgRecovery.archModel();
+    const arch = this.arch;
     const i = reachingCallIndex(
       this.ctx.currentInsts,
       idx,
@@ -2166,10 +2168,6 @@ export class InstructionMapper {
     const match = fnName.match(/^(?:fcn|sub)\.0*([0-9a-f]+)$/i);
     if (match) return parseInt(match[1], 16);
     return undefined;
-  }
-
-  private isProgramCounter(name: string): boolean {
-    return this.ctx.callArgRecovery.isProgramCounter(name);
   }
 
   private tryMapPseudoCall(
@@ -2242,7 +2240,7 @@ export class InstructionMapper {
     try {
       const coreFoundation = coreFoundationCallInfo(fnName);
       if (coreFoundation) {
-        const pointerBits = this.ctx.callArgRecovery.archModel()
+        const pointerBits = this.arch
           .stackSlotSize() * 8;
         const retType = coreFoundationTypeInfo(
           coreFoundation.returnType,
@@ -2272,7 +2270,7 @@ export class InstructionMapper {
 
       const jni = jniDispatchCallInfo(fnName);
       if (jni) {
-        const pointerBits = this.ctx.callArgRecovery.archModel()
+        const pointerBits = this.arch
           .stackSlotSize() * 8;
         const retType = jniTypeInfo(jni.returnType, pointerBits);
         if (retType) this.setCallReturnType(callNode, retType);
@@ -2373,7 +2371,7 @@ export class InstructionMapper {
 
   private parseCType(ts: string | undefined): TypeInfo | undefined {
     const type = this.ctx.r2?.parseCType?.(ts) ?? typeInfoFromCType(ts);
-    const pointerBits = this.ctx.callArgRecovery.archModel().stackSlotSize() *
+    const pointerBits = this.arch.stackSlotSize() *
       8;
     const normalize = (value: TypeInfo): void => {
       if (
@@ -2390,7 +2388,7 @@ export class InstructionMapper {
 
   private setCallReturnType(call: CallExpr, type: TypeInfo): void {
     call.typeInfo = type;
-    call.returnStorage = this.ctx.callArgRecovery.archModel()
+    call.returnStorage = this.arch
       .returnStorageForType(type);
   }
 }

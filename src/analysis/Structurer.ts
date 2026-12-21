@@ -500,7 +500,7 @@ export class Structurer {
                 condition,
                 (node) =>
                   node instanceof VarRefExpr &&
-                  this.callArgRecovery.isFlagRegister(node.name),
+                  this.arch.isFlagRegister(node.name),
               );
           });
           if (predicate) fnNode.body.statements.push(predicate);
@@ -681,7 +681,7 @@ export class Structurer {
     this.trace("removeConsumedCallsiteStatements", fnNode.body.statements);
     this.prologueFilter.removeDeadFlagAssignments(
       fnNode.body.statements,
-      (name) => this.callArgRecovery.isFlagRegister(name),
+      (name) => this.arch.isFlagRegister(name),
     );
     this.trace("removeDeadFlagAssignments", fnNode.body.statements);
 
@@ -1273,13 +1273,11 @@ export class Structurer {
         const hasExplicitStorage = params.some((parameter) =>
           parameter.storage
         );
-        return hasExplicitStorage
-          ? -1
-          : this.callArgRecovery.getArgumentIndex(regName);
+        return hasExplicitStorage ? -1 : this.arch.argumentIndex(regName);
       },
       getArgumentName: (index: number) => params[index]?.name,
       pointerSizeForRegister: (regName: string) =>
-        this.callArgRecovery.pointerSizeForRegister(regName),
+        this.arch.pointerSizeForRegister(regName),
     };
   }
 }

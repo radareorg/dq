@@ -24,8 +24,6 @@ import {
   storeReference,
 } from "../ir/IR.ts";
 import {
-  AddrRange,
-  AstKind,
   ConstExpr,
   type ExprNode,
   MemExpr,
@@ -94,53 +92,6 @@ export class CallArgRecovery {
     this.cachedArgRegs = this.arch.getArgumentRegisters();
     this.logArchDiagnostics();
     return this.cachedArgRegs;
-  }
-
-  getArgumentIndex(regName: string): number {
-    return this.arch.argumentIndex(regName);
-  }
-
-  isReturnRegister(regName: string | undefined): boolean {
-    return this.arch.isReturnRegister(regName);
-  }
-
-  isCalleeSavedRegister(regName: string | undefined): boolean {
-    return this.arch.isCalleeSavedRegister(regName);
-  }
-
-  isPrimaryReturnRegister(regName: string | undefined): boolean {
-    return this.arch.isPrimaryReturnRegister(regName);
-  }
-
-  returnValueRegisters(): string[] {
-    return this.arch.returnValueRegisters();
-  }
-
-  isStackPointer(regName: string | undefined): boolean {
-    return this.arch.isStackPointer(regName);
-  }
-
-  isProgramCounter(regName: string | undefined): boolean {
-    return this.arch.isProgramCounter(regName);
-  }
-
-  isFlagRegister(regName: string | undefined): boolean {
-    return this.arch.isFlagRegister(regName);
-  }
-
-  pointerSizeForRegister(regName: string | undefined): number {
-    return this.arch.pointerSizeForRegister(regName);
-  }
-
-  sameRegister(left: string | undefined, right: string | undefined): boolean {
-    return this.arch.sameRegister(left, right);
-  }
-
-  registerWriteDefines(
-    written: string | undefined,
-    read: string | undefined,
-  ): boolean {
-    return this.arch.registerWriteDefines(written, read);
   }
 
   usesStackArguments(call?: IRInstruction): boolean {
@@ -352,7 +303,7 @@ export class CallArgRecovery {
       }
       if (
         !(src instanceof RegisterExpression) ||
-        this.sameRegister(src.register.name, regName)
+        this.arch.sameRegister(src.register.name, regName)
       ) return scan.mapExpr(src);
       regName = src.register.name;
       beforeIdx = idx;
@@ -477,7 +428,9 @@ export class CallArgRecovery {
       ...(options.candidateRegisters ?? this.getArgRegisters()),
     ];
     const argumentIndex = (name: string): number =>
-      argRegNames.findIndex((candidate) => this.sameRegister(candidate, name));
+      argRegNames.findIndex((candidate) =>
+        this.arch.sameRegister(candidate, name)
+      );
     const recoveryOrder = options.requiredRegisters ?? argRegNames;
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
