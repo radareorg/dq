@@ -605,6 +605,11 @@ export class SwiftCodeGenerator implements CodeGenerator {
           return `${n.value === 1}`;
         }
         if (typeof n.value === "string") return swiftStringLiteral(n.value);
+        if (
+          (tn === "double" || tn === "Double") && typeof n.value === "number" &&
+          Number.isInteger(n.value) && !Number.isSafeInteger(n.value) &&
+          !String(n.value).includes("e")
+        ) return n.value + ".0";
         // A decoded small-string half: the numeric value is noise, show the
         // reconstructed literal directly.
         const ascii = n.asciiComment;
@@ -701,6 +706,12 @@ export class SwiftCodeGenerator implements CodeGenerator {
           }.${method}ReportingOverflow(${
             this.generateExpression(value.right)
           }).overflow`;
+        }
+        if (
+          n.callKind === "pure-intrinsic" && n.args.length === 1 &&
+          /^__reflow_float(32|64)_to_bits$/.test(n.func)
+        ) {
+          return `(${this.generateExpression(n.args[0])}).bitPattern`;
         }
         if (
           n.callKind === "system-effect" && n.func === "__reflow_control_trap"

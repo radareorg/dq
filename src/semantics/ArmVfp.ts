@@ -146,7 +146,30 @@ export function recoverArmVfpValues(
       value,
     ], type);
   };
+  const toBits = (value: ExprNode, bits: number) => {
+    const call = new CallExpr(
+      value.addrRange,
+      `__reflow_float${bits}_to_bits`,
+      [value],
+      TypeInfo.integer(bits, false),
+    );
+    call.callKind = "pure-intrinsic";
+    return call;
+  };
   rewriteExpressions(fn.body, (node) => {
+    // An LSR of the integer view of a floating parameter consumes its
+    // representation. An explicit FCVT already has a floating operand.
+    if (
+      aarch64 && node instanceof BinaryExpr && node.op === ">>" &&
+      node.left instanceof CastExpr && node.left.expr instanceof VarRefExpr
+    ) {
+      const input = node.left.expr;
+      const bits = floatParameters.get(input.name);
+      if (
+        bits && input.typeInfo?.name === `int${bits}_t` &&
+        node.left.toType.name === `uint${bits}_t`
+      ) node.left = toBits(input, bits);
+    }
     if (conversion(node, "f2d")) {
       return fromBits(node.args[0], Number((node.args[1] as ConstExpr).value));
     }
@@ -247,12 +270,7 @@ export function recoverArmVfpValues(
         isFloat(node.expr)
       ) {
         const bits = Number(node.expr.typeInfo?.size) || 32;
-        node.expr = new CallExpr(
-          node.addrRange,
-          `__reflow_float${bits}_to_bits`,
-          [node.expr],
-          TypeInfo.integer(bits, false),
-        );
+        node.expr = toBits(node.expr, bits);
       }
     });
   }

@@ -4610,3 +4610,11 @@ The unread register sweep can account for a terminal control trap with
 an explicit operand list and no clobbers. Its arguments remain live.
 Keep the existing barrier for resuming effects and unknown clobbers.
 The Swift conversion sample loses the out-of-range scratch initializer.
+
+### Swift · Read floating exponent bits through bitPattern
+
+Reuse the ARM floating representation intrinsic for a logical shift
+of the integer view of a floating parameter. Keep numeric conversions
+distinct. Spell large integral Double constants as floating literals.
+Recompiled the recovered Double overload with the Int overload and
+checked 12 cases including NaN, infinities, signed zero and both bounds.

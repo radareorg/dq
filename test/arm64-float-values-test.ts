@@ -243,3 +243,24 @@ for (const bits of [32, 64] as const) {
       cmp.right.typeInfo?.size === bits,
   );
 }
+
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+for (const raw of [true, false]) {
+  const shift = new BinaryExpr(
+    r,
+    BinaryOperator.Shr,
+    new CastExpr(
+      r,
+      TypeInfo.integer(64, false),
+      new VarRefExpr(r, "arg3", raw ? int64 : TypeInfo.float(64)),
+    ),
+    new ConstExpr(r, 52),
+  );
+  fn.body.statements = [new ReturnNode(r, shift)];
+  recoverArmVfpValues(fn, true);
+  const code = new SwiftCodeGenerator().generateExpression(shift);
+  assert(
+    "only shift the floating bit pattern for an integer view " + raw,
+    code.includes(".bitPattern") === raw,
+  );
+}
