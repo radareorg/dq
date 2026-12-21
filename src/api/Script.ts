@@ -42,12 +42,47 @@ export interface ScriptAPI {
   setRenderer(renderer: Renderer): void;
 }
 
+/**
+ * The host as scripts see it. A command may edit metadata, so each one marks
+ * the decompiler's cached metadata stale, as `Radare2Client.cmd` does.
+ */
+function trackedHost(pipe: R2Pipe, edited: () => void): R2Pipe {
+  const track = <Args extends unknown[], Result>(
+    run: (...args: Args) => Result,
+  ) =>
+  (...args: Args): Result => {
+    try {
+      return run(...args);
+    } finally {
+      edited();
+    }
+  };
+  return {
+    fload: (path) => pipe.fload(path),
+    log: (message) => pipe.log(message),
+    cmd: track((command: string) => pipe.cmd(command)),
+    cmdAt: track((command: string, address: number | string) =>
+      pipe.cmdAt(command, address)
+    ),
+    cmdj: track((command: string) => pipe.cmdj(command)),
+    call: track((command: string) => pipe.call(command)),
+    callAt: track((command: string, address: number | string) =>
+      pipe.callAt(command, address)
+    ),
+    callj: track((command: string) => pipe.callj(command)),
+    plugin: track((type: string, maker: unknown) => pipe.plugin(type, maker)),
+    unload: track((type: string, name: string) => pipe.unload(type, name)),
+  };
+}
+
 /** Registrations belong to one command, including after a failing script. */
 export class ScriptSession {
-  readonly hooks: PipelineHooks = { readOnly: true };
+  readonly hooks: PipelineHooks = { readOnly: true, reportsHostEdits: true };
   readonly api: ScriptAPI;
   private renderer?: Renderer;
   private configuring = true;
+  /** The metadata client of the stage running now; setup has none yet. */
+  private client?: { invalidateMetadata?(): void };
 
   constructor(private path: string, source: string, pipe: R2Pipe) {
     const callbacks: {
@@ -59,6 +94,7 @@ export class ScriptSession {
       ast: [],
       beforeRender: [],
     };
+    const host = trackedHost(pipe, () => this.client?.invalidateMetadata?.());
     this.api = {
       version: 1,
       ast,
@@ -66,7 +102,7 @@ export class ScriptSession {
       passes,
       ArchModel,
       EsilParser,
-      r2: pipe,
+      r2: host,
       exportMetadata: false,
       on: <Stage extends keyof PipelineEvents>(
         stage: Stage,
@@ -84,8 +120,13 @@ export class ScriptSession {
         this.hooks[stage] =
           ((context: PipelineEvents[Stage]) =>
             this.invoke(stage, context.ir.addr, () => {
-              for (const visit of callbacks[stage]) {
-                assertSynchronous(visit(context));
+              this.client = context.r2;
+              try {
+                for (const visit of callbacks[stage]) {
+                  assertSynchronous(visit(context));
+                }
+              } finally {
+                this.client = undefined;
               }
             })) as PipelineHooks[Stage];
       },
@@ -98,13 +139,15 @@ export class ScriptSession {
       },
     };
     this.invoke("setup", undefined, () => {
+      // `r2` shadows the global host so the engine sees the script's commands.
       const evaluate = new Function(
         "pdq",
+        "r2",
         `"use strict";\n${source}\n//# sourceURL=${
           path.replace(/[\r\n]/g, "")
         }`,
       );
-      assertSynchronous(evaluate(this.api));
+      assertSynchronous(evaluate(this.api, host));
     });
     this.configuring = false;
   }
@@ -134,7 +177,7 @@ export class ScriptSession {
 
   render(result: Decompilation): RenderOutput | undefined {
     if (!this.renderer) return undefined;
-    result.r2.invalidateMetadata?.();
+    this.client = result.r2;
     try {
       return this.invoke("render", result.ir.addr, () => {
         const output = this.renderer!({
@@ -153,7 +196,7 @@ export class ScriptSession {
         return rendered;
       });
     } finally {
-      result.r2.invalidateMetadata?.();
+      this.client = undefined;
     }
   }
 }

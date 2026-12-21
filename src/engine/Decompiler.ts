@@ -81,7 +81,7 @@ import {
 import { eliminateGotos } from "../structurer/GotoElimination.ts";
 import { IRBuilder } from "../analysis/IRBuilder.ts";
 import type { ASTContext, PipelineHooks } from "./Hooks.ts";
-import { invokeHook, rewrites } from "./Hooks.ts";
+import { invokePipelineHook, rewrites } from "./Hooks.ts";
 
 const log = new Logger("Decompiler");
 const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
@@ -121,7 +121,7 @@ function transformFunction(
   log.info(`Decompiling function ${irFn.name} @ 0x${irFn.addr.toString(16)}`);
   CilStackRecovery.clear(irFn);
   if (hooks?.ir) {
-    invokeFreshHook(r2Client, hooks.ir, {
+    invokePipelineHook(hooks, r2Client, hooks.ir, {
       ir: irFn,
       r2: r2Client,
       language: lang,
@@ -227,7 +227,7 @@ function transformFunction(
     r2: r2Client,
     language: lang,
   };
-  if (hooks?.ast) invokeFreshHook(r2Client, hooks.ast, context);
+  if (hooks?.ast) invokePipelineHook(hooks, r2Client, hooks.ast, context);
   const cPlusPlusResolver = (addr: number | undefined, name: string) =>
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
       r2Client.findCPlusPlusFunction(name);
@@ -405,7 +405,7 @@ function transformFunction(
   renderer.prepareFunction?.(astFn);
   if (jumps) eliminateGotos(astFn, jumps === "scoped");
   if (hooks?.beforeRender) {
-    invokeFreshHook(r2Client, hooks.beforeRender, context);
+    invokePipelineHook(hooks, r2Client, hooks.beforeRender, context);
   }
   // Report only residual operations. A recovered comparison or switch has
   // already replaced its low-level branch by this point.
@@ -464,20 +464,6 @@ function transformFunction(
   }
   if (diagnostics.length) astFn.diagnostics = diagnostics;
   return { ...context, diagnostics, renderer };
-}
-
-/** Extension callbacks may issue arbitrary host commands, including on failure. */
-function invokeFreshHook<Context>(
-  client: Radare2Client,
-  hook: (context: Context) => void,
-  context: Context,
-): void {
-  client.invalidateMetadata?.();
-  try {
-    invokeHook(hook, context);
-  } finally {
-    client.invalidateMetadata?.();
-  }
 }
 
 /** Shared session context, refreshed per invocation; rendering/export are explicit. */

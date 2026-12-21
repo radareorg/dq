@@ -31,6 +31,11 @@ export type PipelineHooks =
   & {
     /** The `ir` and `ast` hooks only inspect: built-in recovery stays on. */
     readOnly?: boolean;
+    /**
+     * The hooks refresh metadata themselves after each host command, as
+     * script sessions do. Otherwise the engine refreshes after every hook.
+     */
+    reportsHostEdits?: boolean;
   };
 
 /** Recovery that relies on the unmodified IR or AST must skip this stage. */
@@ -77,4 +82,18 @@ export function invokeHook<Context>(
 ): void {
   assertCallback(hook);
   assertSynchronous(hook(context));
+}
+
+/** A hook may edit metadata through a host handle the client cannot see. */
+export function invokePipelineHook<Context>(
+  hooks: PipelineHooks,
+  client: { invalidateMetadata?(): void },
+  hook: (context: Context) => void,
+  context: Context,
+): void {
+  try {
+    invokeHook(hook, context);
+  } finally {
+    if (!hooks.reportsHostEdits) client.invalidateMetadata?.();
+  }
 }

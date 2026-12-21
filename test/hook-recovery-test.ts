@@ -95,4 +95,65 @@ assert(
   "beforeRender hooks do not affect recovery",
   decompile(script(`pdq.on("beforeRender", () => {});`)) === plain,
 );
+// Metadata stays cached across hooks unless the script issues a command.
+class CountingClient extends RustClient {
+  invalidations = 0;
+  override invalidateMetadata(): void {
+    this.invalidations++;
+    super.invalidateMetadata();
+  }
+}
+function invalidations(source: string, render = false): number {
+  const session = new ScriptSession("test.js", source, pipe);
+  const ir = new IRFunction("other", 0x1000, new TypeInfo("void", 0));
+  ir.addInstruction(
+    new IRInstruction(0x1000, 0x1004, IROpcode.Ret, []),
+    ir.addr,
+  );
+  const client = new CountingClient();
+  const result = decompileFunction(ir, client, "rust", session.hooks);
+  if (render) session.render(result);
+  return client.invalidations;
+}
+assert(
+  "hooks and renderers without commands keep the metadata cache",
+  invalidations(
+    `
+    pdq.on("ir", () => {}); pdq.on("ast", () => {});
+    pdq.on("beforeRender", () => {}); pdq.setRenderer(() => "");
+  `,
+    true,
+  ) === 0,
+);
+assert(
+  "each host command through pdq.r2 refreshes the metadata",
+  invalidations(
+    `pdq.on("ast", () => { pdq.r2.cmd("afn x"); pdq.r2.cmd("?e"); });`,
+  ) ===
+    2,
+);
+assert(
+  "the r2 name in a script is the tracked host",
+  invalidations(`pdq.on("ir", () => { r2.cmd("afij"); });`) === 1 &&
+    invalidations(`pdq.setRenderer(() => r2.cmd("?e"));`, true) === 1,
+);
+assert(
+  "commands during setup need no refresh",
+  invalidations(`r2.cmd("?e");`) === 0,
+);
+{
+  // Programmatic hooks may use a host handle the engine cannot observe.
+  const ir = new IRFunction("other", 0x1000, new TypeInfo("void", 0));
+  ir.addInstruction(
+    new IRInstruction(0x1000, 0x1004, IROpcode.Ret, []),
+    ir.addr,
+  );
+  const client = new CountingClient();
+  decompileFunction(ir, client, "rust", { ir: () => {}, ast: () => {} });
+  assert(
+    "the engine refreshes once after each untracked hook",
+    client.invalidations === 2,
+    String(client.invalidations),
+  );
+}
 console.log("hook recovery: ok");

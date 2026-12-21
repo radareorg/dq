@@ -115,6 +115,17 @@ dead-code passes. `pdq.ArchModel` and `pdq.EsilParser` support custom IR passes.
 The raw host API is available as `pdq.r2`; context `r2` is the higher-level
 `Radare2Client`. Scripts run with the same access as other radare2 JavaScript.
 
+Inside a script, `r2` and `pdq.r2` are the same tracked host. Each command sent
+through it refreshes the decompiler's cached metadata, so a later read sees a
+rename or a new type. A hook that sends no command keeps the cache, and adds no
+radare2 queries. `globalThis.r2` bypasses the tracking: after editing metadata
+through it, call `invalidateMetadata()` on the context `r2`.
+
+Programs using the API refresh the same way through `Radare2Client.cmd`. The
+engine also refreshes after each of their hooks, because a hook may hold another
+host handle. Set `reportsHostEdits: true` on a hooks object that refreshes the
+metadata itself to skip that.
+
 ## Rendering and effects
 
 ```js
