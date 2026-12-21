@@ -27,11 +27,6 @@ radare2 facts -> checked CFG -> machine IR -> SSA/effects/types
 
 ### P0.3 Make r2 export opt-in
 
-- [ ] Change the default to `export=false` and verify that normal decompilation
-      sends no rename, signature, or type commands to radare2.
-- [ ] Replace the boolean export switch with `preview`, `safe`, and `force`
-      modes. `safe` may write only high-confidence facts into unknown or
-      unlocked locations.
 - [ ] Track the source, confidence, and lock state of every exported name,
       signature, and type so inferred data cannot later look authoritative.
 

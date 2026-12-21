@@ -107,8 +107,19 @@ try {
     throw Error("export requires an explicit boolean true");
   }
   if (!run("pdq").includes("example(")) throw Error("script hooks leaked");
+  for (const mode of ["default", "false", "safe", "preview", "invalid"]) {
+    if (mode !== "default") {
+      run("pdqe.export=" + mode);
+      run("pdq");
+    }
+    if (commands.some((cmd) => /^(?:afn|afs|afvt|CCu)\s/.test(cmd))) {
+      throw Error("unexpected metadata write");
+    }
+  }
+  run("pdqe.export=force");
+  run("pdq");
   if (!commands.some((command) => command.startsWith("afs "))) {
-    throw Error("ordinary pdq stopped exporting");
+    throw Error("explicit force stopped exporting");
   }
   if (
     run("pdq. failing.js") ||

@@ -49,12 +49,12 @@ afvxj @ main
 ahj
 ```
 
-Ordinary export defaults to on and writes the function name, C signature,
-types of tracked locals and comments where supported. The analysis option
-defaults to off. It adds a second step after rendering. Run `pdq` again to
-see the effect of those writes. Set `pdqe.export.analysis=false` to stop
-the additional writes, or `pdqe.export=false` to disable both for ordinary
-decompilation. Scripts opt into metadata export separately.
+Ordinary export defaults to `false`. Use `preview` to print the same proposals
+as `pdq**` in place of source, or `safe` to apply missing analysis facts
+without renaming functions or replacing signatures, local types or comments.
+Only `force` (legacy `true`) requests these metadata replacements.
+`export.analysis=true` adds gap filling to forced export.
+Scripts opt into metadata export separately.
 
 | Input | Commands | Evidence for live export |
 | --- | --- | --- |

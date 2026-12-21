@@ -4963,3 +4963,10 @@ Run make -C test dart-binary with a symbolized Darwin ARM64 Dart SDK.
 Compile and execute both original and recovered snapshots with the same
 driver. Check addition, subtraction and Boolean results on six inputs,
 including the 64-bit limits. Use a temporary Dart home.
+
+### Export · Read-only default
+
+Ordinary commands require explicit consent to write metadata. Preview uses
+the existing pdq** path. Safe uses the gap-filling analysis writer. Force
+retains legacy true behavior. Script consent remains independent.
+Persistent provenance for forced replacements remains open.

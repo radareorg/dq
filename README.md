@@ -206,9 +206,8 @@ run radare2 analysis or type inference automatically.
 
 Use `pdq* main` to print [analysis commands for replay](doc/analysis-export.md)
 without changing the session. Use `pdq** main` to preview only missing analysis
-facts and conflicts. Set `pdqe.export.analysis=true` to let ordinary
-export fill missing analysis metadata after rendering. This extra step is off
-by default.
+facts and conflicts. Ordinary decompilation is read-only by default.
+Use `pdqe.export=safe` to fill missing analysis facts.
 
 Decompiler settings live under `pdqe` and use dot syntax exclusively:
 
@@ -224,7 +223,7 @@ pdqe.lang=kotlin     # render DEX methods as Kotlin source (recovers kotlinc idi
 pdqe.lang=json       # export the structural AST as JSON (distinct from pdqj)
 pdqe.lang=sexp       # export the structural AST as Scheme-readable S-expressions
 pdqe.lang=?          # list valid output languages
-pdqe.export=false    # disable ordinary metadata writes
+pdqe.export=false    # preview, safe, or force (true aliases force)
 pdqe.export.analysis=true # add missing analysis facts when export is enabled
 pdqe.color=false     # disable syntax highlighting (enabled by default)
 pdqe.includes=true   # show includes, imports and package declarations (default off)

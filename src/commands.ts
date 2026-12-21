@@ -56,22 +56,25 @@ function runDecompiler(
   // Set logger level from config (default silences debug unless explicitly enabled)
   const dbg = GlobalConfig.getString("debug") || "info";
   Logger.setLevel(dbg);
+  if (!options.analysisOutput && exportMode(options) === "preview") {
+    options = { ...options, analysisOutput: "preview" };
+  }
   const engine = new Decompiler(r2Client, sourceLanguage);
   const results = options.targetAddrs !== undefined
     ? engine.decompileMany(options.targetAddrs, options.script?.hooks)
     : engine.decompileAll(options.script?.hooks);
   const output = new SourceRenderer(options);
-  const goFile =
-    sourceLanguage === "go" && GlobalConfig.getBoolean("recompile") &&
+  const goFile = !options.analysisOutput && sourceLanguage === "go" &&
+      GlobalConfig.getBoolean("recompile") &&
       (options.targetAddrs?.length ?? 0) > 1
-      ? new GoSourceFile()
-      : undefined;
+    ? new GoSourceFile()
+    : undefined;
   // Export can rename a Mach-O helper (sym._foo -> foo). Resolve the
   // selected C callers against the same names as their definitions.
   // Unbounded pdql still streams one function at a time.
   const batch =
     sourceLanguage === "c" && (options.targetAddrs?.length ?? 0) > 1 &&
-      GlobalConfig.getBoolean("export") !== false
+      exportMode(options) === "force"
       ? [...results]
       : results;
   for (const result of batch) {
@@ -102,9 +105,7 @@ function decompileOne(
     return;
   }
   const custom = options.script?.render(result);
-  const shouldExport = options.script
-    ? options.script.api.exportMetadata === true
-    : GlobalConfig.getBoolean("export") !== false;
+  const mode = exportMode(options);
   const sourceOutput = custom
     ? custom.format === "source"
     : lang !== "json" && lang !== "sexp";
@@ -113,7 +114,7 @@ function decompileOne(
   }
   if (goFile && codegen instanceof GoCodeGenerator) {
     goFile.append(codegen, astFn);
-    exportIfEnabled(result, r2Client, shouldExport);
+    exportIfEnabled(result, r2Client, mode);
     return;
   }
   const rendered: RenderedSource = custom ?? output.render(
@@ -171,7 +172,7 @@ function decompileOne(
     // Default output format
     printCode(code);
   }
-  exportIfEnabled(result, r2Client, shouldExport);
+  exportIfEnabled(result, r2Client, mode);
 }
 
 function printCode(code: string): void {
@@ -186,14 +187,23 @@ function printCode(code: string): void {
   }
 }
 
+function exportMode(options: DecompilerOptions) {
+  if (options.script) {
+    return options.script.api.exportMetadata === true ? "force" : "off";
+  }
+  const mode = GlobalConfig.getString("export");
+  if (mode === "preview" || mode === "safe" || mode === "force") return mode;
+  return GlobalConfig.getBoolean("export") ? "force" : "off";
+}
+
 function exportIfEnabled(
   result: Decompilation,
   client: Radare2Client,
-  enabled: boolean,
+  mode: ReturnType<typeof exportMode>,
 ): void {
-  if (!enabled) return;
-  new R2Exporter(client).exportFunction(result.ast);
-  if (GlobalConfig.getBoolean("export.analysis") === true) {
+  if (mode === "off") return;
+  if (mode === "force") new R2Exporter(client).exportFunction(result.ast);
+  if (mode === "safe" || GlobalConfig.getBoolean("export.analysis") === true) {
     for (const command of analysisCommands(result, "apply")) {
       client.cmd(command);
     }
@@ -304,6 +314,9 @@ export function pdq(arg: string): boolean {
         r2.log("pdq            : decompile current function");
         r2.log(
           "pdq* [target]  : print analysis commands for replay without exporting",
+        );
+        r2.log(
+          "pdqe.export=false|preview|safe|force (true aliases force)",
         );
         r2.log(
           "pdqe.export.analysis=true : fill missing analysis metadata during export",
