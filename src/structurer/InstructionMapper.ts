@@ -1,7 +1,6 @@
 import {
   inputsChanged,
-  localProducers,
-  reachingCallIndex,
+  localRegion,
   registerWriteIndex,
 } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
@@ -810,8 +809,10 @@ export class InstructionMapper {
     const arch = this.arch;
     const matches = (name?: string) =>
       arch.registerWriteDefines(name, readRegister);
-    for (const j of localProducers(insts, idx, this.ctx.instructionBlocks)) {
+    const local = localRegion(insts, idx, this.ctx.instructionBlocks);
+    for (let j = idx - 1; j >= 0; j--) {
       const prev = insts[j];
+      if (!local(prev)) break;
       if (allowCallResult && this.isSyscallInstruction(prev)) {
         const statement = this.mapSyscall(prev, [prev.addr, prev.endAddr]);
         if (
@@ -945,15 +946,10 @@ export class InstructionMapper {
         ) {
           // Keep the destination live if the call result was copied here.
           const name = effect.src.register.name;
-          const producer = reachingCallIndex(
-            insts,
-            j,
-            name,
-            arch,
-            this.ctx.instructionBlocks,
-          );
+          const writes = this.registerWrites();
+          const producer = writes.call(name, writes.position(prev));
           const storage = producer >= 0 &&
-            this.callSiteFact(insts[producer])?.returnStorage;
+            this.callSiteFact(this.ctx.currentInsts[producer])?.returnStorage;
           if (storage && arch.sameRegister(storage, name)) {
             return this.ctx.exprMapper.mapOperand(dst.register);
           }
@@ -1352,8 +1348,10 @@ export class InstructionMapper {
     const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
-    for (const i of localProducers(insts, idx, this.ctx.instructionBlocks)) {
+    const local = localRegion(insts, idx, this.ctx.instructionBlocks);
+    for (let i = idx - 1; i >= 0; i--) {
       const prev = insts[i];
+      if (!local(prev)) break;
       if (prev.isCall()) return;
       if (isConditionalCompare(prev)) {
         return this.conditionRecovery(inst).conditionFromConsumer(inst, prev);
@@ -2104,13 +2102,7 @@ export class InstructionMapper {
     if (idx < 0) return this.ctx.exprMapper.mapOperand(op);
 
     const arch = this.arch;
-    const i = reachingCallIndex(
-      this.ctx.currentInsts,
-      idx,
-      regName,
-      arch,
-      this.ctx.instructionBlocks,
-    );
+    const i = this.registerWrites().call(regName, idx);
     if (i < 0) return this.ctx.exprMapper.mapOperand(op);
     const prev = this.ctx.currentInsts[i];
     const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);

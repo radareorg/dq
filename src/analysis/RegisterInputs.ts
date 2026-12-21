@@ -20,9 +20,9 @@ import {
   type IRInstruction,
   type IRMemoryRef,
   IROpcode,
-  IRRegister,
   isPlainValue,
   memoryReference,
+  operandRegisterWrite,
   RegisterExpression,
   someIRExpression,
   someRegisterRead,
@@ -294,7 +294,7 @@ export function registerWriteIndex(
     length = insts.length;
     spans = positions = undefined;
   }
-  function read(name: string, before: number) {
+  function lookup(name: string, before: number) {
     if (length !== insts.length) invalidate();
     const span = spans?.get(name);
     const reuse = span && before > (span.write?.idx ?? -1) ? span : undefined;
@@ -306,6 +306,7 @@ export function registerWriteIndex(
       arch,
       options,
       reuse?.end,
+      true,
     );
     if (write === undefined && reuse) {
       reuse.end = before;
@@ -330,7 +331,15 @@ export function registerWriteIndex(
     }
     return positions.get(key) ?? -1;
   }
+  function read(name: string, before: number) {
+    const value = lookup(name, before);
+    return value && "call" in value ? null : value;
+  }
   return {
+    call(name: string, before: number) {
+      const value = lookup(name, before);
+      return value && "call" in value ? value.idx : -1;
+    },
     invalidate,
     read,
     position,
@@ -346,20 +355,23 @@ export function registerWriteBefore(
   arch: ArchModel,
   options: RegisterQuery = {},
   start = 0,
+  includeCalls = false,
 ) {
-  const block = options.blocks?.get(insts[before]?.addr);
+  const local = localRegion(insts, before, options.blocks, options.fallthrough);
   const overlap = arch.overlappingRegisters(name);
   for (let idx = before - 1; idx >= start; idx--) {
     const inst = insts[idx];
-    if (
-      options.blocks?.get(inst.addr) !== block || inst.unlifted?.length ||
-      instructionHasStateBarrier(inst) ||
-      inst.isReturn()
-    ) return null;
+    if (!local(inst)) return null;
     if (
       inst.isCall() &&
       !(options.preserved && arch.isPreservedByCall(inst, name))
-    ) return null;
+    ) {
+      if (
+        includeCalls && inst.canReplayCall() &&
+        !someRegisterWrite(inst, (r) => overlap.has(r))
+      ) return { idx, call: true, src: undefined, dst: undefined };
+      return null;
+    }
     if (inst.isJump()) {
       // Layout alone cannot override an explicit edge or establish a PC value.
       if (
@@ -381,11 +393,9 @@ export function registerWriteBefore(
       continue;
     }
     const effects = instructionExprs(inst);
-    // Operand-only moves still kill the entry value even without a replayable source.
-    const operand = inst.operands[0];
+    const operand = operandRegisterWrite(inst);
     if (
-      !effects.length && inst.opcode === IROpcode.Assign &&
-      operand instanceof IRRegister &&
+      operand &&
       (overlap.has(operand.name) ||
         options.stopAtStackWrite && arch.isStackPointer(operand.name))
     ) return null;
@@ -426,41 +436,20 @@ export function registerWriteBefore(
   return undefined;
 }
 
-// Scan only the straight-line prefix of the consumer. Calls and register
-// writes need consumer-specific storage and preservation checks.
-export function* localProducers(
+// Evaluate on demand so the common adjacent producer costs one probe.
+export function localRegion(
   insts: readonly IRInstruction[],
   before: number,
   blocks?: ReadonlyMap<number, number>,
+  fallthrough = false,
 ) {
   const block = blocks?.get(insts[before]?.addr);
-  if (blocks && block === undefined) return;
-  for (let i = before - 1; i >= 0; i--) {
-    const inst = insts[i];
-    if (
-      blocks?.get(inst.addr) !== block || inst.isJump() || inst.isReturn() ||
-      inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-      inst.callSummary?.doesNotReturn && !inst.conditionalCall
-    ) return;
-    yield i;
-  }
-}
-
-/** Find a replayable call in the same block. Consumers check result storage and type. */
-export function reachingCallIndex(
-  insts: readonly IRInstruction[],
-  before: number,
-  name: string,
-  arch: ArchModel,
-  blocks?: ReadonlyMap<number, number>,
-): number {
-  const aliases = arch.overlappingRegisters(name);
-  for (const i of localProducers(insts, before, blocks)) {
-    const inst = insts[i];
-    if (someRegisterWrite(inst, (reg) => aliases.has(reg))) break;
-    if (inst.isCall()) return inst.canReplayCall() ? i : -1;
-  }
-  return -1;
+  return (inst: IRInstruction) =>
+    (!blocks || block !== undefined && blocks.get(inst.addr) === block) &&
+    (fallthrough || !inst.isJump()) && !inst.isReturn() &&
+    !inst.unlifted?.length &&
+    !instructionHasStateBarrier(inst) &&
+    (!inst.callSummary?.doesNotReturn || !!inst.conditionalCall);
 }
 
 export function writesMemory(

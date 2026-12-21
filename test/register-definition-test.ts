@@ -177,6 +177,19 @@ stream[64].callStorage = {
 };
 stream[86].unlifted = ["unknown"];
 const duplicate = new IRInstruction(0, 1, IROpcode.Nop);
+const producer = registerWriteIndex(stream, arch);
+if (
+  producer.call("wide", 85) !== 64 || producer.read("wide", 85) !== null ||
+  producer.definition("wide", 85) !== null ||
+  producer.call("wide", 90) !== -1
+) throw Error("cached calls must remain barriers to assignment queries");
+const operandOnly = new IRInstruction(1, 2, IROpcode.Add, [
+  new IRRegister("wide", 64),
+]);
+if (
+  registerWriteIndex([stream[64], operandOnly, use], arch).call("wide", 2) !==
+    -1
+) throw Error("operand-only arithmetic masks the call");
 const positions = registerWriteIndex([stream[0], duplicate, stream[0]], arch);
 if (
   positions.position(0) !== 0 || positions.position(duplicate) !== 1 ||

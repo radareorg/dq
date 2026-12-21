@@ -4308,3 +4308,15 @@ Remove the second register API from CallArgRecovery. Argument recovery
 owns argument placement, while the architecture model answers register,
 width, overlap and result-bank queries. Structuring, callsite and JNI
 consumers use the same model. Focused ABI and return checks passed.
+
+### P1 · Share indexed call and assignment lookups
+
+Register queries now reuse the same cached interval for calls and
+assignments. An ordinary definition query still stops at a call.
+Use the same local-region check for return, predicate and spill probes.
+An operand-only arithmetic write masks the older result.
+
+In a Deno microbenchmark, five alternating timed rounds after warmup
+visited 131072 NOPs per round with block checks. Median traversal time
+fell from 4.61 to 2.73 ms for 8-instruction regions and from 5.06 to
+2.75 ms for 128. This isolates traversal overhead only.

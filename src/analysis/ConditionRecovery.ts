@@ -1,6 +1,6 @@
 import {
   inputsChanged,
-  localProducers,
+  localRegion,
   registerWriteBefore,
   writesMemory,
 } from "./RegisterInputs.ts";
@@ -736,9 +736,10 @@ export class ConditionRecovery {
   nearestCompareBefore(
     beforeIdx: number,
   ): { inst: IRInstruction; idx: number } | undefined {
-    for (const i of localProducers(this.insts, beforeIdx, this.blocks)) {
+    const local = localRegion(this.insts, beforeIdx, this.blocks);
+    for (let i = beforeIdx - 1; i >= 0; i--) {
       const inst = this.insts[i];
-      if (inst.isCall()) break;
+      if (!local(inst) || inst.isCall()) break;
       if (
         inst.opcode === IROpcode.Cmp ||
         isConditionalCompare(inst) ||
@@ -913,9 +914,10 @@ export class ConditionRecovery {
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
     const views = this.arch.overlappingRegisters(name);
-    for (const i of localProducers(this.insts, branchIdx, this.blocks)) {
+    const local = localRegion(this.insts, branchIdx, this.blocks);
+    for (let i = branchIdx - 1; i >= 0; i--) {
       const inst = this.insts[i];
-      if (inst.isCall()) break;
+      if (!local(inst) || inst.isCall()) break;
       if (!someRegisterWrite(inst, (reg) => views.has(reg))) {
         // Re-evaluating the original comparison also needs its inputs.
         if (writesMemory(inst) || someRegisterWrite(inst, () => true)) break;

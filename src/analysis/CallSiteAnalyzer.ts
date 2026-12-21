@@ -5,7 +5,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
-  reachingCallIndex,
+  localRegion,
   readsStaleValue,
   registerDefinitionBefore,
   registerWriteIndex,
@@ -157,14 +157,17 @@ export class CallSiteAnalyzer {
 
   constructor(private ctx: CallSiteAnalyzerContext) {}
 
+  private createIndex() {
+    return registerWriteIndex(this.ctx.currentInsts, this.arch, {
+      blocks: this.ctx.instructionBlocks,
+    });
+  }
+
   analyze(): Map<number, CallSiteFact> {
     // Each run owns its result. An instruction may be skipped on a later pass.
     this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
     this.entryReads = undefined;
-    const writes = this.writes = registerWriteIndex(
-      this.ctx.currentInsts,
-      this.arch,
-    );
+    const writes = this.writes = this.createIndex();
     this.indirectTargetProbes.clear();
     this.facts = new Map<number, CallSiteFact>();
 
@@ -2134,22 +2137,17 @@ export class CallSiteAnalyzer {
       beforeIdx,
       register,
       this.arch,
-      { stopAtStackWrite },
+      { stopAtStackWrite, blocks: this.ctx.instructionBlocks },
     );
   }
 
   private previousStackStore(wanted: IRMemoryRef, beforeIdx: number) {
     const arch = this.arch;
     const insts = this.ctx.currentInsts;
-    const blocks = this.ctx.instructionBlocks;
-    const block = blocks?.get(insts[beforeIdx]?.addr);
+    const local = localRegion(insts, beforeIdx, this.ctx.instructionBlocks);
     for (let idx = beforeIdx - 1; idx >= 0; idx--) {
       const inst = insts[idx];
-      if (
-        inst.isCall() || inst.isJump() || inst.isReturn() ||
-        inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-        blocks?.get(inst.addr) !== block
-      ) return;
+      if (!local(inst) || inst.isCall()) return;
       const effects = instructionExprs(inst);
       for (let i = effects.length - 1; i >= 0; i--) {
         const effect = effects[i];
@@ -2516,13 +2514,7 @@ export class CallSiteAnalyzer {
     retReg: string,
   ): { producer: IRInstruction; shared: boolean } | undefined {
     const call = this.ctx.currentInsts[callIdx];
-    const j = reachingCallIndex(
-      this.ctx.currentInsts,
-      callIdx,
-      retReg,
-      this.arch,
-      this.ctx.instructionBlocks,
-    );
+    const j = (this.writes ?? this.createIndex()).call(retReg, callIdx);
     if (j < 0) return;
     const producer = this.ctx.currentInsts[j];
     if (!this.returnsIn(producer, retReg)) return;
