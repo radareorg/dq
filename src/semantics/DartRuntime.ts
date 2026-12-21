@@ -58,7 +58,7 @@ import {
   type IRInstruction,
   TypeInfo,
 } from "../ir/IR.ts";
-import type { Radare2Interface } from "../r2/RadareInterface.ts";
+import type { DartMethod, Radare2Interface } from "../r2/RadareInterface.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 // On ARM64 the Dart VM keeps null in x22. In the 16-byte aligned
@@ -872,39 +872,34 @@ export function recoverDartCall(
   call.explicitCallArgs = [new ConstantExpression(literal)];
 }
 
-// The heap tag biases an instance field displacement by one byte. Older
-// snapshots pass the receiver on the Dart stack, newer ones use R1.
-export function recoverDartGetter(
-  fn: FunctionNode,
-  addr: number,
-  client: Pick<Radare2Interface, "getDartFunction" | "getDartMethod">,
-) {
-  const [ret, other] = fn.body.statements;
-  if (other || !(ret instanceof ReturnNode) || !ret.expr) return;
-  const compressed = dartCompressedValue(ret.expr);
-  const load = compressed ?? ret.expr;
+// A heap reference is tagged, so the load displacement is one below the slot.
+function dartSlot(expr: ExprNode) {
+  const compressed = dartCompressedValue(expr);
+  const load = compressed ?? expr;
   const address = loadAddress(load);
   if (
     !(address instanceof BinaryExpr) || address.op !== BinaryOperator.Add ||
     !(load instanceof MemExpr || load instanceof UnaryExpr) ||
-    load instanceof MemExpr && load.hardwareRegister
-  ) return;
-  const target = client.getDartFunction?.(addr);
-  if (!target?.name?.includes(".get:")) return;
-  const method = client.getDartMethod?.(addr);
-  const field = method?.field;
-  if (
-    !method || !field ||
-    !target.signature?.endsWith("(" + method.owner + ")") ||
-    target.name !==
-      "method." + method.owner.replace(/@/g, "_") + "." +
-        method.name.replace(/@/g, "_") ||
-    (load.integer?.bits ?? load.typeInfo?.size) !== field.bytes * 8 ||
-    !!compressed !== (field.bytes === 4) ||
+    load instanceof MemExpr && load.hardwareRegister ||
     !(address.right instanceof ConstExpr) ||
-    address.right.value !== field.offset - 1
+    typeof address.right.value !== "number"
   ) return;
-  const receiver = address.left;
+  const bytes = compressed ? 4 : 8;
+  if ((load.integer?.bits ?? load.typeInfo?.size) !== bytes * 8) return;
+  return { receiver: address.left, offset: address.right.value + 1, bytes };
+}
+
+// Older getters pass the receiver on the Dart stack, newer ones use R1.
+function recoverDartGetter(fn: FunctionNode, method: DartMethod) {
+  const [ret, other] = fn.body.statements;
+  if (other || !(ret instanceof ReturnNode) || !ret.expr) return;
+  const slot = dartSlot(ret.expr);
+  if (!slot) return;
+  const field = method.field;
+  if (!field || slot.bytes !== field.bytes || slot.offset !== field.offset) {
+    return;
+  }
+  const receiver = slot.receiver;
   const [arg, ...rest] = fn.signature.parameters;
   const stack = loadAddress(receiver);
   if (stack instanceof VarRefExpr && stack.name === "x15") {
@@ -924,6 +919,70 @@ export function recoverDartGetter(
     new VarRefExpr(ret.addrRange, "receiver", type),
     name,
   );
+}
+
+// Keep bare register recovery inside a single expression. Calls can clobber
+// R1, and stack arguments in older snapshots have a different order.
+export function recoverDartFields(
+  fn: FunctionNode,
+  addr: number,
+  client: Pick<Radare2Interface, "getDartMethod" | "getDartFunction">,
+) {
+  if (
+    !someAst(
+      fn.body,
+      (n) => n instanceof ExprNode && !!storeAddressExpression(n),
+    )
+  ) return;
+  const target = client.getDartFunction?.(addr);
+  if (!target?.name?.startsWith("method.") || !target.signature) return;
+  const method = client.getDartMethod?.(addr);
+  if (
+    !method ||
+    target.name !==
+      "method." + (method.owner + "." + method.name).replace(/@/g, "_") ||
+    !target.signature.endsWith("(" + method.owner + ")")
+  ) return;
+  if (method.kind === "ImplicitGetter") return recoverDartGetter(fn, method);
+  const fields = method.instanceFields;
+  if (!fields || fn.signature.parameters.length > 1) return;
+  const [arg] = fn.signature.parameters;
+  if (
+    arg ? arg.storage !== "x1" : fn.body.statements.length !== 1 ||
+      !(fn.body.statements[0] instanceof ReturnNode)
+  ) return;
+  const name = arg?.name ?? "x1";
+  const facts = localFacts(fn.body);
+  if (
+    facts.assigned.has(name) || facts.addressTaken.has(name) ||
+    facts.declarations.has(name)
+  ) return;
+  let changed = false, clobbered = false;
+  rewriteExpressions(fn.body, (expr, parent, key) => {
+    if (expr instanceof CallExpr && !arg) clobbered = true;
+    if (
+      clobbered || parent instanceof AssignmentNode && key === "target" ||
+      parent instanceof UnaryExpr && parent.op === UnaryOperator.AddressOf
+    ) return expr;
+    const slot = dartSlot(expr);
+    if (
+      !slot || !(slot.receiver instanceof VarRefExpr) ||
+      slot.receiver.name !== name
+    ) return expr;
+    const field = fields.get(slot.offset);
+    if (!field || field.bytes !== slot.bytes) return expr;
+    const member = field.name.replace(/@\d+$/, "");
+    if (!/^[a-zA-Z_$][\w$]*$/.test(member)) return expr;
+    changed = true;
+    return new MemberAccessExpr(expr.addrRange, slot.receiver, member);
+  });
+  if (changed && !arg) {
+    fn.signature.parameters = [{
+      name,
+      storage: "x1",
+      type: new TypeInfo(method.owner.replace(/@\d+$/, ""), 64),
+    }];
+  }
 }
 
 export function recoverDartSdkCalls(

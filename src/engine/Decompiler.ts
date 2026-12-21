@@ -44,7 +44,7 @@ import {
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
 import {
   recoverDartBooleanSelections,
-  recoverDartGetter,
+  recoverDartFields,
   recoverDartNullable,
   recoverDartRuntime,
   recoverDartSdkCalls,
@@ -262,7 +262,7 @@ function transformFunction(
     );
     if (lang === "dart" && arch.arm.aarch64) {
       recoverDartNullable(astFn);
-      recoverDartGetter(astFn, irFn.addr, r2Client);
+      recoverDartFields(astFn, irFn.addr, r2Client);
     }
   }
   if (lang === "csharp") {

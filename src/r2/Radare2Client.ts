@@ -125,6 +125,7 @@ import {
   type AnalyzedBlockInfo,
   type AnalyzedFunctionInfo,
   type AnalyzedSignature,
+  type DartField,
   type DartMethod,
   type DisassemblyLine,
   type EsilFunctionAccess,
@@ -4805,6 +4806,7 @@ export class Radare2Client implements Radare2Interface {
           // in JSON. The function dump prints a diagnostic on stderr.
           const header = this.cmdJson("r2flutter -q -j -H");
           binary.dartWordBytes = header?.cws;
+          binary.dartVersion = header?.dart_version;
           binary.dartMetadataAvailable = [header?.vm_data, header?.iso_data]
             .some((addr) => isAddress(addr) && addr > 0);
         }
@@ -4918,6 +4920,28 @@ export class Radare2Client implements Radare2Interface {
       if (Array.isArray(classes)) {
         for (const cls of classes) {
           if (!Array.isArray(cls?.methods)) continue;
+          const fields = new Map<number, DartField>();
+          const size = cls.layout?.instance_size;
+          if (
+            (bytes === 4 || bytes === 8) && Number.isSafeInteger(size) &&
+            Array.isArray(cls.fields)
+          ) {
+            const seen = new Set<number>();
+            for (const f of cls.fields) {
+              if (!f || f.flags?.static === true) continue;
+              const { offset, name } = f;
+              if (seen.has(offset)) fields.delete(offset);
+              else if (
+                typeof name === "string" && f.flags?.static === false &&
+                !f.flags.late && Number.isSafeInteger(offset) &&
+                offset >= bytes && offset % bytes === 0 &&
+                offset + bytes <= size
+              ) {
+                fields.set(offset, { name, offset, bytes });
+              }
+              seen.add(offset);
+            }
+          }
           for (const m of cls.methods) {
             const entry = m?.entry;
             if (!isAddress(entry) || !entry) continue;
@@ -4937,27 +4961,23 @@ export class Radare2Client implements Radare2Interface {
             };
             index.set(entry, method);
             if (
-              m.kind !== "ImplicitGetter" || !m.name.startsWith("get:") ||
-              (bytes !== 4 && bytes !== 8) || !Array.isArray(cls.fields)
-            ) continue;
-            const name = m.name.slice(4);
-            const matches = cls.fields.filter((f: { name?: string }) =>
-              f?.name === name
-            );
-            const field = matches[0];
-            const size = cls.layout?.instance_size;
-            const off = field?.offset;
-            if (
-              matches.length === 1 && field.flags?.static === false &&
-              !field.flags?.late &&
-              Number.isSafeInteger(size) && Number.isSafeInteger(off) &&
-              off >= bytes && off % bytes === 0 && off + bytes <= size &&
-              !cls.fields.some((f: typeof field) =>
-                f !== field && f?.flags?.static !== true && f?.offset === off
-              )
+              fields.size && m.kind === "ImplicitGetter" &&
+              m.name.startsWith("get:")
             ) {
-              method.field = { name, offset: off, bytes };
+              const matches = cls.fields.filter((f: { name?: string }) =>
+                f?.name === m.name.slice(4)
+              );
+              if (matches?.length === 1) {
+                method.field = fields.get(matches[0].offset);
+              }
             }
+            // Dart 3.4 Function::StaticBit follows kind, recognizer and async bits.
+            if (
+              fields.size && m.kind === "RegularFunction" &&
+              /^3\.4\./.test(cache.dartVersion ?? "") &&
+              Number.isSafeInteger(m.kind_tag) &&
+              !(m.kind_tag & 0x10000)
+            ) method.instanceFields = fields;
           }
         }
       }

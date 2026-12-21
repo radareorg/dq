@@ -13,7 +13,7 @@ import {
   dartCompressedValue,
   recoverDartBooleanSelections,
   recoverDartCall,
-  recoverDartGetter,
+  recoverDartFields,
   recoverDartRuntime,
   recoverDartSdkCalls,
   recoverDartStackGuard,
@@ -489,7 +489,7 @@ for (
       ? []
       : [{ name: "arg1", type: TypeInfo.integer(64), storage: "x1" }],
   }, new BlockNode(r, [ret]));
-  recoverDartGetter(fn, 42, {
+  recoverDartFields(fn, 42, {
     getDartFunction: () => ({
       name: "method.Point.get:y",
       signature: "dynamic(Point)",
@@ -567,5 +567,51 @@ for (const library of ["dart:typed_data", "package:app"]) {
     "SDK getter and local copies",
     units.initializer?.toString() === '"abc".codeUnits' &&
       read.typeInfo?.name === "List<int>" && tmp.typeInfo.name === "Object?",
+  );
+}
+
+for (const mode of ["formal", "raw", "overwrite", "wrong width"]) {
+  const raw = mode === "raw", name = raw ? "x1" : "self";
+  const slot = () =>
+    mem(
+      bin(BinaryOperator.Add, v(name), c(23)),
+      mode === "wrong width" ? 32 : 64,
+    );
+  const input = slot(), invoke = new CallExpr(r, "use", [input]);
+  const store = new AssignmentNode(r, slot(), c(0));
+  const fn = new FunctionNode(
+    r,
+    "f",
+    {
+      name: "f",
+      returnType: TypeInfo.integer(64),
+      parameters: raw
+        ? []
+        : [{ name, storage: "x1", type: new TypeInfo("Point", 64) }],
+    },
+    new BlockNode(r, [
+      ...raw ? [] : [mode === "overwrite" ? set(name, c(0)) : store],
+      new ReturnNode(r, invoke),
+    ]),
+  );
+  recoverDartFields(fn, 1, {
+    getDartFunction: () => ({
+      name: "method.Point.read",
+      signature: "dynamic(Point)",
+    }),
+    getDartMethod: () => ({
+      name: "read",
+      owner: "Point",
+      kind: "RegularFunction",
+      instanceFields: new Map([[24, { name: "y", offset: 24, bytes: 8 }]]),
+    }),
+  });
+  assert(
+    "field inside call " + mode,
+    store.target instanceof MemExpr &&
+      fn.signature.parameters[0]?.name === name &&
+      (mode === "overwrite" || mode === "wrong width"
+        ? invoke.args[0] === input
+        : invoke.args[0].toString() === name + ".y"),
   );
 }

@@ -33,6 +33,12 @@ const client = new Radare2Client(
                 flags: { static: false },
               }],
               methods: [{
+                entry: 48 + i,
+                owner,
+                name: "read",
+                kind: "RegularFunction",
+                kind_tag: i ? 0x390000 : 0x380000,
+              }, {
                 entry: 16,
                 owner,
                 name: "get:y",
@@ -106,7 +112,13 @@ if (
 }
 
 GlobalConfig.set("lang", "C");
-header = { cws: 8, kind: 3, vm_data: 0, iso_data: 0x2000 };
+header = {
+  dart_version: "3.4.0",
+  cws: 8,
+  kind: 3,
+  vm_data: 0,
+  iso_data: 0x2000,
+};
 commands.length = 0;
 client.beginInvocation();
 if (
@@ -132,5 +144,7 @@ if (
   client.getDartFunctionSignature(24) !== "dynamic(Point)" ||
   client.getDartMethod(16) || client.getDartMethod(24)?.field?.offset !== 24 ||
   client.getDartMethod(32)?.field ||
+  client.getDartMethod(48)?.instanceFields?.get(24)?.name !== "y" ||
+  client.getDartMethod(49)?.instanceFields ||
   commands.filter((c) => c === "r2flutter -q -j -c").length !== 1
 ) throw Error("Dart getter ownership or layout was not verified");

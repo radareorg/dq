@@ -750,10 +750,16 @@ export interface Radare2Interface {
 }
 
 /** Unambiguous owner of one r2flutter entry, with a checked field layout. */
+export interface DartField {
+  name: string;
+  offset: number;
+  bytes: number;
+}
 export interface DartMethod {
   library?: string;
   owner: string;
   name: string;
   kind: string;
-  field?: { name: string; offset: number; bytes: number };
+  field?: DartField;
+  instanceFields?: ReadonlyMap<number, DartField>;
 }

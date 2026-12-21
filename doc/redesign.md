@@ -5320,3 +5320,10 @@ without the VM null type vector. Preserve application lookalikes.
 Recover literal String.codeUnits as List<int> and carry SDK result types
 through stable local copies. Android first reuses both factory destinations,
 so those declarations use Object? and do not constrain later writes.
+
+### Dart · Receiver fields beyond getters
+
+Share validated slot offsets across methods. Restrict ordinary reads to
+Dart 3.4 instance methods with a receiver-only signature and verified R1.
+Android first handleWhenComplete now reads callback. RootZone.run still
+loses its outgoing stack arguments. Shared getter 0x768b8 remains raw.
