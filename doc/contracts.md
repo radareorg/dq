@@ -646,7 +646,7 @@ pdqva
 On the macOS binary tested here, `pdqvb` checked 18 of 19 instructions in the
 entry block. The stack saves, comparison and conditional branch passed.
 Only the pointer authentication instruction `pacibsp` had no ESIL.
-Across main, `pdqvf` reported 751 of 771 effects proved and 138 of 153 blocks
+Across main, `pdqvf` reported 753 of 771 effects proved and 140 of 153 blocks
 complete. Counts depend on the binary and radare2 analysis. The sweep counts
 each function's blocks separately, including shared code. Unavailable functions
 are excluded from the instruction totals.
@@ -677,9 +677,18 @@ one or four. These local checks assume successful reads. They do not
 establish which addresses the function can access at runtime.
 
 For 64-bit immediate `asr`, the checker matches the source, destination and
-ESIL arithmetic shift operator and compares the shift count. Immediate
-`ccmp` checks the condition, comparison and fallback write to PSTATE.NZCV.
+ESIL arithmetic shift operator and compares the shift count. Immediate and
+unshifted register `ccmp` and `ccmn` check the condition, comparison and
+fallback write to PSTATE.NZCV.
 The model assumes that PSTATE bits 31 through 28 alias the four flags.
+
+For `cmn` and the addition arm of `ccmn`, the checker compares all four
+flags. ESIL subtracts a negated operand. The checker compares its carry
+and overflow with those of modular addition, including signed overflow
+and unsigned wraparound. It accepts a missing result register because
+these instructions only update flags. For `subs`, the stored difference
+must use the same operands as the comparison. For `cinc`, both the
+incremented and unchanged values are checked.
 
 For immediate and unshifted register `cmp`, the checker recognizes the
 exact ESIL template for all four NZCV flags, including inverted borrow and
@@ -688,9 +697,10 @@ flag assignment leaves the instruction inconclusive. For `csel` and `cset`,
 it matches the condition and checks both result arms. For `tbz` and `tbnz`,
 it compares the selected bit and checks both successors.
 
-The checker recognizes 64-bit SP-relative `stp` and `ldp` templates with
+The checker recognizes 32-bit and 64-bit SP-relative `stp` and `ldp` templates with
 fixed offsets, pre-indexed saves and post-indexed restores. It checks both
-registers, the eight-byte spacing, offset and any SP update. Single loads
+registers, their spacing, the offset and any SP update. A 32-bit pair load
+must also clear the upper halves of both X registers. Single loads
 and stores with unsigned scaled or signed unscaled offsets compare
 address, width and destination or
 stored value, assuming successful accesses to the same memory. Direct calls
@@ -721,7 +731,7 @@ All four instructions pass. The last instruction transfers to
 bytes and ESIL, lies outside the analyzed function, and has no block
 successor. This counts as a direct exit. The step's `directExit` field
 records the target. The proof stops at that transfer and makes no claim
-about what happens at the target. Here `main` has 138 complete
+about what happens at the target. Here `main` has 140 complete
 blocks and zero closed blocks on this build.
 
 Each proved step holds for arbitrary incoming registers. Starting with equal
