@@ -30,6 +30,21 @@ for (
     if (!result.success) throw Error(decoder.decode(result.stderr));
     return decoder.decode(result.stdout).trim();
   };
+  const local = JSON.parse(run("pdqvj", "4800003400040011c0035fd6"));
+  if (
+    local.status !== "PROVED" || local.completeBlocks !== 3 ||
+    local.proved !== 3 || local.transfers !== 2
+  ) throw Error(JSON.stringify(local));
+  const mismatch = run("ahe 2,w0,+,w0,=,w0,x0,=;s 4;pdqvb");
+  if (!mismatch.includes("REFUTED 0x0") || !mismatch.includes("PROVED 0x4")) {
+    throw Error(mismatch);
+  }
+  const partial = run("pdqvf;pdqvx;pdqva", "1f00016b4c000054e003012ac0035fd6");
+  if (
+    !partial.includes("PARTIAL block 0x0") ||
+    !partial.includes("INCONCLUSIVE 0x0 cmp") ||
+    !partial.includes("3/4 local effects")
+  ) throw Error(partial);
   const inferred = JSON.parse(run("pdqvi"));
   if (inferred.bits !== 32 || inferred.returns !== "(w0 + 1)") {
     throw Error("unexpected inferred contract");

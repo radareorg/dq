@@ -15,7 +15,14 @@ import { instructions } from "./Machine.ts";
 import { queries, type Query } from "./Contract.ts";
 import { exportQuery, readModel, report } from "./Results.ts";
 
+import { regionCommand } from "./RegionCommands.ts";
+
 const help = [
+  "pdqvb                Check local AArch64 byte/ESIL effects in the current block",
+  "pdqvf                Show local effect coverage by block in this function",
+  "pdqva                Summarize local checks across analyzed functions",
+  "pdqvj                Print function local checks as JSON",
+  "pdqvx                Explain unchecked effects and assumptions",
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
   "pdqvd                Check AArch64 returns, reads, tail arguments or call setup",
@@ -73,6 +80,14 @@ function decompiledContract(
 export function verifyCommand(r2: R2Pipe, arg: string): void {
   try {
     if (!arg || arg === "?") return r2.log(help);
+    if (/^[bfajx]$/.test(arg)) {
+      if (
+        r2.cmd("e asm.arch").trim() !== "arm" ||
+        r2.cmd("e asm.bits").trim() !== "64" ||
+        r2.cmd("e cfg.bigendian").trim() !== "false"
+      ) throw Error("local checks require little-endian AArch64");
+      return regionCommand(r2, arg, (smt) => solve(r2, smt));
+    }
     const match = arg === "i" || arg === "d"
       ? [arg, arg, ""]
       : /^([*s]?)\s+(.+)$/.exec(arg);
