@@ -65,8 +65,14 @@ export function recoverArmVfpValues(
     scalar(parameter.name);
     if (parameter.type?.isPointer) locals.add(parameter.name);
     const name = parameter.type?.name;
-    if (aarch64 && (name === "double" || name === "float")) {
-      floatParameters.set(parameter.name, name === "float" ? 32 : 64);
+    if (
+      aarch64 && !parameter.type?.isPointer && name &&
+      /^(?:[Dd]ouble|[Ff]loat)$/.test(name)
+    ) {
+      floatParameters.set(
+        parameter.name,
+        name.toLowerCase() === "float" ? 32 : 64,
+      );
     }
   }
   walkAst(fn.body, (node) => {
@@ -170,7 +176,8 @@ export function recoverArmVfpValues(
         const v = node[side];
         if (
           v instanceof ConstExpr && v.doubleValue !== undefined &&
-          other instanceof VarRefExpr && registers.get(other.name) === 64
+          other instanceof VarRefExpr &&
+          (registers.get(other.name) ?? floatParameters.get(other.name)) === 64
         ) {
           node[side] = fromBits(v, 64);
         }

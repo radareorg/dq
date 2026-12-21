@@ -82,6 +82,14 @@ const sum = new BinaryExpr(
 );
 sum.floating = true;
 const add = new AssignmentNode(r, new VarRefExpr(r, "d0"), sum);
+const limit = new ConstExpr(r, 0x4008000000000000n);
+limit.doubleValue = 3;
+const compare = new BinaryExpr(
+  r,
+  BinaryOperator.Gt,
+  new VarRefExpr(r, "arg3"),
+  limit,
+);
 const fn = new FunctionNode(
   r,
   "f",
@@ -91,12 +99,23 @@ const fn = new FunctionNode(
     parameters: [
       { name: "arg1", type: new TypeInfo("int64_t", 0) },
       { name: "arg2", type: new TypeInfo("double", 0) },
-      { name: "arg3", type: new TypeInfo("double", 0) },
+      { name: "arg3", type: new TypeInfo("Double", 64) },
     ],
   },
-  new BlockNode(r, [select, convert, divide, max, add]),
+  new BlockNode(r, [
+    select,
+    convert,
+    divide,
+    max,
+    add,
+    new ReturnNode(r, compare),
+  ]),
 );
 recoverArmVfpValues(fn, true);
+assert(
+  "Swift Double parameter comparison decodes a proven fmov constant",
+  compare.right instanceof ConstExpr && compare.right.value === 3,
+);
 
 const literal = select.initializer as ConditionalExpr;
 assert(

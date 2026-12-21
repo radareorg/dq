@@ -4544,3 +4544,10 @@ Match the two unsigned 128-bit operations from ESIL L* in the AST and
 render Swift's multipliedFullWidth(by:).high. Leave ordinary wrapping
 products alone. Recompiled an optimized UInt64 division by 3600 and
 checked eight values from zero to UInt64.max.
+
+### ARM64 · Keep Swift floating parameters in the floating-point domain
+
+Accept Swift Double and Float in the existing parameter width check.
+An optimized Double-to-Int overload now converts the parameter directly
+instead of treating its floating value as an integer bit pattern. Apply
+the same evidence to comparisons with annotated floating constants.
