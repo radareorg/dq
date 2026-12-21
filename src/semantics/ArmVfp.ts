@@ -175,11 +175,16 @@ export function recoverArmVfpValues(
         const other = node[side === "left" ? "right" : "left"];
         const v = node[side];
         if (
-          v instanceof ConstExpr && v.doubleValue !== undefined &&
-          other instanceof VarRefExpr &&
-          (registers.get(other.name) ?? floatParameters.get(other.name)) === 64
+          v instanceof ConstExpr && !isFloat(v) &&
+          (typeof v.value === "bigint" || Number.isSafeInteger(v.value))
         ) {
-          node[side] = fromBits(v, 64);
+          if (node.floatCompareBits) {
+            node[side] = fromBits(v, node.floatCompareBits);
+          } else if (
+            v.doubleValue !== undefined && other instanceof VarRefExpr &&
+            (registers.get(other.name) ?? floatParameters.get(other.name)) ===
+              64
+          ) node[side] = fromBits(v, 64);
         }
       }
     }

@@ -156,22 +156,25 @@ function equality(
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
 }
 
+function insertSetup(ops: IRInstruction[], regName: string) {
+  const setup = op(4, IROpcode.Assign, "mov", [
+    reg(regName),
+    new IRConstant(1, 64),
+  ], "mov");
+  setup.expr = new AssignExpression(
+    new RegisterExpression(reg(regName)),
+    new ConstantExpression(new IRConstant(1, 64)),
+  );
+  for (const inst of ops.slice(1)) {
+    inst.addr += 4;
+    inst.endAddr += 4;
+  }
+  ops.splice(1, 0, setup);
+}
 function skipped(regName: string, count = 3) {
   return equality(false, count, "ne", (ops) => {
     ops[1].condCode = ops[2].condCode = "ne";
-    const setup = op(4, IROpcode.Assign, "mov", [
-      reg(regName),
-      new IRConstant(1, 64),
-    ], "mov");
-    setup.expr = new AssignExpression(
-      new RegisterExpression(reg(regName)),
-      new ConstantExpression(new IRConstant(1, 64)),
-    );
-    for (const inst of ops.slice(1)) {
-      inst.addr += 4;
-      inst.endAddr += 4;
-    }
-    ops.splice(1, 0, setup);
+    insertSetup(ops, regName);
   });
 }
 assert(
@@ -251,5 +254,24 @@ assert(
   select?.value instanceof ConditionalExpr &&
     select.value.whenTrue.toString() === "0" &&
     !/xzr/.test(select.value.toString()),
+);
+
+function ordered(regName: string, flags = 0) {
+  return equality(true, 2, "mi", (ops) => {
+    ops[0].operands[1] = new IRConstant(0, 64);
+    ops[2].condCode = "mi";
+    ops[1].condCode = "gt";
+    ops[1].operands[2] = new IRConstant(flags, 4);
+    insertSetup(ops, regName);
+  });
+}
+assert(
+  "ordered FP guards allow independent setup",
+  ordered("d1") === "((d0 > 0) && (d1 < d3))",
+);
+assert("overwritten FP input rejects the chain", !ordered("d0").includes("d0"));
+assert(
+  "do not invert an ordered FP guard when skipped N is set",
+  !ordered("d1", 8).includes("d0"),
 );
 console.log("ccmp-cset: all assertions passed");

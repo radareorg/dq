@@ -225,3 +225,21 @@ assert(
   "a selected immediate inside an FP sum stays floating",
   ((inline.right as ConditionalExpr).whenTrue as ConstExpr).value === 0.03,
 );
+
+for (const bits of [32, 64] as const) {
+  const raw = new ConstExpr(r, bits === 32 ? 0x45610000 : 0x40ac200000000000n);
+  const cmp = new BinaryExpr(
+    r,
+    BinaryOperator.Lt,
+    new VarRefExpr(r, "arg3"),
+    raw,
+  );
+  cmp.floatCompareBits = bits;
+  fn.body.statements = [new ReturnNode(r, cmp)];
+  recoverArmVfpValues(fn, true);
+  assert(
+    "decode propagated FP comparison bits " + bits,
+    cmp.right instanceof ConstExpr && cmp.right.value === 3600 &&
+      cmp.right.typeInfo?.size === bits,
+  );
+}

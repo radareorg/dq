@@ -607,7 +607,7 @@ export class ConditionRecovery {
     const floating = last === "fccmp";
     if (!floating && last !== "ccmp") return;
     let code = this.conditionCode(consumer);
-    if (!code || floating && code !== "eq" && code !== "ne") return;
+    if (!code) return;
     const block = this.blocks?.get(consumer.addr);
     const range: [number, number] = [consumer.addr, consumer.endAddr];
     const terms: { pair: BinaryExpr; op: BinaryOperator }[] = [];
@@ -627,7 +627,7 @@ export class ConditionRecovery {
         (floating ? name === "fcmp" : !name || name === "cmp");
       if (!first && name !== last) {
         if (
-          floating || isConditionalCompare(inst) ||
+          isConditionalCompare(inst) ||
           !preservesConditionFlags(inst, this.arch)
         ) return;
         someRegisterWrite(inst, (name) => {
@@ -651,14 +651,24 @@ export class ConditionRecovery {
         : flags instanceof IRConstant
         ? Number(flags.value)
         : NaN;
-      const holds = this.nzcvSatisfies(nzcv, code);
+      // Ordered FP relations must reject unordered operands. Negating
+      // one with the opposite ordered operator would lose NaN.
+      if (
+        floating && code !== "eq" && code !== "ne" &&
+        (negate || !/^(gt|ge|lo|cc|mi|ls)$/.test(code))
+      ) return;
+      const holds = floating && code === "mi"
+        ? !!(nzcv & 8)
+        : this.nzcvSatisfies(nzcv, code);
       if (
         holds === undefined || !Number.isInteger(nzcv) || nzcv < 0 ||
         nzcv > 15 ||
         (left.size !== 32 && left.size !== 64) ||
         (right instanceof IRRegister && right.size !== left.size)
       ) return;
-      const op = this.conditionOperator(code)!;
+      const op = floating
+        ? floatConditionOperator(code)!
+        : this.conditionOperator(code)!;
       const test = negate ? invertComparisonOperator(op)! : op;
       const pair = new BinaryExpr(
         range,
@@ -682,7 +692,7 @@ export class ConditionRecovery {
       }
       const guard = this.conditionCode(inst) ??
         this.trailingConditionCode(inst);
-      if (!guard || floating && (guard !== "eq" || (nzcv & 4))) return;
+      if (!guard || floating && (guard === "ne" || (nzcv & 4))) return;
       negate = holds !== negate;
       terms.push({
         pair,

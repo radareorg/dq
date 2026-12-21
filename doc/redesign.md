@@ -4595,3 +4595,11 @@ An optimized sample shared one address between UInt64.max and Int64(-1).
 Keep the input constant unchanged for other signatures. Recompiled and
 executed UInt64.max, Int64.min and Int32.max from recovered Swift.
 Checked standard-header UINT64_MAX and radare2 UT64_MAX at C call sites.
+
+### ARM64 · Recover ordered floating conditional comparisons
+
+Track intervening writes through flag-preserving setup for FCCMP.
+Decode the MI consumer from N and reject inversions that would change
+the result for unordered inputs. Use the consumer's FP width to decode
+propagated register bits. The optimized Swift guard now reads arg1 > 0
+and arg1 < 3600 instead of referring to an unbound negative flag.
