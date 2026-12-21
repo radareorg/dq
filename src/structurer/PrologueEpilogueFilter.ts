@@ -9,6 +9,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  cloneAst,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
@@ -1174,14 +1175,15 @@ export class PrologueEpilogueFilter {
 
   /** Run after label placement. Only forward an immutable pointer when
    * every incoming edge carries the same definition in its lexical scope. */
-  forwardPointerCopies(stmts: AstNode[]): void {
+  forwardPointerCopies(stmts: AstNode[], stack = new Set<string>()): void {
     if (
+      !stack.size &&
       !someAst(stmts, (node) =>
         node instanceof VariableDeclNode &&
         node.initializer instanceof CallExpr &&
         !!this.pointerReturnCallBaseName(node.initializer))
     ) return;
-    type Values = Map<string, VarRefExpr>;
+    type Values = Map<string, VarRefExpr | UnaryExpr>;
     const remaining = new Map<string, number>();
     const mutable = new Set<string>();
     const incoming = new Map<string, Values>();
@@ -1223,7 +1225,9 @@ export class PrologueEpilogueFilter {
           else {
             values = fallsThrough ? intersect(values, edges) : new Map(edges);
             for (const [name, value] of values) {
-              if (!scope.has(value.name)) values.delete(name);
+              if (value instanceof VarRefExpr && !scope.has(value.name)) {
+                values.delete(name);
+              }
             }
           }
           fallsThrough = true;
@@ -1255,13 +1259,19 @@ export class PrologueEpilogueFilter {
         }
         if (values.size) {
           rewriteExpressions(stmt, (expr, parent, key) => {
+            if (expr instanceof CallExpr) {
+              for (const [i, arg] of expr.args.entries()) {
+                const addr = arg instanceof VarRefExpr && values.get(arg.name);
+                if (addr instanceof UnaryExpr) expr.args[i] = cloneAst(addr);
+              }
+            }
             if (
               !(expr instanceof VarRefExpr) ||
               parent instanceof AssignmentNode && key === "target" ||
               parent instanceof UnaryExpr && parent.op === "&"
             ) return expr;
             const local = values.get(expr.name);
-            return local
+            return local instanceof VarRefExpr
               ? new VarRefExpr(expr.addrRange, local.name, local.typeInfo)
               : expr;
           }, "statement");
@@ -1279,7 +1289,9 @@ export class PrologueEpilogueFilter {
           fallsThrough = !!(yes || no);
           values = yes && no ? intersect(yes, no) : yes ?? no ?? new Map();
           for (const [name, value] of values) {
-            if (!scope.has(value.name)) values.delete(name);
+            if (value instanceof VarRefExpr && !scope.has(value.name)) {
+              values.delete(name);
+            }
           }
           continue;
         }
@@ -1296,9 +1308,14 @@ export class PrologueEpilogueFilter {
         }
         const value = write.value;
         if (
-          value instanceof VarRefExpr && scope.has(value.name) &&
           this.arch.isRegister(write.name) &&
-          this.arch.registerBitWidth(write.name) === value.typeInfo?.size
+          (value instanceof VarRefExpr && scope.has(value.name) &&
+              this.arch.registerBitWidth(write.name) === value.typeInfo?.size ||
+            value instanceof UnaryExpr && value.op === "&" &&
+              value.operand instanceof VarRefExpr &&
+              stack.has(value.operand.name) &&
+              this.arch.registerBitWidth(write.name) ===
+                this.arch.stackSlotSize() * 8)
         ) {
           values.set(write.name, value);
         }

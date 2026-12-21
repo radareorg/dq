@@ -3748,3 +3748,9 @@ copies by definition and discard out-of-scope names at joins. Unknown
 targets, back edges and conflicting definitions block substitution.
 Both /bin/ls strtonum calls and the guarded byte read now name their
 getenv result. The tgetent argument also retains env_term.
+
+### P1 · Pass stack object addresses directly
+
+Reuse pointer flow for full-width addresses of known stack locals.
+Substitute only direct call arguments. /bin/ls now passes &var_60h to
+ioctl. An intervening register overwrite suppresses the substitution.

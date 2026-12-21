@@ -2920,3 +2920,26 @@ const flag = (name: string, v: number) =>
   removeRuntimeNoiseCalls(body);
   assert("runtime cleanup preserves a hardware read", body[0] === stmt);
 }
+
+{
+  const r: [number, number] = [4, 8];
+  for (const overwrite of [true, false]) {
+    const ptr = () => new VarRefExpr(r, "x8");
+    const address = new UnaryExpr(
+      r,
+      UnaryOperator.AddressOf,
+      new VarRefExpr(r, "buffer"),
+    );
+    const call = new CallExpr(r, "fill", [ptr()]);
+    const list = [
+      new AssignmentNode(r, ptr(), address),
+      ...(overwrite ? [new AssignmentNode(r, ptr(), new ConstExpr(r, 1))] : []),
+      new ExprStmtNode(r, call),
+    ];
+    resultFilter.forwardPointerCopies(list, new Set(["buffer"]));
+    assert(
+      "forward a live stack address into calls " + overwrite,
+      call.args[0].toString() === (overwrite ? "x8" : "(&buffer)"),
+    );
+  }
+}

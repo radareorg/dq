@@ -957,7 +957,14 @@ export class Structurer {
     );
     this.trace("labelGotos", reduced);
     if (native && !customFrame) {
-      this.prologueFilter.forwardPointerCopies(reduced);
+      this.prologueFilter.forwardPointerCopies(
+        reduced,
+        new Set(
+          irf.localVarFacts.filter((f) => f.storage.kind === "stack").map((f) =>
+            f.name
+          ),
+        ),
+      );
     }
 
     // Drop returns rendered unreachable by a preceding all-paths-return, then
