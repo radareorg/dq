@@ -5134,3 +5134,9 @@ An incoming edge from outside the analyzed graph contributes unknown
 memory and register values. Only pending predecessors inside the graph
 can wait for a later iteration. A partial diamond regression covers this
 distinction.
+
+### P1 · Invalidate snapshots for replaced operations
+
+A replacement with identical address and opcode must be analyzed before
+it can supply a value. Operation queries check the original instruction
+object. Legacy address maps still support callers without operation data.

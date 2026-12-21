@@ -15,6 +15,12 @@ export type Snapshot = {
  * Retain displaced snapshots for queries by operation identity. */
 export class InstructionSnapshots extends Map<number, Snapshot> {
   readonly earlier = new Map<IRInstruction, Snapshot>();
+  before(inst: IRInstruction) {
+    const state = this.get(inst.addr);
+    return state && snapshotStores.get(state)?.operation === inst
+      ? state
+      : this.earlier.get(inst);
+  }
   record(inst: IRInstruction, state: Snapshot) {
     const previous = this.get(inst.addr);
     const displaced = previous && snapshotStores.get(previous)?.operation;
@@ -27,12 +33,12 @@ export class InstructionSnapshots extends Map<number, Snapshot> {
 export function snapshotBefore<T>(
   states:
     | (ReadonlyMap<number, T> & {
-      readonly earlier?: ReadonlyMap<IRInstruction, T>;
+      before?(inst: IRInstruction): T | undefined;
     })
     | undefined,
   inst: IRInstruction,
 ): T | undefined {
-  return states?.earlier?.get(inst) ?? states?.get(inst.addr);
+  return states?.before ? states.before(inst) : states?.get(inst.addr);
 }
 
 export type Definition = IRExpression | null;

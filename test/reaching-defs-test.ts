@@ -74,6 +74,12 @@ function assign(
     states.get(0x80) === snapshotBefore(states, call) &&
       !snapshotBefore(states, first)?.regs.get("x0"),
   );
+  const replacement = new IRInstruction(0x80, 0x84, IROpcode.Call);
+  assert(
+    "a replacement operation cannot inherit the original snapshot",
+    snapshotBefore(states, replacement) === undefined &&
+      snapshotBefore(new Map(states), replacement) === states.get(0x80),
+  );
   assert(
     "same-address writes are ordered",
     snapshotBefore(states, second)?.regs.get("x0")?.toString() === "x1" &&
