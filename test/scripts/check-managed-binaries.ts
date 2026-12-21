@@ -103,7 +103,9 @@ async function dart() {
     const source = `${methods}
  void main(List<String> args) {
    for(final arg in args){
-     final x=int.parse(arg);
+     final x=int.tryParse(arg);
+     print([fallback(x),missing(x)]);
+     if(x==null) continue;
      print([twice(x),positive(x),diff(x,args.length)]);
    }
  }`;
@@ -119,6 +121,7 @@ async function dart() {
     return await run(
       runtime,
       name + ".aot",
+      "null",
       "-9223372036854775808",
       "-1",
       "0",
@@ -131,6 +134,10 @@ async function dart() {
     "original",
     `
  @pragma("vm:never-inline")
+ int fallback(int? x)=>x??7;
+ @pragma("vm:never-inline")
+ bool missing(int? x)=>x==null;
+ @pragma("vm:never-inline")
  int twice(int x)=>x+x;
  @pragma("vm:never-inline")
  bool positive(int x)=>x>0;
@@ -138,7 +145,13 @@ async function dart() {
  int diff(int x,int y)=>x-y;
  `,
   );
-  const methods = await recover("original.aot", ["twice", "positive", "diff"]);
+  const methods = await recover("original.aot", [
+    "twice",
+    "positive",
+    "diff",
+    "fallback",
+    "missing",
+  ]);
   if (await execute("rebuilt", methods) !== expected) {
     throw Error("Dart output differs\n" + methods);
   }

@@ -26,32 +26,35 @@ import {
   ConstExpr,
   ExprNode,
   ExprStmtNode,
+  FunctionNode,
   GotoNode,
   IfNode,
   LabelNode,
   LoopNode,
   LoopType,
   MemExpr,
+  ReturnNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
-  astChildren,
   forEachStatementList,
   rewriteExpressions,
   someAst,
-  variableWrite,
+  variableReadNames,
+  variableWrite as write,
 } from "../ast/AstTraversal.ts";
 
 import { isBooleanShaped, negateExpression } from "../ast/Condition.ts";
+import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 // On ARM64 the Dart VM keeps null in x22. In the 16-byte aligned
 // layout true and false occupy the next two slots after the null object.
 // Require both addresses together so unrelated pointer offsets stay intact.
 export function recoverDartBooleanSelections(body: BlockNode) {
-  if (someAst(body, (n) => /^[xw]22$/.test(variableWrite(n)?.name ?? ""))) {
+  if (someAst(body, (n) => /^[xw]22$/.test(write(n)?.name ?? ""))) {
     return;
   }
   const offset = (expr: ExprNode) =>
@@ -69,6 +72,55 @@ export function recoverDartBooleanSelections(body: BlockNode) {
     if (yes === 48 && no === 32) return negateExpression(expr.condition);
     return expr;
   });
+}
+
+/** A null comparison alone gives no evidence about the non-null type.
+ * The guarded Smi and Mint alternatives together establish an int. */
+export function recoverDartNullable(fn: FunctionNode) {
+  const [arg, ...rest] = fn.signature.parameters;
+  if (!arg?.weakType || rest.length || arg.storage !== "x1") return;
+  const statements = fn.body.statements;
+  const tail = statements.at(-1);
+  if (!(tail instanceof ReturnNode)) return;
+  const compares = (node: AstNode | undefined) =>
+    node instanceof BinaryExpr &&
+    (node.op === BinaryOperator.Eq || node.op === BinaryOperator.Ne) &&
+    varName(node.left) === arg.name && varName(node.right) === "x22";
+  if (statements.length === 1 && compares(tail.expr)) {
+    arg.type = new TypeInfo("Object?", 64);
+    return;
+  }
+  const guard = statements.at(-2);
+  if (
+    !(guard instanceof IfNode) || !compares(guard.condition) ||
+    statements.slice(0, -2).some((n) =>
+      !(n instanceof VariableDeclNode) || n.initializer
+    )
+  ) return;
+  const yes = guard.thenBlock.statements, no = guard.elseBlock?.statements;
+  if (
+    !no || yes.length !== 2 || no.length !== 1 ||
+    !(guard.condition instanceof BinaryExpr) ||
+    guard.condition.op !== BinaryOperator.Ne
+  ) return;
+  const unbox = write(yes[0]), copy = write(yes[1]), fallback = write(no[0]);
+  if (
+    !unbox || !(unbox.value instanceof CallExpr) ||
+    unbox.value.callKind !== "dart-unbox" ||
+    varName(unbox.value.args[0]) !== arg.name || !copy ||
+    varName(copy.value) !== unbox.name ||
+    !fallback || fallback.name !== copy.name ||
+    !(fallback.value instanceof ConstExpr) ||
+    varName(tail.expr) !== copy.name
+  ) return;
+  arg.type = new TypeInfo("int?", 64);
+  tail.expr = new BinaryExpr(
+    guard.addrRange,
+    BinaryOperator.Coalesce,
+    new VarRefExpr(guard.addrRange, arg.name, arg.type),
+    fallback.value,
+  );
+  fn.body.statements = [tail];
 }
 
 const DART_SP = /^[wx]15$/i;
@@ -129,20 +181,6 @@ function basePlus(
   const ln = varName(b.left), rn = varName(b.right);
   if (ln && rv !== undefined) return { base: ln, off: rv };
   if (rn && lv !== undefined) return { base: rn, off: lv };
-  return undefined;
-}
-
-/** The written variable and value of `v = e` / `T v = e`. */
-function write(stmt: AstNode): { name: string; value?: AstNode } | undefined {
-  if (stmt.kind === AstKind.Assignment) {
-    const n = stmt as AssignmentNode;
-    const name = varName(n.target);
-    return name ? { name, value: n.value } : undefined;
-  }
-  if (stmt.kind === AstKind.VariableDecl) {
-    const n = stmt as VariableDeclNode;
-    return { name: n.name, value: n.initializer };
-  }
   return undefined;
 }
 
@@ -238,7 +276,7 @@ function smiUntagOf(e: AstNode | undefined): string | undefined {
   const sh = binary(e, ">>", "asr");
   if (!sh || constOf(sh.right) !== 1) return undefined;
   const and = binary(sh.left, "&");
-  if (!and) return undefined;
+  if (!and) return sh.op === BinaryOperator.Sar ? varName(sh.left) : undefined;
   const [c, v] = constOf(and.left) !== undefined
     ? [constOf(and.left), varName(and.right)]
     : [constOf(and.right), varName(and.left)];
@@ -261,6 +299,7 @@ function runtimeCall(stmt: AstNode, fn: string, arg: string): AstNode {
   const call = new CallExpr(stmt.addrRange, fn, [
     new VarRefExpr(stmt.addrRange, arg),
   ]);
+  if (fn === "unboxInt") call.callKind = "dart-unbox";
   if (stmt.kind === AstKind.VariableDecl) {
     (stmt as VariableDeclNode).initializer = call;
   } else {
@@ -281,22 +320,7 @@ function skipDeadFlags(list: AstNode[], i: number, read: Set<string>): number {
 }
 
 function foldSmiBoxing(stmts: AstNode[]): void {
-  const read = new Set<string>();
-  const collect = (n: AstNode | undefined): void => {
-    if (!n) return;
-    if (n.kind === AstKind.VarRef) {
-      read.add((n as VarRefExpr).name);
-      return;
-    }
-    if (n.kind === AstKind.Assignment) {
-      const a = n as AssignmentNode;
-      collect(a.value);
-      if (a.target.kind !== AstKind.VarRef) collect(a.target);
-      return;
-    }
-    for (const child of astChildren(n)) collect(child);
-  };
-  stmts.forEach(collect);
+  const read = variableReadNames(stmts);
   forEachStatementList(stmts, (list) => {
     for (let i = 0; i + 1 < list.length; i++) {
       const w = write(list[i]);
@@ -306,7 +330,7 @@ function foldSmiBoxing(stmts: AstNode[]): void {
       const cond = (list[j] as IfNode).condition;
       // v = untag(x); if ((x & 1) != 0) { v = [x + 7]; }
       const tagged = smiUntagOf(w.value);
-      if (tagged && body.length === 1) {
+      if (tagged && tagged !== w.name && body.length === 1) {
         const ne = binary(cond, "!=");
         const bit = ne && binary(ne.left, "&");
         const inner = write(body[0]);

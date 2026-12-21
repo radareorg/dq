@@ -5098,3 +5098,11 @@ C# with warnings as errors. Mono compares the output to independent
 expressions, including bitwise float results. Verified against the local
 ARM64 MiniMetro UnityFramework with v31 metadata. Field names still need
 independent offset evidence.
+
+### Dart · Nullable integer returns
+
+Recognize a guarded signed shift and boxed integer load using the shared
+Smi recovery. A weak ARM64 parameter becomes int? when both paths prove
+the payload type. A null test by itself supports Object?. Use shared AST
+reads and writes in the boxing pass. AOT testing checks null, small
+integers and values outside the Smi range.

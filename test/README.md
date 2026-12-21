@@ -317,7 +317,8 @@ the compiler free to choose a growth capacity.
 Run `make -C test csharp-binary` with Mono and mcs, or
 `make -C test dart-binary` with the Dart SDK on Darwin ARM64.
 Both targets build fresh inputs in temporary directories, find methods
-by symbol, recompile the output of pdql and compare results on six inputs.
+by symbol and recompile the output of pdql. Both check integer boundaries,
+and the Dart driver also supplies null to the optional argument cases.
 Dart requires an SDK with dartaotruntime beside the dart executable
 and AOT snapshots with named local symbols. These opt-in checks complement
 the typed AST cases in `make -C test managed-runtime`.
