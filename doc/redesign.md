@@ -5156,3 +5156,12 @@ object. Legacy address maps still support callers without operation data.
 Keep SSA experimental under the criteria in [the trial](value-trial.md).
 A local operation identity fixes same-address collisions independently
 of how values at joins will eventually be represented.
+
+### P0 · Private entry-frame spills
+
+On ARM64, a fresh SP allocation can protect fixed spills through the first
+direct call with unknown memory behavior. Require a register-only exact
+signature, no stack address materialization and a straight-line prefix.
+Reaching definitions keep constants. Memory lifting also checks source
+register preservation. Escapes, partial overwrites, inferred signatures,
+stack arguments and out-of-frame references have negative tests.

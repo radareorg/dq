@@ -36,6 +36,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import {
   mayAlias,
+  privateSpill,
   registerSlice,
   sameMemoryAddress,
   sameStorage,
@@ -105,14 +106,18 @@ function invalidateIf<K>(
 
 // A saved register keeps its bits, but rereading the underlying memory
 // after an unknown writer would observe a different point in time.
-function invalidateMemory(regs: Definitions, mem: Memory) {
+function invalidateMemory(regs: Definitions, mem: Memory, frame?: number) {
   invalidateIf(
     regs,
     (expr) =>
       !!expr &&
       someIRExpression(expr, (node) => node instanceof MemoryExpression),
   );
-  for (const slot of mem.keys()) mem.set(slot, null);
+  for (const [slot, value] of mem) {
+    if (!(value instanceof ConstantExpression && privateSpill(slot, frame))) {
+      mem.set(slot, null);
+    }
+  }
 }
 
 function sameMap<K>(
@@ -716,8 +721,13 @@ export class ReachingDefsPass {
     const pure = inst.preservesMemoryOnCall();
     const preserved = (name: string) =>
       this.callsPreserveRegisters || this.arch.isPreservedByCall(inst, name);
-    if (!pure) invalidateMemory(regs, mem);
-    else if (!this.callsPreserveRegisters) {
+    if (!pure) {
+      invalidateMemory(
+        regs,
+        mem,
+        preserved("sp") ? inst.privateFrameBytes : undefined,
+      );
+    } else if (!this.callsPreserveRegisters) {
       const staleLoad = (expr: Definition) =>
         !!expr &&
         someIRExpression(expr, (node) =>

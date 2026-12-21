@@ -1,6 +1,8 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
+  ConstantExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   type IRBasicBlock,
   IRConstant,
@@ -8,6 +10,7 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
+  memoryReference,
   RegisterExpression,
 } from "../ir/IR.ts";
 
@@ -159,6 +162,82 @@ export function markArm64TailBranch(
     ) {
       jump.tailCall = true;
       return;
+    }
+  }
+}
+
+// AAPCS64 has no mandatory home area. A fresh entry frame stays private
+// up to the first direct register-only call if no address was materialized.
+export function markPrivateFrame(
+  entry: IRBasicBlock | undefined,
+  signature: (
+    addr: number,
+  ) => import("../r2/RadareInterface.ts").AnalyzedSignature | null | undefined,
+) {
+  if (!entry || entry.predecessors.size) return;
+  const ops = entry.instructions;
+  const first = ops[0];
+  const size = first?.mnemonic === "sub" && first.operands[2];
+  if (
+    !(size instanceof IRConstant) || first.operands.length !== 3 ||
+    first.unlifted?.length ||
+    !first.operands.slice(0, 2).every((r) =>
+      r instanceof IRRegister && r.name === "sp" && r.size === 64
+    )
+  ) return;
+  const bytes = Number(size.value);
+  if (
+    !Number.isSafeInteger(bytes) || bytes <= 0 || bytes % 16 || bytes > 4095
+  ) return;
+  let stored = false;
+  for (const inst of ops.slice(1, 33)) {
+    if (inst.unlifted?.length) return;
+    if (inst.isCall()) {
+      if (
+        inst.mnemonic !== "bl" || !stored || instructionExprs(inst).some((e) =>
+          !(e instanceof AssignExpression &&
+            e.dst instanceof RegisterExpression &&
+            /^(?:lr|x30|pc)$/.test(e.dst.register.name))
+        ) ||
+        inst.callTargetAddr === undefined || inst.conditionalCall ||
+        inst.tailCall ||
+        inst.callSummary?.variadic !== false ||
+        inst.callSummary.attributes.interrupt
+      ) {
+        return;
+      }
+      const sig = signature(inst.callTargetAddr);
+      if (
+        sig?.reflowExactSignature && !sig.reflowInferredSignature &&
+        !sig.goSignature &&
+        sig.args && sig.argc === sig.args.length &&
+        sig.args.every((arg) =>
+          /^[xwds][0-7]$/.test(arg.cc ?? "")
+        ) &&
+        new Set(
+            sig.args.map((a) => a.cc?.replace(/^w/, "x").replace(/^s/, "d")),
+          ).size === sig.args.length
+      ) {
+        inst.privateFrameBytes = bytes;
+      }
+      return;
+    }
+    const effects = instructionExprs(inst);
+    if (!effects.length || inst.isJump() || inst.isReturn()) return;
+    for (const e of effects) {
+      if (
+        !(e instanceof AssignExpression) ||
+        !(e.src instanceof ConstantExpression ||
+          e.src instanceof RegisterExpression &&
+            !/^(?:w?sp|fp|[xw]29)$/.test(e.src.register.name))
+      ) return;
+      if (e.dst instanceof RegisterExpression) {
+        if (/^(?:w?sp|fp|[xw]29)$/.test(e.dst.register.name)) return;
+      } else {
+        const ref = memoryReference(e.dst);
+        if (!ref || !hasFixedBaseOffset(ref) || ref.base.name !== "sp") return;
+        stored = true;
+      }
     }
   }
 }

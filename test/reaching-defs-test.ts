@@ -1,3 +1,5 @@
+import { markPrivateFrame } from "../src/semantics/Arm64Frame.ts";
+import { MemoryLiftingPass } from "../src/passes/MemoryLiftingPass.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 // Reaching definitions preserve values from the program point where a copy
 // was made, even when the copied register is overwritten later.
@@ -273,6 +275,67 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
         : effect,
     );
   };
+  for (
+    const mode of [
+      "private",
+      "escape",
+      "partial",
+      "stack",
+      "inferred",
+      "outside",
+    ]
+  ) {
+    const fn = new IRFunction("spills", 0x4000);
+    const entry = fn.createBlock(fn.addr);
+    const sp = reg("sp").register;
+    const sub = new IRInstruction(fn.addr, fn.addr + 4, IROpcode.Sub, [
+      sp,
+      sp,
+      new IRConstant(16, 64),
+    ]);
+    sub.mnemonic = "sub";
+    const offset = mode === "outside" ? 16 : 8;
+    entry.instructions.push(sub, store(0x4004, offset, 64));
+    if (mode === "escape") {
+      entry.instructions.push(write(0x4008, "x0", add("sp", 8)));
+    }
+    if (mode === "partial") entry.instructions.push(store(0x4008, 12, 32));
+    const call = new IRInstruction(0x400c, 0x4010, IROpcode.Call);
+    call.callTargetAddr = 0x8000;
+    call.mnemonic = "bl";
+    call.callSummary = {
+      address: 0x8000,
+      name: "sink",
+      attributes: functionAttributes(),
+      variadic: false,
+      doesNotReturn: false,
+    };
+    const load = write(
+      0x4010,
+      "x0",
+      new MemoryExpression(new IRMemoryRef(sp, offset, undefined, 1, 64)),
+    );
+    entry.instructions.push(call, load);
+    markPrivateFrame(
+      entry,
+      () => ({
+        argc: 1,
+        args: [{ cc: mode === "stack" ? "stack" : "x0" }],
+        reflowExactSignature: mode !== "inferred",
+      }),
+    );
+    const before = new ReachingDefsPass(nativeArch).analyze(fn).get(load.addr)!;
+    assert(
+      "call spill fact " + mode,
+      !!before.mem.get("sp:" + offset) === (mode === "private"),
+    );
+    new MemoryLiftingPass(nativeArch).apply(fn);
+    assert(
+      "call spill forwarding " + mode,
+      ((load.expr as AssignExpression).src instanceof ConstantExpression) ===
+        (mode === "private"),
+    );
+  }
   for (const conditional of [true, false]) {
     const { mem } = snapshotAfter([
       store(0x4000, 0, 64),

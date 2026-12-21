@@ -9,7 +9,10 @@ import {
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
-import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
+import {
+  markArm64TailBranch,
+  markPrivateFrame,
+} from "../semantics/Arm64Frame.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
@@ -1129,6 +1132,15 @@ export class IRBuilder {
     );
 
     // Post-process the IR to resolve memory references and control flow
+    if (
+      arm64 && !managedInstructions && !go && !fn.attributes.naked &&
+      !fn.attributes.interrupt
+    ) {
+      markPrivateFrame(
+        fn.basicBlocks.get(fn.addr),
+        (addr) => this.r2.getFunctionSignature?.(addr),
+      );
+    }
     this.resolveFixedRegisterReads(fn);
     if (this.facts.memory) annotateMemory(fn, this.facts.memory, this.r2);
     if (arm64 && this.arch.arm.vfp && !managedInstructions && !go) {

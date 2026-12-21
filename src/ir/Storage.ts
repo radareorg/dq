@@ -1,5 +1,6 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
+  hasFixedBaseOffset,
   type IRExpression,
   IRMemoryRef,
   type IROperand,
@@ -153,6 +154,20 @@ function relation(a: Storage, b: Storage, arch?: ArchModel): Relation {
       BigInt.asUintN(bits, x - y) < BigInt(bw / 8)
     ? Relation.Partial
     : Relation.Disjoint;
+}
+
+export function privateSpill(
+  ref: IRMemoryRef,
+  bytes: number | undefined,
+): boolean {
+  if (
+    !bytes || !hasFixedBaseOffset(ref) || ref.base.name !== "sp" ||
+    ref.address.absolute || ref.address.unit !== "bytes" ||
+    ref.address.bits !== 64 ||
+    ref.hardwareRegister || ref.offset < 0
+  ) return false;
+  const bits = storageBitWidth(ref);
+  return !!bits && ref.offset + bits / 8 <= bytes;
 }
 
 export function sameStorage(a: Storage, b: Storage, arch?: ArchModel): boolean {

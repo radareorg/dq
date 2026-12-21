@@ -30,6 +30,7 @@ import { ArchModel } from "../arch/ArchUtils.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import {
   mayAlias,
+  privateSpill,
   sameStorage,
   storageBitWidth,
   storageOffset,
@@ -72,12 +73,12 @@ export class MemoryLiftingPass implements OptimizationPass {
       }
     };
     for (const inst of block.instructions) {
-      if (
-        inst.preservesMemoryOnCall()
-      ) {
+      const pure = inst.preservesMemoryOnCall();
+      if (pure || inst.isCall() && inst.privateFrameBytes) {
         // Purity preserves memory, not caller-saved registers used by a slot.
         for (const [key, fact] of stored) {
           if (
+            !pure && !privateSpill(fact.ref, inst.privateFrameBytes) ||
             !this.arch.isPreservedByCall(inst, fact.base) ||
             fact.source && !this.arch.isPreservedByCall(inst, fact.source)
           ) stored.delete(key);

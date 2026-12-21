@@ -475,6 +475,8 @@ export class IRInstruction {
   objcDispatch?:
     import("../semantics/Arm64ObjectiveC.ts").Arm64ObjectiveCDispatch;
   callSummary?: FunctionSummary;
+  /** Bytes allocated at SP proven inaccessible to this call. */
+  privateFrameBytes?: number;
   /** Separate synchronous Swift error result defined by this invocation. */
   swiftErrorResult?: { storage: string; type?: string };
   /** Absent for unconditional calls. A missing predicate is an UnknownValueExpression. */
