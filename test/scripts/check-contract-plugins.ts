@@ -74,6 +74,7 @@ for (
       "e09f00b20001a8720000210a7f01007211000010c0035fd6",
       "008480b90068a1b80078a1b8960e178bc0035fd6",
       "8019407a8419437a08fd4993c0035fd6",
+      "e007bf29fa571429fa575429e007c128c0035fd6",
       "080500710001016b2805891a080500f12805899ac0035fd6",
       "1f0400311f0400b11f0440311f00012b8419433a841143ba841143fac0035fd6",
     ]
@@ -129,6 +130,11 @@ for (
   const stack = "fd7bbfa9fd7b01a9fd7b41a9fd7bc1a8bfc319b8a0235a78c0035fd6";
   const pairs = JSON.parse(run("pdqvj", stack));
   if (pairs.proved !== 7) throw Error(JSON.stringify(pairs));
+  const narrowLoad = run(
+    "ahe 160,sp,+,[4],4,160,sp,+,+,[4],w21,=,w26,=;pdqvb",
+    "fa575429c0035fd6",
+  );
+  if (!narrowLoad.includes("INCONCLUSIVE 0x0")) throw Error(narrowLoad);
   const badOffset = run("ahe 32,sp,-=,fp,sp,=[8],lr,sp,8,+,=[8];pdqvb", stack);
   if (!badOffset.includes("REFUTED 0x0")) throw Error(badOffset);
   const wrongSelect = run(

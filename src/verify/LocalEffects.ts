@@ -156,14 +156,23 @@ function additionFlags(
   };
 }
 
-// Exact 64-bit stack pair templates. With SP as base neither transfer
-// can overwrite the address register. The second event is always at +8.
+// Integer stack pair templates. With SP as base neither transfer
+// can overwrite the address register. The second event follows the first by one register width.
 function stackPair(word: number, tokens: string[]): Effect {
   const mode = (word >>> 23) & 3, load = !!(word & 0x400000);
   const first = word & 31, second = (word >>> 10) & 31;
   requireForm(first !== 31 && second !== 31 && (!load || first !== second));
-  const a = registers[first], b = registers[second];
-  const offset = ((word << 10) >> 25) * 8;
+  const size = word >>> 31 ? 8 : 4;
+  const reg = (i: number) => (size === 8 ? "x" : "w") + i;
+  const a = reg(first), b = reg(second);
+  if (load && size === 4) {
+    // Offset LDP commits the second register first. Post-index LDP
+    // writes registers in address order. Both must clear the upper halves.
+    const order = mode === 2 ? [second, first] : [first, second];
+    const extensions = order.map((i) => `w${i},x${i},=`).join(",");
+    requireForm(tokens.splice(-6).join(",") === extensions);
+  }
+  const offset = ((word << 10) >> 25) * size;
   const amount = mode === 1
     ? tokens[tokens.length - 3]
     : tokens[mode === 2 && !load ? 1 : 0];
@@ -173,12 +182,12 @@ function stackPair(word: number, tokens: string[]): Effect {
   let template;
   if (mode === 2) {
     template = load
-      ? `${base},[8],8,${base},+,[8],${b},=,${a},=`
-      : `${a},${base},=[8],${b},${base},8,+,=[8]`;
+      ? `${base},[${size}],${size},${base},+,[${size}],${b},=,${a},=`
+      : `${a},${base},=[${size}],${b},${base},${size},+,=[${size}]`;
   } else if (mode === 3 && !load) {
-    template = `${base}=,${a},sp,=[8],${b},sp,8,+,=[8]`;
+    template = `${base}=,${a},sp,=[${size}],${b},sp,${size},+,=[${size}]`;
   } else if (mode === 1 && load) {
-    template = `sp,[8],${a},=,sp,8,+,[8],${b},=,${base}=`;
+    template = `sp,[${size}],${a},=,sp,${size},+,[${size}],${b},=,${base}=`;
   }
   requireForm(template === tokens.join(","));
   return {
@@ -371,7 +380,7 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       ),
     };
   }
-  if (((word & 0xfe0003e0) >>> 0) === 0xa80003e0) {
+  if ((word & 0x7e0003e0) === 0x280003e0) {
     return stackPair(word, tokens);
   }
   // LDRSW sign-extends exactly four bytes. Require both the source
