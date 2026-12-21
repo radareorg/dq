@@ -4360,3 +4360,23 @@ need to mutate an overlap set still receive their own copy.
 Observe hardware accesses, calls and possible memory reads during
 the existing machine-input walk. Keep hidden call registers and
 tuple-target exclusions in the common traversal.
+
+### Value recovery and output measurements
+
+Compare 9005d53 with the twelve recovery, naming and structuring
+commits through d5aec27, excluding concurrent changes. Production
+TypeScript shrank by 11 lines across 15 files (+487, -498).
+
+Isolated plugin builds with r2 -NNq, af and pdq produced identical
+text on ARM64 cpp-templates O0/O2 and switch-calls O2/Oz, x86-64
+loop-for and the SPARC delay-slot call. On /bin/ls main, lines fell
+from 615 to 611, gotos from 35 to 34 and numbered W/X register
+references from 332 to 328. Five stack slots gained names. Call
+spelling counts and 146 global references were unchanged. These
+counts measure output shape and cannot prove equivalence.
+
+Single-process wall times including startup were 4.75 s for the
+baseline and 4.84 s for the final /bin/ls run. The faster local
+scan has no demonstrated end-to-end speedup. The size targets
+remain open. Further jump reduction needs evidence about shared
+entries and fallthrough before moving code across branches.
