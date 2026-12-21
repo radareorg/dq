@@ -1,3 +1,4 @@
+import { bindPairedSelect } from "../structurer/PairedSelect.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
 import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
 import {
@@ -1025,6 +1026,7 @@ export class Structurer {
       removeRuntimeNoiseCalls(reduced);
     }
     if (bufferNames?.size) nameInputBuffers(fnNode, bufferNames);
+    if (native) bindPairedSelect(fnNode, irf);
 
     return fnNode;
   }
