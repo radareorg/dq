@@ -74,7 +74,7 @@ function recover(insts: IRInstruction[], name = "x20", loop = false) {
       throw new Error("not used");
     },
   } as CallableRecoveryContext;
-  return recoverCallableRegister(ctx, name, call);
+  return recoverCallableRegister(ctx, name, block.instructions.indexOf(call));
 }
 const entry = (expr: unknown, name: string) =>
   expr instanceof RegisterExpression && expr.register.entry === true &&

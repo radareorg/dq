@@ -181,20 +181,19 @@ function origin(
   before: number,
   seen = new Set<string>(),
 ): IRExpression | undefined {
-  const point = ctx.currentInsts[before];
-  if (!point) return undefined;
-  const pure = recoverCallableRegister(ctx, name, point);
+  const call = ctx.currentInsts[before];
+  if (!call) return undefined;
+  const pure = recoverCallableRegister(ctx, name, before);
   if (pure) return pure;
   const token = `${name}:${before}`;
   if (seen.has(token) || seen.size >= 32) return undefined;
   seen.add(token);
   const overlaps = ctx.arch.overlappingRegisters(name);
-  const call = ctx.currentInsts[before];
   let memoryModified = false;
   for (let index = before - 1; index >= 0; index--) {
     const inst = ctx.currentInsts[index];
     if (
-      ctx.instructionBlocks && call &&
+      ctx.instructionBlocks &&
       ctx.instructionBlocks.get(inst.addr) !==
         ctx.instructionBlocks.get(call.addr)
     ) return undefined;
@@ -374,11 +373,11 @@ function scalarArguments(types: readonly TypeInfo[], ctx: Context): boolean {
 export function recoverNativeCallable(
   ctx: Context,
   call: IRInstruction,
+  index = ctx.currentInsts.indexOf(call),
 ): CallableCallFact | undefined {
-  const index = ctx.currentInsts.indexOf(call);
   const registers = ctx.arch.getArgumentRegisters();
   const bits = pointerBits(ctx);
-  if (index < 0 || !bits) return undefined;
+  if (ctx.currentInsts[index] !== call || !bits) return undefined;
   const argument = (position: number, type?: TypeInfo) => {
     let register = registers[position];
     if (!register) return undefined;

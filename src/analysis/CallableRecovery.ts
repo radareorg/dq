@@ -48,6 +48,7 @@ export interface CallableRecoveryContext {
 export type CallableAdapter = (
   ctx: CallableRecoveryContext,
   call: IRInstruction,
+  index: number,
 ) => CallableCallFact | undefined;
 
 /**
@@ -58,10 +59,10 @@ export type CallableAdapter = (
 export function recoverCallableRegister(
   ctx: CallableRecoveryContext,
   register: string,
-  before: IRInstruction,
+  beforeIndex: number,
 ): IRExpression | undefined {
-  const beforeIndex = ctx.currentInsts.indexOf(before);
-  if (beforeIndex < 0) return undefined;
+  const before = ctx.currentInsts[beforeIndex];
+  if (!before) return undefined;
   const blockAddress = ctx.instructionBlocks?.get(before.addr);
   const entryAllowed = ctx.basicBlocks
     ? blockAddress !== undefined &&

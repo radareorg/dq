@@ -250,8 +250,8 @@ export class CallSiteAnalyzer {
               () => this.ctx.exprMapper.mapOperand(operand),
             ),
         };
-        fact.callable = recoverSwiftCallable(callableContext, inst) ??
-          recoverNativeCallable(callableContext, inst);
+        fact.callable = recoverSwiftCallable(callableContext, inst, index) ??
+          recoverNativeCallable(callableContext, inst, index);
       }
       fact.returnValue = inst.sourceCall ?? new CallExpr(
         [inst.addr, inst.endAddr],

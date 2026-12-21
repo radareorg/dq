@@ -43,7 +43,9 @@ function signature(
 export function recoverSwiftCallable(
   ctx: CallableRecoveryContext,
   call: IRInstruction,
+  callIndex = ctx.currentInsts.indexOf(call),
 ): CallableCallFact | undefined {
+  if (ctx.currentInsts[callIndex] !== call) return;
   const bits = ctx.arch.stackSlotSize() * 8;
   if (bits !== 32 && bits !== 64) return undefined;
   const registers = ctx.arch.getArgumentRegisters();
@@ -60,8 +62,8 @@ export function recoverSwiftCallable(
     ctx.arch.registerBank(target) !== "gpr" ||
     ctx.arch.registerBank(self) !== "gpr"
   ) return undefined;
-  const code = recoverCallableRegister(ctx, target, call);
-  const context = recoverCallableRegister(ctx, self, call);
+  const code = recoverCallableRegister(ctx, target, callIndex);
+  const context = recoverCallableRegister(ctx, self, callIndex);
   const isEntry = (
     value: IRExpression | undefined,
     register: string,
@@ -184,7 +186,7 @@ export function recoverSwiftCallable(
   const args = [];
   for (let index = 0; index < fn.parameterTypes.length; index++) {
     const type = fn.parameterTypes[index];
-    const value = recoverCallableRegister(ctx, registers[index], call);
+    const value = recoverCallableRegister(ctx, registers[index], callIndex);
     if (!value || !argumentMatches(value, type)) return undefined;
     const argument = ctx.mapExpr(value, call);
     argument.typeInfo = type;

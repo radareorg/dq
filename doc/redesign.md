@@ -5334,3 +5334,11 @@ Reuse the first operation's reaching definition for the ARM64 x1 tag.
 Local writes still take precedence. An unknown exit cancels the rewrite.
 A diamond with two equal tags now returns nil. Disagreeing or missing
 definitions and a call before return retain the original output.
+
+### Callables · Query by operation position
+
+Pass the call index from CallSiteAnalyzer into both ABI adapters. Native
+block loads reuse their own position, and Swift code, context and argument
+queries share the call position. This removes a whole-function indexOf
+per register on the production path. Register provenance still needs a
+bounded definition walk.
