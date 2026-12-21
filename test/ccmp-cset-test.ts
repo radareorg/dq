@@ -147,6 +147,32 @@ function equality(
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
 }
 
+function skipped(regName: string) {
+  return equality(false, 3, "ne", (ops) => {
+    ops[1].condCode = ops[2].condCode = "ne";
+    const setup = op(4, IROpcode.Assign, "mov", [
+      reg(regName),
+      new IRConstant(1, 64),
+    ], "mov");
+    setup.expr = new AssignExpression(
+      new RegisterExpression(reg(regName)),
+      new ConstantExpression(new IRConstant(1, 64)),
+    );
+    for (const inst of ops.slice(1)) {
+      inst.addr += 4;
+      inst.endAddr += 4;
+    }
+    ops.splice(1, 0, setup);
+  });
+}
+assert(
+  "mixed fallbacks preserve the nested predicate",
+  skipped("x1") === "(((x0 != x3) && (x1 == x4)) || (x2 != x5))",
+);
+assert(
+  "overwriting an earlier operand invalidates the chain",
+  !skipped("w0").includes("x0"),
+);
 const six = equality(false, 6, "eq");
 assert(
   "six word cset tests every pair",

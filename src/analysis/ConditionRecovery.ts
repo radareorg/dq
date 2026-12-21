@@ -27,6 +27,7 @@ import {
   operandLiteral,
   operandName,
   RegisterExpression,
+  someRegisterWrite,
   TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -563,76 +564,86 @@ export class ConditionRecovery {
     return this.mapOperandFn(reg);
   }
 
-  /**
-   * In an AArch64 equality chain, each conditional compare tests Z and
-   * clears it on a skipped comparison. The final Z tests every pair.
-   * Require adjacent producers so all inputs are still live at the use.
-   */
-  adjacentEquality(
+  /** Walk the required Z test backwards. A skipped comparison whose
+   * NZCV satisfies the test yields !guard || pair, otherwise guard && pair.
+   * Check each operand from its own comparison to the consumer. */
+  equalityChain(
     index: number,
-    blocks?: ReadonlyMap<number, number>,
+    blocks: ReadonlyMap<number, number> | undefined,
+    preservesFlags: (inst: IRInstruction) => boolean,
   ): BinaryExpr | undefined {
     const consumer = this.insts[index];
     const last = this.insts[index - 1]?.mnemonic;
     if (!consumer || last !== "ccmp" && last !== "fccmp") return;
     const code = this.conditionCode(consumer);
     if (code !== "eq" && code !== "ne") return;
-    const block = blocks?.get(consumer.addr);
     const floating = last === "fccmp";
-    // The usual two-integer case already supports arbitrary conditions.
-    if (!floating && this.insts[index - 2]?.mnemonic !== last) return;
+    const block = blocks?.get(consumer.addr);
     const range: [number, number] = [consumer.addr, consumer.endAddr];
+    const terms: { pair: BinaryExpr; op: BinaryOperator }[] = [];
+    const changed = new Set<string>();
+    let equal = code === "eq";
     for (let i = index - 1; i >= 0; i--) {
       const inst = this.insts[i];
       if (
         inst.endAddr !== this.insts[i + 1].addr ||
         blocks && (block === undefined || blocks.get(inst.addr) !== block) ||
-        instructionHasStateBarrier(inst) || inst.unlifted?.length
+        instructionHasStateBarrier(inst) || inst.unlifted?.length ||
+        inst.isCall() || inst.isJump() || inst.isReturn()
       ) return;
-      if (inst.mnemonic === last) {
-        const [left, right, flags] = inst.operands;
-        if (
-          !(left instanceof IRRegister) ||
-          !(right instanceof IRRegister || right instanceof IRConstant) ||
-          !(flags instanceof IRConstant)
-        ) return;
-        const nzcv = Number(flags.value);
-        const guard = this.conditionCode(inst) ??
-          this.trailingConditionCode(inst);
-        if (
-          guard !== "eq" || !Number.isInteger(nzcv) || nzcv < 0 || nzcv > 15 ||
-          (nzcv & 4)
-        ) return;
+      const first = inst.mnemonic === (floating ? "fcmp" : "cmp");
+      if (!first && inst.mnemonic !== last) {
+        if (floating || !preservesFlags(inst)) return;
+        someRegisterWrite(inst, (name) => {
+          changed.add(name);
+          return false;
+        });
         continue;
       }
+      const [left, right, flags] = inst.operands;
       if (
-        inst.opcode !== IROpcode.Cmp ||
-        inst.mnemonic !== (floating ? "fcmp" : "cmp")
+        !(left instanceof IRRegister) ||
+        !(right instanceof IRRegister || right instanceof IRConstant) ||
+        [...changed].some((name) =>
+          this.sameRegister(name, left.name) ||
+          right instanceof IRRegister && this.sameRegister(name, right.name)
+        )
       ) return;
-      let condition = this.conditionFromConsumer(consumer, inst);
-      if (!condition) return;
-      for (let j = i + 1; j < index; j++) {
-        const [left, right] = this.insts[j].operands;
-        const pair = new BinaryExpr(
-          range,
-          code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne,
-          this.mapOperandFn(left),
-          this.mapOperandFn(right),
-        );
-        if (
-          floating && left instanceof IRRegister &&
-          (left.size === 32 || left.size === 64)
-        ) {
-          pair.floatCompareBits = left.size;
-        }
-        condition = new BinaryExpr(
-          range,
-          code === "eq" ? BinaryOperator.LogAnd : BinaryOperator.LogOr,
-          condition,
-          pair,
-        );
+      const pair = new BinaryExpr(
+        range,
+        equal ? BinaryOperator.Eq : BinaryOperator.Ne,
+        this.mapOperandFn(left),
+        this.mapOperandFn(right),
+      );
+      if (floating && (left.size === 32 || left.size === 64)) {
+        pair.floatCompareBits = left.size;
       }
-      return condition;
+      if (first) {
+        if (inst.opcode !== IROpcode.Cmp || !floating && terms.length < 2) {
+          return;
+        }
+        let result = pair;
+        for (const term of terms.reverse()) {
+          result = new BinaryExpr(range, term.op, result, term.pair);
+        }
+        return result;
+      }
+      const guard = this.conditionCode(inst) ??
+        this.trailingConditionCode(inst);
+      if (guard !== "eq" && guard !== "ne" || !(flags instanceof IRConstant)) {
+        return;
+      }
+      const nzcv = Number(flags.value);
+      if (
+        !Number.isInteger(nzcv) || nzcv < 0 || nzcv > 15 ||
+        floating && (guard !== "eq" || (nzcv & 4))
+      ) return;
+      const skip = !!(nzcv & 4) === equal;
+      terms.push({
+        pair,
+        op: skip ? BinaryOperator.LogOr : BinaryOperator.LogAnd,
+      });
+      equal = (guard === "eq") !== skip;
     }
   }
 

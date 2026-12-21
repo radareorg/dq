@@ -3832,3 +3832,11 @@ Compared with f3dc64a, the local /bin/ls main goes from 756 to 725 lines,
 60 to 50 gotos and 519 to 488 xN/wN tokens. Printed call counts by name
 are unchanged. The production diff is 629 additions and 651 deletions.
 These are output checks on one binary, not a runtime equivalence proof.
+
+### P0 · Recover conditional Z comparisons with setup between them
+
+For each CCMP work backwards from the consumer's required Z value.
+A successful skipped test inverts the guard and uses OR. Otherwise use
+the guard and AND. Reject changed inputs, unknown effects and block
+boundaries. On /bin/ls the two NE guards and zero fallbacks give
+(w13 != 0 && w12 == 0) || w10 != 0. The intervening load remains explicit.
