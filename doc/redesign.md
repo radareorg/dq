@@ -4510,3 +4510,10 @@ entries, overlapping writes and calls without preservation evidence.
 Keep the machine assignment for exits to shared tails. Hoist bare
 declarations for C++ and label boundaries while evaluating the pointer
 on the original path. In ls this separates optarg from later optind uses.
+
+### P2 · Fold adjacent bitwise updates into low-bit tests
+
+When the next assignment rewrites the same register and reads it once
+through an explicit low-bit mask in a condition, forward the bitwise
+result. Truncation cannot change bit zero. Keep the matching-width
+requirement for unmasked bitwise consumers.

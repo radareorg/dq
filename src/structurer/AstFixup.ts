@@ -974,7 +974,7 @@ export class AstFixup {
         const write = variableWrite(stmt);
         const readers = write && uses.get(write.name);
         if (
-          arch && write && readers?.length === 1 &&
+          arch && write?.value instanceof ExprNode && readers?.length === 1 &&
           readers[0] === list[i + 1] && arch.isRegister(write.name)
         ) {
           const { name, value } = write;
@@ -992,22 +992,30 @@ export class AstFixup {
                 [use.value.whenTrue, use.value.whenFalse].some((v) =>
                   v instanceof VarRefExpr && v.name === name
                 ));
-          // Reassociate only a full-width bitwise accumulator. A narrow
-          // temporary could truncate the first result before the next op.
+          const reads = (v: AstNode) =>
+            v instanceof VarRefExpr && v.name === name;
+          const bitOp = (v: AstNode): v is BinaryExpr =>
+            v instanceof BinaryExpr && ["|", "&", "^"].includes(v.op);
+          const input = use.value;
           const bits = arch.registerBitWidth(name);
-          const accumulator = target === name && bits >= 32 &&
-            value instanceof BinaryExpr && ["|", "&", "^"].includes(value.op) &&
+          // A low-bit test discards the same high bits as the intermediate
+          // register write. Other consumers require matching widths.
+          const masked = input instanceof ConditionalExpr &&
+            someAst(
+              input.condition,
+              (v) =>
+                v instanceof BinaryExpr && v.op === "&" && reads(v.left) &&
+                v.right instanceof ConstExpr && v.right.value === 1,
+            );
+          const accumulator = target === name && bits >= 32 && bitOp(value) &&
             [value.left, value.right].every((v) =>
               v instanceof VarRefExpr && arch.isRegister(v.name) &&
-              arch.registerBitWidth(v.name) === bits
+              (masked || arch.registerBitWidth(v.name) === bits)
             );
-          const bitwise = (accumulator || value instanceof ConditionalExpr &&
-              integerPredicate(value)) &&
-            use.value instanceof BinaryExpr &&
-            ["|", "&", "^"].includes(use.value.op) &&
-            [use.value.left, use.value.right].some((v) =>
-              v instanceof VarRefExpr && v.name === name
-            ) &&
+          const direct = bitOp(input) &&
+            (reads(input.left) || reads(input.right));
+          const bitwise = (accumulator && (direct || masked) ||
+            direct && integerPredicate(value)) &&
             !containsObservableEffect(value, () => false, true);
           if (
             (address || bitwise) && target &&
@@ -1015,8 +1023,9 @@ export class AstFixup {
             !(stmt instanceof VariableDeclNode && stmt.immutable)
           ) {
             replaceVariableReads(use, name, () => value);
-            if (stmt instanceof VariableDeclNode) stmt.initializer = undefined;
-            else {
+            if (stmt instanceof VariableDeclNode) {
+              stmt.initializer = undefined;
+            } else {
               list.splice(i, 1);
               // Reindex the rewritten assignment, including its new reads.
               i++;

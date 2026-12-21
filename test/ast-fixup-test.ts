@@ -1629,6 +1629,35 @@ assert(
     "select can consume the address before replacing it",
     select.whenTrue === address,
   );
+  for (const mask of [1, 0x100000000]) {
+    const first = new BinaryExpr(
+      r,
+      BinaryOperator.Or,
+      t(),
+      new VarRefExpr(r, "t1"),
+    );
+    const test = new BinaryExpr(
+      r,
+      BinaryOperator.And,
+      t(),
+      new ConstExpr(r, mask),
+    );
+    const choice = new ConditionalExpr(
+      r,
+      test,
+      new ConstExpr(r, 2),
+      new ConstExpr(r, 3),
+    );
+    const list = [
+      new AssignmentNode(r, t(), first),
+      new AssignmentNode(r, t(), choice),
+    ];
+    new AstFixup().foldClosedRegisterUses(list, arch);
+    assert(
+      "only fold the proven low bit " + mask,
+      (test.left === first) === (mask === 1),
+    );
+  }
   for (const value of [address, predicate]) {
     for (const closed of [false, true]) {
       const use = new AssignmentNode(
