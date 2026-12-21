@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import {
   AbiProjectionExpr,
   AssignmentNode,
@@ -159,7 +160,7 @@ export function recoverGoValues(
     );
     let plan: CallPlan | undefined;
     if (/^runtime\.convT(?:noptr)?$/.test(name)) {
-      const type = regValue(snapshots.get(inst.addr), registers[0]);
+      const type = regValue(snapshotBefore(snapshots, inst), registers[0]);
       const box = type instanceof ConstantExpression
         ? r2.getGoTypeAt?.(Number(type.constant.value))
         : undefined;
@@ -306,7 +307,7 @@ export function recoverGoValues(
     if (expr instanceof RegisterExpression) {
       const name = arch.canonicalRegister(expr.register.name) ??
         expr.register.name;
-      const snapshot = snapshots.get(inst.addr);
+      const snapshot = snapshotBefore(snapshots, inst);
       if (
         expr.register.entry ||
         holdsEntryRegister(snapshot?.regs, name, arch)
@@ -365,7 +366,7 @@ export function recoverGoValues(
     return mapper.mapExpr(expr);
   };
   const read = (register: string, inst: IRInstruction): ExprNode => {
-    const expr = regValue(snapshots.get(inst.addr), register);
+    const expr = regValue(snapshotBefore(snapshots, inst), register);
     return map(
       expr ?? new RegisterExpression(new IRRegister(register, 64)),
       inst,
@@ -376,7 +377,7 @@ export function recoverGoValues(
     const produced = (inst.sourceStatement as BlockNode).statements[0];
     if (plan.kind === "box") {
       const { box } = plan;
-      const pointer = regValue(snapshots.get(inst.addr), registers[1]);
+      const pointer = regValue(snapshotBefore(snapshots, inst), registers[1]);
       (produced as AssignmentNode).value = new MemExpr(
         [inst.addr, inst.endAddr],
         pointer ? map(pointer, inst) : new VarRefExpr([0, 0], registers[1]),
@@ -494,7 +495,10 @@ export function recoverGoValues(
     if (inst.sourceStatement) continue;
     const rewrite = (expr: IRExpression): IRExpression => {
       if (expr instanceof RegisterExpression) {
-        const known = regValue(snapshots.get(inst.addr), expr.register.name);
+        const known = regValue(
+          snapshotBefore(snapshots, inst),
+          expr.register.name,
+        );
         if (known instanceof SourceValueExpression) return known;
         const mapped = map(expr, inst);
         if (

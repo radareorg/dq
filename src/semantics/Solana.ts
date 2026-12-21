@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import {
   CallExpr,
   ConstExpr,
@@ -37,7 +38,7 @@ export function recoverSolanaRustCall(
   const args = [...machineArgs];
   const range: [number, number] = [inst.addr, inst.endAddr];
   if (sig.name === "sol_log_") {
-    const snapshot = ctx.argSnapshots?.get(inst.addr);
+    const snapshot = snapshotBefore(ctx.argSnapshots, inst);
     const regs = arch.getArgumentRegisters();
     const constant = (index: number): number | undefined => {
       const expr = snapshot?.regs.get(arch.canonicalRegister(regs[index])!);

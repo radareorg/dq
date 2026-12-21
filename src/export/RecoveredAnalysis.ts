@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import type { Decompilation } from "../engine/Decompiler.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { visitEntryReads } from "../analysis/EntryRegisters.ts";
@@ -49,7 +50,7 @@ export function recoverAnalysis(
         single && inst.isReturn() && reg && result instanceof ReturnNode &&
         result.expr instanceof ConstExpr
       ) {
-        const def = snapshots.get(inst.addr)?.regs.get(
+        const def = snapshotBefore(snapshots, inst)?.regs.get(
           arch.canonicalRegister(reg) ?? reg,
         );
         const value = Number(result.expr.value);

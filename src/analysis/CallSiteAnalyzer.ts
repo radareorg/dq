@@ -47,7 +47,11 @@ import { checkedCallResult } from "../semantics/CheckedCallResult.ts";
 import { countedStackVarargs } from "../semantics/CountedVarargs.ts";
 import { GlobalConfig } from "../utils/Config.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
+import {
+  type Snapshot,
+  snapshotBefore,
+  snapshotWords,
+} from "../passes/DefinitionState.ts";
 import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
   BinaryExpr,
@@ -992,7 +996,7 @@ export class CallSiteAnalyzer {
     if (ordered.length === 0) return;
     // A pushed register still holding its value at the call reads better as
     // that value (`"ph0wn{"`, a field load) than as the scratch register.
-    const snapshot = this.ctx.argSnapshots?.get(insts[callIdx].addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, insts[callIdx]);
     const valueOf = (slot: { value: IRExpression; index: number }) => {
       const reg = slot.value instanceof RegisterExpression
         ? slot.value.register.name
@@ -1360,7 +1364,7 @@ export class CallSiteAnalyzer {
     callInst: IRInstruction,
     provenance: CallSiteProvenance[],
   ): void {
-    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, callInst);
     if (!snapshot) return;
     for (const [register, arg] of found) {
       if (
@@ -1598,7 +1602,7 @@ export class CallSiteAnalyzer {
     argRegNames: string[],
     paramTypes?: (string | undefined)[],
   ): RecoveredArgs {
-    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, callInst);
     if (!snapshot) return this.emptyRecovery();
 
     const recovered = this.ctx.callArgRecovery.usesStackArguments(callInst)
@@ -2589,7 +2593,7 @@ export class CallSiteAnalyzer {
   ): ExprNode | undefined {
     if (!(src instanceof RegisterExpression)) return undefined;
 
-    const snapshot = this.ctx.argSnapshots?.get(store.addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, store);
     if (!snapshot) return undefined;
 
     const value = this.arch.registerValue(
@@ -2609,7 +2613,7 @@ export class CallSiteAnalyzer {
     store: IRInstruction,
     src: RegisterExpression,
   ): boolean {
-    const snapshot = this.ctx.argSnapshots?.get(store.addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, store);
     if (!snapshot) return false;
     const value = this.arch.registerValue(
       snapshot.regs,

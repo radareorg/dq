@@ -24,7 +24,10 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { snapshotWords } from "../src/passes/DefinitionState.ts";
+import {
+  snapshotBefore,
+  snapshotWords,
+} from "../src/passes/DefinitionState.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -55,6 +58,25 @@ function assign(
     IROpcode.Assign,
     [],
     new AssignExpression(reg(dst), src),
+  );
+}
+
+{
+  const fn = new IRFunction("same_pc", 0x80);
+  const first = assign(0x80, "x0", reg("x1")),
+    second = assign(0x80, "x0", reg("x2"));
+  const call = new IRInstruction(0x80, 0x84, IROpcode.Call);
+  fn.createBlock(0x80).instructions.push(first, second, call);
+  const states = new ReachingDefsPass().analyze(fn);
+  assert(
+    "address entry precedes the first operation",
+    states.get(0x80) === snapshotBefore(states, first) &&
+      !states.get(0x80)?.regs.get("x0"),
+  );
+  assert(
+    "same-address writes are ordered",
+    snapshotBefore(states, second)?.regs.get("x0")?.toString() === "x1" &&
+      snapshotBefore(states, call)?.regs.get("x0")?.toString() === "x2",
   );
 }
 

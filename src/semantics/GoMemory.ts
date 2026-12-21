@@ -20,7 +20,11 @@ import { storageBitWidth } from "../ir/Storage.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
+import {
+  type Snapshot,
+  snapshotBefore,
+  snapshotWords,
+} from "../passes/DefinitionState.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 /** Split vector copies into word lanes so boxed structs retain all their fields. */
@@ -144,7 +148,7 @@ export class GoStackMemory {
     }
   }
   private register(name: string, at: IRInstruction): IRExpression | undefined {
-    return this.snapshots.get(at.addr)?.regs.get(
+    return snapshotBefore(this.snapshots, at)?.regs.get(
       this.arch.canonicalRegister(name) ?? name,
     ) ?? undefined;
   }
@@ -258,7 +262,7 @@ export class GoStackMemory {
     const frame = this.baseAddress(new IRRegister(location.base, 64), at);
     const offset = location.offset -
       (frame?.base === location.base ? frame.offset : 0);
-    const snapshot = this.snapshots.get(at.addr);
+    const snapshot = snapshotBefore(this.snapshots, at);
     const value = snapshot &&
       snapshotWords(
         snapshot,

@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { CallExpr, ConstExpr, type ExprNode } from "../ast/HighLevelAST.ts";
 import {
   BinaryOpExpression,
@@ -84,7 +85,7 @@ export function recoverRustPrint(
   if (name !== "std::io::stdio::_print" && name !== "std::io::stdio::_eprint") {
     return undefined;
   }
-  const snapshot = ctx.argSnapshots?.get(inst.addr);
+  const snapshot = snapshotBefore(ctx.argSnapshots, inst);
   if (!snapshot || !ctx.r2?.readBytes) return undefined;
   const arch = ctx.callArgRecovery.archModel();
   if (arch.stackSlotSize() !== 8) return undefined;

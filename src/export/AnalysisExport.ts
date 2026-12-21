@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { writableAttributes } from "../analysis/FunctionAttributes.ts";
 import { recoverAnalysis } from "./RecoveredAnalysis.ts";
 import { localVarFactFromR2 } from "../analysis/FunctionFacts.ts";
@@ -144,7 +145,7 @@ export function analysisCommands(
           ? operand.value
           : undefined;
         const def = reg &&
-          snapshots.get(inst.addr)?.regs.get(
+          snapshotBefore(snapshots, inst)?.regs.get(
             arch.canonicalRegister(reg) ?? reg,
           );
         const target = def instanceof ConstantExpression

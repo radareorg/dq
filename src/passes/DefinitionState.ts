@@ -1,10 +1,36 @@
-import type { IRExpression, IRMemoryRef, IRRegister } from "../ir/IR.ts";
+import type {
+  IRExpression,
+  IRInstruction,
+  IRMemoryRef,
+  IRRegister,
+} from "../ir/IR.ts";
 import { storageBitWidth } from "../ir/Storage.ts";
 
 export type Snapshot = {
   regs: Definitions;
   mem: Definitions;
 };
+
+/** Address queries see the state before the first lifted operation.
+ * Only subsequent operations at a shared address need extra storage. */
+export class InstructionSnapshots extends Map<number, Snapshot> {
+  readonly later = new Map<IRInstruction, Snapshot>();
+  record(inst: IRInstruction, state: Snapshot) {
+    if (this.has(inst.addr)) this.later.set(inst, state);
+    else this.set(inst.addr, state);
+  }
+}
+
+export function snapshotBefore<T>(
+  states:
+    | (ReadonlyMap<number, T> & {
+      readonly later?: ReadonlyMap<IRInstruction, T>;
+    })
+    | undefined,
+  inst: IRInstruction,
+): T | undefined {
+  return states?.later?.get(inst) ?? states?.get(inst.addr);
+}
 
 export type Definition = IRExpression | null;
 export type Definitions = Map<string, Definition>;
@@ -133,9 +159,13 @@ export function visitSnapshotValues(
     seen.add(map);
     for (const value of map.values()) if (value) visit(value);
   };
-  for (const snapshot of snapshots.values()) {
+  const inspect = (snapshot: Snapshot) => {
     const store = snapshotStores.get(snapshot);
     visitMap(store?.regs ?? snapshot.regs);
     visitMap(store?.exposed ?? store?.mem ?? snapshot.mem);
+  };
+  snapshots.forEach(inspect);
+  if (snapshots instanceof InstructionSnapshots) {
+    snapshots.later.forEach(inspect);
   }
 }

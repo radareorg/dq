@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -96,7 +97,7 @@ export function recoverRegisterReturns(fn: IRFunction, arch: ArchModel): void {
     const target = returnTargetRegister(transferTarget)!;
     const name = target.register.name;
     const key = arch.canonicalRegister(name) ?? name;
-    const known = snapshots.get(inst.addr)?.regs.get(key);
+    const known = snapshotBefore(snapshots, inst)?.regs.get(key);
     let value = known ? unwrap(known, target.register.size) : target;
     if (inst.returnAddressBias) {
       if (

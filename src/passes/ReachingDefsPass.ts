@@ -49,6 +49,7 @@ import {
   type Definition,
   type Definitions,
   instructionSnapshot,
+  InstructionSnapshots,
   type Memory,
   replayDefinitions,
   type Slot,
@@ -391,14 +392,14 @@ export class ReachingDefsPass {
     }
 
     // Now produce instruction-level snapshots: for each block, simulate again and record snapshot before each inst.addr
-    const snapshots = new Map<number, Snapshot>();
+    const snapshots = new InstructionSnapshots();
     for (const bb of blocks) {
       const inState = inMap.get(bb.addr)!;
       const regs = replayDefinitions(inState.regs);
       const mem = replayDefinitions(inState.mem);
       for (const inst of bb.instructions) {
-        snapshots.set(
-          inst.addr,
+        snapshots.record(
+          inst,
           instructionSnapshot(regs.capture(), mem.capture()),
         );
         this.markEntryReads(inst, regs);

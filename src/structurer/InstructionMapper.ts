@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import {
   inputsChanged,
   localRegion,
@@ -719,7 +720,7 @@ export class InstructionMapper {
     const primary = this.ctx.currentFunctionReturnStorage ??
       this.arch.primaryReturnRegisterName();
     const arch = this.arch;
-    const incoming = this.ctx.argSnapshots?.get(ret.addr)?.regs;
+    const incoming = snapshotBefore(this.ctx.argSnapshots, ret)?.regs;
     if (
       primary &&
       [...arch.aliasesOf(primary)].some((name) => incoming?.has(name))
@@ -1739,7 +1740,7 @@ export class InstructionMapper {
     inst: IRInstruction,
     numericOnly = false,
   ): ExprNode | undefined {
-    const snapshot = this.ctx.argSnapshots?.get(inst.addr);
+    const snapshot = snapshotBefore(this.ctx.argSnapshots, inst);
     if (!snapshot) return this.resolveRegisterValueBefore(reg, inst);
     const arch = this.arch;
     const key = arch.canonicalRegister(reg) ?? reg;

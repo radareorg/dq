@@ -4992,3 +4992,11 @@ A stack read can skip disjoint stores and extract bytes from a covering
 store. Stop on partial overlap, unknown width, unresolved frame identity
 or opaque and conditional effects. Preserve captured stores of unknown
 size. Halfword probes cover both boundaries and interior overlaps.
+
+### Facts · Multiple operations at one address
+
+Keep the address entry snapshot and index additional operations by object
+identity within each analysis. Calls, returns, local addresses, Go, Rust,
+Solana and analysis export can now distinguish two writes and a call at
+the same PC. Address-only consumers see the state before the first write.
+No SSA numbering or global counters are needed for this lookup.

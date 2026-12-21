@@ -1,3 +1,4 @@
+import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { interiorAddress } from "../semantics/MemoryAddress.ts";
 import { registerWriteIndex } from "../analysis/RegisterInputs.ts";
 // src/structurer/ExprMapper.ts
@@ -1223,7 +1224,7 @@ export class ExprMapper {
       mr.base.size !== arch.stackSlotSize() * 8 ||
       arch.isStackBase(mr.base.name)
     ) return;
-    const regs = addressSnapshots.get(inst.addr)?.regs;
+    const regs = snapshotBefore(addressSnapshots, inst)?.regs;
     if (!regs) return;
     const key = arch.canonicalRegister(mr.base.name) ?? mr.base.name;
     const address = constantAdjustment(regs.get(key));
@@ -1463,7 +1464,10 @@ export class ExprMapper {
     ) {
       const key = this.archModel().canonicalRegister(mr.base.name) ??
         mr.base.name;
-      const reaching = this.ctx.addressSnapshots.get(at)?.regs.get(key);
+      const state = mr.base.readAt === undefined && this.ctx.currentInstruction
+        ? snapshotBefore(this.ctx.addressSnapshots, this.ctx.currentInstruction)
+        : this.ctx.addressSnapshots.get(at);
+      const reaching = state?.regs.get(key);
       if (
         reaching instanceof ConstantExpression &&
         reaching.constant.size === mr.base.size
