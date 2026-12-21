@@ -458,105 +458,88 @@ export function applyGoBuiltin(
   op: GoBuiltin,
 ) {
   const range = fn.addrRange;
+  // Keep the source name (in particular int versus int64) at the boundary.
+  const sourceType = (t: GoType) => new TypeInfo(t.name, t.size * 8);
   const parameters = sig.parameters.map((p) => ({
     name: p.name,
-    type: new TypeInfo(p.type.name, p.type.size * 8),
+    type: sourceType(p.type),
   }));
   const args = parameters.map((p) => new VarRefExpr(range, p.name, p.type));
-  const shadows = new Set(args.map((a) => goIdentifier(a.name)));
-  if (shadows.size !== args.length || shadows.has(op)) return;
+  const names = new Set(args.map((a) => goIdentifier(a.name)));
+  if (names.size !== args.length || names.has(op)) return;
   fn.signature.parameters = parameters;
-  fn.signature.returnTypes = sig.results.map((t) =>
-    new TypeInfo(t.name, t.size * 8)
-  );
-  if (sig.results.length) fn.signature.returnType = fn.signature.returnTypes[0];
-  const rangeUpdate = op === "mapRangeIncrement";
-  const fresh = (base: string) => {
-    while (shadows.has(base)) base += "_";
-    return base;
+  const results = sig.results.map(sourceType);
+  fn.signature.returnTypes = results;
+  if (results.length) fn.signature.returnType = results[0];
+  fn.body.statements = [];
+  const body = fn.body.statements;
+  const local = (name: string, type: TypeInfo) => {
+    while (names.has(name)) name += "_";
+    names.add(name);
+    body.push(new VariableDeclNode(range, name, type));
+    return new VarRefExpr(range, name, type);
   };
-  if (op === "mapSet" || op === "mapIncrement" || rangeUpdate) {
-    const element = sig.parameters[0].type.element!;
-    const type = new TypeInfo(element.name, element.size * 8);
-    const key = rangeUpdate
-      ? new VarRefExpr(range, fresh("item"), new TypeInfo("string", 128))
+  if (op === "mapIncrement" || op === "mapSet" || op === "mapRangeIncrement") {
+    const map = sig.parameters[0].type;
+    const type = sourceType(map.element!);
+    const key = op === "mapRangeIncrement"
+      ? local("item", sourceType(map.key!))
       : args[1];
     const slot = new ArrayAccessExpr(range, args[0], key, type);
-    const value = op === "mapSet" ? args[2] : new BinaryExpr(
-      range,
-      BinaryOperator.Add,
-      slot,
-      new ConstExpr(range, 1),
-      type,
-    );
-    const update = new AssignmentNode(range, slot, value);
-    if (!rangeUpdate) {
-      fn.body.statements = [update];
+    const one = new ConstExpr(range, 1);
+    const rhs = op === "mapSet"
+      ? args[2]
+      : new BinaryExpr(range, BinaryOperator.Add, slot, one, type);
+    const update = new AssignmentNode(range, slot, rhs);
+    if (op !== "mapRangeIncrement") {
+      body.push(update);
       return;
     }
     const loop = new LoopNode(range, LoopType.ForIn);
     loop.iterationVariable = key;
     loop.iterable = args[1];
-    loop.body.statements = [update];
-    fn.body.statements = [
-      new VariableDeclNode(range, key.name, key.typeInfo!),
-      loop,
-    ];
-    if (!sig.results.length) return;
+    loop.body.statements.push(update);
+    body.push(loop);
+    if (!results.length) return;
+    op = "lookup";
   }
-  const call = new CallExpr(range, op, args, fn.signature.returnType);
-  if (op === "send") call.callKind = "go-send";
-  if (op === "receive") call.callKind = "go-receive";
-  if (op === "tryReceive") call.callKind = "go-select-receive";
-  if (op === "offer") call.callKind = "go-select-send";
-  if (op === "offer" || (op === "tryReceive" && sig.results.length === 1)) {
-    const branch = (n: number) =>
-      new BlockNode(range, [new ReturnNode(range, new ConstExpr(range, n))]);
-    fn.body.statements = [new IfNode(range, call, branch(1), branch(0))];
-    return;
-  }
-  const expr = op === "lookup" || rangeUpdate
-    ? new ArrayAccessExpr(
-      range,
-      args[0],
-      args.at(-1)!,
-      fn.signature.returnType,
-    )
-    : call;
-  if (sig.results.length >= 2) {
-    const vars = fn.signature.returnTypes.slice(0, 2).map((t, i) => {
-      const name = fresh(i ? "ok" : "value");
-      return new VarRefExpr(range, name, t);
-    });
-    const assign = new TupleAssignmentNode(range, vars, expr);
-    if (!rangeUpdate) fn.body.statements = [];
-    fn.body.statements.push(
-      ...vars.map((v) => new VariableDeclNode(range, v.name, v.typeInfo!)),
-    );
-    if (op === "tryReceive") {
-      const branch = (values: ExprNode[]) =>
-        new BlockNode(range, [
-          new ReturnNode(range, new TupleExpr(range, values)),
-        ]);
-      fn.body.statements.push(
-        new IfNode(
-          range,
-          assign,
-          branch([...vars, new ConstExpr(range, 1)]),
-          branch(sig.results.map(() => new ConstExpr(range, 0))),
-        ),
-      );
-    } else {
-      fn.body.statements.push(
-        assign,
-        new ReturnNode(range, new TupleExpr(range, [...vars])),
-      );
-    }
+
+  let expr: ExprNode;
+  if (op === "lookup") {
+    expr = new ArrayAccessExpr(range, args[0], args.at(-1)!, results[0]);
   } else {
-    fn.body.statements = [
-      sig.results.length
+    const call = new CallExpr(range, op, args, fn.signature.returnType);
+    if (op === "send") call.callKind = "go-send";
+    if (op === "receive") call.callKind = "go-receive";
+    if (op === "tryReceive") call.callKind = "go-select-receive";
+    if (op === "offer") call.callKind = "go-select-send";
+    expr = call;
+  }
+  const vars = results.length < 2
+    ? []
+    : [local("value", results[0]), local("ok", results[1])];
+  const operation = vars.length
+    ? new TupleAssignmentNode(range, vars, expr)
+    : expr;
+  const result = (values: ExprNode[]) =>
+    new ReturnNode(
+      range,
+      values.length === 1 ? values[0] : new TupleExpr(range, values),
+    );
+  if (op === "offer" || op === "tryReceive") {
+    const selected = new BlockNode(range, [
+      result([...vars, new ConstExpr(range, 1)]),
+    ]);
+    const skipped = new BlockNode(range, [
+      result(results.map(() => new ConstExpr(range, 0))),
+    ]);
+    body.push(new IfNode(range, operation, selected, skipped));
+  } else if (vars.length) body.push(operation, result([...vars]));
+  else {
+    body.push(
+      results.length
         ? new ReturnNode(range, expr)
         : new ExprStmtNode(range, expr),
-    ];
+    );
   }
 }

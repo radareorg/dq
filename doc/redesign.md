@@ -4634,3 +4634,11 @@ Mark ESIL F2D and D2F as pure intrinsics until floating recovery consumes
 them. Their operands still contribute effects. The normal unread-register
 sweep now drops the redundant x0 conversion from the Swift overload.
 All 12 execution cases pass without compiler warnings.
+
+### Go · Share map and channel results
+
+Build declarations in source order. A range loop with a final lookup now
+uses the ordinary lookup path. Select and straight-line operations share
+the same construction of tuple assignments and returns. Recovered output
+matched the 16-function channel fixture ignoring whitespace and the ARM64
+range and lookup sample byte for byte.
