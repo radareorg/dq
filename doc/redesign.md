@@ -3740,3 +3740,11 @@ zeroed before the first branch.
 The first strtonum argument inherited w0 from a load on a different
 path. A bypassed write establishes neither the argument nor its width.
 Use the calling convention's register view at the merge.
+
+### P0 · Carry named pointers over proven edges
+
+Forward stable pointer results after label placement. Intersect incoming
+copies by definition and discard out-of-scope names at joins. Unknown
+targets, back edges and conflicting definitions block substitution.
+Both /bin/ls strtonum calls and the guarded byte read now name their
+getenv result. The tgetent argument also retains env_term.

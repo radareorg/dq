@@ -956,6 +956,9 @@ export class Structurer {
       irf.basicBlocks,
     );
     this.trace("labelGotos", reduced);
+    if (native && !customFrame) {
+      this.prologueFilter.forwardPointerCopies(reduced);
+    }
 
     // Drop returns rendered unreachable by a preceding all-paths-return, then
     // ensure a return exists for functions that still fall through.

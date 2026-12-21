@@ -2830,11 +2830,39 @@ const flag = (name: string, v: number) =>
       new AssignmentNode(consumer.addrRange, v(), consumer),
     ];
     resultFilter.materializeStandaloneCallResults(list);
+    if (join) {
+      list.splice(
+        -1,
+        0,
+        new AssignmentNode(r, v(), new ConstExpr(r, 1)),
+        new LabelNode(consumer.addrRange, "label_818"),
+      );
+    }
+    resultFilter.forwardPointerCopies(list);
     assert(
       "named results stop at incoming edges " + join,
       consumer.args[0] instanceof VarRefExpr &&
         consumer.args[0].name === (join ? "x0" : "env_columns") &&
         guard.condition.toString().includes("env_columns"),
+    );
+  }
+  for (const extra of [true, false]) {
+    const v = () => new VarRefExpr(r, "x0");
+    const jump = new GotoNode(r, 0x818);
+    const consumer = new CallExpr(r, "parse", [v()]);
+    const list: AstNode[] = [
+      new AssignmentNode(r, v(), lookup()),
+      new IfNode(r, v(), new BlockNode(r, [jump])),
+      new AssignmentNode(r, v(), new ConstExpr(r, 7)),
+      new GotoNode(r, extra ? jump.target : 0x830),
+      new LabelNode([0x818, 0x81c], jump.label),
+      new ExprStmtNode(r, consumer),
+    ];
+    resultFilter.materializeStandaloneCallResults(list);
+    resultFilter.forwardPointerCopies(list);
+    assert(
+      "only agreeing incoming jumps can carry a pointer " + extra,
+      consumer.args[0].toString() === (extra ? "x0" : "env_columns"),
     );
   }
   const guarded = new IfNode(

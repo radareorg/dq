@@ -1119,7 +1119,6 @@ export class PrologueEpilogueFilter {
         !!this.pointerReturnCallBaseName(n as CallExpr))
     ) return;
     const usedNames = this.collectNames(stmts);
-    this.joinTargets = collectBranchTargets(stmts);
 
     // Visit each statement in its own block. Never hoist a call out of
     // a conditional arm, a short-circuit expression, or a loop test.
@@ -1167,67 +1166,146 @@ export class PrologueEpilogueFilter {
         else if (stmt instanceof ReturnNode || stmt instanceof ExprStmtNode) {
           stmt.expr = result;
         }
-        if (
-          stmt instanceof AssignmentNode && !stmt.indirectStore &&
-          stmt.target instanceof VarRefExpr &&
-          result instanceof VarRefExpr && generated.some((d) =>
-            d.name === result.name
-          )
-        ) {
-          this.forwardNamedResult(list, i, stmt.target.name, result);
-        }
         list.splice(i, 0, ...generated);
         i += generated.length;
       }
     });
   }
 
-  /** The new local is immutable. A guard with a single outgoing jump
-   * leaves the same definition live on its fallthrough path. */
-  private forwardNamedResult(
-    list: AstNode[],
-    index: number,
-    name: string,
-    result: VarRefExpr,
-  ): void {
+  /** Run after label placement. Only forward an immutable pointer when
+   * every incoming edge carries the same definition in its lexical scope. */
+  forwardPointerCopies(stmts: AstNode[]): void {
     if (
-      !this.arch.isRegister(name) ||
-      this.arch.registerBitWidth(name) !== result.typeInfo?.size
+      !someAst(stmts, (node) =>
+        node instanceof VariableDeclNode &&
+        node.initializer instanceof CallExpr &&
+        !!this.pointerReturnCallBaseName(node.initializer))
     ) return;
-    const views = this.arch.overlappingRegisters(name);
-    const replace = (value: AstNode) =>
-      replaceVariableReads(
-        value,
-        name,
-        (read) => new VarRefExpr(read.addrRange, result.name, result.typeInfo),
-      );
-    for (let i = index + 1; i < list.length; i++) {
-      const stmt = list[i];
-      if (this.isJoinTarget(stmt) || containsStateBarrier(stmt)) break;
-      if (stmt instanceof IfNode) {
-        stmt.condition = replace(stmt.condition);
-        const body = stmt.thenBlock.statements;
-        if (
-          stmt.elseBlock || body.length !== 1 ||
-          !(body[0] instanceof GotoNode) ||
-          containsObservableEffect(stmt.condition)
-        ) break;
-      } else if (
-        stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
-        !stmt.indirectStore
-      ) {
-        stmt.value = replace(stmt.value);
-        if (
-          views.has(stmt.target.name) || containsObservableEffect(stmt.value)
-        ) break;
-      } else {
-        if (
-          stmt instanceof ExprStmtNode ||
-          stmt instanceof ReturnNode && stmt.expr
-        ) stmt.expr = replace(stmt.expr!);
-        break;
+    type Values = Map<string, VarRefExpr>;
+    const remaining = new Map<string, number>();
+    const mutable = new Set<string>();
+    const incoming = new Map<string, Values>();
+    const indirect = new Set<number>();
+    walkAst(stmts, (node) => {
+      if (node instanceof AssignmentNode && node.target instanceof VarRefExpr) {
+        mutable.add(node.target.name);
       }
-    }
+      if (
+        node instanceof UnaryExpr && node.op === "&" &&
+        node.operand instanceof VarRefExpr
+      ) mutable.add(node.operand.name);
+      if (node instanceof GotoNode) {
+        remaining.set(node.label, (remaining.get(node.label) ?? 0) + 1);
+      }
+      if (node instanceof CallExpr && node.branchTargets) {
+        for (const target of node.branchTargets) indirect.add(target);
+      }
+    });
+    const intersect = (left: Values, right: Values) => {
+      for (const [name, value] of left) {
+        if (right.get(name) !== value) left.delete(name);
+      }
+      return left;
+    };
+    const visit = (
+      list: AstNode[],
+      values: Values,
+      scope: Set<string>,
+    ): Values | undefined => {
+      let fallsThrough = true;
+      for (const stmt of list) {
+        if (stmt instanceof LabelNode) {
+          const edges = incoming.get(stmt.name);
+          if (
+            !edges || remaining.get(stmt.name) ||
+            indirect.has(stmt.addrRange[0])
+          ) values.clear();
+          else {
+            values = fallsThrough ? intersect(values, edges) : new Map(edges);
+            for (const [name, value] of values) {
+              if (!scope.has(value.name)) values.delete(name);
+            }
+          }
+          fallsThrough = true;
+          continue;
+        }
+        if (stmt instanceof GotoNode) {
+          const edges = incoming.get(stmt.label);
+          if (edges) intersect(edges, values);
+          else incoming.set(stmt.label, new Map(values));
+          remaining.set(stmt.label, remaining.get(stmt.label)! - 1);
+          values.clear();
+          fallsThrough = false;
+          continue;
+        }
+        if (!fallsThrough) continue;
+        if (!(stmt instanceof IfNode) && childStatementLists(stmt).length) {
+          for (const child of childStatementLists(stmt)) {
+            visit(child, new Map(), new Set(scope));
+          }
+          values.clear();
+          continue;
+        }
+        const input = stmt instanceof IfNode ? stmt.condition : stmt;
+        if (
+          containsStateBarrier(input) || stmt.kind === AstKind.TupleAssignment
+        ) {
+          values.clear();
+          continue;
+        }
+        if (values.size) {
+          rewriteExpressions(stmt, (expr, parent, key) => {
+            if (
+              !(expr instanceof VarRefExpr) ||
+              parent instanceof AssignmentNode && key === "target" ||
+              parent instanceof UnaryExpr && parent.op === "&"
+            ) return expr;
+            const local = values.get(expr.name);
+            return local
+              ? new VarRefExpr(expr.addrRange, local.name, local.typeInfo)
+              : expr;
+          }, "statement");
+        }
+        if (containsObservableEffect(input)) values.clear();
+        if (stmt instanceof IfNode) {
+          const yes = visit(
+            stmt.thenBlock.statements,
+            new Map(values),
+            new Set(scope),
+          );
+          const no = stmt.elseBlock
+            ? visit(stmt.elseBlock.statements, values, new Set(scope))
+            : values;
+          fallsThrough = !!(yes || no);
+          values = yes && no ? intersect(yes, no) : yes ?? no ?? new Map();
+          for (const [name, value] of values) {
+            if (!scope.has(value.name)) values.delete(name);
+          }
+          continue;
+        }
+        if (
+          stmt instanceof VariableDeclNode &&
+          stmt.initializer instanceof CallExpr &&
+          !mutable.has(stmt.name) &&
+          this.pointerReturnCallBaseName(stmt.initializer)
+        ) scope.add(stmt.name);
+        const write = variableWrite(stmt);
+        if (!write) continue;
+        for (const alias of this.arch.overlappingRegisters(write.name)) {
+          values.delete(alias);
+        }
+        const value = write.value;
+        if (
+          value instanceof VarRefExpr && scope.has(value.name) &&
+          this.arch.isRegister(write.name) &&
+          this.arch.registerBitWidth(write.name) === value.typeInfo?.size
+        ) {
+          values.set(write.name, value);
+        }
+      }
+      return fallsThrough ? values : undefined;
+    };
+    visit(stmts, new Map(), new Set());
   }
 
   private pointerReturnCallBaseName(call: CallExpr): string | undefined {
