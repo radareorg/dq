@@ -260,8 +260,22 @@ export function registerWriteIndex(
     }
     return write;
   }
+  // Build positions only for consumers that start from an instruction
+  // or a frozen read address. Match indexOf/findIndex on duplicate keys.
+  let positions: Map<IRInstruction | number, number> | undefined;
+  function position(key: IRInstruction | number) {
+    if (!positions) {
+      positions = new Map();
+      for (let i = insts.length - 1; i >= 0; i--) {
+        positions.set(insts[i], i);
+        positions.set(insts[i].addr, i);
+      }
+    }
+    return positions.get(key) ?? -1;
+  }
   return {
     read,
+    position,
     definition: (name: string, before: number) =>
       definition(read(name, before)),
   };

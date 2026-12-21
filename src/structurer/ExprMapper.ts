@@ -1,5 +1,5 @@
 import { interiorAddress } from "../semantics/MemoryAddress.ts";
-import { registerDefinitionBefore } from "../analysis/RegisterInputs.ts";
+import { registerWriteIndex } from "../analysis/RegisterInputs.ts";
 // src/structurer/ExprMapper.ts
 // Extracted from Structurer.ts - handles mapping IR expressions to AST expressions
 
@@ -135,6 +135,7 @@ export class ExprMapper {
    * Update the context (called when processing a new function)
    */
   updateContext(ctx: Partial<ExprMapperContext>): void {
+    this.writes = undefined;
     Object.assign(this.ctx, ctx);
   }
 
@@ -977,25 +978,10 @@ export class ExprMapper {
    * `fill-array-data v0`).
    */
   private dalvikArrayTypeOf(register: string): string | undefined {
-    const current = this.ctx.currentInstruction;
-    const insts = this.ctx.currentInsts;
-    const start = current ? insts.indexOf(current) : -1;
-    if (start < 0) return undefined;
-    for (let index = start - 1; index >= 0 && index >= start - 64; index--) {
-      const expr = insts[index].expr;
-      if (!(expr instanceof AssignExpression)) continue;
-      const dst = expr.dst;
-      if (
-        !(dst instanceof RegisterExpression) || dst.register.name !== register
-      ) {
-        continue;
-      }
-      return expr.src instanceof OpaqueValueExpression &&
-          expr.src.tag === "new-array"
-        ? expr.src.descriptor
-        : undefined;
-    }
-    return undefined;
+    const src = this.definition(register)?.src;
+    return src instanceof OpaqueValueExpression && src.tag === "new-array"
+      ? src.descriptor
+      : undefined;
   }
 
   mapAssignmentTarget(expr: IRExpression): ExprNode {
@@ -1476,21 +1462,22 @@ export class ExprMapper {
     return absolute;
   }
 
+  private writes?: ReturnType<typeof registerWriteIndex>;
+
   private baseDefinition(base: IRRegister) {
-    if (base.entry) return;
-    const insts = this.ctx.currentInsts;
-    const before = base.readAt !== undefined
-      ? insts.findIndex((inst) => inst.addr === base.readAt)
-      : this.ctx.currentInstruction &&
-        insts.indexOf(this.ctx.currentInstruction);
-    if (before === undefined || before < 0) return;
-    return registerDefinitionBefore(
-      insts,
-      before,
-      base.name,
+    if (!base.entry) return this.definition(base.name, base.readAt);
+  }
+
+  private definition(name: string, readAt?: number) {
+    const at = readAt ?? this.ctx.currentInstruction;
+    if (at === undefined) return;
+    const writes = this.writes ??= registerWriteIndex(
+      this.ctx.currentInsts,
       this.archModel(),
       { preserved: true, blocks: this.ctx.instructionBlocks },
     );
+    const before = writes.position(at);
+    if (before >= 0) return writes.definition(name, before);
   }
 
   /**

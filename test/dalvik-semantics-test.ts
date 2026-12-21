@@ -15,6 +15,8 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   type IRExpression,
+  IRInstruction,
+  IROpcode,
   IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
@@ -26,6 +28,8 @@ import {
   ConstExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -167,6 +171,37 @@ function assert(name: string, ok: boolean): void {
     "return-wide in a double method types the returned constant",
     inferDalvikConstantType("v0", [parseDalvikOp("return-wide v0")!], "D") ===
       "double",
+  );
+}
+
+{
+  const array = new RegisterExpression(new IRRegister("v0", 32));
+  const alloc = new IRInstruction(
+    4,
+    8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      array,
+      new OpaqueValueExpression("new-array", "[B", []),
+    ),
+  );
+  const fill = new IRInstruction(8, 12, IROpcode.Assign);
+  const data = new OpaqueValueExpression("fill-array-data", "", [array]);
+  const mapper = new ExprMapper({
+    currentInsts: [alloc, fill],
+    currentInstruction: fill,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  assert(
+    "array type comes from the reaching allocation",
+    mapper.mapExpr(data).javaType === "byte[]",
+  );
+  mapper.updateContext({ instructionBlocks: new Map([[4, 4], [8, 8]]) });
+  assert(
+    "a join blocks a layout-only array type",
+    !mapper.mapExpr(data).javaType,
   );
 }
 

@@ -3894,3 +3894,12 @@ known labels. Snapshot the live registers at each resolved tail and
 stop at unknown edges or effects. The focused test covers direct,
 shared and missing destinations. This removes six more x8 and six
 more x9 address assignments from /bin/ls.
+
+### P2 · Index instruction positions and array definitions
+
+Use the function's register reader to look up instruction positions
+by identity or frozen address. Build positions on demand and preserve
+the first occurrence of duplicate keys. ExprMapper now shares its
+definition reader across address and Dalvik array queries. A block
+boundary prevents inheriting an unrelated array descriptor. Reset
+the index on context updates.

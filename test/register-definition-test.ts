@@ -166,6 +166,14 @@ stream[64].callStorage = {
   preservedRegisters: ["wide"],
 };
 stream[86].unlifted = ["unknown"];
+const duplicate = new IRInstruction(0, 1, IROpcode.Nop);
+const positions = registerWriteIndex([stream[0], duplicate, stream[0]], arch);
+if (
+  positions.position(0) !== 0 || positions.position(duplicate) !== 1 ||
+  positions.position(stream[0]) !== 0 || positions.position(1) !== -1
+) {
+  throw Error("instruction and address lookups must preserve first matches");
+}
 const blocks = new Map(stream.map((i) => [i.addr, i.addr < 63 ? 1 : 2]));
 for (const policy of [{}, { blocks }, { preserved: true }]) {
   const reader = registerWriteIndex(stream, arch, policy);

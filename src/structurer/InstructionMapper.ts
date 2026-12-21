@@ -492,7 +492,7 @@ export class InstructionMapper {
       const next = bb.instructions[idx + 1];
       if (next) return next;
     }
-    const flat = this.ctx.currentInsts.indexOf(inst);
+    const flat = this.registerWrites().position(inst);
     return flat >= 0 ? this.ctx.currentInsts[flat + 1] : undefined;
   }
 
@@ -702,7 +702,7 @@ export class InstructionMapper {
     // Fall back to the flattened list, but stop at any control flow —
     // beyond a branch the producer may belong to a different path.
     const ret = bb.instructions[idx];
-    const flatIdx = this.ctx.currentInsts.indexOf(ret);
+    const flatIdx = this.registerWrites().position(ret);
     if (flatIdx < 0) return undefined;
     const scanned = this.returnExprFromScan(
       this.ctx.currentInsts,
@@ -1362,7 +1362,7 @@ export class InstructionMapper {
   }
 
   private isOriginalParameter(name: string, producer: IRInstruction): boolean {
-    const index = this.ctx.currentInsts.indexOf(producer);
+    const index = this.registerWrites().position(producer);
     if (index < 0) return false;
     if (this.ctx.basicBlocks) {
       const address = this.ctx.instructionBlocks?.get(producer.addr);
@@ -1464,7 +1464,7 @@ export class InstructionMapper {
     inst: IRInstruction,
     code: string,
   ): BinaryExpr | undefined {
-    const idx = this.ctx.currentInsts.indexOf(inst);
+    const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
     for (let i = idx - 1; i >= 0; i--) {
@@ -1804,7 +1804,7 @@ export class InstructionMapper {
     subtraction: IRInstruction,
   ): ExprNode {
     const name = operandName(op);
-    const idx = this.ctx.currentInsts.indexOf(subtraction);
+    const idx = this.registerWrites().position(subtraction);
     if (name && idx >= 0) {
       const insts = this.ctx.currentInsts;
       const def = this.registerWrites().definition(name, idx);
@@ -1973,7 +1973,7 @@ export class InstructionMapper {
     layout: StackArgumentLayout,
   ): ExprNode[] | undefined {
     const block = this.ctx.instructionBlocks?.get(inst.addr);
-    const end = this.ctx.currentInsts.indexOf(inst);
+    const end = this.registerWrites().position(inst);
     if (block === undefined || end < 0) return;
     let start = end;
     while (
@@ -1999,7 +1999,7 @@ export class InstructionMapper {
     regName: string,
     before: IRInstruction,
   ): ExprNode | undefined {
-    const idx = this.ctx.currentInsts.indexOf(before);
+    const idx = this.registerWrites().position(before);
     if (idx < 0) return undefined;
 
     const arch = this.ctx.callArgRecovery.archModel();
@@ -2255,7 +2255,7 @@ export class InstructionMapper {
     range: AddrRange,
     target: number,
   ): IfNode | undefined {
-    const idx = this.ctx.currentInsts.indexOf(inst);
+    const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
     const gotoNode = new GotoNode(range, target);
@@ -2283,7 +2283,7 @@ export class InstructionMapper {
    * comparison inputs that changed after the flags were produced. */
   recoverBranchCondition(branch: IRInstruction): ExprNode | undefined {
     const insts = this.ctx.currentInsts;
-    const index = insts.indexOf(branch);
+    const index = this.registerWrites().position(branch);
     if (index < 0) return undefined;
     const recovery = this.conditionRecovery(branch);
     const current = this.ctx.basicBlocks?.get(branch.addr);
@@ -2427,7 +2427,7 @@ export class InstructionMapper {
       return this.ctx.exprMapper.mapOperand(op);
     }
 
-    const idx = this.ctx.currentInsts.indexOf(branch);
+    const idx = this.registerWrites().position(branch);
     if (idx < 0) return this.ctx.exprMapper.mapOperand(op);
 
     for (let i = idx - 1; i >= 0; i--) {
