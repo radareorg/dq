@@ -152,6 +152,26 @@ arguments and expected output and status. For a source-only program, add its
 path and compiler flags to the program list. List helper symbols in dependency
 order in `targets` so their definitions appear before `main`.
 
+## Differential check
+
+`make differential` decompiles the functions of `bin/differential/` from x86-64
+and AArch64 objects at three optimization levels, compiles the output with the
+host compiler and compares each function with its source on 4000 inputs. It
+answers whether the recovered C computes the right value, which golden files
+cannot.
+
+`known.json` lists the samples that still fail and how. The run fails when any
+result changes, also for the better, so the list stays exact. `(reported)` means
+that the output carries a `reflow:` warning. The entries without it are the
+serious ones: nothing tells the reader that the code is wrong.
+
+    make differential DIFFERENTIAL=x86_64-O2:f_gcd
+    deno run -A scripts/check-differential.ts --show f_gcd    # print the C too
+    deno run -A scripts/check-differential.ts --update        # accept results
+
+Add a function to `differential.c` and run `make` there to extend the corpus.
+Give it a result for every input, without undefined behaviour.
+
 ## Compare installed C and C++ builds
 
 On macOS arm64, run this optional check from the r2dq root. Use a radare2

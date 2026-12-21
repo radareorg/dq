@@ -4,6 +4,7 @@
 #   make unit                  unit tests only (test/*-test.ts)
 #   make roundtrip             recompile and run recovered C, C++, Swift and Go
 #   make roundtrip ROUNDTRIP=swift  run just the Swift roundtrips
+#   make differential         compare recompiled output with the source on many inputs
 #   make swift-objc-runtime    check synthetic Objective-C bridges (Darwin arm64)
 #   make swift-metadata-runtime check stripped Swift metadata (Darwin arm64)
 #   make swift-errors-runtime  check Swift error paths and cleanup (Darwin arm64)
@@ -24,6 +25,7 @@ R2 ?= r2
 SWIFTC ?= swiftc
 GO ?= go
 ROUNDTRIP ?=
+DIFFERENTIAL ?=
 PLUGIN ?= ../r2dq.r2.js
 # CI tracks radare2 master; keep the local minimum in sync with its environment.
 R2_MIN_VERSION ?= 6.2.7
@@ -31,7 +33,7 @@ FILTER ?=
 
 all: test
 
-test: check-r2 unit integration script-types roundtrip loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime
+test: check-r2 unit integration script-types roundtrip differential loop-state-runtime division-runtime integer-runtime address-runtime firmware-runtime inline-runtime attributes-runtime
 
 .PHONY: roundtrip
 roundtrip: check-r2
@@ -54,6 +56,10 @@ firmware-runtime: check-r2
 
 address-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-address-semantics.ts
+
+.PHONY: differential
+differential: check-r2
+	@R2="$(R2)" CC="$(CC)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-differential.ts $(DIFFERENTIAL)
 
 integer-runtime: check-r2
 	@R2="$(R2)" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-integer-semantics.ts
