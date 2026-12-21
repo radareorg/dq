@@ -672,3 +672,37 @@ assert(
         "*((uint32_t *)(&total)) = w8;",
   );
 }
+
+{
+  // The last segment is the nearest flag below any large mask.
+  const client = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd: (command: string) =>
+        command.startsWith("fdj")
+          ? '{"addr":8192,"name":"segment.__LINKEDIT"}'
+          : command === "iSSj"
+          ? '[{"name":"__LINKEDIT","vaddr":8192,"size":1832,"vsize":4096}]'
+          : "[]",
+    }),
+  );
+  assert(
+    "a mask beyond the last segment has no covering extent",
+    client.getFlagAt(0xffffffff)?.size === 4096,
+  );
+  const mapper: any = new ExprMapper({
+    r2: client,
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+    arch: ArchModel.fromRegisterProfile(),
+  } as any);
+  assert(
+    "a mask beyond the last segment is not a global",
+    mapper.formattedFlagAt(0xffffffff) === undefined,
+  );
+  assert(
+    "an address inside the segment keeps its synthetic name",
+    mapper.formattedFlagAt(0x2010)?.name.startsWith("global.") === true,
+  );
+}

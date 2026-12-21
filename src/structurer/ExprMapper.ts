@@ -1536,6 +1536,10 @@ export class ExprMapper {
         return undefined;
       }
       const delta = typeof flag.addr === "number" ? addr - flag.addr : 0;
+      // A mask such as 0xffffffff is not an object in the last segment.
+      if (delta > 0 && flag.size !== undefined && delta >= flag.size) {
+        return undefined;
+      }
       const synthetic = this.syntheticGlobalName(flag.name, delta);
       if (synthetic) return { name: synthetic, offset: 0 };
       if (

@@ -160,6 +160,7 @@ export interface DartPoolRef {
 const METADATA_JSON = new Set([
   "ij",
   "iSj",
+  "iSSj",
   "irj",
   "iwj",
   "tj",
@@ -175,6 +176,7 @@ const METADATA_JSON = new Set([
 const BINARY_METADATA_JSON = new Set([
   "ij",
   "iSj",
+  "iSSj",
   "irj",
   "iwj",
   "icj",
@@ -4396,10 +4398,27 @@ export class Radare2Client implements Radare2Interface {
           symbol && symbol.vaddr === flag.addr && symbol.size !== undefined &&
           symbol.size > addr - flag.addr
         ) flag = { ...flag, size: symbol.size };
+        else {
+          const size = this.regionSize(flag.name, flag.addr);
+          if (size !== undefined) flag = { ...flag, size };
+        }
       }
       cache.set(addr, flag);
     }
     return cache.get(addr)!;
+  }
+
+  /** Extent of the region a loader flag names. The nearest flag below an
+   * unmapped constant is usually the last segment, which does not cover it. */
+  private regionSize(flag: string, start: number): number | undefined {
+    const region = flag.match(/^(section|segment)\.(.+)$/);
+    if (!region) return;
+    const rows = this.cmdJson(region[1] === "segment" ? "iSSj" : "iSj");
+    const row = (Array.isArray(rows) ? rows : []).find((r) =>
+      r?.vaddr === start && r.name === region[2]
+    );
+    const size = row?.vsize ?? row?.size;
+    return isAddress(size) ? size : undefined;
   }
 
   /** Fetch comments (`CCj` JSON). */
