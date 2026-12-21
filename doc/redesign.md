@@ -4793,3 +4793,11 @@ wrapping_mul. Keep casts grouped where precedence requires it. A guarded
 Rust call previously panicked on signed overflow. Recompiled its recovered
 body with warnings denied and overflow checks enabled. The boundary cases,
 None and the exact callback count passed.
+
+### Rust · Separate a NonZero input from a recycled result slot
+
+Split a weak register local only when the absent path returns the exact
+zero representation and the present path replaces it without reading it.
+Keep the call on its original path. The optimized guard sample recompiled
+with warnings denied and overflow checks enabled. None returned zero and
+Some executed the callback once per input.

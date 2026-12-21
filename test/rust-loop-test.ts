@@ -234,3 +234,34 @@ for (
   recoverRustValues(fn, source);
   if (branch.condition !== test) throw Error("overwritten option");
 }
+
+for (const readsOld of [true, false]) {
+  const r: [number, number] = [0, 4],
+    t = new TypeInfo("Option<core::num::NonZero<u32>>", 32);
+  const ref = () => new VarRefExpr(r, "x0", t);
+  const temp = new VariableDeclNode(r, "x0", t, new VarRefExpr(r, "n", t));
+  temp.weakType = true;
+  const effect = new CallExpr(r, "audit", readsOld ? [ref()] : []);
+  const branch = new IfNode(
+    r,
+    new BinaryExpr(r, BinaryOperator.Ne, ref(), new ConstExpr(r, 0)),
+    new BlockNode(r, [new AssignmentNode(r, ref(), effect)]),
+  );
+  const fn = new FunctionNode(r, "guard", {
+    name: "guard",
+    parameters: [{ name: "n", type: t }],
+    returnType: TypeInfo.integer(32, false),
+  }, new BlockNode(r, [temp, branch, new ReturnNode(r, ref())]));
+  recoverRustValues(fn, {
+    name: "guard",
+    ret: "u32",
+    args: [{ name: "n", type: t.name }],
+  });
+  const text = new RustCodeGenerator().generateFunction(fn);
+  if (
+    readsOld
+      ? fn.body.statements[0] !== temp
+      : !text.includes("if n.is_some()") || !text.includes("return audit();") ||
+        !text.includes("return 0;")
+  ) throw Error(text);
+}

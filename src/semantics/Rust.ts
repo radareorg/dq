@@ -10,6 +10,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  ReturnNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -55,7 +56,15 @@ export function recoverRustValues(
     ).map((a) => [a.name, a.type]),
   );
   if (!options.size && !nameAt) return;
-  const facts = options.size ? localFacts(fn.body) : undefined;
+  if (options.size) {
+    const { assigned, addressTaken, declarations } = localFacts(fn.body);
+    for (const name of options.keys()) {
+      if (
+        assigned.has(name) || addressTaken.has(name) || declarations.has(name)
+      ) options.delete(name);
+    }
+    splitOptionResult(fn, options, source.ret);
+  }
   rewriteExpressions(fn.body, (expr) => {
     // A Mach-O linker prefix is not part of the Rust identifier. Check
     // the linked prototype before changing a leading underscore.
@@ -68,7 +77,7 @@ export function recoverRustValues(
       expr.func = expr.func.slice(1);
     }
     if (
-      !facts ||
+      !options.size ||
       !(expr instanceof BinaryExpr) || expr.floating || expr.floatCompareBits ||
       (expr.op !== "==" && expr.op !== "!=")
     ) return expr;
@@ -79,9 +88,7 @@ export function recoverRustValues(
       : undefined;
     if (
       !(value instanceof VarRefExpr) || !value.typeInfo ||
-      options.get(value.name) !== value.typeInfo.name ||
-      facts.assigned.has(value.name) ||
-      facts.addressTaken.has(value.name) || facts.declarations.has(value.name)
+      options.get(value.name) !== value.typeInfo.name
     ) return expr;
     const test = rustMethod(value, expr.op === "==" ? "is_none" : "is_some");
     test.addrRange = expr.addrRange;
@@ -89,6 +96,45 @@ export function recoverRustValues(
     test.callKind = "pure-intrinsic";
     return test;
   });
+}
+
+function splitOptionResult(
+  fn: FunctionNode,
+  options: Map<string, string>,
+  ret: string,
+) {
+  // A NonZero option and a scalar result can occupy the same register.
+  // The untouched path returns the None representation (integer zero).
+  const [slot, branch, result, extra] = fn.body.statements;
+  if (
+    !extra && slot instanceof VariableDeclNode && slot.weakType &&
+    slot.initializer instanceof VarRefExpr && branch instanceof IfNode &&
+    !branch.elseBlock && result instanceof ReturnNode &&
+    result.expr instanceof VarRefExpr && result.expr.name === slot.name
+  ) {
+    const input = slot.initializer, test = branch.condition;
+    const type = options.get(input.name);
+    const [write, more] = branch.thenBlock.statements;
+    if (
+      type && input.typeInfo?.name === type &&
+      rustNonZeroOption(type) === ret && slot.typeInfo.name === type &&
+      test instanceof BinaryExpr && test.op === "!=" && !test.floating &&
+      !test.floatCompareBits &&
+      test.left instanceof VarRefExpr && test.left.name === slot.name &&
+      booleanValue(test.right) === false &&
+      !more && write instanceof AssignmentNode &&
+      write.target instanceof VarRefExpr &&
+      write.target.name === slot.name && !someAst(write.value, (n) =>
+        n instanceof VarRefExpr && n.name === slot.name)
+    ) {
+      test.left = input;
+      branch.thenBlock.statements = [
+        new ReturnNode(write.addrRange, write.value),
+      ];
+      result.expr = new ConstExpr(result.addrRange, 0);
+      fn.body.statements.shift();
+    }
+  }
 }
 
 /** Coalesce a register value and its synchronized formatting spill in a loop. */
