@@ -35,6 +35,7 @@ pdq.setRenderer(() => {
     if (
       !row || row.name !== fn.name || row.size !== fn.size ||
       row.attrs !== fn.attrs || row.origin !== fn.origin ||
+      row.module !== fn.module || row.object !== fn.object ||
       row.calltype !== fn.calltype
     ) {
       throw Error("Native function record differs from afij");

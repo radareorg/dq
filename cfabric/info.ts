@@ -15,6 +15,8 @@ export function printInfo(session: NativeHandle): void {
       attributes: functionAttributes(
         host.functionAttrs(session),
         host.functionOrigin(session),
+        host.functionModule(session),
+        host.functionObject(session),
       ),
     }),
   );

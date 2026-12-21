@@ -130,6 +130,8 @@ function decompileOne(
         name: irFn.name,
         address: `0x${irFn.addr.toString(16)}`,
         origin: irFn.attributes.origin,
+        module: irFn.attributes.module,
+        object: irFn.attributes.object,
         code: code,
         ...(diagnostics.length ? { diagnostics } : {}),
       },

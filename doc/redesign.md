@@ -5357,3 +5357,12 @@ Read app, lib, sys and rt from existing radare2 function records. Missing
 or unk labels keep the previous output. Preserve known origins in function
 facts, source notes and pdqj. Both JS and CFabric read the same metadata.
 Use aflo app or aflo unk for triage. No label changes purity or inlining.
+
+### Declaring modules and objects
+
+Carry the optional module and object fields from afij and aflj through
+function facts and pdqj. Keep the original module identity even when its
+origin is unk. An object identifies a declaring type, not a receiver value.
+Shared code can have a known module without a unique type. Missing ownership
+is not evidence that two functions belong together. Keep inferred signature
+candidates separate from these declarations until independently verified.

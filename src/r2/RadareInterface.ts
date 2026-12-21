@@ -45,6 +45,8 @@ export interface AnalyzedFunctionInfo {
   calltype?: string;
   attrs?: string;
   origin?: string;
+  module?: string;
+  object?: string;
   stackframe?: number;
   rust?: {
     access?: "public" | "private" | "protected";

@@ -3,6 +3,8 @@ export interface FunctionAttributes {
   readonly raw: string;
   /** Missing on older hosts and unclassified functions. */
   readonly origin?: "app" | "lib" | "sys" | "rt";
+  readonly module?: string;
+  readonly object?: string;
   readonly noreturn: boolean;
   readonly inline: boolean;
   readonly pure: boolean;
@@ -22,6 +24,8 @@ export interface FunctionAttributes {
 export function functionAttributes(
   value: unknown = "",
   origin?: unknown,
+  module?: unknown,
+  object?: unknown,
 ): FunctionAttributes {
   const raw = typeof value === "string" ? value : "";
   return {
@@ -30,6 +34,8 @@ export function functionAttributes(
         origin === "rt"
       ? { origin }
       : {}),
+    ...(typeof module === "string" && module ? { module } : {}),
+    ...(typeof object === "string" && object ? { object } : {}),
     noreturn: raw.includes("N"),
     inline: raw.includes("I"),
     pure: raw.includes("P"),

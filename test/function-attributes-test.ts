@@ -49,6 +49,8 @@ const client = new Radare2Client(
           calltype: "arm64",
           attrs,
           origin: "rt",
+          module: "dart:core",
+          object: "List",
         }]);
       }
       if (command === "ij") return '{"bin":{"lang":""}}';
@@ -104,6 +106,14 @@ assert(
     buildFunctionFacts(result.ir).attributes.origin === "rt" &&
     JSON.parse(new JSONCodeGenerator().generateFunction(result.ast)).root
         .attributes.origin === "rt",
+);
+assert(
+  "declaring module and type survive analysis independently of origin",
+  client.getFunctions()[0].attributes?.module === "dart:core" &&
+    buildFunctionFacts(result.ir).attributes.object === "List" &&
+    cloneAst(result.ast).attributes.module === "dart:core" &&
+    functionAttributes("", "unk", "Demo.dll").module === "Demo.dll" &&
+    !functionAttributes("", "app", {}, 1).object,
 );
 assert(
   "attributes reach IR, function facts and AST",

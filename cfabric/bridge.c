@@ -55,6 +55,26 @@ CfTsString *r2dq_functionOrigin(CfTsNativeHandle handle) {
 	return cf_ts_string_from_utf8 (origin, strlen (origin));
 }
 
+static CfTsString *function_owner(CfTsNativeHandle handle, bool module) {
+	const char *value = NULL;
+#if R2_ABIVERSION >= 213
+	RCorePluginSession *session = handle;
+	RAnalFunction *fcn = current_function (session->core);
+	if (fcn) {
+		value = module? fcn->module: fcn->object;
+	}
+#endif
+	return cf_ts_string_from_utf8 (value? value: "", value? strlen (value): 0);
+}
+
+CfTsString *r2dq_functionModule(CfTsNativeHandle handle) {
+	return function_owner (handle, true);
+}
+
+CfTsString *r2dq_functionObject(CfTsNativeHandle handle) {
+	return function_owner (handle, false);
+}
+
 CfTsString *r2dq_functionAttrs(CfTsNativeHandle handle) {
 	RCorePluginSession *session = handle;
 	RAnalFunction *fcn = current_function (session->core);

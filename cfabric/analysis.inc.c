@@ -130,6 +130,10 @@ static JSValueRef js_functions(JSContextRef ctx, JSObjectRef fn, JSObjectRef sel
 #if R2_ABIVERSION >= 212
 			fcn->origin? js_string (ctx, r_anal_function_origin_name (fcn->origin)): JSValueMakeUndefined (ctx),
 #endif
+#if R2_ABIVERSION >= 213
+			fcn->module? js_string (ctx, fcn->module): JSValueMakeUndefined (ctx),
+			fcn->object? js_string (ctx, fcn->object): JSValueMakeUndefined (ctx),
+#endif
 		};
 		free (name);
 		free (attrs);
