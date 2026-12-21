@@ -47,6 +47,8 @@ export function registerInputs(
 
 // Only an unconditional full write in a completely lifted leaf can
 // disprove a reported input. A partial lift can still prove a read.
+// `possible` adds every entry value still live at an unlifted operation, so a
+// register missing from it is proven not to be an input.
 export function registerInputFacts(
   cfg: FunctionCFG,
   entry: number,
@@ -64,16 +66,21 @@ export function registerInputFacts(
   const parser = EsilParser.forArch(arch);
   const effects = new Map<
     number,
-    Array<{ reads: Set<string>; writes: Set<string> }>
+    Array<{ reads: Set<string>; writes: Set<string>; maybe: Set<string> }>
   >();
   for (const b of cfg.blocks) {
     effects.set(
       b.addr,
       b.ops.map((op) => {
         const reads = new Set<string>(), writes = new Set<string>();
+        const maybe = new Set<string>();
         const lift = opaquePacket(op)
           ? undefined
           : parser.liftAll(op.esil ?? "", op.addr);
+        if (
+          !lift?.complete || op.opex?.packet || op.opex?.simt ||
+          !op.esil?.trim() && op.type !== "nop"
+        ) { for (const r of candidates) maybe.add(r); }
         // A failed parse quarantines every write. Slot reads are still
         // evidence for entry values, except for explicit packet forwarding.
         if (!lift || (op.opex?.packet && !lift.complete)) {
@@ -147,16 +154,18 @@ export function registerInputFacts(
           ) leaf = false;
           else for (const reg of writes) written.add(reg);
         }
-        return { reads, writes };
+        return { reads, writes, maybe };
       }),
     );
   }
   const incoming = new Map<number, Set<string>>([[entry, new Set(candidates)]]);
   const pending = [entry], inputs = new Set<string>();
+  const possible = new Set<string>();
   while (pending.length) {
     const addr = pending.shift()!, state = new Set(incoming.get(addr));
-    for (const { reads, writes } of effects.get(addr) ?? []) {
+    for (const { reads, writes, maybe } of effects.get(addr) ?? []) {
       for (const r of reads) if (state.has(r)) inputs.add(r);
+      for (const r of maybe) if (state.has(r)) possible.add(r);
       for (const r of writes) state.delete(r);
     }
     for (const succ of cfg.blocks.find((b) => b.addr === addr)?.succs ?? []) {
@@ -170,7 +179,8 @@ export function registerInputFacts(
       }
     }
   }
-  return { inputs, leafWrites: leaf ? written : undefined };
+  for (const r of inputs) possible.add(r);
+  return { inputs, leafWrites: leaf ? written : undefined, possible };
 }
 
 /** An entry read in a later ABI slot preserves the positions before it. */

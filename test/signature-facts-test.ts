@@ -264,6 +264,55 @@ assert(
     "partial lifts cannot disprove a parameter",
     count("1,rax,=,=[*]") === 4,
   );
+  {
+    // xor edx, edx in one arm and a loop: the full name appears in I without
+    // an entry read, and the proof must hold on every path.
+    leafBuilder.r2.getEsilFunctionAccess = () => ({
+      I: ["edi", "esi", "rdx", "edx", "ecx"],
+      R: ["edi", "esi", "rdx", "edx", "ecx"],
+      W: ["rdx", "rcx"],
+    });
+    const branches = (arm: string) => {
+      const fn = new IRFunction("loop", 0x4010);
+      fn.args = args.slice(0, 2).map((ref, i) => ({
+        name: "arg" + (i + 1),
+        ref,
+        type: TypeInfo.integer(32),
+      }));
+      const op = (addr: number, esil: string) => ({ addr, esil, type: "mov" });
+      leafBuilder.extendArgsFromEsilInputs(fn, fn.addr, {
+        blocks: [
+          {
+            addr: 0x4010,
+            ops: [op(0x4010, "esi,rcx,=")],
+            succs: [0x4020, 0x4030],
+          },
+          { addr: 0x4020, ops: [op(0x4020, arm)], succs: [0x4030] },
+          {
+            addr: 0x4030,
+            ops: [
+              op(0x4030, "edx,rdx,^,0xffffffff,&,rdx,="),
+              op(0x4031, "edx,ecx,+,rcx,="),
+            ],
+            succs: [0x4030],
+          },
+        ],
+      });
+      return fn.args.length;
+    };
+    assert(
+      "scratch registers written on every path are not parameters",
+      branches("0,rax,=") === 2,
+    );
+    assert(
+      "a read in one arm keeps the parameter",
+      branches("edx,rax,=") === 3,
+    );
+    assert(
+      "an unlifted arm keeps the reported inputs",
+      branches("1,rax,=,=[*]") === 3,
+    );
+  }
   leafBuilder.arch = profile("temp");
   assert(
     "the proof does not depend on a particular scratch register",

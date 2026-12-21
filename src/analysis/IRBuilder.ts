@@ -1631,17 +1631,15 @@ export class IRBuilder {
     }
     // A read of a narrow alias after a full write can look like an input
     // in aeafj. Never trim a declared argument or close a positional gap.
-    if (
-      cfg?.blocks.length === 1 && used > fn.args.length &&
-      this.sourceLanguage === "c" && access.W?.length &&
-      !inputs.includes(argRegs[used - 1])
-    ) {
+    if (cfg && used > fn.args.length && this.sourceLanguage === "c") {
       const observed = registerInputFacts(cfg, addr, this.arch);
       while (used > fn.args.length) {
         const reg = argRegs[used - 1];
+        if (observed.inputs.has(reg) || !access.W?.includes(reg)) break;
+        // Zeroing idioms name the full register in aeafj without reading it.
         if (
-          !observed.leafWrites?.has(reg) || observed.inputs.has(reg) ||
-          !access.W.includes(reg) || inputs.includes(reg)
+          observed.possible.has(reg) &&
+          (!observed.leafWrites?.has(reg) || inputs.includes(reg))
         ) break;
         used--;
       }
