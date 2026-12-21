@@ -966,9 +966,22 @@ export class AstFixup {
             value.address.bits === arch.registerBitWidth(name) && target &&
             arch.isRegister(target) &&
             arch.registerBitWidth(target) === value.address.bits &&
-            use.value instanceof VarRefExpr;
-          const predicate = value instanceof ConditionalExpr &&
-            integerPredicate(value) &&
+            (use.value instanceof VarRefExpr ||
+              use.value instanceof ConditionalExpr &&
+                [use.value.whenTrue, use.value.whenFalse].some((v) =>
+                  v instanceof VarRefExpr && v.name === name
+                ));
+          // Reassociate only a full-width bitwise accumulator. A narrow
+          // temporary could truncate the first result before the next op.
+          const bits = arch.registerBitWidth(name);
+          const accumulator = target === name && bits >= 32 &&
+            value instanceof BinaryExpr && ["|", "&", "^"].includes(value.op) &&
+            [value.left, value.right].every((v) =>
+              v instanceof VarRefExpr && arch.isRegister(v.name) &&
+              arch.registerBitWidth(v.name) === bits
+            );
+          const bitwise = (accumulator || value instanceof ConditionalExpr &&
+              integerPredicate(value)) &&
             use.value instanceof BinaryExpr &&
             ["|", "&", "^"].includes(use.value.op) &&
             [use.value.left, use.value.right].some((v) =>
@@ -976,13 +989,17 @@ export class AstFixup {
             ) &&
             !containsObservableEffect(value, () => false, true);
           if (
-            (address || predicate) && target &&
+            (address || bitwise) && target &&
             variableReads(use.value, name).length === 1 &&
             !(stmt instanceof VariableDeclNode && stmt.immutable)
           ) {
             replaceVariableReads(use, name, () => value);
             if (stmt instanceof VariableDeclNode) stmt.initializer = undefined;
-            else list.splice(i, 1);
+            else {
+              list.splice(i, 1);
+              // Reindex the rewritten assignment, including its new reads.
+              i++;
+            }
             uses.clear();
             continue;
           }

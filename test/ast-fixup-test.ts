@@ -1596,6 +1596,39 @@ assert(
     new ConstExpr(r, 1),
     new ConstExpr(r, 0),
   );
+  for (const narrow of [false, true]) {
+    const input = new VarRefExpr(r, narrow ? "unknown" : "t1");
+    const first = new BinaryExpr(r, BinaryOperator.Or, t(), input);
+    const second = new BinaryExpr(
+      r,
+      BinaryOperator.Or,
+      t(),
+      new VarRefExpr(r, "t1"),
+    );
+    const list = [
+      new AssignmentNode(r, t(), first),
+      new AssignmentNode(r, t(), second),
+    ];
+    new AstFixup().foldClosedRegisterUses(list, arch);
+    assert(
+      "require known equal widths for bitwise chains " + narrow,
+      (second.left === first) === !narrow,
+    );
+  }
+  const select = new ConditionalExpr(
+    r,
+    new VarRefExpr(r, "flag"),
+    t(),
+    new VarRefExpr(r, "t1"),
+  );
+  new AstFixup().foldClosedRegisterUses([
+    new AssignmentNode(r, t(), address),
+    new AssignmentNode(r, t(), select),
+  ], arch);
+  assert(
+    "select can consume the address before replacing it",
+    select.whenTrue === address,
+  );
   for (const value of [address, predicate]) {
     for (const closed of [false, true]) {
       const use = new AssignmentNode(

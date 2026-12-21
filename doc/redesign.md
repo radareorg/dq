@@ -4327,3 +4327,10 @@ Follow jumps exposed by moving a case body, including a final tail
 ending in the loop back edge. Remove only an implicit continue from
 the remaining tail. Shared labels, indirect entries and nested loop
 bindings still limit movement. This removes one jump in /bin/ls.
+
+### P2 · Fold adjacent register expressions
+
+Allow a width-matched absolute address in a select arm and combine
+same-width bitwise register operations when the second replaces the
+first. Reindex the rewritten assignment to keep earlier reads visible.
+The lifetime still closes at an overwrite and stops at control flow.
