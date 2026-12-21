@@ -30,8 +30,9 @@ radare2 facts -> checked CFG -> machine IR -> indexed facts/effects/types
 - [ ] Extend the calling-convention description with argument and result
       storage, preserved and clobbered ranges, stack change, and memory behavior
       (`none`, `read`, `write`, or `unknown`).
-- [ ] Recover private spills across unknown calls only with a non-escape
-      proof. Current reaching definitions invalidate all such memory.
+- [ ] Extend the ARM64 first-call spill proof to frame-pointer aliases and
+      later calls. Require non-escape on every path and account for outgoing
+      arguments before preserving a slot.
 - [ ] Treat calls, stores, volatile accesses, and unknown instructions as
       ordered effects that participate in dataflow and alias invalidation.
 - [ ] Attach recovered inputs and results to each call operation, including

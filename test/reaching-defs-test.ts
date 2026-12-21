@@ -278,6 +278,7 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
   for (
     const mode of [
       "private",
+      "missing allocation",
       "escape",
       "partial",
       "stack",
@@ -288,11 +289,13 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
     const fn = new IRFunction("spills", 0x4000);
     const entry = fn.createBlock(fn.addr);
     const sp = reg("sp").register;
-    const sub = new IRInstruction(fn.addr, fn.addr + 4, IROpcode.Sub, [
-      sp,
-      sp,
-      new IRConstant(16, 64),
-    ]);
+    const sub = new IRInstruction(fn.addr, fn.addr + 4, IROpcode.Sub);
+    if (mode !== "missing allocation") {
+      sub.expr = new AssignExpression(
+        reg("sp"),
+        new BinaryOpExpression(BinaryOperator.Sub, reg("sp"), constant(16)),
+      );
+    }
     sub.mnemonic = "sub";
     const offset = mode === "outside" ? 16 : 8;
     entry.instructions.push(sub, store(0x4004, offset, 64));

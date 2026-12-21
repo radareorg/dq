@@ -5197,3 +5197,10 @@ descriptor once. The filter and standalone append callers verify their own
 save, reload and continuation code. The slice roundtrip now covers 16-bit
 unsigned and 32-bit signed elements, including growth and reused capacity.
 Both default and unoptimized builds produced matching output.
+
+### P0 · Require the lifted allocation
+
+Verify the actual 64-bit SP subtraction and reject incomplete lifts,
+extra allocation effects and unexpected writes on the call. A reduced
+ARM64 capture through IRBuilder retained the 32-byte frame proof.
+The missing-allocation regression rejects forwarding in both consumers.

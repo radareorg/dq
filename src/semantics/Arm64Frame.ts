@@ -1,8 +1,9 @@
+import { fixedStorage } from "../ir/Storage.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
-  hasFixedBaseOffset,
   instructionExprs,
   type IRBasicBlock,
   IRConstant,
@@ -177,26 +178,33 @@ export function markPrivateFrame(
   if (!entry || entry.predecessors.size) return;
   const ops = entry.instructions;
   const first = ops[0];
-  const size = first?.mnemonic === "sub" && first.operands[2];
+  if (first?.mnemonic !== "sub" || first.unlifted?.length) return;
+  const [allocation, extra] = instructionExprs(first);
+  const stackPointer = (e: unknown) =>
+    e instanceof RegisterExpression && e.register.name === "sp" &&
+    e.register.size === 64 && !e.register.temporary;
   if (
-    !(size instanceof IRConstant) || first.operands.length !== 3 ||
-    first.unlifted?.length ||
-    !first.operands.slice(0, 2).every((r) =>
-      r instanceof IRRegister && r.name === "sp" && r.size === 64
-    )
+    extra || !(allocation instanceof AssignExpression) ||
+    !stackPointer(allocation.dst) ||
+    !(allocation.src instanceof BinaryOpExpression) ||
+    allocation.src.op !== "-" ||
+    !stackPointer(allocation.src.left) ||
+    !(allocation.src.right instanceof ConstantExpression)
   ) return;
-  const bytes = Number(size.value);
+  const bytes = Number(allocation.src.right.constant.value);
   if (
     !Number.isSafeInteger(bytes) || bytes <= 0 || bytes % 16 || bytes > 4095
   ) return;
   let stored = false;
-  for (const inst of ops.slice(1, 33)) {
+  for (let i = 1; i < ops.length && i <= 32; i++) {
+    const inst = ops[i];
     if (inst.unlifted?.length) return;
     if (inst.isCall()) {
       if (
         inst.mnemonic !== "bl" || !stored || instructionExprs(inst).some((e) =>
           !(e instanceof AssignExpression &&
             e.dst instanceof RegisterExpression &&
+            e.src instanceof ConstantExpression &&
             /^(?:lr|x30|pc)$/.test(e.dst.register.name))
         ) ||
         inst.callTargetAddr === undefined || inst.conditionalCall ||
@@ -235,7 +243,7 @@ export function markPrivateFrame(
         if (/^(?:w?sp|fp|[xw]29)$/.test(e.dst.register.name)) return;
       } else {
         const ref = memoryReference(e.dst);
-        if (!ref || !hasFixedBaseOffset(ref) || ref.base.name !== "sp") return;
+        if (!ref || !fixedStorage(ref) || ref.base.name !== "sp") return;
         stored = true;
       }
     }
