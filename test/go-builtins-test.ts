@@ -353,7 +353,7 @@ const block = (addr: number, succs: number[], text: string[]) => ({
     jump: opcode.startsWith("bl ") ? 0x2000 : undefined,
   })),
 });
-function cut(branch: string) {
+function cut(branch: string, limit?: string) {
   return identifyGoBuiltin(
     {
       blocks: [
@@ -362,12 +362,28 @@ function cut(branch: string) {
           "stur x29, [sp, -8]",
           "sub x29, sp, 8",
           "str x0, [sp, 0x18]",
-          "cmp x2, x3",
+          limit ? "cmp x2, x5" : "cmp x2, x3",
           branch + " 0x200",
         ]),
         block(0x200, [], ["bl 0x2000"]),
-        block(0x300, [], [
-          "mov x1, x3",
+        ...(limit
+          ? [
+            block(0x300, [0x400, 0x500], ["cmp x5, x4", "b.lo 0x400"]),
+            block(0x400, [], ["bl 0x2000"]),
+            block(0x500, [0x600, 0x700], ["cmp x4, x3", "b.lo 0x600"]),
+            block(0x600, [], ["bl 0x2000"]),
+          ]
+          : []),
+        block(limit ? 0x700 : 0x300, [], [
+          ...(limit
+            ? [
+              "sub x6, x3, x5",
+              "sub x1, x4, x3",
+              limit,
+              "and x3, x3, x6, asr 63",
+              "add x0, x0, x3",
+            ]
+            : ["mov x1, x3"]),
           "ldur x29, [sp, -8]",
           "ldr x30, [sp], 0x10",
           "ret",
@@ -377,12 +393,22 @@ function cut(branch: string) {
     0x100,
     {
       name: "main.Cut",
-      parameters: [{ name: "a", type: slice }, { name: "n", type: int }],
+      parameters: [
+        { name: "a", type: slice },
+        ...(limit ? ["i", "j", "k"] : ["n"]).map((name) => ({
+          name,
+          type: int,
+        })),
+      ],
       results: [slice],
     },
     (addr) => ({ addr, name: "runtime.panicBounds" }),
   );
 }
+if (
+  cut("b.lo", "sub x2, x5, x3") !== "__go_reslice" ||
+  cut("b.lo", "sub x2, x2, x3")
+) throw Error("three-index capacity");
 if (cut("b.lo") !== "__go_reslice" || cut("b.lt")) {
   throw new Error("unsigned slice capacity check");
 }

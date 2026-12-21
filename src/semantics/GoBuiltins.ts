@@ -326,6 +326,44 @@ function sliceAllocation(
     header();
 }
 
+// Follow cap >= max >= high >= low. Every rejected edge must terminate
+// in the bounds helper. Return only the operations after the final check.
+function checkedBounds(
+  blocks: BasicBlockInfo[],
+  block: BasicBlockInfo,
+  indices: number,
+  at: Lookup,
+) {
+  const seen = new Set<BasicBlockInfo>();
+  let bound = 2;
+  for (let index = 2 + indices; index >= 3; index--) {
+    const arms = branchArms(blocks, block);
+    if (
+      !arms || seen.has(block) || seen.has(arms.taken) ||
+      arms.taken.succs.length
+    ) return;
+    const panic = arms.taken.ops.filter(meaningful);
+    const guard = block.ops.filter(meaningful).map(code);
+    if (
+      panic.length !== 1 ||
+      runtimeTarget(panic[0], at) !== "runtime.panicBounds" ||
+      !exact(
+        bound === 2 ? guard.slice(3) : guard,
+        ...(bound === 2 ? ["str x0, [sp, 0x18]"] : []),
+        `cmp x${bound}, x${index}`,
+        `b.lo 0x${arms.taken.addr.toString(16)}`,
+      )
+    ) return;
+    seen.add(block);
+    seen.add(arms.taken);
+    block = arms.fall;
+    bound = index;
+  }
+  if (!seen.has(block) && !block.succs.length) {
+    return block.ops.filter(meaningful).map(code);
+  }
+}
+
 /** Only replace complete CFGs with proven helper calls and no other effects. */
 export function identifyGoBuiltin(
   cfg: FunctionCFG,
@@ -336,8 +374,8 @@ export function identifyGoBuiltin(
   const params = sig.parameters, results = sig.results;
   const container = params[0]?.type;
   if (
-    !container || params.length > 3 ||
-    results.length > 3 || cfg.blocks.length > 5 ||
+    !container || params.length > 4 ||
+    results.length > 3 || cfg.blocks.length > 8 ||
     cfg.exceptionHandlers?.length
   ) return;
   const head = cfg.blocks.find((b) => b.addr === entry);
@@ -364,8 +402,37 @@ export function identifyGoBuiltin(
       exact(text.slice(-3), ...restore) &&
       sliceAllocation(ops.slice(3, -3), size, params.length, slice.element, at)
     ) return "make";
+    if (!sameType(container, slice)) return;
+    const indices = params.length - 1;
     if (
-      count !== 3 || !pair || !sameType(container, slice) ||
+      size === 16 && indices && count === 2 * indices + 1 &&
+      params.slice(1).every((p) => integer(p.type))
+    ) {
+      const tail = checkedBounds(cfg.blocks, body, indices, at);
+      if (!tail) return;
+      if (indices === 1) {
+        return exact(tail, "mov x1, x3", ...restore)
+          ? "__go_reslice"
+          : undefined;
+      }
+      const limit = indices === 3 ? "x5" : "x2", scratch = "x" + (indices + 3);
+      if (
+        slice.element.size === 1 &&
+        sameType(container.element, slice.element) &&
+        exact(
+          tail,
+          `sub ${scratch}, x3, ${limit}`,
+          "sub x1, x4, x3",
+          `sub x2, ${limit}, x3`,
+          `and x3, x3, ${scratch}, asr 63`,
+          "add x0, x0, x3",
+          ...restore,
+        )
+      ) return "__go_reslice";
+      return;
+    }
+    if (
+      count !== 3 || !pair ||
       body.succs.length !== 2
     ) return;
     const arms = branchArms(cfg.blocks, body);
@@ -375,14 +442,6 @@ export function identifyGoBuiltin(
       "b." + cond + " 0x" + taken.addr.toString(16);
     const target = taken.ops.filter(meaningful),
       next = fall.ops.filter(meaningful);
-    if (
-      size === 16 && integer(params[1].type) && !taken.succs.length &&
-      !fall.succs.length &&
-      exact(text.slice(3), "str x0, [sp, 0x18]", "cmp x2, x3", branch("lo")) &&
-      target.length === 1 &&
-      runtimeTarget(target[0], at) === "runtime.panicBounds" &&
-      exact(next.map(code), "mov x1, x3", ...restore)
-    ) return "__go_reslice";
     const wide = word(slice.element);
     const store = wide ? "str x3" : "strb w3",
       load = wide ? "ldr x3" : "ldrb w3";

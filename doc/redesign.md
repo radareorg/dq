@@ -4862,3 +4862,11 @@ three return words independently. Spill and reload order can now vary.
 Use verified jump and fallthrough edges across map loops, channel selects
 and slice guards. Recognize append for word integers as well as bytes only
 when the spill, reload and indexed store agree with the element width.
+
+### Go · Checked slice windows
+
+Follow the chain of unsigned bounds checks and require every failure to
+reach panicBounds. Verify both the adjusted pointer and the resulting capacity.
+Optimized ARM64 probes matched 392 byte slice cases. Compare append growth
+with identical inlining settings, since the compiler can choose a different
+initial capacity for an inlined append to nil.

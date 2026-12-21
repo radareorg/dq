@@ -555,9 +555,15 @@ export class GoCodeGenerator implements CodeGenerator {
             n.args.map((a) => this.generateExpression(a)).join(", ")
           })`;
         }
-        if (n.func === "__go_reslice" && n.args.length === 2) {
-          return `${this.generateExpression(n.args[0])}[:${
-            this.generateExpression(n.args[1])
+        if (
+          n.func === "__go_reslice" && !n.callee && n.args.length >= 2 &&
+          n.args.length <= 4
+        ) {
+          const [base, ...indices] = n.args.map((arg) =>
+            this.generateExpression(arg)
+          );
+          return `${base}[${indices.length === 1 ? ":" : ""}${
+            indices.join(":")
           }]`;
         }
         const callee = n.callee
