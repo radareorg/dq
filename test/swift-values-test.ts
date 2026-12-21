@@ -28,7 +28,7 @@ const tag = (a: number, n: number) =>
   new IRInstruction(
     a,
     a + 4,
-    IROpcode.Mov,
+    IROpcode.Assign,
     [new IRRegister("w1", 32), new IRConstant(n, 32)],
     undefined,
     undefined,

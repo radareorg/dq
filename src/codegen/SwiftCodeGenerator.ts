@@ -639,7 +639,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
-        return `${this.generateExpression(n.object)}.${n.member}`;
+        return `${this.generateExpression(n.object)}${
+          n.safeCall ? "?." : "."
+        }${n.member}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;

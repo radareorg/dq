@@ -4889,3 +4889,10 @@ receiver identity and argument values including NaN and signed zero.
 Represent Elvis expressions as BinaryOperator.Coalesce. Keep receiver
 evidence in Kotlin recovery and preserve expected types for fallback
 literals. The renderer no longer treats a synthetic call as an operator.
+
+### Swift · Conditional access to optional fields
+
+Bind optional fields by ABI storage, including signatures that omit unused
+payload registers. A single guarded scalar field uses safe access and the
+shared coalescing operator. Preserve the guard for arithmetic over multiple
+fields. Compiled tuple and struct probes covered nil and signed limits.

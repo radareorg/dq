@@ -184,13 +184,19 @@ export function recoverSwiftDirectParameter(
   const [ret] = fn.body.statements;
   if (
     !layout.tag || layout.fields.length < 2 ||
-    params.length !== layout.fields.length + 1 ||
-    !layout.fields.every((f, i) => params[i].storage === f.register) ||
+    params.length < 2 || params.length > layout.fields.length + 1 ||
+    new Set(params.map((p) => p.name)).size !== params.length ||
+    new Set(params.map((p) => p.storage)).size !== params.length ||
+    !params.slice(0, -1).every((p) =>
+      layout.fields.some((f) => f.register === p.storage)
+    ) ||
     params.at(-1)?.storage !== layout.tag || fn.body.statements.length !== 1 ||
     !(ret instanceof ReturnNode)
   ) return false;
   if (
-    forwarded && ret.expr instanceof CallExpr && ret.expr.args.length === 1 &&
+    forwarded &&
+    layout.fields.every((f, i) => params[i]?.storage === f.register) &&
+    ret.expr instanceof CallExpr && ret.expr.args.length === 1 &&
     ret.expr.args[0] instanceof VarRefExpr &&
     ret.expr.args[0].name === params[0].name
   ) {
@@ -236,7 +242,8 @@ export function recoverSwiftDirectParameter(
   );
   function project(expr: ExprNode): ExprNode | undefined {
     if (expr instanceof VarRefExpr) {
-      const i = params.findIndex((p) => p.name === expr.name);
+      const storage = params.find((p) => p.name === expr.name)?.storage;
+      const i = layout.fields.findIndex((f) => f.register === storage);
       const field = layout.fields[i];
       if (field?.type !== result) return;
       return new MemberAccessExpr(
@@ -270,6 +277,19 @@ export function recoverSwiftDirectParameter(
   params[0].type = type;
   params[0].weakType = false;
   fn.signature.parameters = [params[0]];
+  if (present instanceof MemberAccessExpr) {
+    present.object = input;
+    present.safeCall = true;
+    present.typeInfo = new TypeInfo(result + "?", 72);
+    ret.expr = new BinaryExpr(
+      choice.addrRange,
+      BinaryOperator.Coalesce,
+      present,
+      absent,
+      fn.signature.returnType,
+    );
+    return true;
+  }
   choice.condition = new BinaryExpr(
     test.addrRange,
     BinaryOperator.Eq,

@@ -168,7 +168,7 @@ if (
   literal(2 ** 60)
 ) throw Error("payload bits");
 
-function consume(test: string, floating = true, invert = false) {
+function consume(test: string, floating = true, invert = false, field = false) {
   const r: [number, number] = [0, 4];
   const sig = {
     parameters: ["x0", "x1", "x2"].map((storage, i) => ({
@@ -196,7 +196,7 @@ function consume(test: string, floating = true, invert = false) {
     r,
     branch,
     invert ? diff : fallback,
-    invert ? fallback : diff,
+    invert ? fallback : field ? diff.right : diff,
   );
   const fn = new FunctionNode(
     r,
@@ -204,6 +204,7 @@ function consume(test: string, floating = true, invert = false) {
     sig as any,
     new BlockNode(r, [new ReturnNode(r, choice)]),
   );
+  if (field) sig.parameters.shift();
   if (!recoverSwiftDirectParameter(fn, layout)) {
     if (sig.parameters.length !== 3 || choice.condition !== branch) {
       throw Error("changed guard");
@@ -215,10 +216,13 @@ function consume(test: string, floating = true, invert = false) {
   ) {
     throw Error("optional argument");
   }
-  return new SwiftCodeGenerator().generateExpression(choice);
+  return new SwiftCodeGenerator().generateExpression(
+    (fn.body.statements[0] as ReturnNode).expr!,
+  );
 }
 const read = "((p0 == nil) ? -1 : (p0!.0 - p0!.1))";
 if (
+  consume("p2", true, false, true) !== "(p1?.1 ?? -1)" ||
   consume("p2") !== read || consume("p2", true, true) !== read ||
   consume("p1") || consume("p2", false)
 ) throw Error("unguarded field");
