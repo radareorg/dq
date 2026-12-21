@@ -156,14 +156,14 @@ export class CallSiteAnalyzer {
     // Each run owns its result. An instruction may be skipped on a later pass.
     this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
     this.entryReads = undefined;
-    this.writes = registerWriteIndex(
+    const writes = this.writes = registerWriteIndex(
       this.ctx.currentInsts,
       this.ctx.callArgRecovery.archModel(),
     );
     this.indirectTargetProbes.clear();
     this.facts = new Map<number, CallSiteFact>();
 
-    for (const inst of this.ctx.currentInsts) {
+    for (const [index, inst] of this.ctx.currentInsts.entries()) {
       if (inst.sourceStatement) continue;
       const virtualTail = this.virtualTailCall(inst);
       if (!virtualTail && !this.isCallSiteCandidate(inst)) continue;
@@ -176,7 +176,7 @@ export class CallSiteAnalyzer {
           confidence: "high",
           provenance: ["signature"],
         }
-        : this.recoverCallArgs(inst));
+        : this.recoverCallArgs(inst, index));
       if (
         !inst.objcDispatch?.signature && recovered.args.length === 2 &&
         target.includes("objc_msgSend")
@@ -194,9 +194,7 @@ export class CallSiteAnalyzer {
       // slot is missing. buildArgList drops that gap: the producing call is
       // consumed only if it survives in the arguments actually emitted.
       recovered.consumedAddrs = recovered.consumedAddrs?.filter((addr) => {
-        const producer = this.ctx.currentInsts.find((candidate) =>
-          candidate.addr === addr
-        );
+        const producer = this.ctx.currentInsts[writes.position(addr)];
         return !producer?.isCall() ||
           recovered.args.some((arg) =>
             someAst(
@@ -381,7 +379,8 @@ export class CallSiteAnalyzer {
     const target = this.callTargetName(call);
     const arch = this.ctx.callArgRecovery.archModel();
     if (!target || !arch.isRegister(target)) return undefined;
-    const callIndex = this.ctx.currentInsts.indexOf(call);
+    const callIndex = this.writes?.position(call) ??
+      this.ctx.currentInsts.indexOf(call);
     if (callIndex < 0) return undefined;
 
     const slotLoad = this.previousRegisterDefinition(target, callIndex);
@@ -561,7 +560,7 @@ export class CallSiteAnalyzer {
     return false;
   }
 
-  recoverCallArgs(callInst: IRInstruction): RecoveredArgs {
+  recoverCallArgs(callInst: IRInstruction, index?: number): RecoveredArgs {
     if (callInst.forwardsEntryArguments && this.ctx.currentFunctionParams) {
       return {
         args: this.ctx.currentFunctionParams.map((parameter) =>
@@ -652,7 +651,7 @@ export class CallSiteAnalyzer {
       }`,
     );
 
-    const idx = this.ctx.currentInsts.findIndex(
+    const idx = index ?? this.ctx.currentInsts.findIndex(
       (i) => i.addr === callInst.addr && i.endAddr === callInst.endAddr,
     );
     if (idx < 0) return this.emptyRecovery();
@@ -854,7 +853,7 @@ export class CallSiteAnalyzer {
     }
     const isSp = (e: unknown) =>
       e instanceof RegisterExpression && arch.isStackPointer(e.register.name);
-    const slots = new Map<number, { value: IRExpression; addr: number }>();
+    const slots = new Map<number, { value: IRExpression; index: number }>();
     // Displacement of x15 (and of temporaries derived from it) relative to
     // the window start; pushes are the slots below the highest x15 seen, so a
     // preceding call's `add x15, x15, n` cleanup does not shift the baseline.
@@ -974,7 +973,7 @@ export class CallSiteAnalyzer {
           }
           slots.set(base + dst.memref.offset, {
             value: substitute(src),
-            addr: insts[k].addr,
+            index: k,
           });
         }
       }
@@ -986,21 +985,16 @@ export class CallSiteAnalyzer {
     // A pushed register still holding its value at the call reads better as
     // that value (`"ph0wn{"`, a field load) than as the scratch register.
     const snapshot = this.ctx.argSnapshots?.get(insts[callIdx].addr);
-    const writtenAfter = (reg: string, from: number) =>
-      insts.slice(from, callIdx).some((inst) =>
-        instructionExprs(inst).some((effect) =>
-          effect instanceof AssignExpression &&
-          effect.dst instanceof RegisterExpression &&
-          this.ctx.callArgRecovery.sameRegister(effect.dst.register.name, reg)
-        )
-      );
-    const valueOf = (slot: { value: IRExpression; addr: number }) => {
+    const valueOf = (slot: { value: IRExpression; index: number }) => {
       const reg = slot.value instanceof RegisterExpression
         ? slot.value.register.name
         : undefined;
       if (reg && snapshot) {
-        const from = insts.findIndex((inst) => inst.addr === slot.addr) + 1;
-        const expr = writtenAfter(reg, from)
+        const aliases = arch.overlappingRegisters(reg);
+        const expr = insts.slice(slot.index + 1, callIdx).some((inst) =>
+            someRegisterWrite(inst, (name) =>
+              aliases.has(name))
+          )
           ? undefined
           : this.snapshotRegisterValue(snapshot.regs, reg);
         const chased = expr && this.chaseSnapshotValue(snapshot, expr);
@@ -1022,7 +1016,7 @@ export class CallSiteAnalyzer {
     const args = ordered.map(([, slot]) => valueOf(slot));
     // A pushed x0 right after another call is that call's result: nest the
     // producer so the chain reads `print(createFromCharCodes(...))`.
-    const consumed = new Set(ordered.map(([, slot]) => slot.addr));
+    const consumed = new Set(ordered.map(([, slot]) => insts[slot.index].addr));
     this.resolveReturnRegisterArgReads(args, callIdx, consumed);
     return {
       args,
@@ -2078,7 +2072,8 @@ export class CallSiteAnalyzer {
     register: string,
   ): string | undefined {
     if (!this.ctx.r2?.getNameAt) return undefined;
-    const callIdx = this.ctx.currentInsts.indexOf(callInst);
+    const callIdx = this.writes?.position(callInst) ??
+      this.ctx.currentInsts.indexOf(callInst);
     if (callIdx < 0) return undefined;
     // Each copy or spill steps strictly backwards. Once we reach the
     // dispatch slot, only register copies of a constant base are valid.

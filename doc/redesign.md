@@ -3969,3 +3969,10 @@ cover sign-only tests, unsigned carry and floating operands.
 A break before the final switch still reaches the original tail.
 Reject relocation when a break can bypass dispatch or the only default
 is guarded. The loop fixture also checks external indirect targets.
+
+### P1 · Reuse instruction positions during call analysis
+
+Pass the current index into argument recovery and use the per-run
+reader for consumed producers and indirect targets. Standalone callers
+retain address-range lookup. Dart stack slots keep their exact producer
+index and use the shared alias-aware write check.
