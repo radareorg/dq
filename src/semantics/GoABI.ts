@@ -178,41 +178,14 @@ export function goValueWords(value: ExprNode, type: GoType): ExprNode[] {
     );
   }
   const shape = representation(type.kind);
-  if (shape) {
-    return Array.from(
-      { length: type.kind === GoKind.Slice ? 3 : 2 },
-      (_, word) =>
-        new AbiProjectionExpr(
-          value.addrRange,
-          value,
-          word,
-          type.name,
-          TypeInfo.integer(64, false),
-          shape,
-        ),
-    );
-  }
-  return [value];
-}
-
-function projections(
-  words: readonly ExprNode[],
-  type: GoType,
-): ExprNode | undefined {
-  const first = words[0];
-  if (!(first instanceof AbiProjectionExpr) || first.word !== 0) {
-    return undefined;
-  }
-  // goValueWords shares one source node across the entire decomposition.
-  const shape = representation(type.kind);
-  return shape &&
-      words.every((word, i) =>
-        word instanceof AbiProjectionExpr && word.word === i &&
-        word.sourceType === type.name && word.representation === shape &&
-        word.value === first.value
-      )
-    ? first.value
-    : undefined;
+  return shape
+    ? AbiProjectionExpr.split(
+      value,
+      type.name,
+      shape,
+      TypeInfo.integer(64, false),
+    )
+    : [value];
 }
 
 /** Reassemble a source value only from its complete, ordered ABI layout. */
@@ -224,7 +197,8 @@ export function goAggregate(
   const slots = goSlots(type);
   if (!slots || slots.length !== words.length) return undefined;
   const range: [number, number] = words[0]?.addrRange ?? [0, 0];
-  const original = projections(words, type);
+  const shape = representation(type.kind);
+  const original = shape && AbiProjectionExpr.source(words, shape, type.name);
   if (original) return original;
   const zero = words.every((w) => w instanceof ConstExpr && w.value === 0);
   if (type.kind === GoKind.String) {
@@ -286,6 +260,21 @@ export function goAggregate(
   }
   if (type.kind === GoKind.Slice) {
     if (zero) return new ConstExpr(range, 0, goTypeInfo(type));
+    const [data, length, capacity] = words;
+    // A changed length alone is a prefix slice, including in arguments and fields.
+    const base = AbiProjectionExpr.source(
+      [data, null, capacity],
+      "slice",
+      type.name,
+    );
+    if (base) {
+      return new CallExpr(
+        range,
+        "__go_reslice",
+        [base, length],
+        goTypeInfo(type),
+      );
+    }
     const element = type.element?.name ?? "byte";
     const pointer = new CastExpr(
       range,

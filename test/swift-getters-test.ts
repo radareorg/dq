@@ -29,7 +29,7 @@ function recover(saved: string, tag: string, cleanup: boolean, slot?: number) {
       new IRInstruction(
         4,
         8,
-        IROpcode.Mov,
+        IROpcode.Assign,
         [reg(saved), reg("x0")],
         undefined,
         undefined,

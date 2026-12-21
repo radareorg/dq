@@ -3,6 +3,7 @@ import {
   AssignmentNode,
   BlockNode,
   CallExpr,
+  cloneAst,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -90,24 +91,20 @@ export function recoverSwiftGetterPairs(
       call.addr.toString(16);
     const value = new CallExpr(range, info.path.join("."), [], type);
     value.targetAddr = call.callTargetAddr;
-    const part = (word: number) =>
-      new AbiProjectionExpr(
-        range,
-        new VarRefExpr(range, name, type),
-        word,
-        info.result!,
-        undefined,
-        "optional",
-      );
+    const [payloadWord, tagWord] = AbiProjectionExpr.split(
+      new VarRefExpr(range, name, type),
+      info.result,
+      "optional",
+    );
     call.sourceStatement = new BlockNode(range, [
       new VariableDeclNode(range, name, type, value),
-      new AssignmentNode(range, new VarRefExpr(range, "x0"), part(0)),
-      new AssignmentNode(range, new VarRefExpr(range, "w1"), part(1)),
+      new AssignmentNode(range, new VarRefExpr(range, "x0"), payloadWord),
+      new AssignmentNode(range, new VarRefExpr(range, "w1"), tagWord),
     ]);
     select.sourceStatement = new AssignmentNode(
       [select.addr, select.endAddr],
       new VarRefExpr(range, dst),
-      part(0),
+      cloneAst(payloadWord),
     );
   }
 }

@@ -4842,3 +4842,10 @@ dart-runtime and javascript-runtime targets with mcs/Mono, Dart and Node.
 Render the same typed AST and check both boundaries and signed extremes.
 Use strict equality in JavaScript. These checks cover source generation
 independently of binary lifting and stay outside the default suite.
+
+### ABI · Reassemble values by shared source identity
+
+Use the same word projection for Go headers and Swift optional getters.
+Go can recover a prefix slice wherever aggregate assembly sees the original
+data and capacity together. Mixed sources retain explicit construction even
+when both inputs have the same printed name.

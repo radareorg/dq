@@ -343,6 +343,17 @@ for (const name of ["[]uint8", "[]uint32"]) {
   const b = new VarRefExpr(r, "b", goTypeInfo(type));
   const [data, len, cap] = goValueWords(b, type);
   const other = goValueWords(new VarRefExpr(r, "b", b.typeInfo), type);
+  const n = new VarRefExpr(r, "n", new TypeInfo("int", 64));
+  const prefix = goAggregate(type, [data, n, cap], {});
+  assert(
+    "preserve backing storage for a changed length",
+    prefix instanceof CallExpr && prefix.args[0] === b && prefix.args[1] === n,
+  );
+  const mixed = goAggregate(type, [data, n, other[2]], {});
+  assert(
+    "a different capacity cannot prove a prefix slice",
+    mixed instanceof CallExpr && mixed.args[0] !== b,
+  );
   for (const size of [len, cap, other[1]]) {
     const span = new CallExpr(r, "unsafe.Slice", [
       new CastExpr(r, TypeInfo.pointer(new TypeInfo("byte", 8)), data),

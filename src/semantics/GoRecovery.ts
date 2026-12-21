@@ -573,15 +573,12 @@ export function finishGoValues(
       : size;
     const data = ptr instanceof CastExpr ? ptr.expr : ptr;
     if (
-      data instanceof AbiProjectionExpr &&
-      length instanceof AbiProjectionExpr &&
-      data.representation === shape && length.representation === shape &&
-      data.word === 0 && length.word === 1 &&
-      data.sourceType === length.sourceType &&
-      data.value === length.value && (shape === "string" ||
-        (data.sourceType === "[]uint8" || data.sourceType === "[]byte") &&
-          ptr instanceof CastExpr && ptr.toType.name === "byte*")
-    ) return data.value;
+      shape === "slice" &&
+      (!(ptr instanceof CastExpr) || ptr.toType.name !== "byte*" ||
+        !(data instanceof AbiProjectionExpr) ||
+        !["[]byte", "[]uint8"].includes(data.sourceType))
+    ) return;
+    return AbiProjectionExpr.source([data, length], shape);
   };
   rewriteExpressions(fn.body, (expr) => {
     if (expr instanceof CallExpr && !expr.callee) {

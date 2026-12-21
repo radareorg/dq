@@ -301,6 +301,49 @@ export class AbiProjectionExpr extends ExprNode {
   ) {
     super(addrRange, type);
   }
+  static split(
+    value: ExprNode,
+    sourceType: string,
+    shape: "optional" | "slice" | "string" | "interface",
+    type?: TypeInfo,
+  ) {
+    return Array.from(
+      { length: shape === "slice" ? 3 : 2 },
+      (_, i) =>
+        new AbiProjectionExpr(
+          value.addrRange,
+          value,
+          i,
+          sourceType,
+          type,
+          shape,
+        ),
+    );
+  }
+
+  /** Match selected words by source identity, even when two inputs print alike. */
+  static source(
+    words: readonly (ExprNode | null)[],
+    shape: AbiProjectionExpr["representation"],
+    sourceType?: string,
+  ) {
+    const first = words[0];
+    if (
+      !(first instanceof AbiProjectionExpr) || first.word !== 0 ||
+      first.representation !== shape ||
+      sourceType !== undefined && first.sourceType !== sourceType
+    ) return;
+    for (let i = 1; i < words.length; i++) {
+      const part = words[i];
+      if (part === null) continue;
+      if (
+        !(part instanceof AbiProjectionExpr) || part.word !== i ||
+        part.representation !== shape ||
+        part.sourceType !== first.sourceType || part.value !== first.value
+      ) return;
+    }
+    return first.value;
+  }
   toString(): string {
     return `abiword(${this.value.toString()}, ${this.word}, ${this.sourceType})`;
   }
