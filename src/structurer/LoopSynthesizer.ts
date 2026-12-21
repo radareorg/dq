@@ -270,7 +270,8 @@ export class LoopSynthesizer {
         !!condNode &&
         !initNode && !iterNode;
       const shortcutBackedgeCycle =
-        loop.source?.absorbedShortcutBackedge === true && !!condNode &&
+        loop.source?.absorbedShortcutBackedge === true &&
+        !loop.source.headerTested && !!condNode &&
         !initNode && !iterNode;
       if (
         !condNode ||

@@ -107,12 +107,14 @@ export function buildLoopFacts(
     // faithful do/while or while even without an induction variable — the
     // test position (bottom vs top) fixes which, and no init/iter is required
     // (pointer and edge walks, loops gated by a preserved entry guard).
-    // Counted for-loops still need full-confidence init/cond/iter.
+    // A computed header must execute before the test. A shortcut to the
+    // header bypasses the latch update, unlike continue in a for loop.
     const bareTestedLoop =
       (loop.latchTested === true || loop.headerTested === true ||
         loop.headerHasEffects === true) &&
       !!loop.condInst &&
-      (loop.headerHasEffects === true || !loop.initInst || !loop.iterInst) &&
+      (loop.headerHasEffects || loop.headerFeedsCondition ||
+        loop.absorbedShortcutBackedge || !loop.initInst || !loop.iterInst) &&
       (loop.confidence !== "low" || (!loop.initInst && !loop.iterInst)) &&
       !!loop.blocks && loop.blocks.size > 0 &&
       !!loop.blockRanges && loop.blockRanges.length > 0;

@@ -201,6 +201,17 @@ assert(
 assert("loop iterator fact is recovered", recovered[0].iterInst === iterInst);
 const functionFacts = buildFunctionFacts(fn, recovered);
 const counted = functionFacts.loops[0];
+for (const flag of ["headerFeedsCondition", "absorbedShortcutBackedge"]) {
+  const [loop] = buildFunctionFacts(fn, [{
+    ...recovered[0],
+    headerTested: true,
+    [flag]: true,
+  }]).loops;
+  assert(
+    "keep the counter in place for " + flag,
+    !!loop && !loop.initInst && !loop.iterInst && loop.condInst === branchInst,
+  );
+}
 const initNode = new AssignmentNode(
   [0x100, 0x104],
   new VarRefExpr([0, 0], "i"),

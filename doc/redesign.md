@@ -4930,3 +4930,10 @@ Move first-access and dead-after checks out of Kotlin into JVM semantics.
 Build parent information only when a query leaves a nested statement list.
 Keep a value live across a try boundary when a handler or finally could read
 it. Both range and iterator recognition now use the same query directly.
+
+### Loops · Preserve header work and conditional latch updates
+
+A complete initializer and update do not prove a counted loop. Keep the
+update in the body if an edge bypasses it and evaluate a computed header
+before the test. A DEX iterator that counts non-null entries now handles
+empty lists, nulls and numeric zero in recompiled Java.
