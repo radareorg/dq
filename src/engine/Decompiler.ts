@@ -1,3 +1,4 @@
+import { outputResidue } from "../analysis/OutputCheck.ts";
 import { annotateObservations } from "../analysis/ExternalFacts.ts";
 import { unassignedLocalReads, walkAst } from "../ast/AstTraversal.ts";
 import { CallExpr, GotoNode } from "../ast/HighLevelAST.ts";
@@ -156,6 +157,9 @@ function transformFunction(
       create(arch).apply(irFn);
     } catch (error) {
       log.warn(`${name} pass failed: ${error}`);
+      irFn.diagnostics.push(
+        `/* reflow: ${name} pass failed; output may be incorrect */`,
+      );
     }
   }
 
@@ -504,6 +508,17 @@ function transformFunction(
     "possibly uninitialized local reads",
     unassignedLocalReads(astFn.body, arch),
   );
+  const residue = outputResidue(astFn, arch);
+  // Other renderers bind implicit registers such as the Swift context.
+  if ((lang === "c" || lang === "cpp") && residue.machineState.size) {
+    diagnostics.push(
+      `/* reflow: machine state without a known value (${
+        [...residue.machineState].join(", ")
+      }); output may be incorrect */`,
+    );
+  }
+  report("assignments to a computed value", residue.invalidStores);
+  report("branches that cannot make progress", residue.stuckBranches);
   for (const addr of opaque) unlifted.delete(addr);
   report("unlifted ESIL tokens", unlifted);
   report("unknown effects", opaque);
