@@ -1417,6 +1417,12 @@ assert(
   const joined = [new GotoNode([0, 4], 12), setup, consume];
   filter.removeCallConsumedArgAssignments(joined, argIndexOf);
   assert("argument cleanup stops at a join", joined.includes(setup));
+  const entry = [new GotoNode([0, 4], 4), setup, consume];
+  filter.removeCallConsumedArgAssignments(entry, argIndexOf);
+  assert(
+    "an entry on setup still executes the recovered argument",
+    !entry.includes(setup),
+  );
 }
 const spelledArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
   new AssignmentNode(

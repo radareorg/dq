@@ -1719,10 +1719,10 @@ export class PrologueEpilogueFilter {
                 this.arch.sameRegister(reg, name)
               )
               : index;
-            if (
-              slot >= 0 && slot < call.args.length &&
-              !joins.has(stmt.addrRange[0])
-            ) {
+            if (slot >= 0 && slot < call.args.length) {
+              // An entry at the setup executes it. Only earlier assignments
+              // can be bypassed by this edge.
+              if (joins.has(stmt.addrRange[0])) call = undefined;
               list.splice(i, 1);
               continue;
             }

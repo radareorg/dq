@@ -3821,3 +3821,14 @@ replaces a search for the next call from every argument assignment.
 Collect names through the same AST visitor for declarations and
 materialized results. Use the same direct write facts when merging
 declarations, removing overwritten registers and counting uses.
+
+### P2 · Distinguish entry at setup from entry at the call
+
+A branch to an argument assignment executes that assignment. Removing
+the recovered setup is safe there, while the edge still blocks earlier
+candidates. Test both landing positions.
+
+Compared with f3dc64a, the local /bin/ls main goes from 756 to 725 lines,
+60 to 50 gotos and 519 to 488 xN/wN tokens. Printed call counts by name
+are unchanged. The production diff is 629 additions and 651 deletions.
+These are output checks on one binary, not a runtime equivalence proof.
