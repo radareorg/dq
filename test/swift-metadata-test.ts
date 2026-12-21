@@ -17,6 +17,7 @@ function record(name: string, addr: number, fields = pair) {
 }
 
 const classes = [
+  record("Overlay", 0x3700, [pair[0], { ...pair[1], offset: 0 }]),
   {
     classname: "Cases.Conflict",
     lang: "swift",
@@ -186,8 +187,14 @@ const metadata = {
   }),
 };
 
-function recoverField(addr: number, offset: number): string {
+function recoverField(
+  addr: number,
+  offset: number,
+  base = "x20",
+  object?: string,
+): string {
   const fn = new IRFunction("read_field", addr, TypeInfo.integer(32));
+  if (object) fn.attributes = { ...fn.attributes, module: "Cases", object };
   fn.addInstruction(
     new IRInstruction(
       addr,
@@ -197,7 +204,7 @@ function recoverField(addr: number, offset: number): string {
       new AssignExpression(
         new RegisterExpression(new IRRegister("x0", 64)),
         new MemoryExpression(
-          new IRMemoryRef(new IRRegister("x20", 64), offset, undefined, 1, 32),
+          new IRMemoryRef(new IRRegister(base, 64), offset, undefined, 1, 32),
         ),
       ),
     ),
@@ -247,5 +254,18 @@ assert(
 assert(
   "conflicting field offsets do not pick the first declaration",
   !recoverField(0x3600, 8).includes("self.flag"),
+);
+assert(
+  "the first argument is not Swift self",
+  !recoverField(0x3000, 0, "x0").includes("self."),
+);
+assert(
+  "only an agreeing declaration can name a receiver field",
+  recoverField(0x3000, 8, "x20", "Pair").includes("self.y") &&
+    !recoverField(0x3000, 8, "x20", "Other").includes("self."),
+);
+assert(
+  "a shared offset cannot identify one object field",
+  !recoverField(0x3700, 0).includes("self."),
 );
 console.log("swift-metadata: all assertions passed");

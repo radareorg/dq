@@ -1,3 +1,4 @@
+import type { ReceiverLayout } from "../analysis/ReceiverLayout.ts";
 import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { interiorAddress } from "../semantics/MemoryAddress.ts";
 import { registerWriteIndex } from "../analysis/RegisterInputs.ts";
@@ -100,7 +101,7 @@ export interface ExprMapperContext {
   arch?: ArchModel;
   /** Fields of the class whose method is being decompiled (for self.field). */
   receiverInputs?: ReadonlyMap<number, ReadonlySet<string>>;
-  selfClassFields?: Array<{ name: string; offset: number }>;
+  receiverLayout?: ReceiverLayout;
   /** afvj local/arg facts (name, type, stack storage) for field-aware locals. */
   localVarFacts?: readonly IRVariableFact[];
 }
@@ -1413,32 +1414,27 @@ export class ExprMapper {
     mr: IRMemoryRef,
     range: AddrRange,
   ): MemberAccessExpr | undefined {
-    const fields = this.ctx.selfClassFields;
-    if (!fields?.length || !hasFixedBaseOffset(mr) || mr.hardwareRegister) {
-      return;
-    }
-    const field = fields.find((f) => f.offset === mr.offset);
-    if (!field || !this.isSelfBase(mr.base)) return;
+    const layout = this.ctx.receiverLayout;
+    if (!layout || !hasFixedBaseOffset(mr) || mr.hardwareRegister) return;
+    const field = layout.fields.get(mr.offset);
+    if (!field || !this.isSelfBase(mr.base, layout.register)) return;
     return new MemberAccessExpr(
       range,
       new VarRefExpr(range, "self"),
-      field.name,
+      field,
     );
   }
 
   /** A saved receiver must be copied while the source still holds its entry value. */
-  private isSelfBase(base: IRRegister): boolean {
+  private isSelfBase(base: IRRegister, name: string): boolean {
     const arch = this.archModel();
     const incoming = (reg: IRRegister, at?: number) => {
       const point = reg.readAt ?? at;
-      return [arch.selfRegisterName(), this.ctx.getArgRegisters()[0]].some(
-        (name) =>
-          !!name && arch.sameRegister(reg.name, name) &&
-          reg.size === arch.pointerSizeForRegister(name) * 8 &&
-          (reg.entry ||
-            point !== undefined &&
-              this.ctx.receiverInputs?.get(point)?.has(name)),
-      );
+      return arch.sameRegister(reg.name, name) &&
+        reg.size === arch.pointerSizeForRegister(name) * 8 &&
+        (reg.entry ||
+          (point !== undefined &&
+            this.ctx.receiverInputs?.get(point)?.has(name) === true));
     };
     if (incoming(base, this.ctx.currentInstruction?.addr)) return true;
     const def = this.baseDefinition(base);

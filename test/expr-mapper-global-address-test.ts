@@ -102,7 +102,7 @@ function assert(name: string, ok: boolean): void {
     currentInstruction: use,
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => ["x1"],
-    selfClassFields: [{ name: "enabled", offset: 8 }],
+    receiverLayout: { register: "x1", fields: new Map([[8, "enabled"]]) },
     receiverInputs: new Map([[4, new Set(["x1"])]]),
   });
   const field = () => fields.selfFieldMemberFor(new IRMemoryRef(base, 8));

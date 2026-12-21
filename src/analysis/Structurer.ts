@@ -32,11 +32,8 @@ import {
   foldSwiftSmallStringArgs,
   swiftIndirectResultRegister,
 } from "../semantics/SwiftABI.ts";
-import { swiftSymbolInfo } from "../semantics/SwiftDemangler.ts";
-import {
-  classMethodsAt,
-  type CPlusPlusClassFact,
-} from "../semantics/CPlusPlusTypes.ts";
+import { type ReceiverLayout, receiverLayout } from "./ReceiverLayout.ts";
+import { classMethodsAt } from "../semantics/CPlusPlusTypes.ts";
 import {
   AssignExpression,
   instructionExprs,
@@ -66,7 +63,6 @@ import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import type { FunctionType } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
-import { swiftTypeNameFromMangled } from "../semantics/SwiftMangling.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
 import type { Snapshot } from "../passes/ReachingDefsPass.ts";
 
@@ -277,9 +273,13 @@ export class Structurer {
     const sig = this.buildFunctionSignature(irf, customFrame, swift);
     const facts = this.r2?.getClassFacts?.() ?? [];
     const methods = classMethodsAt(facts, irf.addr);
-    const selfFields = irf.sharedSwiftMethod || irf.swiftResume
-      ? undefined
-      : this.selfClassFieldsFor(irf.addr, facts, methods);
+    const selfLayout = receiverLayout(
+      irf,
+      facts,
+      methods,
+      this.r2,
+      arch,
+    );
     // Setup function node
     const blocks = Array.from(irf.basicBlocks.values());
     const start = irf.addr;
@@ -371,7 +371,7 @@ export class Structurer {
     this.logFunctionFactDiagnostics(functionFacts);
 
     // Update context for helper modules
-    this.updateHelperContexts(irf, sig.parameters, selfFields, argSnapshots);
+    this.updateHelperContexts(irf, sig.parameters, selfLayout, argSnapshots);
 
     // Keep case-local diamonds intact until their enclosing switch is
     // structured. The later AST pass can fold branch assignments safely.
@@ -912,7 +912,7 @@ export class Structurer {
     this.trace("foldCallResultsIntoAssignments", reduced);
     // Rewrite inlined Swift @State setters to `self.field = value` from the IR,
     // after control-flow structuring so returns/gotos are already resolved.
-    if (selfFields) {
+    if (selfLayout) {
       resolveSwiftStateSetters(
         reduced,
         this.currentInsts,
@@ -1164,45 +1164,6 @@ export class Structurer {
     }
   }
 
-  /** Fields (name + offset) of the class whose method is at `addr`. */
-  private selfClassFieldsFor(
-    addr: number,
-    facts: readonly CPlusPlusClassFact[],
-    methods: ReturnType<typeof classMethodsAt>,
-  ): Array<{ name: string; offset: number }> | undefined {
-    if (!facts.length || methods.length > 1 || methods[0]?.method.isStatic) {
-      return;
-    }
-    // Static members have no object in the self register: it carries the
-    // metatype there (or a callee's argument once the metatype is dead).
-    const swift = swiftSymbolInfo(this.r2?.getMangledName?.(addr));
-    if (swift?.isStatic) return undefined;
-    // Prefer an explicit method-address match; Swift closures/methods are not
-    // in the class method list, so fall back to the enclosing type parsed from
-    // the mangled name (PasswordCheck.ContentView.body... -> ContentView).
-    let cls: CPlusPlusClassFact | undefined = methods[0]?.cls;
-    if (!cls) {
-      const typeName = swiftTypeNameFromMangled(
-        this.r2?.getMangledName?.(addr),
-      );
-      if (typeName) {
-        cls = facts.find((c) =>
-          ("classname" in c && c.classname || c.name) === typeName
-        );
-      }
-    }
-    if (!cls?.fields || cls.swiftLayoutConflict || cls.fieldLayoutConflict) {
-      return;
-    }
-    const fields = cls.fields.flatMap(({ name, offset }) =>
-      typeof name === "string" && offset !== undefined &&
-        Number.isSafeInteger(offset) && offset >= 0
-        ? [{ name, offset }]
-        : []
-    );
-    return fields.length ? fields : undefined;
-  }
-
   /** Debug-level dump of the statement list after a structuring stage. */
   private trace(stage: string, stmts: AstNode[]): void {
     if (!this.log.debugEnabled()) return;
@@ -1214,7 +1175,7 @@ export class Structurer {
   private updateHelperContexts(
     irf: IRFunction,
     currentFunctionParams: FunctionType["parameters"],
-    selfClassFields: Array<{ name: string; offset: number }> | undefined,
+    layout: ReceiverLayout | undefined,
     argSnapshots?: Map<number, Snapshot>,
   ): void {
     this.exprMapper.updateContext({
@@ -1225,17 +1186,10 @@ export class Structurer {
       ),
       localVarMap: this.localVarMap,
       currentFunctionParams,
-      selfClassFields,
+      receiverLayout: layout,
       currentInstruction: undefined,
-      receiverInputs: selfClassFields?.length
-        ? visitEntryReads(
-          irf,
-          this.arch,
-          [
-            this.arch.selfRegisterName(),
-            this.callArgRecovery.getArgRegisters()[0],
-          ].filter((name): name is string => !!name),
-        )
+      receiverInputs: layout
+        ? visitEntryReads(irf, this.arch, [layout.register])
         : undefined,
       localVarFacts: irf.localVarFacts,
       addressSnapshots: this.settings.language === "c"

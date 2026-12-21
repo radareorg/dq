@@ -5366,3 +5366,18 @@ origin is unk. An object identifies a declaring type, not a receiver value.
 Shared code can have a known module without a unique type. Missing ownership
 is not evidence that two functions belong together. Keep inferred signature
 candidates separate from these declarations until independently verified.
+
+### Object boundaries and close matches
+
+Use radare2's optional `aaO` after function discovery to recover owners
+from native symbols. Project files keep module and object names, including
+bundle-local Metro IDs. Generated zignatures omit those IDs. For equal
+similarity scores, `zb` and `zbr` prefer agreement on module, then an
+object in the same scope, then origin. A close match remains a candidate.
+
+ReceiverLayout joins class metadata with the calling convention before
+expression mapping. Only a live receiver or a verified copy can name a
+field. Conflicting declarations, ambiguous offsets and static members
+leave memory accesses intact. An origin or a repeated offset on its own
+cannot prove an instance relationship. Keep constructor and vtable
+evidence scoped to the declaring type and subobject.
