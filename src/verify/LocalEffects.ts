@@ -23,6 +23,12 @@ function operand(s: string): string {
   throw Error("unsupported ESIL operand");
 }
 
+// A constant LSL is multiplication modulo the destination width.
+function scaled(value: string, shift: number, bits: number) {
+  requireForm(Number.isInteger(shift) && shift >= 0 && shift < bits);
+  return `(bvmul ${value} ${bv(1n << BigInt(shift), bits)})`;
+}
+
 // ESIL pops the left operand first. Only these modular operators commute
 // with truncating to the low word at the final assignment.
 function expression(tokens: string[]) {
@@ -200,6 +206,23 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       : bv(BigInt(pc) + BigInt(offset), 64);
     return { kind: "register", equal: equal(expected, expression(tokens)) };
   }
+  const rm = (word >>> 16) & 31;
+  const shift = (word >>> 10) & 63;
+  if ((word & 0x3fe00000) === 0x0b000000 && shift && rd !== 31) {
+    destination(tokens, rd, bits);
+    const op = word & 0x40000000 ? "bvsub" : "bvadd";
+    requireForm(
+      tokens.length === 5 && tokens[2] === "<<" &&
+        operations.get(tokens[4]) === op && /^[0-9]{1,2}$/.test(tokens[0]),
+    );
+    const read = (i: number) =>
+      i === 31 ? bv(0, bits) : view(registers[i], bits);
+    const expected = `(${op} ${read(rn)} ${scaled(read(rm), shift, bits)})`;
+    const actual = `(${op} ${view(operand(tokens[3]), bits)} ${
+      scaled(view(operand(tokens[1]), bits), Number(tokens[0]), bits)
+    })`;
+    return { kind: "register", equal: equal(expected, actual) };
+  }
   const write = armArithmetic(word);
   if (write) {
     if (write.destination === null) throw Error("discarded register write");
@@ -214,6 +237,36 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
   }
   if (((word & 0xfe0003e0) >>> 0) === 0xa80003e0) {
     return stackPair(word, tokens);
+  }
+  // LDRSW sign-extends exactly four bytes. Require both the source
+  // width and the extension, then compare the two effective addresses.
+  const unsignedOffset = ((word & 0xffc00000) >>> 0) === 0xb9800000;
+  if (unsignedOffset || ((word & 0xffe0ec00) >>> 0) === 0xb8a06800) {
+    requireForm(rd !== 31 && tokens.shift() === "32");
+    destination(tokens, rd, 64);
+    requireForm(tokens.splice(-2).join(",") === "[4],~");
+    let offset, actual;
+    if (unsignedOffset) {
+      requireForm(tokens.splice(-3).join(",") === "DUP,tmp,=");
+      offset = bv(((word >>> 10) & 4095) * 4, 64);
+      actual = expression(tokens);
+    } else {
+      const index = rm === 31 ? bv(0, 64) : registers[rm];
+      offset = word & 0x1000 ? scaled(index, 2, 64) : index;
+      if (tokens.length === 5) {
+        requireForm(
+          tokens[3] === "<<" && tokens[4] === "+" &&
+            /^[0-9]{1,2}$/.test(tokens[1]),
+        );
+        actual = `(bvadd ${operand(tokens[0])} ${
+          scaled(operand(tokens[2]), Number(tokens[1]), 64)
+        })`;
+      } else actual = expression(tokens);
+    }
+    return {
+      kind: "load",
+      equal: equal(`(bvadd ${registers[rn]} ${offset})`, actual),
+    };
   }
   // Compare a single memory event. tmp is ESIL scratch, not architectural state.
   const unscaled = (word & 0x3fa00c00) === 0x38000000;

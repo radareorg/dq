@@ -46,11 +46,17 @@ for (
       "e8079f1ac0035fd6",
       "1001909ac0035fd6",
       "e09f00b20001a8720000210a7f01007211000010c0035fd6",
+      "008480b90068a1b80078a1b8960e178bc0035fd6",
     ]
   ) {
     const checked = JSON.parse(run("pdqvj", bytes));
     if (checked.status !== "PROVED") throw Error(JSON.stringify(checked));
   }
+  const badScale = run(
+    '"ahe 32,x17,1,x16,<<,+,[4],~,x16,=";pdqvb',
+    "307ab0b8c0035fd6",
+  );
+  if (!badScale.includes("REFUTED 0x0")) throw Error(badScale);
   const wrongMask = run(
     "ahe 0,0x2,w11,&,==,31,$s,nf,:=,$z,zf,:=,0,cf,:=,0,vf,:=;pdqvb",
     "7f010072c0035fd6",
