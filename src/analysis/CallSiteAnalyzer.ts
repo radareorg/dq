@@ -2399,36 +2399,22 @@ export class CallSiteAnalyzer {
       this.ctx.currentInsts[callIdx].conditionalCall ||
       !recovery.archModel().isRegister(register)
     ) return;
-    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
-      const inst = this.ctx.currentInsts[j];
-      if (instructionHasStateBarrier(inst)) return undefined;
-      if (inst.opcode === IROpcode.Call || inst.isCall()) return undefined;
-      for (const effect of instructionExprs(inst)) {
-        if (
-          !(effect instanceof AssignExpression) ||
-          !(effect.dst instanceof RegisterExpression) ||
-          !recovery.sameRegister(effect.dst.register.name, register)
-        ) {
-          continue;
-        }
-        const src = effect.src;
-        const previous = this.ctx.currentInsts[j - 1];
-        if (
-          !(src instanceof RegisterExpression) || !previous?.isCall() ||
-          !this.returnsIn(previous, src.register.name)
-        ) return undefined;
-        // Another reader of the result between the copy and this call needs
-        // the producer to stay a statement of its own.
-        return this.readsBetween(
-            [register, src.register.name],
-            j + 1,
-            callIdx,
-          )
-          ? undefined
-          : previous;
-      }
-    }
-    return undefined;
+    const copy = this.previousRegisterDefinition(register, callIdx);
+    if (
+      !copy || callIdx - copy.idx > 20 ||
+      !(copy.src instanceof RegisterExpression)
+    ) return;
+    const { currentInsts, instructionBlocks } = this.ctx;
+    const previous = currentInsts[copy.idx - 1];
+    const source = copy.src.register.name;
+    if (
+      !previous?.isCall() ||
+      instructionBlocks?.get(previous.addr) !==
+        instructionBlocks?.get(currentInsts[callIdx].addr) ||
+      !this.returnsIn(previous, source) ||
+      this.readsBetween([register, source], copy.idx + 1, callIdx)
+    ) return;
+    return previous;
   }
 
   /**

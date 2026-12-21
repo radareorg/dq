@@ -3869,3 +3869,10 @@ object. Accept identifier names from exact flags or loader symbols.
 Keep generated names when only a containing section is available.
 Storage and global expression tests cover a named object and its
 anonymous neighbor.
+
+### P2 · Reuse definition lookup for copied call results
+
+Use the call site's register index to locate the copy. A partial write,
+guarded update or intervening control transfer can block forwarding.
+Require the producer and consumer to share a block and retain the
+existing distance and additional-reader checks. The call-site tests pass.
