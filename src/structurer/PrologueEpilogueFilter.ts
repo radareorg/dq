@@ -1708,64 +1708,44 @@ export class PrologueEpilogueFilter {
     stmts: AstNode[],
     argumentIndex: (name: string) => number,
   ): void {
+    const joins = collectBranchTargets(stmts);
     forEachStatementList(stmts, (list) => {
+      let call: CallExpr | undefined;
+      const blocked = new Set<string>();
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        if (stmt.kind !== AstKind.Assignment) continue;
-        const assignment = stmt as AssignmentNode;
-        if (assignment.indirectStore === true) continue;
-        if (assignment.target.kind === AstKind.Deref) continue;
-        const name = this.assignmentTargetName(assignment);
-        if (!name) continue;
-        const argIdx = argumentIndex(name);
-        if (argIdx < 0) continue;
-        if (containsObservableEffect(assignment.value)) continue;
-        if (this.consumedByFollowingCall(list, i + 1, name, argIdx)) {
-          list.splice(i, 1);
-        }
+        if (
+          stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr &&
+          !containsStateBarrier(stmt)
+        ) {
+          call = stmt.expr;
+          blocked.clear();
+        } else if (
+          call && stmt instanceof AssignmentNode &&
+          !containsObservableEffect(stmt)
+        ) {
+          const name = this.assignmentTargetName(stmt);
+          const index = name ? argumentIndex(name) : -1;
+          if (name && index >= 0 && !this.arch.isRead(name, blocked)) {
+            const slot = call.argumentStorage
+              ? call.argumentStorage.findIndex((reg) =>
+                this.arch.sameRegister(reg, name)
+              )
+              : index;
+            if (
+              slot >= 0 && slot < call.args.length &&
+              !joins.has(stmt.addrRange[0])
+            ) {
+              list.splice(i, 1);
+              continue;
+            }
+          }
+          if (name) blocked.add(name);
+        } else call = undefined;
+        if (joins.has(stmt.addrRange[0])) call = undefined;
+        if (call) this.collectReadNames(stmt, blocked);
       }
     });
-  }
-
-  private consumedByFollowingCall(
-    list: AstNode[],
-    start: number,
-    name: string,
-    argIdx: number,
-  ): boolean {
-    const aliases = this.arch.aliasesOf(name);
-
-    for (let j = start; j < list.length; j++) {
-      const stmt = list[j];
-      if (stmt.kind === AstKind.ExprStmt) {
-        const expr = (stmt as ExprStmtNode).expr;
-        if (!expr || expr.kind !== AstKind.Call) return false;
-        const call = expr as CallExpr;
-        const reads = new Set<string>();
-        this.collectReadNames(call, reads);
-        // If the call still spells the register in its args, it is the use.
-        if (Array.from(aliases).some((a) => reads.has(a))) return false;
-        // Only treat the setup as consumed when the fact recovered a value
-        // for this argument slot.
-        const slot = call.argumentStorage
-          ? call.argumentStorage.findIndex((reg) =>
-            this.arch.sameRegister(reg, name)
-          )
-          : argIdx;
-        return slot >= 0 && call.args.length > slot;
-      }
-      if (stmt.kind === AstKind.Assignment) {
-        const reads = new Set<string>();
-        this.collectReadNames(stmt, reads);
-        if (Array.from(aliases).some((a) => reads.has(a))) return false;
-        const targetName = this.assignmentTargetName(stmt as AssignmentNode);
-        if (targetName && aliases.has(targetName)) return false;
-        continue;
-      }
-      // Control flow or anything else: stay conservative.
-      return false;
-    }
-    return false;
   }
 
   /** Remove statements whose value a callsite fact consumed as an argument. */

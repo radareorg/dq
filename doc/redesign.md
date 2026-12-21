@@ -3809,3 +3809,9 @@ Use shared local facts and one backwards traversal of each list to
 identify return tails. Keep slots whose address escaped, such as a parsed
 value filled through an output parameter. Avoid a separate search and
 slice from every assignment to its following return.
+
+### P2 · Scan argument setup once
+
+At each recovered call, track blocking reads and writes backwards in
+the same list. Stop at incoming edges and intervening effects. This
+replaces a search for the next call from every argument assignment.

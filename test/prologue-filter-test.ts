@@ -1396,6 +1396,28 @@ assert(
   argSetupStmts.length === 1 && argSetupStmts[0].kind === AstKind.ExprStmt,
 );
 
+{
+  const setup = new AssignmentNode(
+    [4, 8],
+    new VarRefExpr([4, 8], "x0"),
+    new ConstExpr([4, 8], 3),
+  );
+  const consume = new ExprStmtNode(
+    [12, 16],
+    new CallExpr([12, 16], "f", [new ConstExpr([12, 16], 4)]),
+  );
+  const nested = new AssignmentNode(
+    [8, 12],
+    new VarRefExpr([8, 12], "x8"),
+    new CallExpr([8, 12], "g", []),
+  );
+  const body = [setup, nested, consume];
+  filter.removeCallConsumedArgAssignments(body, argIndexOf);
+  assert("nested calls block argument cleanup", body.includes(setup));
+  const joined = [new GotoNode([0, 4], 12), setup, consume];
+  filter.removeCallConsumedArgAssignments(joined, argIndexOf);
+  assert("argument cleanup stops at a join", joined.includes(setup));
+}
 const spelledArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
   new AssignmentNode(
     [0x50, 0x54],
