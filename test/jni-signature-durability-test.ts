@@ -192,29 +192,37 @@ assert(
   client.getJNINativeMethodFact(0x9999) === undefined,
 );
 
-const dynamic = client.getFunctionSignature(0x1764);
+function signatureAt(address: number) {
+  const signature = client.getFunctionSignature(address);
+  if (!signature?.args) {
+    throw Error("Missing JNI signature at " + address.toString(16));
+  }
+  return { ...signature, args: signature.args };
+}
+
+const dynamic = signatureAt(0x1764);
 assert(
   "descriptor repairs a degraded dynamic native signature",
   dynamic.ret === "jobject" && dynamic.argc === 4 &&
-    dynamic.args.map((arg: any) => arg.name).join(",") ===
+    dynamic.args.map((arg) => arg.name).join(",") ===
       "env,receiver,arg0,arg1" &&
-    dynamic.args.map((arg: any) => arg.type).join(",") ===
+    dynamic.args.map((arg) => arg.type).join(",") ===
       "JNIEnv *,jobject,jintArray,jstring",
 );
 assert(
   "descriptor arguments follow ABI register order",
-  dynamic.args.map((arg: any) => arg.cc).join(",") === "x0,x1,x2,x3",
+  dynamic.args.map((arg) => arg.cc).join(",") === "x0,x1,x2,x3",
 );
 assert(
   "descriptor-backed signatures are marked as exact",
   dynamic.reflowExactSignature === true,
 );
 
-const exported = client.getFunctionSignature(0x5fc);
+const exported = signatureAt(0x5fc);
 assert(
   "Java export replaces bogus x0/x1 recovery without shifting x2",
   exported.ret === null && exported.args.length === 3 &&
-    exported.args.map((arg: any) => `${arg.name}@${arg.cc}`).join(",") ===
+    exported.args.map((arg) => `${arg.name}@${arg.cc}`).join(",") ===
       "env@x0,receiver@x1,arg3@x2",
 );
 assert(
@@ -222,58 +230,58 @@ assert(
   exported.reflowExactSignature !== true,
 );
 
-const onLoad = client.getFunctionSignature(0x100);
+const onLoad = signatureAt(0x100);
 assert(
   "JNI_OnLoad receives its exact lifecycle prototype",
   onLoad.ret === "jint" &&
-    onLoad.args.map((arg: any) => `${arg.type}@${arg.cc}`).join(",") ===
+    onLoad.args.map((arg) => `${arg.type}@${arg.cc}`).join(",") ===
       "JavaVM *@x0,void *@x1",
 );
 
-const mixed = client.getFunctionSignature(0x7bf4);
+const mixed = signatureAt(0x7bf4);
 assert(
   "AArch64 JNI signatures use independent GPR and FP argument banks",
   mixed.ret === "void" && mixed.reflowExactSignature === true &&
-    mixed.args.map((arg: any) => `${arg.type}@${arg.cc}`).join(",") ===
+    mixed.args.map((arg) => `${arg.type}@${arg.cc}`).join(",") ===
       "JNIEnv *@x0,jobject@x1,jlong@x2,jlong@x3,jint@x4,jfloat@s0,jboolean@x5",
 );
 
-const knownStatic = client.getFunctionSignature(0x8100);
+const knownStatic = signatureAt(0x8100);
 assert(
   "an existing exact jclass receiver and meaningful names survive overlay",
-  knownStatic.args.map((arg: any) => `${arg.type} ${arg.name}`).join(",") ===
+  knownStatic.args.map((arg) => `${arg.type} ${arg.name}`).join(",") ===
     "JNIEnv * env,jclass clazz,jint value",
 );
 
-const floatResult = client.getFunctionSignature(0x8200);
+const floatResult = signatureAt(0x8200);
 assert(
   "AArch64 JNI floating returns override the generic x0 return slot",
   floatResult.ret === "jfloat" && floatResult.reflowReturnRegister === "s0",
 );
 
-const spilled = client.getFunctionSignature(0x89f4);
+const spilled = signatureAt(0x89f4);
 assert(
   "exact AArch64 signatures do not reuse bogus cc fields after x7",
-  spilled.args.slice(0, 8).map((arg: any) => arg.cc).join(",") ===
+  spilled.args.slice(0, 8).map((arg) => arg.cc).join(",") ===
       "x0,x1,x2,x3,x4,x5,x6,x7" &&
-    spilled.args.slice(8).every((arg: any) => arg.cc === undefined),
+    spilled.args.slice(8).every((arg) => arg.cc === undefined),
 );
 
-const javaHelper = client.getFunctionSignature(0x600);
+const javaHelper = signatureAt(0x600);
 assert(
   "ordinary Java_-prefixed helpers are not synthesized as JNI exports",
   javaHelper.args.length === 1 && javaHelper.args[0].name === "value" &&
     javaHelper.reflowExactSignature !== true,
 );
 
-const exportedStatic = client.getFunctionSignature(0x604);
+const exportedStatic = signatureAt(0x604);
 assert(
   "descriptorless Java exports preserve an exact static receiver",
   exportedStatic.args[1].type === "jclass" &&
     exportedStatic.args[1].name === "clazz",
 );
 
-client.getFunctionSignature(0x1764);
+signatureAt(0x1764);
 client.getJNINativeMethodFact(0x176c);
 assert(
   "JNI namespace and function signatures are cached",
@@ -283,7 +291,7 @@ assert(
 
 assert(
   "native implementation symbols retain the Java declaration in the display name",
-  client.getFunctionSignature(0x7bf4).reflowDisplayName ===
+  signatureAt(0x7bf4).reflowDisplayName ===
     "jni.rsnScriptSetVarF.7bf4",
 );
 assert(
