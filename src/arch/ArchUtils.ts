@@ -712,6 +712,13 @@ export class ArchModel {
     return this.roles.registerVarargs?.floating.includes(name) ?? false;
   }
 
+  /** Keep aliases in the coordinate system of the active register profile. */
+  stackBaseName(name: string): string | undefined {
+    for (const bases of [this.profile.stackRegs, this.profile.baseRegs]) {
+      for (const base of bases) if (this.sameRegister(name, base)) return base;
+    }
+  }
+
   stackBaseNames(): string[] {
     if (this.profile.stackRegs.size === 0 && this.profile.baseRegs.size === 0) {
       return Array.from(STACK_BASES);

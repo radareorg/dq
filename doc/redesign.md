@@ -5044,3 +5044,10 @@ Combine substitution and folding in one bottom-up walk per expression.
 Use the shared write visitor for invalidation. Do not substitute current
 values into frozen reads or parallel and ordered packet effects. No block
 fixed point is needed because the local environment starts empty.
+
+### Storage · Profile-defined frame coordinates
+
+Resolve aliases to the active profile's stack and frame registers.
+Outgoing argument scans stop on operand-only and direct SP writes,
+unlifted instructions and undecodable stores. Both call-site recovery
+paths use the same barrier.

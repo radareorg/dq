@@ -15,6 +15,7 @@ import {
 } from "../src/ir/IR.ts";
 import {
   entryFrame,
+  OutgoingStackSlots,
   stackSlotFromBaseOffset,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
@@ -189,5 +190,45 @@ assert(
     "a save between allocations cannot initialize the later local",
     names.getMemoryRef(saved) === "spill" &&
       names.getMemoryRef(local) === "buffer",
+  );
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "a1" }],
+    reg_info: [{ name: "a1", size: 32, offset: 0, type_str: "gpr" }, {
+      name: "tos",
+      size: 32,
+      offset: 0,
+      type_str: "gpr",
+      parent: "a1",
+    }],
+  });
+  const sp = new IRRegister("a1", 32);
+  const slots = new OutgoingStackSlots(arch, new Set());
+  const operand = new IRInstruction(4, 8, IROpcode.Add, [
+    sp,
+    new IRConstant(4, 32),
+  ]);
+  const direct = new IRInstruction(
+    8,
+    12,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(sp, new ConstantExpression(new IRConstant(0, 32))),
+  );
+  const unknown = new IRInstruction(12, 16, IROpcode.Nop);
+  unknown.opType = "store";
+  assert(
+    "SP aliases share the profile base",
+    stackSlotFromBaseOffset("tos", 4, 32, arch)?.base === "a1",
+  );
+  assert(
+    "SP writes stop outgoing argument recovery",
+    !slots.effects(operand) && !slots.effects(direct),
+  );
+  assert(
+    "an unknown store blocks older outgoing values",
+    !slots.effects(unknown),
   );
 }

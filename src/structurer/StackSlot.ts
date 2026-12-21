@@ -15,6 +15,7 @@ import {
   IRRegister,
   memoryReference,
   RegisterExpression,
+  someRegisterWrite,
   storeFromOperands,
 } from "../ir/IR.ts";
 import {
@@ -54,20 +55,16 @@ export class OutgoingStackSlots {
   effects(inst: IRInstruction): IRExpression[] | undefined {
     if (
       inst.isCall() || inst.isJump() || inst.isReturn() ||
-      instructionHasStateBarrier(inst)
+      inst.unlifted?.length ||
+      inst.opcode === IROpcode.Invalid || instructionHasStateBarrier(inst) ||
+      someRegisterWrite(inst, (name) => this.arch.isStackPointer(name))
     ) return;
     const effects = instructionExprs(inst);
     if (!effects.length) {
       const store = storeFromOperands(inst);
-      return store ? [store] : [];
+      return store ? [store] : inst.opType === "store" ? undefined : [];
     }
-    for (const e of effects) {
-      if (
-        e instanceof ConditionalEffectExpression ||
-        (e instanceof AssignExpression && e.dst instanceof RegisterExpression &&
-          this.arch.isStackPointer(e.dst.register.name))
-      ) return;
-    }
+    if (effects.some((e) => e instanceof ConditionalEffectExpression)) return;
     return effects;
   }
 
@@ -245,7 +242,8 @@ export function stackSlotFromBaseOffset(
   arch?: ArchModel,
 ): StackSlotId | undefined {
   if (!(arch ? arch.isStackBase(base) : isStackBase(base))) return undefined;
-  const canonicalBase = canonicalStackBase(base);
+  if (!Number.isSafeInteger(offset)) return;
+  const canonicalBase = arch?.stackBaseName(base) ?? canonicalFrameBase(base);
   return {
     base: canonicalBase,
     baseRole: arch
@@ -254,10 +252,6 @@ export function stackSlotFromBaseOffset(
     offset,
     width,
   };
-}
-
-function canonicalStackBase(base: string): string {
-  return canonicalFrameBase(base);
 }
 
 function stackSlotBaseRole(base: string): StackSlotBaseRole {
