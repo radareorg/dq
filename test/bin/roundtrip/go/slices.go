@@ -55,3 +55,9 @@ func negative(values []int) []int {
 	}
 	return result
 }
+
+//go:noinline
+func push32(a []int32, x int32) []int32 { return append(a, x) }
+
+//go:noinline
+func push16(a []uint16, x uint16) []uint16 { return append(a, x) }

@@ -20,6 +20,10 @@ func probe(i, j, k int, full bool) {
 }
 
 func main() {
+	println(push16(nil, 65535)[0], push32(nil, -2147483648)[0])
+	a32 := make([]int32, 0, 1)
+	push32(a32, -7)
+	println(a32[:1][0])
 	for _, a := range [][]int{nil, {}, {-1, 0}, {1, -2, 3, 0, 1 << 62, -1 << 62}} {
 		for _, filter := range []func([]int) []int{Filter, below, nonzero, negative} {
 			b := filter(a)

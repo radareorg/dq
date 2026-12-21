@@ -5189,3 +5189,11 @@ Two layout variants and six rejection cases exercise the C# path.
 The ARM64 morestack retry can save a narrow argument and restore it
 with sign extension. Match the width, register number and stack slot
 across the call. Keep the retry visible on mismatches.
+
+### Go · Reuse the append growth region
+
+Check the shared fast edge, growth fallback, runtime target and element
+descriptor once. The filter and standalone append callers verify their own
+save, reload and continuation code. The slice roundtrip now covers 16-bit
+unsigned and 32-bit signed elements, including growth and reused capacity.
+Both default and unoptimized builds produced matching output.

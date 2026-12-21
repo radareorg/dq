@@ -371,12 +371,40 @@ function checkedBounds(
 }
 
 /** Only replace complete CFGs with proven helper calls and no other effects. */
-// The fast edge and runtime fallback must agree on the store block.
-// Callers prove the live registers around this four-instruction operation.
-function growsOne(ops: InstructionInfo[], type: GoType, at: Lookup) {
-  return ops.length === 4 && code(ops[0]) === "orr x3, xzr, 1" &&
-    typeDescriptor(ops.slice(1, 3), true, type, "x4") &&
-    runtimeTarget(ops[3], at) === "runtime.growslice";
+// Both the inline filter and the standalone append have one growth edge.
+// Leave the surrounding register saves and the continuation to the caller.
+function appendRegion(
+  blocks: BasicBlockInfo[],
+  guard: BasicBlockInfo,
+  type: GoType,
+  at: Lookup,
+) {
+  const arms = branchArms(blocks, guard);
+  if (!arms || !onlyEdge(arms.fall, arms.taken)) return;
+  const ops = arms.fall.ops.filter(meaningful);
+  const index = ops.findIndex((op) => code(op) === "orr x3, xzr, 1");
+  if (
+    index < 0 || index + 4 > ops.length ||
+    !typeDescriptor(ops.slice(index + 1, index + 3), true, type, "x4") ||
+    runtimeTarget(ops[index + 3], at) !== "runtime.growslice"
+  ) return;
+  return {
+    ...arms,
+    save: ops.slice(0, index).map(code),
+    reload: ops.slice(index + 4).map(code),
+  };
+}
+
+function appendAccess(type: GoType) {
+  if (word(type)) return ["str x3", "ldr x3", ", lsl 3"];
+  const signed = type.kind >= GoKind.Int8 && type.kind <= GoKind.Int32;
+  const kind = signed ? type.kind - GoKind.Int8 : type.kind - GoKind.Uint8;
+  if (kind < 0 || kind > 2 || type.size !== 1 << kind) return;
+  const suffix = ["b", "h", ""][kind];
+  const load = signed
+    ? "ldrs" + (suffix || "w") + " x3"
+    : "ldr" + suffix + " w3";
+  return ["str" + suffix + " w3", load, kind ? ", lsl " + kind : ""];
 }
 
 function onlyEdge(from: BasicBlockInfo, to: BasicBlockInfo) {
@@ -424,12 +452,12 @@ function filteredRange(
   const header = blocks.find((b) => onlyEdge(entry, b));
   const bounds = header && branchArms(blocks, header);
   const test = bounds && branchArms(blocks, bounds.fall);
-  const append = test && branchArms(blocks, test.fall);
+  const append = test && appendRegion(blocks, test.fall, element, at);
   if (!header || !bounds || !test || !append) return;
   const step = blocks.find((b) => onlyEdge(test.taken, b));
   if (
     !step || !onlyEdge(step, header) || !onlyEdge(append.taken, step) ||
-    !onlyEdge(append.fall, append.taken) || bounds.taken.succs.length ||
+    bounds.taken.succs.length ||
     new Set([
         entry,
         header,
@@ -465,7 +493,6 @@ function filteredRange(
       "b " + jump(header),
     )
   ) return;
-  const grow = append.fall.ops.filter(meaningful);
   if (
     matches(header, "cmp x1, x3", "b.le " + jump(bounds.taken)) &&
     matches(test.taken, "mov x7, x2", "b " + jump(step)) &&
@@ -476,15 +503,14 @@ function filteredRange(
       "b.hs " + jump(append.taken),
     ) &&
     exact(
-      grow.slice(0, 4).map(code),
+      append.save,
       "str x3, [sp, 0x60]",
       "str x6, [sp, 0x58]",
       "mov x1, x7",
       "mov x2, x4",
     ) &&
-    growsOne(grow.slice(4, 8), element, at) &&
     exact(
-      grow.slice(8).map(code),
+      append.reload,
       "ldr x3, [sp, 0x60]",
       "ldr x5, [sp, 0x78]",
       "ldr x6, [sp, 0x58]",
@@ -579,17 +605,13 @@ export function identifyGoBuiltin(
       size !== 96 || count !== 3 || indices !== 1 ||
       !sameType(slice.element, params[1].type)
     ) return;
-    const arms = branchArms(cfg.blocks, body);
-    if (!arms) return;
-    const { taken, fall } = arms;
-    const next = fall.ops.filter(meaningful);
-    const wide = word(slice.element);
-    const store = wide ? "str x3" : "strb w3",
-      load = wide ? "ldr x3" : "ldrb w3";
+    const access = appendAccess(slice.element);
+    const arms = access && appendRegion(cfg.blocks, body, slice.element, at);
+    if (!access || !arms) return;
+    const [store, load, scale] = access;
+    const { taken, save, reload } = arms;
     if (
-      (wide ||
-        slice.element.kind === GoKind.Uint8 && slice.element.size === 1) &&
-      !taken.succs.length && onlyEdge(fall, taken) &&
+      !taken.succs.length &&
       exact(
         text.slice(3),
         "str x0, [sp, 0x68]",
@@ -597,13 +619,12 @@ export function identifyGoBuiltin(
         "cmp x2, x1",
         `b.hs 0x${taken.addr.toString(16)}`,
       ) &&
-      next.length === 6 && code(next[0]) === `${store}, [sp, 0x80]` &&
-      growsOne(next.slice(1, 5), slice.element, at) &&
-      code(next[5]) === `${load}, [sp, 0x80]` &&
+      exact(save, `${store}, [sp, 0x80]`) &&
+      exact(reload, `${load}, [sp, 0x80]`) &&
       exact(
         taken.ops.filter(meaningful).map(code),
         "sub x4, x1, 1",
-        `${store}, [x0, x4${wide ? ", lsl 3" : ""}]`,
+        `${store}, [x0, x4${scale}]`,
         ...restore,
       )
     ) return "append";
