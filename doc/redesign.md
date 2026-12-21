@@ -4856,3 +4856,9 @@ Go allocations and C++ exception paths share aligned, bounded spill and
 reload semantics. Partial stores invalidate wider views. Check Go length and
 capacity before the runtime call, discard volatile registers and prove all
 three return words independently. Spill and reload order can now vary.
+
+### Go · Resolve branch arms by CFG identity
+
+Use verified jump and fallthrough edges across map loops, channel selects
+and slice guards. Recognize append for word integers as well as bytes only
+when the spill, reload and indexed store agree with the element width.

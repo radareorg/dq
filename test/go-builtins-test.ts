@@ -345,6 +345,8 @@ if (
 const block = (addr: number, succs: number[], text: string[]) => ({
   addr,
   succs,
+  jump: succs[0],
+  fail: succs[1],
   ops: text.map((opcode, i) => ({
     addr: addr + i * 4,
     opcode,
@@ -384,7 +386,9 @@ function cut(branch: string) {
 if (cut("b.lo") !== "__go_reslice" || cut("b.lt")) {
   throw new Error("unsigned slice capacity check");
 }
-function push(store: string) {
+function push(store: string, wide = false) {
+  const element = wide ? { ...int, runtimeAddress: byte.runtimeAddress } : byte;
+  const input = wide ? { ...slice, name: "[]int", element } : slice;
   return identifyGoBuiltin(
     {
       blocks: [
@@ -398,12 +402,12 @@ function push(store: string) {
           "b.hs 0x200",
         ]),
         block(0x300, [0x200], [
-          "strb w3, [sp, 0x80]",
+          wide ? "str x3, [sp, 0x80]" : "strb w3, [sp, 0x80]",
           "orr x3, xzr, 1",
           "adrp x4, 0x1000",
           "add x4, x4, 0x234",
           "bl 0x2000",
-          "ldrb w3, [sp, 0x80]",
+          wide ? "ldr x3, [sp, 0x80]" : "ldrb w3, [sp, 0x80]",
         ]),
         block(0x200, [], [
           "sub x4, x1, 1",
@@ -417,13 +421,17 @@ function push(store: string) {
     0x100,
     {
       name: "main.Push",
-      parameters: [{ name: "a", type: slice }, { name: "x", type: byte }],
-      results: [slice],
+      parameters: [{ name: "a", type: input }, { name: "x", type: element }],
+      results: [input],
     },
     (addr) => ({ addr, name: "runtime.growslice" }),
   );
 }
-if (push("strb w3, [x0, x4]") !== "append" || push("strb w3, [x0, x1]")) {
+if (
+  push("str x3, [x0, x4, lsl 3]", true) !== "append" ||
+  push("str x3, [x0, x4]", true) || push("strb w3, [x0, x4]") !== "append" ||
+  push("strb w3, [x0, x1]")
+) {
   throw new Error("append index");
 }
 

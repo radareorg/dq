@@ -185,6 +185,20 @@ function armMapStore(tail: string[], slot?: string) {
 
 /** Prove the zero-trip edge, both loop-carried words and the map returned
  * to the next iteration. All stores, including the key spills, must match. */
+function branchArms(blocks: BasicBlockInfo[], branch: BasicBlockInfo) {
+  const { jump, fail, succs } = branch;
+  if (
+    jump === undefined || fail === undefined || jump === fail ||
+    succs.length !== 2 ||
+    !succs.includes(jump) || !succs.includes(fail)
+  ) return;
+  const taken = blocks.find((b) => b.addr === jump),
+    fall = blocks.find((b) => b.addr === fail);
+  if (taken && fall && taken !== branch && fall !== branch) {
+    return { taken, fall };
+  }
+}
+
 function stringMapRange(
   blocks: BasicBlockInfo[],
   entry: BasicBlockInfo,
@@ -206,16 +220,14 @@ function stringMapRange(
         !boolean(sig.results[1])
       : !!key || sig.results.length !== 0)
   ) return;
-  const block = (addr?: number) => blocks.find((b) => b.addr === addr);
-  const test = block(entry.jump),
-    body = block(test?.jump),
-    end = block(test?.fail);
+  const test = blocks.find((b) => b.addr === entry.jump);
+  const arms = test && branchArms(blocks, test);
+  if (!test || !arms) return;
+  const { taken: body, fall: end } = arms;
   if (
-    !test || !body || !end || new Set([entry, test, body, end]).size !== 4 ||
-    entry.succs.length !== 1 || entry.succs[0] !== test.addr ||
-    body.succs.length !== 1 || body.succs[0] !== test.addr ||
-    test.succs.length !== 2 || !test.succs.includes(body.addr) ||
-    !test.succs.includes(end.addr) || end.succs.length
+    entry === body || entry === end || entry.succs.length !== 1 ||
+    entry.succs[0] !== test.addr ||
+    body.succs.length !== 1 || body.succs[0] !== test.addr || end.succs.length
   ) return;
   const pre = entry.ops.filter(meaningful), guard = test.ops.filter(meaningful);
   const slot = (offset: number) =>
@@ -356,12 +368,9 @@ export function identifyGoBuiltin(
       count !== 3 || !pair || !sameType(container, slice) ||
       body.succs.length !== 2
     ) return;
-    const [taken, fall] = body.succs.map((addr) =>
-      cfg.blocks.find((b) => b.addr === addr)
-    );
-    if (!taken || !fall || taken === fall || taken === body || fall === body) {
-      return;
-    }
+    const arms = branchArms(cfg.blocks, body);
+    if (!arms) return;
+    const { taken, fall } = arms;
     const branch = (cond: string) =>
       "b." + cond + " 0x" + taken.addr.toString(16);
     const target = taken.ops.filter(meaningful),
@@ -374,9 +383,13 @@ export function identifyGoBuiltin(
       runtimeTarget(target[0], at) === "runtime.panicBounds" &&
       exact(next.map(code), "mov x1, x3", ...restore)
     ) return "__go_reslice";
+    const wide = word(slice.element);
+    const store = wide ? "str x3" : "strb w3",
+      load = wide ? "ldr x3" : "ldrb w3";
     if (
-      size === 96 && slice.element.kind === GoKind.Uint8 &&
-      slice.element.size === 1 &&
+      size === 96 &&
+      (wide ||
+        slice.element.kind === GoKind.Uint8 && slice.element.size === 1) &&
       sameType(slice.element, params[1].type) &&
       sameType(container.element, slice.element) &&
       !taken.succs.length && fall.succs.length === 1 &&
@@ -388,12 +401,17 @@ export function identifyGoBuiltin(
         "cmp x2, x1",
         branch("hs"),
       ) &&
-      next.length === 6 && code(next[0]) === "strb w3, [sp, 0x80]" &&
+      next.length === 6 && code(next[0]) === `${store}, [sp, 0x80]` &&
       code(next[1]) === "orr x3, xzr, 1" &&
       typeDescriptor(next.slice(2, 4), true, slice.element, "x4") &&
       runtimeTarget(next[4], at) === "runtime.growslice" &&
-      code(next[5]) === "ldrb w3, [sp, 0x80]" &&
-      exact(target.map(code), "sub x4, x1, 1", "strb w3, [x0, x4]", ...restore)
+      code(next[5]) === `${load}, [sp, 0x80]` &&
+      exact(
+        target.map(code),
+        "sub x4, x1, 1",
+        `${store}, [x0, x4${wide ? ", lsl 3" : ""}]`,
+        ...restore,
+      )
     ) return "append";
     return;
   }
@@ -489,23 +507,21 @@ export function identifyGoBuiltin(
   }
   if (!word(element) || !before.length) return;
   if (select) {
+    const arms = branchArms(cfg.blocks, body);
     if (
-      body.succs.length !== 2 || body.jump === undefined ||
-      body.fail === undefined || body.jump === body.fail ||
-      !body.succs.includes(body.jump) || !body.succs.includes(body.fail) ||
+      !arms ||
       !(arm
         ? after.length === 1 && after[0].startsWith("tbz w0, 0, ")
         : after.length === 2 && after[0] === "test al, al" &&
           after[1].startsWith("je "))
     ) return;
-    const returns = (addr: number, ...values: string[]) => {
-      const block = cfg.blocks.find((b) => b.addr === addr);
-      return block && !block.succs.length &&
+    const returns = (block: BasicBlockInfo, ...values: string[]) => {
+      return !block.succs.length &&
         exact(block.ops.filter(meaningful).map(code), ...values, ...restore);
     };
     const simple = results.length === 1 && boolean(results[0]) &&
-      returns(body.fail, arm ? "orr x0, xzr, 1" : "mov eax, 1") &&
-      returns(body.jump, arm ? "mov x0, xzr" : "xor eax, eax");
+      returns(arms.fall, arm ? "orr x0, xzr, 1" : "mov eax, 1") &&
+      returns(arms.taken, arm ? "mov x0, xzr" : "xor eax, eax");
     if (name === "runtime.selectnbrecv") {
       if (
         arg || direction[1] === "chan<-" || before.length !== 2 ||
@@ -525,10 +541,10 @@ export function identifyGoBuiltin(
       ) return;
       if (
         arm
-          ? returns(body.fail, `ldr x0, ${slot.address}`, "orr x2, xzr, 1") &&
-            returns(body.jump, "mov x0, xzr", "mov x1, xzr", "mov x2, xzr")
-          : returns(body.fail, `mov rax, ${slot.address}`, "mov ecx, 1") &&
-            returns(body.jump, "xor eax, eax", "xor ebx, ebx", "mov ecx, ebx")
+          ? returns(arms.fall, `ldr x0, ${slot.address}`, "orr x2, xzr, 1") &&
+            returns(arms.taken, "mov x0, xzr", "mov x1, xzr", "mov x2, xzr")
+          : returns(arms.fall, `mov rax, ${slot.address}`, "mov ecx, 1") &&
+            returns(arms.taken, "xor eax, eax", "xor ebx, ebx", "mov ecx, ebx")
       ) return "tryReceive";
       return;
     }
