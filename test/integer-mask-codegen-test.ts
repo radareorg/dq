@@ -59,12 +59,13 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
       new ConstExpr(r, yes),
       new ConstExpr(r, 0),
     );
-  const flags = generator.generateExpression(
-    new BinaryExpr(r, BinaryOperator.Or, input, select(test, 1)),
-    0,
-  );
-  if (flags.includes(" ? ") || !flags.includes("value != 0")) {
-    throw Error(flags);
+  const mask = new BinaryExpr(r, BinaryOperator.Or, input, select(test, 1));
+  for (const width of [undefined, integerSemantics(32)]) {
+    mask.integer = width;
+    const flags = generator.generateExpression(mask, 0);
+    if (flags.includes(" ? ") || !flags.includes("value != 0")) {
+      throw Error(flags);
+    }
   }
   const predicate = new FunctionNode(
     r,

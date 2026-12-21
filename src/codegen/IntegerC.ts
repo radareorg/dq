@@ -8,6 +8,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { integerPredicate } from "../ast/Condition.ts";
 import { typeShape } from "../types/CTypeParser.ts";
 
 /** C lowering for machine bit vectors; never relies on signed overflow. */
@@ -45,7 +46,7 @@ export class IntegerC {
       return this.render(expression);
     }
     const shape = typeShape(expression.typeInfo);
-    let value = this.render(expression);
+    let value = this.render(integerPredicate(expression) ?? expression);
     const storageBits = expression.integer?.bits ?? shape?.scalar?.bits;
     // A signed source-level parameter can occupy an unsigned register view.
     if (

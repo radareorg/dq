@@ -4228,3 +4228,9 @@ Move a detached region with internal branches into its sole case
 when it ends at a loop transfer. Keep all labels with outside entries
 in the shared tail. The ls color parser now follows its option case,
 removing the jump to 0x100000d74 without duplicating any calls.
+
+### P2 · Keep predicate masks compact in typed C expressions
+
+The first ls comparison exposed a second C rendering path for machine
+integer operands. Apply the same predicate simplification there while
+retaining the outer width cast. Both typed and untyped mask tests pass.
