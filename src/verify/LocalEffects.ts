@@ -1,5 +1,10 @@
 import { pageAddress } from "./AArch64.ts";
-import { armArithmetic, integerTerm, operations } from "./IntegerIR.ts";
+import {
+  armArithmetic,
+  integerTerm,
+  logicalMask,
+  operations,
+} from "./IntegerIR.ts";
 import { bv, inputs, view } from "./Machine.ts";
 
 export const registers = [...inputs, "sp"];
@@ -139,6 +144,26 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
   const rd = word & 31, rn = (word >>> 5) & 31;
   const bits = word >>> 31 ? 64 : 32;
   const equal = (a: string, b: string) => `(= ${a} ${b})`;
+  if ((word & 0x7f80001f) === 0x7200001f) {
+    // TST immediate: the mask determines every observable N/Z result.
+    // C and V must both be cleared, even when the input is zero.
+    const mask = tokens[1], source = tokens[2];
+    requireForm(
+      rn !== 31 && source === (bits === 64 ? "x" : "w") + rn &&
+        tokens.join(",") ===
+          `0,${mask},${source},&,==,${
+            bits - 1
+          },$s,nf,:=,$z,zf,:=,0,cf,:=,0,vf,:=`,
+    );
+    requireForm(
+      /^(0x[0-9a-f]+|[0-9]+)$/i.test(mask) &&
+        BigInt(mask) < (1n << BigInt(bits)),
+    );
+    return {
+      kind: "flags",
+      equal: equal(bv(logicalMask(word), 64), operand(mask)),
+    };
+  }
   const cmpImmediate = (word & 0x7f80001f) === 0x7100001f;
   if (cmpImmediate || (word & 0x7fe0fc1f) === 0x6b00001f) {
     return comparison(word, tokens, bits, cmpImmediate);
@@ -166,14 +191,23 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
     );
     return { kind: "register", equal: `(and ${yes} ${no})` };
   }
+  if ((word & 0x1f000000) === 0x10000000 && rd !== 31) {
+    // ADR and ADRP always write X registers. Bit 31 selects the scale.
+    destination(tokens, rd, 64);
+    const offset = ((word << 8) >> 13) * 4 + ((word >>> 29) & 3);
+    const expected = word >>> 31
+      ? pageAddress(word, pc)
+      : bv(BigInt(pc) + BigInt(offset), 64);
+    return { kind: "register", equal: equal(expected, expression(tokens)) };
+  }
   const write = armArithmetic(word);
-  if (write || word >>> 31 && (word & 0x1f000000) === 0x10000000 && rd !== 31) {
-    if (write?.destination === null) throw Error("discarded register write");
+  if (write) {
+    if (write.destination === null) throw Error("discarded register write");
     destination(tokens, rd, bits);
     return {
       kind: "register",
       equal: equal(
-        write ? integerTerm(write.value, registers) : pageAddress(word, pc),
+        integerTerm(write.value, registers),
         view(expression(tokens), bits),
       ),
     };

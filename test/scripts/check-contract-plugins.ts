@@ -45,11 +45,17 @@ for (
       "4800003600040011c0035fd6",
       "e8079f1ac0035fd6",
       "1001909ac0035fd6",
+      "e09f00b20001a8720000210a7f01007211000010c0035fd6",
     ]
   ) {
     const checked = JSON.parse(run("pdqvj", bytes));
     if (checked.status !== "PROVED") throw Error(JSON.stringify(checked));
   }
+  const wrongMask = run(
+    "ahe 0,0x2,w11,&,==,31,$s,nf,:=,$z,zf,:=,0,cf,:=,0,vf,:=;pdqvb",
+    "7f010072c0035fd6",
+  );
+  if (!wrongMask.includes("REFUTED 0x0")) throw Error(wrongMask);
   const stack = "fd7bbfa9fd7b01a9fd7b41a9fd7bc1a8bfc319b8a0235a78c0035fd6";
   const pairs = JSON.parse(run("pdqvj", stack));
   if (pairs.proved !== 7) throw Error(JSON.stringify(pairs));
