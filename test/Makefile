@@ -158,6 +158,6 @@ csharp-runtime dart-runtime javascript-runtime:
 hermes-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-env --allow-run scripts/check-hermes.ts
 
-.PHONY: csharp-binary
-csharp-binary: check-r2
-	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-env --allow-run --allow-write scripts/check-managed-binaries.ts csharp
+.PHONY: csharp-binary dart-binary
+csharp-binary dart-binary: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-env --allow-run --allow-write scripts/check-managed-binaries.ts $(@:-binary=)

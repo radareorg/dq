@@ -311,3 +311,13 @@ Use `make -C test roundtrip ROUNDTRIP=go GO_ROUNDTRIP=slices` to run only
 the Darwin ARM64 slice fixture. It checks bounds, nil slices, capacity,
 aliasing and append. It compares observable writes after append and leaves
 the compiler free to choose a growth capacity.
+
+### Managed binary roundtrips
+
+Run `make -C test csharp-binary` with Mono and mcs, or
+`make -C test dart-binary` with the Dart SDK on Darwin ARM64.
+Both targets build fresh inputs in temporary directories, find methods
+by symbol, recompile the output of pdql and compare results on six inputs.
+Dart requires an SDK with dartaotruntime beside the dart executable
+and AOT snapshots with named local symbols. These opt-in checks complement
+the typed AST cases in `make -C test managed-runtime`.

@@ -1,12 +1,19 @@
 // Compile fresh inputs and exercise exactly the methods printed by pdql.
 const language = Deno.args[0];
-const dir = await Deno.makeTempDir();
+
 const plugin = Deno.env.get("PLUGIN") ??
   new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const r2 = Deno.env.get("R2") ?? "r2";
 const decode = new TextDecoder();
+const dir = await Deno.makeTempDir();
 async function run(command: string, ...args: string[]) {
-  const result = await new Deno.Command(command, { args, cwd: dir }).output();
+  const result = await new Deno.Command(command, {
+    args,
+    cwd: dir,
+    env: command === "dart"
+      ? { HOME: dir, DART_SUPPRESS_ANALYTICS: "true" }
+      : undefined,
+  }).output();
   if (!result.success) {
     throw Error(
       command + " failed\n" + decode.decode(result.stderr) +
@@ -78,8 +85,56 @@ public static void Main(){
     throw e;
   }
 }
+async function dart() {
+  const sdk = await Deno.realPath((await run("which", "dart")).trim());
+  const runtime = sdk.slice(0, sdk.lastIndexOf("/") + 1) + "dartaotruntime";
+  async function execute(name: string, methods: string) {
+    const source = `${methods}
+ void main(List<String> args) {
+   for(final arg in args){
+     final x=int.parse(arg);
+     print([twice(x),positive(x),diff(x,args.length)]);
+   }
+ }`;
+    await Deno.writeTextFile(dir + "/" + name + ".dart", source);
+    await run(
+      "dart",
+      "compile",
+      "aot-snapshot",
+      name + ".dart",
+      "-o",
+      name + ".aot",
+    );
+    return await run(
+      runtime,
+      name + ".aot",
+      "-9223372036854775808",
+      "-1",
+      "0",
+      "1",
+      "42",
+      "9223372036854775807",
+    );
+  }
+  const expected = await execute(
+    "original",
+    `
+ @pragma("vm:never-inline")
+ int twice(int x)=>x+x;
+ @pragma("vm:never-inline")
+ bool positive(int x)=>x>0;
+ @pragma("vm:never-inline")
+ int diff(int x,int y)=>x-y;
+ `,
+  );
+  const methods = await recover("original.aot", ["twice", "positive", "diff"]);
+  if (await execute("rebuilt", methods) !== expected) {
+    throw Error("Dart output differs\n" + methods);
+  }
+}
 try {
   if (language === "csharp") await csharp();
+  else if (language === "dart") await dart();
   else throw Error("Unknown target");
   console.log("PASS " + language + " binary roundtrip");
 } finally {

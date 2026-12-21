@@ -4956,3 +4956,10 @@ unchanged and compare outputs for six inputs including signed extremes.
 Fold the paired true and false addresses relative to the Dart null register
 before type inference. Require a Boolean condition, both known offsets and
 no write to x22 or w22. A fresh AOT comparison now returns bool directly.
+
+### Dart · ARM64 AOT binary roundtrip
+
+Run make -C test dart-binary with a symbolized Darwin ARM64 Dart SDK.
+Compile and execute both original and recovered snapshots with the same
+driver. Check addition, subtraction and Boolean results on six inputs,
+including the 64-bit limits. Use a temporary Dart home.
