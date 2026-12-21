@@ -8,7 +8,11 @@ import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
-import { callBoundary, countMachineReads } from "./RegisterLiveness.ts";
+import {
+  callBoundary,
+  countMachineReads,
+  forEachWrittenView,
+} from "./RegisterLiveness.ts";
 import { type IRInstruction, type IRVariableFact, TypeInfo } from "../ir/IR.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import {
@@ -525,9 +529,7 @@ export class AstFixup {
             }
             continue;
           }
-          for (const view of arch.registerViews(name)) {
-            if (arch.registerWriteCovers(name, view)) dead.add(view);
-          }
+          forEachWrittenView(arch, name, (view) => dead.add(view));
         }
         retain(reads);
       }

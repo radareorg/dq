@@ -4493,3 +4493,11 @@ Do not collapse a register spill through a narrower view, a label,
 a volatile slot across a call, or a write overlapping the saved
 source. A shifted-byte regression reproduced an incorrect restore
 before this change. An independent source still folds.
+
+### P1 · Share register coverage and statement successors
+
+Both live and dead sets use one rule for the views killed by a
+write. Record statement edges and jump targets during the same
+backwards traversal. Resolve gaps lazily, preserving the first
+statement at duplicate addresses. Statement reduction now reads
+each retained assignment once for both liveness sets.

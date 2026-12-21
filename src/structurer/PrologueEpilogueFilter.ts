@@ -54,14 +54,11 @@ import {
   type Boundary,
   callBoundary,
   countMachineReads,
+  forEachWrittenView,
+  statementPaths,
 } from "./RegisterLiveness.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
-
-interface StatementPaths {
-  edges: Map<AstNode, (AstNode | undefined)[]>;
-  resolveTarget(target: number): AstNode | undefined;
-}
 
 /**
  * Filters out prologue and epilogue instructions from the AST.
@@ -1733,35 +1730,27 @@ export class PrologueEpilogueFilter {
     for (let i = stmts.length - 1; i >= 0; i--) {
       const stmt = stmts[i];
 
-      if (stmt.kind === AstKind.Assignment) {
-        const assignment = stmt as AssignmentNode;
-        const target = variableWrite(assignment)?.name;
+      const reads = machineReads(stmt, this.arch);
+      for (const name of reads) readsBelow.add(name);
+      if (stmt instanceof AssignmentNode) {
+        const target = variableWrite(stmt)?.name;
         if (
-          this.shouldKeepAssignment(assignment, target, live) ||
-          (hasGotos && target &&
+          !this.shouldKeepAssignment(stmt, target, live) &&
+          !(hasGotos && target &&
             this.isReadBeforeOverwrite(retained, i + 1, target))
         ) {
-          this.recordLiveness(assignment, live);
-          out.push(stmt);
-        } else {
           retained.splice(i, 1);
+          continue;
         }
-        this.collectReadNames(stmt, readsBelow);
+        if (target) this.killWrite(target, live);
+      } else if (!this.isMeaningfulStatement(stmt)) {
         continue;
+      } else if (!(stmt instanceof ExprStmtNode)) {
+        // Later kills are path-specific across a branch or merge.
+        for (const name of readsBelow) live.add(name);
       }
-
-      if (this.isMeaningfulStatement(stmt)) {
-        // A control-flow statement is a branch/merge boundary: a kill
-        // performed by a later assignment only holds on ITS path, so
-        // registers read anywhere below may still be live on the paths
-        // joining here.
-        if (stmt.kind !== AstKind.ExprStmt) {
-          for (const name of readsBelow) live.add(name);
-        }
-        this.collectReadNames(stmt, live);
-        out.push(stmt);
-      }
-      this.collectReadNames(stmt, readsBelow);
+      out.push(stmt);
+      for (const name of reads) live.add(name);
     }
 
     return out.reverse();
@@ -1903,88 +1892,13 @@ export class PrologueEpilogueFilter {
     prune(stmts);
   }
 
-  private buildStatementPaths(stmts: AstNode[]): StatementPaths {
-    // Model the supported structured branches explicitly. Merely seeing a
-    // backward edge does not make every register live: its destination may
-    // overwrite the register, or return without reading it.
-    const edges = new Map<AstNode, (AstNode | undefined)[]>();
-    const targets = new Map<number, AstNode>();
-    const registerTargets = (list: AstNode[]): void => {
-      for (const stmt of list) {
-        if (!targets.has(stmt.addrRange[0])) {
-          targets.set(stmt.addrRange[0], stmt);
-        }
-        if (stmt instanceof IfNode) {
-          registerTargets(stmt.thenBlock.statements);
-          if (stmt.elseBlock) registerTargets(stmt.elseBlock.statements);
-        } else if (stmt instanceof BlockNode) {
-          registerTargets(stmt.statements);
-        }
-      }
-    };
-    registerTargets(stmts);
-    const addressed = [...targets.values()].filter((node) =>
-      node.addrRange[0] > 0
-    );
-    const firstAddress = Math.min(
-      ...addressed.map((node) => node.addrRange[0]),
-    );
-    const endAddress = Math.max(...addressed.map((node) => node.addrRange[1]));
-    const resolveTarget = (target: number): AstNode | undefined => {
-      const exact = targets.get(target);
-      if (exact) return exact;
-      if (target < firstAddress || target >= endAddress) return undefined;
-      // Calls and ABI setup can consume the instruction at the branch
-      // destination. A gap continues at the nearest retained statement, as
-      // label placement does. Entering the middle of a retained expression
-      // cannot be modeled safely.
-      if (
-        addressed.some((node) =>
-          !(node instanceof IfNode) && node.kind !== AstKind.Block &&
-          node.addrRange[0] < target && target < node.addrRange[1]
-        )
-      ) return undefined;
-      let next: AstNode | undefined;
-      for (const node of addressed) {
-        if (
-          node.addrRange[0] > target &&
-          (!next || node.addrRange[0] < next.addrRange[0])
-        ) next = node;
-      }
-      return next;
-    };
-    const connect = (
-      list: AstNode[],
-      continuation?: AstNode,
-    ): AstNode | undefined => {
-      let next = continuation;
-      for (let i = list.length - 1; i >= 0; i--) {
-        const stmt = list[i];
-        if (stmt instanceof IfNode) {
-          edges.set(stmt, [
-            connect(stmt.thenBlock.statements, next),
-            stmt.elseBlock ? connect(stmt.elseBlock.statements, next) : next,
-          ]);
-        } else if (stmt instanceof BlockNode) {
-          edges.set(stmt, [connect(stmt.statements, next)]);
-        } else {
-          edges.set(stmt, [next]);
-        }
-        next = stmt;
-      }
-      return next;
-    };
-    connect(stmts);
-    return { edges, resolveTarget };
-  }
-
   private isReadBeforeOverwrite(
     stmts: AstNode[],
     start: number,
     name: string,
     scopeReads?: Set<string>,
   ): boolean {
-    const aliases = this.arch.overlappingRegisters(name);
+    const aliases = this.arch.registerViews(name);
     const frame = (this.arch.isStackBase(name) ||
       this.arch.isLinkRegister(name) ||
       this.arch.isProgramCounter(name)) &&
@@ -1994,7 +1908,7 @@ export class PrologueEpilogueFilter {
       [...aliases].some((alias) => scopeReads.has(alias));
     const pending: (AstNode | undefined)[] = [stmts[start]];
     const visited = new Set<AstNode>();
-    let paths: StatementPaths | undefined;
+    let paths: ReturnType<typeof statementPaths> | undefined;
     let index = start;
     while (pending.length) {
       const stmt = pending.pop();
@@ -2010,16 +1924,12 @@ export class PrologueEpilogueFilter {
         !(frame && stmt instanceof AssignmentNode &&
           !containsObservableEffect(stmt))
       ) {
-        const reads = new Set<string>();
-        this.collectReadNames(
-          stmt instanceof IfNode
-            ? stmt.condition
-            : stmt instanceof BlockNode
-            ? undefined
-            : stmt,
-          reads,
-        );
-        if ([...reads].some((read) => aliases.has(read))) return true;
+        const scope = stmt instanceof IfNode || stmt instanceof BlockNode
+          ? "statement"
+          : "all";
+        if (
+          machineReads(stmt, this.arch, scope).some((read) => aliases.has(read))
+        ) return true;
       }
       if (
         stmt.kind === AstKind.Assignment &&
@@ -2029,7 +1939,7 @@ export class PrologueEpilogueFilter {
         )
       ) continue;
       if (stmt.kind === AstKind.Goto) {
-        paths ??= this.buildStatementPaths(stmts);
+        paths ??= statementPaths(stmts);
         const landing = paths.resolveTarget((stmt as GotoNode).target);
         // The jump leaves this statement tree, or lands in an unsupported
         // structure. Its live-out state is unknown.
@@ -2062,7 +1972,7 @@ export class PrologueEpilogueFilter {
       if (!paths && !(stmt instanceof IfNode) && stmt.kind !== AstKind.Block) {
         pending.push(stmts[++index]);
       } else {
-        paths ??= this.buildStatementPaths(stmts);
+        paths ??= statementPaths(stmts);
         pending.push(...(paths.edges.get(stmt) ?? []));
       }
     }
@@ -2081,15 +1991,8 @@ export class PrologueEpilogueFilter {
 
   /** Only a write covering every bit of a later read kills its old value. */
   private killWrite(target: string, live: Set<string>): void {
-    live.delete(target);
-    if (!live.size || !this.arch.isRegister(target)) return;
-    for (const view of this.arch.overlappingRegisters(target)) {
-      if (
-        live.has(view) &&
-        this.arch.registerWriteCovers(target, view)
-      ) {
-        live.delete(view);
-      }
+    if (live.size) {
+      forEachWrittenView(this.arch, target, (name) => live.delete(name));
     }
   }
 
@@ -2165,7 +2068,7 @@ export class PrologueEpilogueFilter {
           [load, update, store].some((node) => node.indirectStore)
         ) continue;
         const name = load.target.name;
-        const aliases = this.arch.overlappingRegisters(name);
+        const aliases = this.arch.registerViews(name);
         const width = this.arch.registerBitWidth(name);
         const integerType = (node: AstNode): boolean =>
           !node.typeInfo ||
