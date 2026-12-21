@@ -98,6 +98,36 @@ assert(
     high?.value instanceof ConstantExpression &&
     high.value.constant.value === 0x11223344n,
 );
+for (const offset of [-1, 0, 3, 7, 8]) {
+  const block = new IRFunction("overlap", 4);
+  const recent = new IRInstruction(
+    6,
+    8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(
+        new IRMemoryRef(new IRRegister("x2", 64), offset, undefined, 1, 16),
+      ),
+      c(42),
+    ),
+  );
+  for (const inst of [store, recent, call]) block.addInstruction(inst, 4);
+  const stack = new GoStackMemory(
+    block,
+    new Map([4, 6, 8].map((addr) => [addr, snapshot])),
+    arch,
+  );
+  assert(
+    "wide read after halfword store at " + offset,
+    (stack.read(location, call)?.store === store) === (offset === 8),
+  );
+  assert(
+    "disjoint low half at " + offset,
+    (stack.read(location, call, 4)?.store === store) === (offset >= 4),
+  );
+}
+
 assert(
   "partial captures cannot discard a wider store",
   memory.discardCapturedStores(new Set([store]), location, 4).length === 0 &&

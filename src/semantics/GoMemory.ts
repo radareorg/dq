@@ -1,8 +1,10 @@
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   instructionExprs,
+  instructionHasStateBarrier,
   IRBasicBlock,
   IRConstant,
   IRExpression,
@@ -14,6 +16,8 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
+import { storageBitWidth } from "../ir/Storage.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { type Snapshot, snapshotWords } from "../passes/DefinitionState.ts";
@@ -207,16 +211,19 @@ export class GoStackMemory {
       for (let i = position.index - 1; i >= 0; i--) {
         const store = position.block.instructions[i];
         if (store.isCall()) break;
+        if (instructionHasStateBarrier(store)) return;
         for (const effect of [...instructionExprs(store)].reverse()) {
+          if (effect instanceof ConditionalEffectExpression) return;
           const mem = memoryDestination(effect);
           if (!mem) continue;
           const dst = this.destination(mem, store);
           // An unresolved write can alias the frame: retain memory instead of guessing.
-          if (!dst) return undefined;
-          const offset = location.offset - dst.offset, width = memoryBytes(mem);
-          if (
-            dst.base !== location.base || offset < 0 || offset + size > width
-          ) continue;
+          const bits = storageBitWidth(mem);
+          if (!dst || dst.base !== location.base || !bits) return;
+          const offset = location.offset - dst.offset, width = bits / 8;
+          if (offset >= width || offset + size <= 0) continue;
+          // Even a single newer byte prevents forwarding the older word.
+          if (offset < 0 || offset + size > width) return;
           let value = (effect as AssignExpression).src;
           if (value instanceof RegisterExpression) {
             value = this.arch.isZeroRegister(value.register.name)
@@ -226,9 +233,11 @@ export class GoStackMemory {
           if (offset || size < width) {
             const mask = (1n << BigInt(size * 8)) - 1n;
             if (value instanceof ConstantExpression) {
+              const raw = exactInteger(value.constant.value);
+              if (raw === undefined || !value.integer) return;
               value = new ConstantExpression(
                 new IRConstant(
-                  (BigInt(value.constant.value) >> BigInt(offset * 8)) & mask,
+                  (raw >> BigInt(offset * 8)) & mask,
                   size * 8,
                 ),
               );
@@ -270,7 +279,8 @@ export class GoStackMemory {
         const mem = memoryDestination(effect);
         if (!mem) return true;
         const dst = this.destination(mem, store);
-        return !dst || dst.base !== object.base || dst.offset < object.offset ||
+        return !dst || !storageBitWidth(mem) || dst.base !== object.base ||
+          dst.offset < object.offset ||
           dst.offset + memoryBytes(mem) > object.offset + size;
       });
       store.exprs = remaining;

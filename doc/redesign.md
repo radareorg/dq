@@ -4985,3 +4985,10 @@ On arm64 verify both loop updates, runtime descriptors, spills and the
 fresh allocation before emitting a positive integer filter. Other loop
 layouts still use normal lifting. The slices roundtrip compares capacity,
 nil, values and input independence in optimized and unoptimized builds.
+
+### Memory · Partial stack overwrites
+
+A stack read can skip disjoint stores and extract bytes from a covering
+store. Stop on partial overlap, unknown width, unresolved frame identity
+or opaque and conditional effects. Preserve captured stores of unknown
+size. Halfword probes cover both boundaries and interior overlaps.
