@@ -1,4 +1,4 @@
-# r2dq — next roadmap (updated 2026-08-25)
+# r2dq — next roadmap (updated 2026-12-21)
 
 This file contains unresolved work only. Completed work belongs in git history.
 Tasks are ordered by dependency and by how likely the current behavior is to
@@ -44,8 +44,9 @@ radare2 facts -> checked CFG -> machine IR -> indexed facts/effects/types
 
 ### P1.1 Values, storage, and operations
 
-- [ ] Give every operation a unique sequence ID and every computed value an SSA
-      `ValueId`; the current address/opcode ID is not unique enough.
+- [ ] Give serialized operations a deterministic function-local ordinal. Keep
+      in-memory operation identity separate from address/opcode display text.
+      Evaluate value IDs with the representation experiment in P2.2.
 - [ ] Introduce `StorageLocation { space, offset, bitWidth }` and explicit
       register, RAM, stack, constant, temporary, and code address spaces.
 - [ ] Normalize loads, stores, calls, branches, phi values, zero/sign extension,
@@ -69,7 +70,7 @@ or visibly marked unsupported without depending on AST or output-language rules.
 - [ ] Include index, scale, width, address space, and unknown-alias state in
       memory identity; never reduce general memory to `base:offset`.
 
-## P2 — Verify the CFG and implement SSA
+## P2 — Verify the CFG and evaluate SSA
 
 ### P2.1 Checked graph analyses
 
@@ -80,7 +81,10 @@ or visibly marked unsupported without depending on AST or output-language rules.
 - [ ] Keep the input CFG unchanged and verify it after every graph transform.
       Existing symmetric edge ownership and loop metadata should be reused.
 
-### P2.2 SSA and memory state
+### P2.2 SSA and memory state experiment
+
+Follow doc/value-trial.md. Require a reproducible gain in correct results
+over the existing pass before enabling a second analysis by default.
 
 - [ ] Implement pruned SSA with one explicit phi input for every CFG
       predecessor and dominance-tree renaming with correctly balanced stacks.

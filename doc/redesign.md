@@ -5140,3 +5140,19 @@ distinction.
 A replacement with identical address and opcode must be analyzed before
 it can supply a value. Operation queries check the original instruction
 object. Legacy address maps still support callers without operation data.
+
+### Priority after the native language checks
+
+1. Track stack addresses that escape through arguments, stores or aliases.
+   Preserve a private spill across an unknown call only with proof. Pair
+   every positive case with an escaped slot and a partial overwrite.
+2. Share width and overlap checks between incoming call arguments, result
+   registers and memory lifting. Exercise mixed register banks and multiword
+   results before expanding whole-function recognizers.
+3. For IL2CPP, join field metadata with a verified offset and declaring
+   type for the exact build. Test two layouts and a missing-offset case.
+   Preserve the raw load when that evidence is absent.
+
+Keep SSA experimental under the criteria in [the trial](value-trial.md).
+A local operation identity fixes same-address collisions independently
+of how values at joins will eventually be represented.
