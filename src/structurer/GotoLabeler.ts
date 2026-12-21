@@ -23,6 +23,7 @@ export class GotoLabeler {
   /**
    * Point jumps past blocks that only jump again. Such a block leaves no
    * statement of its own, so a label for it could land on unrelated code.
+   * Run it after loop recovery, which identifies a loop by its tail jump.
    */
   threadJumps(
     stmts: AstNode[],
@@ -40,7 +41,11 @@ export class GotoLabeler {
       const [successor] = block.successors;
       return successor.addr;
     };
-    for (const { jump } of gotoSites(stmts)) {
+    const sites = gotoSites(stmts);
+    const present = new Set(sites.map(({ jump }) => jump.addrRange[0]));
+    for (const { jump } of sites) {
+      // The label can land on the jump itself while that is still there.
+      if (present.has(jump.target)) continue;
       const seen = new Set([jump.target]);
       let target = jump.target;
       for (let to = next(target); to !== undefined; to = next(target)) {

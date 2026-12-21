@@ -286,6 +286,10 @@ assert(
     "a jump to a jump-only block goes to its destination",
     site.target === 0x30 && site.label === new GotoNode([0, 0], 0x30).label,
   );
+  const kept = new GotoNode([0x10, 0x14], 0x20);
+  const middleJump = new GotoNode([0x20, 0x24], 0x30);
+  new GotoLabeler().threadJumps([kept, middleJump], blocks);
+  assert("a jump that still has its statement stays", kept.target === 0x20);
   const self = block(0x40, jump(0x40));
   self.successors.add(self);
   const spin = new GotoNode([0x10, 0x14], 0x40);

@@ -649,9 +649,6 @@ export class Structurer {
         irf.javascriptVm === "hermes",
       );
     }
-    if (/^(?:c|cpp)$/.test(outputLanguage) && !irf.exceptionHandlers.length) {
-      this.gotoLabeler.threadJumps(fnNode.body.statements, irf.basicBlocks);
-    }
     // Arms that merely pick an argument-register value and jump to the
     // join are a select: drop that fallthrough jump so the arms fold into
     // `reg = c ? a : b`, which later travels into the consuming call. Other
@@ -969,6 +966,9 @@ export class Structurer {
     }
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.trace("pruneUnusedDeclarations", reduced);
+    if (/^(?:c|cpp)$/.test(outputLanguage) && !irf.exceptionHandlers.length) {
+      this.gotoLabeler.threadJumps(reduced, irf.basicBlocks);
+    }
     this.gotoLabeler.labelGotos(
       new BlockNode(fnNode.body.addrRange, reduced),
       irf.basicBlocks,
