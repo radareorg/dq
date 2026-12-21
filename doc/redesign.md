@@ -5211,3 +5211,10 @@ The Dart 3.12 AOT probe returned names without signatures. Keep both
 forms from a single function dump, reject conflicting aliases and preserve
 the signature-only API for existing clients. A named stub can prove a
 runtime edge even when argument metadata is absent.
+
+### Dart · Prove stack overflow continuations before structuring
+
+For an ARM64 entry check at thread offset 56 or 72 require a private
+slow edge, a r2flutter overflow stub and a branch to the fast continuation.
+The macOS hello.aot main and print routines now each emit the continuation
+once. Keep application calls and shared blocks.

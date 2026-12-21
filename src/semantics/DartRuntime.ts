@@ -769,3 +769,55 @@ export function recoverDartRuntime(
   removeDeadLabels(stmts);
   recoverWhileLoops(stmts);
 }
+
+// A shared continuation can be duplicated by structuring. Remove the
+// runtime edge while its call target and both successors are still known.
+export function recoverDartStackGuard(
+  cfg: import("../r2/RadareInterface.ts").FunctionCFG,
+  entry: number,
+  nameAt: (addr: number) => string | undefined,
+) {
+  const head = cfg.blocks.find((b) => b.addr === entry);
+  if (
+    !head || head.fail === entry || head.succs.length !== 2 ||
+    head.jump === head.fail || head.fail === undefined ||
+    !head.succs.includes(head.fail) || head.jump === undefined ||
+    !head.succs.includes(head.jump) ||
+    head.switchOp || cfg.exceptionHandlers?.length
+  ) return cfg;
+  const [load, cmp, branch] = head.ops.slice(-3);
+  if (
+    !/^ldr x16, \[x26, (?:0x38|56|0x48|72)\]$/.test(load?.opcode ?? "") ||
+    cmp?.opcode !== "cmp x15, x16" || !branch?.opcode?.startsWith("b.ls ") ||
+    branch.jump !== head.jump
+  ) return cfg;
+  const stub = cfg.blocks.find((b) => b.addr === head.jump);
+  if (
+    !cfg.blocks.some((b) => b.addr === head.fail) || !stub || stub === head ||
+    stub.ops.length !== 2 || stub.succs.length !== 1 ||
+    stub.succs[0] !== head.fail ||
+    cfg.blocks.some((b) => b !== head && b.succs.includes(stub.addr))
+  ) return cfg;
+  const [call, resume] = stub.ops;
+  if (
+    !resume.opcode?.startsWith("b ") || resume.jump !== head.fail ||
+    !call.opcode?.startsWith("bl ") ||
+    call.jump === undefined ||
+    !/^(?:stub__iso_stub_|stub\.)StackOverflowShared(?:Without|With)FPURegsStub$/
+      .test(nameAt(call.jump) ?? "")
+  ) return cfg;
+  const body = head.fail;
+  return {
+    ...cfg,
+    blocks: cfg.blocks.filter((b) => b !== stub).map((b) =>
+      b !== head ? b : {
+        ...head,
+        ops: head.ops.slice(0, -3),
+        succs: [body],
+        jump: body,
+        fail: undefined,
+        edgeProvenance: [],
+      }
+    ),
+  };
+}

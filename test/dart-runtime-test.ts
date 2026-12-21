@@ -7,6 +7,7 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import {
   recoverDartBooleanSelections,
   recoverDartRuntime,
+  recoverDartStackGuard,
 } from "../src/semantics/DartRuntime.ts";
 import { DartCodeGenerator } from "../src/codegen/DartCodeGenerator.ts";
 import {
@@ -278,5 +279,48 @@ function render(stmts: AstNode[]): string {
     "unknown offsets and overwritten null register stay explicit",
     select(32, 64) instanceof ConditionalExpr &&
       select(32, 48, true) instanceof ConditionalExpr,
+  );
+}
+
+{
+  const cfg: import("../src/r2/RadareInterface.ts").FunctionCFG = {
+    blocks: [
+      {
+        addr: 4,
+        jump: 20,
+        fail: 16,
+        succs: [16, 20],
+        ops: [{ addr: 4, opcode: "ldr x16, [x26, 0x48]" }, {
+          addr: 8,
+          opcode: "cmp x15, x16",
+        }, { addr: 12, opcode: "b.ls 20", jump: 20 }],
+      },
+      { addr: 16, succs: [], ops: [{ addr: 16, opcode: "ret" }] },
+      {
+        addr: 20,
+        succs: [16],
+        ops: [{ addr: 20, opcode: "bl 100", jump: 100 }, {
+          addr: 24,
+          opcode: "b 16",
+          jump: 16,
+        }],
+      },
+    ],
+  };
+  const stub = () => "stub__iso_stub_StackOverflowSharedWithoutFPURegsStub";
+  const clean = recoverDartStackGuard(cfg, 4, stub);
+  assert(
+    "Dart overflow paths share one continuation",
+    clean.blocks.length === 2 && clean.blocks[0].succs.join() === "16" &&
+      cfg.blocks.length === 3,
+  );
+  assert(
+    "retain application calls",
+    recoverDartStackGuard(cfg, 4, () => "method.log") === cfg,
+  );
+  cfg.blocks[1].succs.push(20);
+  assert(
+    "retain shared stub blocks",
+    recoverDartStackGuard(cfg, 4, stub) === cfg,
   );
 }

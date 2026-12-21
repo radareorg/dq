@@ -1,3 +1,4 @@
+import { recoverDartStackGuard } from "../semantics/DartRuntime.ts";
 import {
   recoverScalarFloat,
   scalarFloatLoad,
@@ -477,7 +478,15 @@ export class IRBuilder {
       ? rawCfg
       : { ...rawCfg, exceptionHandlers: [] };
     const switchCfg = new SwitchRecoveryPass(this.r2).recover(analysisCfg);
-    const normalizedCfg = new CFGNormalizer(this.r2).normalize(switchCfg);
+    const graph = new CFGNormalizer(this.r2).normalize(switchCfg);
+    const normalizedCfg =
+      this.sourceLanguage === "dart" && this.arch.arm.aarch64
+        ? recoverDartStackGuard(
+          graph,
+          addr,
+          (a) => this.r2.getDartFunction?.(a)?.name,
+        )
+        : graph;
     const xtensa = isXtensa(this.arch);
     const xtensaLoops = xtensa
       ? new XtensaHardwareLoops(normalizedCfg)
