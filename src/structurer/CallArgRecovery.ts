@@ -15,6 +15,7 @@ import {
   IRInstruction,
   IROpcode,
   type IROperand,
+  IRRegister,
   MemoryExpression,
   operandLiteral,
   operandName,
@@ -548,7 +549,16 @@ export class CallArgRecovery {
               // (compiler merged the call of several branch arms), so the
               // value is path-dependent: keep the register reference and
               // let the per-path assignments carry the values.
-              found.set(rname, scan.mapOperand(dst.register));
+              const slot = argRegNames[argumentIndex(rname)];
+              const bits = this.arch.registerBitWidth(slot);
+              found.set(
+                slot,
+                scan.mapOperand(
+                  bits && slot !== rname
+                    ? new IRRegister(slot, bits)
+                    : dst.register,
+                ),
+              );
             } else if (
               // Special-case x86-64 'lea rdi, str.X'. A rip-relative lea
               // already lifted to the absolute address; the raw operand

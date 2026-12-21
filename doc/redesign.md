@@ -3734,3 +3734,9 @@ is suspect when any continuing arm lacks a write. Report the site without
 inventing an initializer. Stop at unsupported control flow and exclude
 registers and address-taken locals. The /bin/ls error slot is explicitly
 zeroed before the first branch.
+
+### P0 · Keep the ABI slot at a bypassed definition
+
+The first strtonum argument inherited w0 from a load on a different
+path. A bypassed write establishes neither the argument nor its width.
+Use the calling convention's register view at the merge.

@@ -716,6 +716,27 @@ assert(
     selectedArg.whenFalse.value === 3,
 );
 
+{
+  const branch = new IRInstruction(4, 8, IROpcode.CJmp);
+  branch.jump = 12;
+  const narrow = new IRInstruction(
+    8,
+    12,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(new IRRegister("w0", 32)),
+      numberConst(7),
+    ),
+  );
+  const invoke = call(12, "callee");
+  const [arg] = analyzer([branch, narrow, invoke]).recoverCallArgs(invoke).args;
+  assert(
+    "the bypassed narrow write cannot choose the joined argument width",
+    arg instanceof VarRefExpr && arg.name === "x0",
+  );
+}
+
 const staleSnapshotCall = call(0x1004, "getenv");
 const staleSnapshotInsts = [
   assignReg(0x1000, "x0", stringConst("COLUMNS")),
