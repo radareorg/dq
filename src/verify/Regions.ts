@@ -30,9 +30,7 @@ const header = [
 function check(batch: [Step, string][], solve: (query: string) => string) {
   if (!batch.length) return;
   const claims = batch.map(([, eq]) => eq);
-  const all = claims.length === 1
-    ? claims[0]
-    : "(and " + claims.join(" ") + ")";
+  const all = claims.reduce((a, b) => "(and " + a + " " + b + ")");
   let result;
   try {
     result =

@@ -109,7 +109,7 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
     };
   }
   if ((word & 0x7e000000) === 0x34000000) {
-    const jump = pc + ((word << 8) >> 11);
+    const jump = pc + (((word << 8) >> 13) * 4);
     const nonzero = !!(word & 0x1000000);
     const source = operand(tokens.shift() ?? "");
     if (!nonzero) requireForm(tokens.shift() === "!");
@@ -127,6 +127,37 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       jump,
       fail: pc + 4,
       equal: `(and ${predicate} ${equal(bv(jump, 64), operand(tokens[1]))})`,
+    };
+  }
+  if ((word & 0xff000010) >>> 0 === 0x54000000) {
+    // Match the exact Boolean form on arbitrary incoming NZCV bits.
+    const conditions = [
+      "zf",
+      "zf,!",
+      "cf",
+      "cf,!",
+      "nf",
+      "nf,!",
+      "vf",
+      "vf,!",
+      "cf,zf,!,&",
+      "cf,!,zf,|",
+      "nf,vf,^,!",
+      "nf,vf,^",
+      "zf,!,nf,vf,^,!,&",
+      "zf,nf,vf,^,|",
+    ];
+    const jump = pc + (((word << 8) >> 13) * 4);
+    const suffix = tokens.splice(-5);
+    requireForm(
+      tokens.join(",") === conditions[word & 15] && suffix[0] === "?{" &&
+        suffix.slice(2).join(",") === "pc,:=,}",
+    );
+    return {
+      kind: "branch",
+      jump,
+      fail: pc + 4,
+      equal: equal(bv(jump, 64), operand(suffix[1])),
     };
   }
   throw Error("unsupported instruction");
