@@ -4028,3 +4028,30 @@ definition and store, including when removing a page address exposes
 the pair. Require the exact register, a value that fits both signed
 and unsigned views, no address dependency and no later live read.
 Keep preserved registers, arguments and floating-point registers.
+
+### P2 · Isolated comparison against fd743b3
+
+Built fd743b3 twice, overlaying only the eleven production files
+changed by this series through a2bc3d8 on the second build. This
+excludes concurrent IRBuilder and verifier work. Used the serial
+command and fixtures described above, with no fixture rebuilds.
+
+| Fixture | Output lines before / after | Elapsed ms before / after |
+| --- | ---: | ---: |
+| ARM64 cpp-templates -O0 | 6 / 6 | 340 / 333 |
+| ARM64 cpp-templates -O2 | 5 / 5 | 331 / 328 |
+| ARM64 switch-calls -O2 | 42 / 42 | 546 / 546 |
+| ARM64 switch-calls -Oz | 39 / 39 | 450 / 459 |
+| Linux x86-64 loop-for | 9 / 9 | 350 / 346 |
+| SPARC32 sparc32-slots.o | 15 / 15 | 307 / 310 |
+| Darwin ARM64 /bin/ls | 673 / 642 | 3573 / 3548 |
+
+The first six outputs were byte-identical. On /bin/ls, 27 stores now
+use their literal directly. Two detached tails moved into cases. Gotos
+fell from 44 to 42 and numeric x/w register mentions from 442 to 388.
+Printed call counts by name match. One run per build cannot establish
+a speedup or runtime equivalence.
+
+Production TypeScript shrank by 117 lines (356 added, 473 removed).
+Regression tests grew by 160 lines. Anonymous data without exact
+metadata retains its generated name.
