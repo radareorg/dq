@@ -225,6 +225,19 @@ assert(
   ) === "nil",
 );
 const pointer = { name: "*main.Failure", size: 8, kind: GoKind.Pointer };
+for (const size of [4, 8]) {
+  const bits = size * 8;
+  const ptr = goTypeInfo({ ...pointer, size });
+  assert(
+    "target word widths " + bits,
+    ptr.isPointer && ptr.size === bits &&
+      goTypeInfo({ name: "int", size, kind: GoKind.Int }).name ===
+        "int" + bits + "_t" &&
+      goTypeInfo({ name: "uint", size, kind: GoKind.Uint }).name ===
+        "uint" + bits + "_t" &&
+      goTypeInfo({ name: "uintptr", size, kind: GoKind.Uintptr }).size === bits,
+  );
+}
 const typedNil = goAggregate(iface, [
   new ConstExpr(r, 0x20000),
   new ConstExpr(r, 0),

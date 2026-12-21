@@ -4656,3 +4656,10 @@ any other statement. Keep inclusive lower bounds conservative because
 The optimized standalone Swift display overload lost three nested traps.
 Recompiled output passed 12 inputs including both endpoints, a subnormal,
 signed zero, infinities and NaN.
+
+### Go · Respect target widths in type metadata
+
+Use the descriptor byte size for pointers, int, uint and uintptr when
+building analysis types. Checked both four-byte and eight-byte descriptors.
+This change concerns type recovery only. Register layout still depends
+on the target ABI.

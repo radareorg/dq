@@ -118,14 +118,15 @@ export function goRegisterLayout(
 }
 
 export function goTypeInfo(type: GoType): TypeInfo {
+  const bits = type.size * 8;
   if (
     type.name.startsWith("go.shape.") && type.kind >= GoKind.Int &&
     type.kind <= GoKind.Uintptr
   ) {
-    return TypeInfo.integer(type.size * 8, type.kind < GoKind.Uint);
+    return TypeInfo.integer(bits, type.kind < GoKind.Uint);
   }
-  if (type.kind === GoKind.Pointer) return new TypeInfo(type.name, 64, true);
-  return goScalarType(type.name) ?? new TypeInfo(type.name, type.size * 8);
+  if (type.kind === GoKind.Pointer) return new TypeInfo(type.name, bits, true);
+  return goScalarType(type.name, bits) ?? new TypeInfo(type.name, bits);
 }
 
 export function goIsAggregate(type: GoType): boolean {
