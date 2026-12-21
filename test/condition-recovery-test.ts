@@ -5,6 +5,7 @@ import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
   ConditionRecovery,
+  flagInput,
   integerComparison,
 } from "../src/analysis/ConditionRecovery.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
@@ -435,6 +436,21 @@ for (
     branch.fail = 0x2014;
     return branch;
   };
+  const saved = load(0x2000, w8, slotI);
+  const call = new IRInstruction(0x2004, 0x2008, IROpcode.Call);
+  assert(
+    "a call blocks an earlier arithmetic input",
+    !flagInput([saved, call, subs], 2, w8, undefined),
+  );
+  assert(
+    "a different block cannot supply flag operands",
+    !flagInput(
+      [saved, subs],
+      1,
+      w8,
+      new Map([[saved.addr, 1], [subs.addr, 2]]),
+    ),
+  );
   const conditionOf = (branch: IRInstruction) =>
     new ConditionRecovery(
       [

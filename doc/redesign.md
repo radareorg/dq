@@ -4199,3 +4199,10 @@ Remove the 20- and 24-instruction cutoffs and redundant flattened
 return scan when the mapper has block facts. A copied call result
 uses the shared producer lookup. The long-block regression and
 call-result checks passed.
+
+### P1 · Resolve arithmetic inputs once
+
+Branches and selects now share the pre-write load and literal lookup.
+Check the entire local prefix up to a barrier, including alias and
+address writes. Use the same arithmetic reconstruction for subtraction
+and other flag producers. Six focused condition and return suites passed.

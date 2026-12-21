@@ -2,6 +2,7 @@ import {
   localProducers,
   reachingCallIndex,
   registerWriteIndex,
+  writesMemory,
 } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
@@ -27,14 +28,11 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
-  isPlainValue,
   MemoryExpression,
-  memoryReference,
   OpaqueValueExpression,
   operandLiteral,
   operandName,
   RegisterExpression,
-  someIRExpression,
   someRegisterWrite,
   storeFromOperands,
   SystemEffectExpression,
@@ -110,6 +108,7 @@ import { CallSiteFact } from "./CallSiteFact.ts";
 import {
   type BranchConditionFact,
   ConditionRecovery,
+  flagInput,
   floatComparison,
   integerComparison,
   overflowCondition,
@@ -1029,7 +1028,7 @@ export class InstructionMapper {
     if (
       memory &&
       insts.slice(from + 1, until).some((inst) =>
-        this.writesMemory(inst) ||
+        writesMemory(inst) ||
         call && instructionExprs(inst).some((effect) =>
             effect instanceof ConditionalEffectExpression
           )
@@ -1320,17 +1319,6 @@ export class InstructionMapper {
     );
   }
 
-  private writesMemory(inst: IRInstruction): boolean {
-    return !!storeFromOperands(inst) ||
-      instructionExprs(inst).some((effect) =>
-        someIRExpression(
-          effect,
-          (node) =>
-            node instanceof AssignExpression && !!memoryReference(node.dst),
-        )
-      );
-  }
-
   private storedResult(
     result: IRRegister,
     range: AddrRange,
@@ -1550,36 +1538,21 @@ export class InstructionMapper {
     return undefined;
   }
 
-  /**
-   * An operand of a result-keeping subtraction as it was BEFORE the
-   * subtraction overwrote its destination: the one-step reaching definition
-   * when that is a memory load or a constant (`ldr w8, [i]; subs w8, w8, w9`
-   * compares `i`), else the register itself.
-   */
   private preSubtractionOperand(
     op: IROperand,
-    subtraction: IRInstruction,
+    producer: IRInstruction,
   ): ExprNode {
-    const name = operandName(op);
-    const idx = this.registerWrites().position(subtraction);
-    if (name && idx >= 0) {
-      const insts = this.ctx.currentInsts;
-      const def = this.registerWrites().definition(name, idx);
-      if (def?.src instanceof ConstantExpression) {
-        return this.ctx.exprMapper.mapExpr(def.src);
-      }
-      if (def?.src instanceof MemoryExpression && isPlainValue(def.src)) {
-        const { base, index } = def.src.memref;
-        if (
-          !insts.slice(def.idx, idx).some((inst) =>
-            this.writesMemory(inst) ||
-            (base && this.writesRegisterView(inst, base.name)) ||
-            (index && this.writesRegisterView(inst, index.name))
-          )
-        ) return this.ctx.exprMapper.mapExpr(def.src);
-      }
-    }
-    return this.cmpOperandExpr(op, subtraction);
+    const src = op instanceof IRRegister &&
+      flagInput(
+        this.ctx.currentInsts,
+        this.registerWrites().position(producer),
+        op,
+        this.ctx.instructionBlocks,
+        (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
+      );
+    return src
+      ? this.ctx.exprMapper.mapExpr(src)
+      : this.cmpOperandExpr(op, producer);
   }
 
   private cmpOperandExpr(op: IROperand, producer?: IRInstruction): ExprNode {

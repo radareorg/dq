@@ -21,9 +21,12 @@ import {
   IROpcode,
   IRRegister,
   isPlainValue,
+  memoryReference,
   RegisterExpression,
+  someIRExpression,
   someRegisterRead,
   someRegisterWrite,
+  storeFromOperands,
 } from "../ir/IR.ts";
 import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 
@@ -412,4 +415,15 @@ export function reachingCallIndex(
     if (inst.isCall()) return inst.canReplayCall() ? i : -1;
   }
   return -1;
+}
+
+export function writesMemory(inst: IRInstruction): boolean {
+  return !!storeFromOperands(inst) ||
+    instructionExprs(inst).some((effect) =>
+      someIRExpression(
+        effect,
+        (node) =>
+          node instanceof AssignExpression && !!memoryReference(node.dst),
+      )
+    );
 }

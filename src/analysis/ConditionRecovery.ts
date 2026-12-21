@@ -1,3 +1,4 @@
+import { localProducers, writesMemory } from "./RegisterInputs.ts";
 import {
   BinaryExpr,
   CastExpr,
@@ -277,6 +278,47 @@ export function integerComparison(
   return test;
 }
 
+// A flag producer can overwrite its own input. Replay only an intact
+// load or literal from the same straight-line region.
+export function flagInput(
+  insts: IRInstruction[],
+  before: number,
+  reg: IRRegister,
+  blocks: ReadonlyMap<number, number> | undefined,
+  same = sameRegisterWithoutProfile,
+) {
+  if (reg.entry || reg.readAt !== undefined || before < 0) return;
+  for (const i of localProducers(insts, before, blocks)) {
+    const inst = insts[i];
+    if (inst.isCall()) return;
+    if (!someRegisterWrite(inst, (name) => same(name, reg.name))) continue;
+    const def = inst.expr;
+    if (
+      instructionExprs(inst).length !== 1 ||
+      !(def instanceof AssignExpression) ||
+      !(def.dst instanceof RegisterExpression) ||
+      def.dst.register.name !== reg.name ||
+      def.dst.register.size !== reg.size
+    ) return;
+    const value = def.src;
+    if (value instanceof ConstantExpression) return value;
+    if (!(value instanceof MemoryExpression) || !isPlainValue(value)) return;
+    const { base, index } = value.memref;
+    for (let j = i; j < before; j++) {
+      if (
+        writesMemory(insts[j]) ||
+        someRegisterWrite(
+          insts[j],
+          (name) =>
+            !!(base && same(name, base.name) ||
+              index && same(name, index.name)),
+        )
+      ) return;
+    }
+    return value;
+  }
+}
+
 export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
@@ -294,55 +336,22 @@ export class ConditionRecovery {
         branch.expr instanceof ConditionalEffectExpression
       ? branch.expr.condition
       : branch.branchPredicate;
-    if (predicate) {
-      return {
-        branch,
-        branchIdx,
-        cmp: branch,
-        cmpIdx: branchIdx,
-        condition: new BinaryExpr(
-          [branch.addr, branch.endAddr],
-          BinaryOperator.Ne,
-          this.mapOperandFn(predicate),
-          new ConstExpr([branch.addr, branch.endAddr], 0),
-        ),
-        trueTarget: this.branchTarget(branch),
-        falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
-      };
-    }
-
-    const sourceCondition = branch.sourceCondition;
-    if (sourceCondition instanceof BinaryExpr) {
-      return {
-        branch,
-        branchIdx,
-        cmp: branch,
-        cmpIdx: branchIdx,
-        condition: sourceCondition,
-        trueTarget: this.branchTarget(branch),
-        falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
-      };
-    }
-
-    const directCondition = this.directBranchCondition(branch);
-    if (directCondition) {
-      return {
-        branch,
-        branchIdx,
-        cmp: branch,
-        cmpIdx: branchIdx,
-        condition: directCondition,
-        trueTarget: this.branchTarget(branch),
-        falseTarget: this.fallthroughTarget(branch, this.insts[branchIdx + 1]),
-      };
-    }
-
-    const cmp = this.nearestCompareBefore(branchIdx);
-    if (!cmp) return undefined;
-
-    const condition = this.conditionFromConsumer(branch, cmp.inst);
-    if (!condition) return undefined;
-
+    const direct = predicate
+      ? new BinaryExpr(
+        [branch.addr, branch.endAddr],
+        BinaryOperator.Ne,
+        this.mapOperandFn(predicate),
+        new ConstExpr([branch.addr, branch.endAddr], 0),
+      )
+      : branch.sourceCondition instanceof BinaryExpr
+      ? branch.sourceCondition
+      : this.directBranchCondition(branch);
+    const cmp = direct
+      ? { inst: branch, idx: branchIdx }
+      : this.nearestCompareBefore(branchIdx);
+    if (!cmp) return;
+    const condition = direct ?? this.conditionFromConsumer(branch, cmp.inst);
+    if (!condition) return;
     return {
       branch,
       branchIdx,
@@ -450,17 +459,6 @@ export class ConditionRecovery {
       return test;
     }
 
-    const aluResult = this.aluFlagExpression(cmp);
-    if (aluResult) {
-      return new BinaryExpr(range, op, aluResult, new ConstExpr(range, 0));
-    }
-
-    // A flag-setting subtraction that writes a real register (`subs Rd,Rn,Rm`,
-    // as opposed to `cmp` = `subs wzr,...`) overwrites Rd — often an operand
-    // (`subs w8,w8,w9`) — with the difference. Comparing the raw register then
-    // reads the difference (`(i-count) < count`) instead of the original
-    // operand. Resolve each side to its pre-subtraction reaching definition so
-    // the condition compares the original values (`i < count`).
     // For an adjacent branch testing Z, the written difference itself
     // is live. Looking backwards for the old counter could cross a back
     // edge and substitute its preheader initializer on every iteration.
@@ -483,9 +481,12 @@ export class ConditionRecovery {
         new ConstExpr(range, 0),
       );
     }
-    const subOperands = this.resolvedSubtractionOperands(cmp);
-    if (subOperands) {
-      const result = new BinaryExpr(range, op, subOperands[0], subOperands[1]);
+    const alu = this.flagArithmetic(cmp);
+    if (alu) {
+      if (alu.op !== BinaryOperator.Sub) {
+        return new BinaryExpr(range, op, alu, new ConstExpr(range, 0));
+      }
+      const result = new BinaryExpr(range, op, alu.left, alu.right);
       if (
         cmp.expr instanceof AssignExpression &&
         cmp.expr.dst instanceof RegisterExpression &&
@@ -552,97 +553,41 @@ export class ConditionRecovery {
     return new BinaryExpr(range, op, left, right);
   }
 
-  /**
-   * Pre-subtraction operand expressions for a `subs Rd,Rn,Rm` flag setter that
-   * writes a real register. `undefined` for `cmp` (dst discarded, operands are
-   * safe) and non-subtraction flag setters.
-   */
-  private resolvedSubtractionOperands(
-    cmp: IRInstruction,
-  ): [ExprNode, ExprNode] | undefined {
-    if (cmp.opcode === IROpcode.Cmp) return undefined;
-    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
-      return undefined;
-    }
-    const src = cmp.expr.src;
-    if (!(src instanceof BinaryOpExpression) || src.op !== BinaryOperator.Sub) {
-      return undefined;
-    }
-    const cmpIdx = this.insts.indexOf(cmp);
-    const left = this.resolvedSideExpr(src.left, cmpIdx);
-    const right = this.resolvedSideExpr(src.right, cmpIdx);
-    if (!left || !right) return undefined;
-    return [left, right];
-  }
-
-  /**
-   * Flag-setting ALU ops that are not subtractions (arm64 ands/adds/orrs,
-   * x86 and/or/test) compare their RESULT against zero. Rebuild that
-   * result from the source expression, resolving register reads one step
-   * through their reaching assignment so `mov eax, [var]; and eax, 1; je`
-   * renders as ((var & 1) == 0) instead of leaking the register.
-   */
-  private aluFlagExpression(cmp: IRInstruction): ExprNode | undefined {
-    if (cmp.opcode === IROpcode.Cmp) return undefined;
-    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
-      return undefined;
-    }
-    const src = cmp.expr.src;
+  private flagArithmetic(cmp: IRInstruction) {
     if (
-      !(src instanceof BinaryOpExpression) || src.op === BinaryOperator.Sub
-    ) {
-      return undefined;
-    }
-    const cmpIdx = this.insts.indexOf(cmp);
-    const left = this.resolvedSideExpr(src.left, cmpIdx);
-    const right = this.resolvedSideExpr(src.right, cmpIdx);
-    if (!left || !right) return undefined;
-    return new BinaryExpr(
-      [cmp.addr, cmp.endAddr],
-      src.op as BinaryOperator,
-      left,
-      right,
-    );
-  }
-
-  private resolvedSideExpr(
-    side: unknown,
-    cmpIdx: number,
-  ): ExprNode | undefined {
-    if (side instanceof ConstantExpression) {
-      return this.mapOperandFn(side.constant);
-    }
-    if (!(side instanceof RegisterExpression)) return undefined;
-    const reg = side.register;
-    // One-step reaching definition: a memory load or constant substitutes
-    // for the register name.
-    for (let j = cmpIdx - 1; j >= Math.max(0, cmpIdx - 8); j--) {
-      const inst = this.insts[j];
-      if (!(inst?.expr instanceof AssignExpression)) continue;
-      const dst = inst.expr.dst;
-      if (
-        !(dst instanceof RegisterExpression) ||
-        dst.register.name !== reg.name
-      ) {
-        continue;
+      cmp.opcode === IROpcode.Cmp || !cmp.setsFlags ||
+      !(cmp.expr instanceof AssignExpression) ||
+      !(cmp.expr.src instanceof BinaryOpExpression)
+    ) return;
+    const idx = this.insts.indexOf(cmp);
+    const resolve = (side: IRExpression) => {
+      if (side instanceof ConstantExpression) {
+        return this.mapOperandFn(side.constant);
       }
-      const value = inst.expr.src;
-      if (value instanceof MemoryExpression) {
-        // ldr w9, [x9, 12] destroys the pointer in x9. Replaying that
-        // address at the comparison would dereference the load result.
-        const { base, index } = value.memref;
-        if (
-          (base && this.sameRegister(base.name, reg.name)) ||
-          (index && this.sameRegister(index.name, reg.name))
-        ) break;
-        return this.mapOperandFn(value.memref);
-      }
-      if (value instanceof ConstantExpression) {
-        return this.mapOperandFn(value.constant);
-      }
-      break;
+      if (!(side instanceof RegisterExpression)) return;
+      const src = flagInput(
+        this.insts,
+        idx,
+        side.register,
+        this.blocks,
+        this.sameRegister,
+      );
+      return this.mapOperandFn(
+        src instanceof MemoryExpression
+          ? src.memref
+          : src?.constant ?? side.register,
+      );
+    };
+    const src = cmp.expr.src;
+    const left = resolve(src.left), right = resolve(src.right);
+    if (left && right) {
+      return new BinaryExpr(
+        [cmp.addr, cmp.endAddr],
+        src.op as BinaryOperator,
+        left,
+        right,
+      );
     }
-    return this.mapOperandFn(reg);
   }
 
   /** Work backwards from the consumer. When skipped flags satisfy the
