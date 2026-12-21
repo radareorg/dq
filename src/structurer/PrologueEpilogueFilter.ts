@@ -32,6 +32,7 @@ import {
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
+  localFacts,
   machineReads,
   replaceVariableReads,
   rewriteExpressions,
@@ -1661,56 +1662,28 @@ export class PrologueEpilogueFilter {
     isSlotName: (name: string) => boolean,
   ): void {
     if (this.preserveMachineState) return;
-    const written = new Set<string>();
+    const { assigned, addressTaken, declarations } = localFacts(stmts);
     forEachStatementList(stmts, (list) => {
-      for (const stmt of list) {
-        if (stmt.kind === AstKind.Assignment) {
-          const name = this.assignmentTargetName(stmt as AssignmentNode);
-          if (name) written.add(name);
-        } else if (stmt.kind === AstKind.VariableDecl) {
-          const decl = stmt as VariableDeclNode;
-          if (decl.initializer) written.add(decl.name);
-        }
-      }
-    });
-
-    forEachStatementList(stmts, (list) => {
+      let epilogue = false;
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        if (stmt.kind !== AstKind.Assignment) continue;
-        // A load in the middle of a loop/body is an ordinary use of a local,
-        // even when the local is populated indirectly (for example through
-        // `sscanf(&local, ...)`). Only consider the trailing assignment run
-        // immediately before a return as an epilogue restore; statements
-        // laid out after that return belong to other paths.
-        const ret = list.findIndex((candidate, idx) =>
-          idx > i && candidate.kind === AstKind.Return
-        );
-        if (
-          ret < 0 ||
-          list.slice(i + 1, ret).some((candidate) =>
-            candidate.kind !== AstKind.Assignment
-          )
-        ) {
+        if (!(stmt instanceof AssignmentNode)) {
+          epilogue = stmt instanceof ReturnNode;
           continue;
         }
-        const assignment = stmt as AssignmentNode;
-        const target = this.assignmentTargetName(assignment);
+        if (!epilogue) continue;
+        const target = this.assignmentTargetName(stmt);
         if (!target || !this.arch.isRegister(target)) continue;
-        // `pop rbx` lifts to a load from the stack top; before a return it
-        // restores a callee-saved register the caller owns.
+        const src = stmt.value;
+        // An escaped slot can have been filled through a pointer.
         if (
-          assignment.value instanceof MemExpr &&
-          this.isStackTopAddress(assignment.value.expr) &&
-          this.arch.isPreservedAcrossCalls(target)
-        ) {
-          list.splice(i, 1);
-          continue;
-        }
-        if (!(assignment.value instanceof VarRefExpr)) continue;
-        const source = assignment.value.name;
-        if (!isSlotName(source) || written.has(source)) continue;
-        list.splice(i, 1);
+          src instanceof VarRefExpr && isSlotName(src.name) &&
+            !assigned.has(src.name) && !addressTaken.has(src.name) &&
+            !declarations.get(src.name)?.initializer ||
+          src instanceof MemExpr && !src.hardwareRegister &&
+            this.isStackTopAddress(src.expr) &&
+            this.arch.isPreservedAcrossCalls(target)
+        ) list.splice(i, 1);
       }
     });
   }

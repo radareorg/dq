@@ -417,7 +417,7 @@ export function storeAddressExpression(target: ExprNode): ExprNode | undefined {
 
 /** Local names needed by declaration, alias and mutability policies.
  * Initializers establish storage. Only subsequent writes require mutability. */
-export function localFacts(body: AstNode) {
+export function localFacts(body: AstNode | readonly AstNode[]) {
   const declarations = new Map<string, VariableDeclNode>();
   const referenced = new Set<string>(),
     assigned = new Set<string>(),

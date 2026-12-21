@@ -3802,3 +3802,10 @@ Count result and copy uses with the same alias scan. The shared machine
 read traversal now supports statement scope, including selectors and
 case guards without revisiting their bodies. Reuse direct writes for
 hoisted initializer cleanup.
+
+### P0 · Retain loads of escaped locals at return
+
+Use shared local facts and one backwards traversal of each list to
+identify return tails. Keep slots whose address escaped, such as a parsed
+value filled through an output parameter. Avoid a separate search and
+slice from every assignment to its following return.

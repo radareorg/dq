@@ -1231,6 +1231,27 @@ const localLoad = new AssignmentNode(
   new VarRefExpr([0, 0], "eax"),
   new VarRefExpr([0, 0], "parsed"),
 );
+{
+  const r: [number, number] = [3, 4];
+  const body = [
+    new ExprStmtNode(
+      r,
+      new CallExpr(r, "read_value", [
+        new UnaryExpr(r, UnaryOperator.AddressOf, new VarRefExpr(r, "parsed")),
+      ]),
+    ),
+    localLoad,
+    new ReturnNode(r, new VarRefExpr(r, "eax")),
+  ];
+  new PrologueEpilogueFilter(x86Arch).removeUnpairedSlotRestores(
+    body,
+    (name) => name === "parsed",
+  );
+  assert(
+    "an output parameter loaded before return is not a restore",
+    body.includes(localLoad),
+  );
+}
 const localLoadLoop = new LoopNode(
   [3, 8],
   LoopType.For,
