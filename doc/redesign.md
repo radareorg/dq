@@ -3861,3 +3861,11 @@ After label placement, move a closed region after a non-fallthrough
 switch back inside its infinite loop. Require an edge from the dispatch,
 no outside entries and an exact back edge. Retain the shared statements
 once. Six /bin/ls jumps to the header become continues or fallthrough.
+
+### P1 · Name type-linked globals from exact symbols
+
+Resolve a type link at its base and at field offsets through the same
+object. Accept identifier names from exact flags or loader symbols.
+Keep generated names when only a containing section is available.
+Storage and global expression tests cover a named object and its
+anonymous neighbor.

@@ -4327,10 +4327,11 @@ export class Radare2Client implements Radare2Interface {
     const object = ranges[lo - 1];
     if (!object || addr - object.addr >= object.size) return;
     if (!object.name) {
-      const flag = this.getFlagAt(object.addr);
-      object.name = flag && (flag.addr ?? object.addr) === object.addr &&
-          /^[A-Za-z_]\w*$/.test(flag.name)
-        ? flag.name
+      // A type link has storage but no name. Only an exact flag or loader
+      // symbol can supply it. Preserve the generated name for section gaps.
+      const name = this.flagNameAt(object.addr)?.replace(/^(?:obj|sym)\./, "");
+      object.name = name && /^[A-Za-z_]\w*$/.test(name)
+        ? name
         : "global_" + object.addr.toString(16);
     }
     return object;

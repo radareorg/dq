@@ -315,31 +315,30 @@ export class ExprMapper {
           ) {
             const selector = this.ctx.r2?.getObjCSelectorAt?.(addr);
             if (selector) return new ConstExpr(range, selector);
-            const global = this.ctx.r2?.getGlobalAt?.(addr);
-            if (!global) {
-              const object = this.ctx.r2?.getGlobalContaining?.(addr);
-              if (
-                object && addr > object.addr &&
-                this.isCleanSymbolName(object.name)
-              ) {
-                const field = this.globalMember(
-                  object,
+            const object = this.ctx.r2?.getGlobalContaining?.(addr) ??
+              this.ctx.r2?.getGlobalAt?.(addr);
+            const global = object?.addr === addr ? object : undefined;
+            if (
+              object && addr > object.addr &&
+              this.isCleanSymbolName(object.name)
+            ) {
+              const field = this.globalMember(
+                object,
+                range,
+                addr - object.addr,
+              );
+              if (field) {
+                const ref = new UnaryExpr(
                   range,
-                  addr - object.addr,
+                  UnaryOperator.AddressOf,
+                  field,
                 );
-                if (field) {
-                  const ref = new UnaryExpr(
-                    range,
-                    UnaryOperator.AddressOf,
-                    field,
-                  );
-                  ref.address = {
-                    bits: expr.constant.size || 64,
-                    unit: "bytes",
-                    absolute: addr,
-                  };
-                  return ref;
-                }
+                ref.address = {
+                  bits: expr.constant.size || 64,
+                  unit: "bytes",
+                  absolute: addr,
+                };
+                return ref;
               }
             }
             const nameAt = global?.name ?? this.ctx.r2?.getNameAt?.(addr);

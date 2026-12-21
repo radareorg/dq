@@ -44,8 +44,13 @@ const rows: Record<string, unknown> = {
     },
   ],
   tlj: {
-    types: [{ "0x100": "int" }, { "0x300": "Point" }, { "bad": "Point" }],
+    types: [{ "0x100": "int" }, { "0x300": "Point" }, { "0x30000": "Point" }, {
+      "0x30010": "Point",
+    }, { "bad": "Point" }],
   },
+  "fdj @ 0x30000": { name: "section.1.data", addr: 0x2ffff },
+  "isj": [{ name: "origin", flagname: "obj.origin", vaddr: 0x30000 }],
+  "fdj @ 0x30010": { name: "obj.origin", addr: 0x30000 },
   "fdj @ 0x300": { name: "linked" },
   tj: { types: [{ type: "int", size: 32 }, { type: "char", size: 8 }] },
   tsj: [{
@@ -102,6 +107,13 @@ function load(addr: number, bits = 32) {
 assert(
   load(256).toString() === "point.x" && load(260).toString() === "point.y",
   "avg overrides tl, including first field",
+);
+assert(
+  mapper.mapExpr(new ConstantExpression(new IRConstant(0x30000, 64)))
+        .toString() === "(&origin)" &&
+    load(0x30004).toString() === "origin.y" &&
+    load(0x30014).toString() === "global_30010.y",
+  "linked objects use an exact symbol consistently, never a covering name",
 );
 assert(load(772).toString() === "linked.y", "type link without avg");
 assert(
