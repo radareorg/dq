@@ -5127,3 +5127,10 @@ UnityFramework. Set IL2CPP_BINARY to the binary beside its metadata and
 R2UNITY_PLUGIN to the core plugin for `make -C test il2cpp-binary`.
 The separate CIL test checks that a false boolean guard skips a null
 receiver and that the true arm reads the field.
+
+### P0 · Partial graphs at joins
+
+An incoming edge from outside the analyzed graph contributes unknown
+memory and register values. Only pending predecessors inside the graph
+can wait for a later iteration. A partial diamond regression covers this
+distinction.

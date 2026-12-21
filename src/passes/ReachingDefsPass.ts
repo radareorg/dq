@@ -314,6 +314,7 @@ export class ReachingDefsPass {
     const inMap = new Map<number, State>();
     const outMap = new Map<number, State>();
     const dependents = new Map<number, number[]>();
+    const opaque: Definitions = new Map([[OPAQUE_CLOBBER_KEY, null]]);
     const empty: State = { regs: new Map(), mem: new Map() };
 
     for (const bb of blocks) {
@@ -343,21 +344,20 @@ export class ReachingDefsPass {
       for (const address of batch) {
         dirty.delete(address);
         const bb = fn.basicBlocks.get(address)!;
-        // predecessors' OUTs merged form IN
-        const preds = Array.from(bb.predecessors)
-          .map((p) => p.addr)
-          .filter((paddr) => processed.has(paddr));
         const predMapsRegs: Definitions[] = [];
         const predMapsMem: Memory[] = [];
+        for (const pred of bb.predecessors) {
+          // A predecessor outside this graph will never publish an OUT.
+          // Unlike a pending backedge, it can invalidate every incoming fact.
+          const state = outMap.get(pred.addr);
+          if (state && !processed.has(pred.addr)) continue;
+          predMapsRegs.push(state?.regs ?? opaque);
+          predMapsMem.push(state?.mem ?? empty.mem);
+        }
         // The initial invocation also reaches entry, independently of backedges.
-        if (preds.length === 0 || bb.addr === fn.addr) {
+        if (!predMapsRegs.length || bb.addr === fn.addr) {
           predMapsRegs.push(empty.regs);
           predMapsMem.push(empty.mem);
-        }
-        for (const paddr of preds) {
-          const om = outMap.get(paddr)!;
-          predMapsRegs.push(om.regs);
-          predMapsMem.push(om.mem);
         }
         const inRegs = mergeMaps(
           predMapsRegs,

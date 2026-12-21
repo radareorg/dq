@@ -1253,3 +1253,20 @@ for (const pure of [false, true]) {
     state.regs.get("x21") === null,
   );
 }
+
+{
+  const fn = new IRFunction("partial_graph", 0xf000);
+  const entry = fn.createBlock(fn.addr);
+  const join = fn.createBlock(0xf010);
+  entry.addSuccessor(join);
+  new IRFunction("external", 0xf020).createBlock(0xf020).addSuccessor(join);
+  entry.instructions.push(write(entry.addr, "x1", constant(9)));
+  join.instructions.push(
+    new IRInstruction(join.addr, join.addr + 4, IROpcode.Ret),
+  );
+  const state = new ReachingDefsPass(nativeArch).analyze(fn).get(join.addr)!;
+  assert(
+    "an unavailable arm cannot agree with a known constant",
+    state.regs.get("x1") === null,
+  );
+}
