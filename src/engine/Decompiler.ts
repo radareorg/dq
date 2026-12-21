@@ -65,6 +65,7 @@ import { recoverJvmStack } from "../analysis/JvmStackRecovery.ts";
 import { CilStackRecovery } from "../analysis/CilStackRecovery.ts";
 import {
   recoverCPlusPlusRuntimeSemantics,
+  recoverOutlinedExceptions,
   splitCatchSelectorDispatch,
 } from "../semantics/CPlusPlus.ts";
 import type { IRFunction } from "../ir/IR.ts";
@@ -129,6 +130,7 @@ function transformFunction(
   }
 
   const arch = functionArchitecture(irFn, r2Client);
+  if (lang === "cpp") recoverOutlinedExceptions(irFn, r2Client);
   for (const name of options.passes) {
     const key = name.toLowerCase();
     const create = Object.prototype.hasOwnProperty.call(PASSES, key)
@@ -232,7 +234,12 @@ function transformFunction(
     (addr !== undefined ? r2Client.getCPlusPlusFunctionAt(addr) : undefined) ??
       r2Client.findCPlusPlusFunction(name);
   if (lang === "cpp") {
-    recoverCPlusPlusRuntimeSemantics(astFn.body, cPlusPlusResolver, irFn);
+    recoverCPlusPlusRuntimeSemantics(
+      astFn.body,
+      cPlusPlusResolver,
+      irFn,
+      diagnostics,
+    );
     splitCatchSelectorDispatch(astFn.body);
   }
   if (r2Client.isDartSnapshot()) {

@@ -533,40 +533,41 @@ if (languages.includes("cpp")) {
         driver: ["-include", `${sources}/catches.hpp`, driver],
       });
 
-      // Keep the allocation and typeinfo in the throwing function. Clang
-      // otherwise shares anonymous outlined helpers across these examples.
-      const throws = `${out}/cpp-throws${opt}-original`;
-      const check = `${sources}/throws-main.cpp`;
-      await run(cxx, [
-        "-std=c++17",
-        opt,
-        "-g",
-        "-mno-outline",
-        `${sources}/throws.cpp`,
-        check,
-        "-o",
-        throws,
-      ]);
-      await roundtrip(
-        "cpp-throws" + opt,
-        throws,
-        await nativeRuns(throws, [[]]),
-        {
-          language: "cpp",
-          targets: await addresses(throws, [
-            "_Z9raise_intv",
-            "_Z12raise_doublev",
-            "_Z11raise_floatv",
-            "_Z10raise_charv",
-            "_Z10raise_boolv",
-            "_Z9raise_ullv",
-            "_Z12raise_customi",
-            "_Z11raise_logicv",
-            "_Z11raise_rangev",
-          ]),
-          driver: ["-include", "stdexcept", check],
-        },
-      );
+      for (const outline of opt === "-O2" ? [false, true] : [false]) {
+        const suite = "cpp-throws" + opt + (outline ? "-outlined" : "");
+        const throws = `${out}/${suite}-original`;
+        const check = `${sources}/throws-main.cpp`;
+        await run(cxx, [
+          "-std=c++17",
+          opt,
+          "-g",
+          ...outline ? [] : ["-mno-outline"],
+          `${sources}/throws.cpp`,
+          check,
+          "-o",
+          throws,
+        ]);
+        await roundtrip(
+          suite,
+          throws,
+          await nativeRuns(throws, [[]]),
+          {
+            language: "cpp",
+            targets: await addresses(throws, [
+              "_Z9raise_intv",
+              "_Z12raise_doublev",
+              "_Z11raise_floatv",
+              "_Z10raise_charv",
+              "_Z10raise_boolv",
+              "_Z9raise_ullv",
+              "_Z12raise_customi",
+              "_Z11raise_logicv",
+              "_Z11raise_rangev",
+            ]),
+            driver: ["-include", "stdexcept", check],
+          },
+        );
+      }
     }
     const original = `${out}/cpp-streams-original`;
     const driver = `${sources}/streams-main.cpp`;

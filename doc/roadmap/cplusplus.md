@@ -1,19 +1,13 @@
 # C++ decompilation roadmap
 
-**Start with optimized throws.** A function that always throws can currently
-appear to return. Fixing that also gives catch and cleanup recovery the right
-control flow. The [C++ guide](../cplusplus.md) covers what works today and how
-to run the existing tests. The items below are proposed work in priority order.
+See the [C++ guide](../cplusplus.md) for existing tests. The next priority is object lifetimes through exceptions.
 
 ## 1. Recover throws across compiler-generated helpers
 
-With Apple Clang 21 on Darwin ARM64 at `-O2`, the
-[throw sample](../../test/bin/roundtrip/throws.cpp) reproduced a gap that the
-current round-trip test avoids with `-mno-outline`. In `raise_double`, `pdq`
-shows a store of `4615063718147915776`, a call to `OUTLINED_FUNCTION_0()` and a
-return. The helper clears `x2` and branches to `__cxa_throw`. The caller
-supplies the object in `x0` and the type information in `x1`. Together they
-describe `throw 3.5`.
+The [throw sample](../../test/bin/roundtrip/throws.cpp) exercises Clang
+ARM64 helpers that set one immediate and branch directly to the Itanium
+runtime. Resolve these before argument recovery so the typeinfo survives.
+The optimized raise_double now emits `throw 3.5`.
 
 To reproduce from the repository root on Darwin ARM64, run
 
@@ -26,21 +20,10 @@ r2 -NN -e bin.relocs.apply=true -i r2dq.r2.js \
   -qc 'aaa;pdqe.lang=cpp;pdq dbg.raise_double__' "$out/throws"
 ```
 
-- [ ] Add a normal `-O2` build beside the existing one in the
-      [round-trip runner](../../test/scripts/check-roundtrip.ts). Check the
-      actual helper instructions since its name and number vary by build.
-- [ ] Track which arguments the helper forwards or sets, its side effects and
-      whether it returns. Cover the separate allocation helper used by
-      `raise_float`. Keep calls visible if the helper has unexplained effects.
-- [ ] Replace the
-      [unresolved throw fallback](../../src/codegen/CPlusPlusCodeGenerator.ts)
-      that emits `throw 0`. Preserve the runtime call and report the missing
-      evidence when the object or type cannot be recovered.
-
-**Done when** the [driver](../../test/bin/roundtrip/throws-main.cpp) catches the
-same types, values and messages in both builds. A negative test should change
-the helper to overwrite the type argument and verify that r2dq withdraws the
-inferred type.
+The [round-trip runner](../../test/scripts/check-roundtrip.ts) includes
+both normal and non-outlined optimized builds. The IR test rejects a helper
+overwriting the type argument. Missing type evidence keeps the runtime call
+with a diagnostic. More complex helper bodies remain explicit.
 
 ## 2. Preserve object lifetimes through exceptions
 

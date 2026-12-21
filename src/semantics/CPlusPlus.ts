@@ -17,6 +17,7 @@ import {
   LabelNode,
   LoopNode,
   MemExpr,
+  ReturnNode,
   SwitchNode,
   ThrowNode,
   TryNode,
@@ -33,8 +34,12 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
   type IRFunction,
   type IRInstruction,
+  IROpcode,
+  IRRegister,
   RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
@@ -50,6 +55,61 @@ import {
 } from "./CPlusPlusCatch.ts";
 import type { CPlusPlusFunctionFact } from "./CPlusPlusTypes.ts";
 
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
+
+/** Clang can outline a constant ABI argument and a direct runtime tail branch.
+ * Resolve both before argument recovery drops the caller's typeinfo setup. */
+export function recoverOutlinedExceptions(
+  ir: IRFunction,
+  r2: Pick<Radare2Interface, "getOpsAt" | "getNameAt">,
+) {
+  for (const block of ir.basicBlocks.values()) {
+    for (const call of block.instructions) {
+      const addr = call.callTargetAddr;
+      if (
+        call.opcode !== IROpcode.Call || !addr || call.conditionalCall ||
+        !/^OUTLINED_FUNCTION_\d+$/.test(
+          normalizedRuntimeName(call.callTarget ?? ""),
+        )
+      ) {
+        continue;
+      }
+      const [setup, tail] = r2.getOpsAt?.(addr, 2) ?? [];
+      if (
+        setup?.addr !== addr || setup.size !== 4 || tail?.addr !== addr + 4 ||
+        tail.size !== 4 || tail.mnemonic !== "b" || tail.type !== "jmp" ||
+        !tail.jump
+      ) continue;
+      const operands = setup.opex?.operands;
+      if (
+        setup.mnemonic !== "mov" || operands?.length !== 2 ||
+        operands[0].type !== "reg" || operands[1].type !== "imm"
+      ) continue;
+      const reg = operands[0].value, value = operands[1].value;
+      const target = r2.getNameAt?.(tail.jump);
+      if (!target) continue;
+      const name = normalizedRuntimeName(target);
+      const constant = (n: number) =>
+        new ConstantExpression(new IRConstant(n, 64));
+      if (name === "cxa_throw" && reg === "x2" && value === 0) {
+        call.explicitCallArgs = [
+          new RegisterExpression(new IRRegister("x0", 64)),
+          new RegisterExpression(new IRRegister("x1", 64)),
+          constant(0),
+        ];
+      } else if (
+        name === "cxa_allocate_exception" && reg === "w0" &&
+        typeof value === "number" && Number.isSafeInteger(value) && value > 0
+      ) {
+        call.explicitCallArgs = [constant(value)];
+      } else continue;
+      call.callTarget = target;
+      call.callTargetAddr = tail.jump;
+      call.callSummary = undefined;
+    }
+  }
+}
+
 export type CPlusPlusFunctionResolver = (
   addr: number | undefined,
   name: string,
@@ -63,6 +123,7 @@ export function recoverCPlusPlusRuntimeSemantics(
   body: BlockNode,
   resolve: CPlusPlusFunctionResolver,
   ir?: IRFunction,
+  diagnostics?: string[],
 ): void {
   if (
     ir?.exceptionHandlers?.length && recoverCPlusPlusCatch(body, ir, resolve)
@@ -179,10 +240,14 @@ export function recoverCPlusPlusRuntimeSemantics(
           // Statements consumed before the throw shift its position left.
           index -= removedBefore;
         } else {
-          statements[index] = new ThrowNode(
-            statement.addrRange,
-            new VarRefExpr(statement.addrRange, "__unresolved_exception"),
+          diagnostics?.push(
+            "unresolved C++ exception object or type at 0x" +
+              statement.addrRange[0].toString(16),
           );
+        }
+        const next = statements[index + 1];
+        if (next instanceof ReturnNode && !next.expr) {
+          statements.splice(index + 1, 1);
         }
       } else if (
         runtime === "cxa_rethrow" || runtime === "cxa_resume"
@@ -550,14 +615,13 @@ function foldScalarThrow(
   if (!store || !storeValue || !sawAllocation) return false;
   if (containsCall(storeValue)) return false;
 
-  const thrown = type
-    ? typedScalar(
-      storeValue,
-      type,
-      store.list[store.index] as AssignmentNode,
-      before,
-    )
-    : storeValue;
+  if (!type) return false;
+  const thrown = typedScalar(
+    storeValue,
+    type,
+    store.list[store.index] as AssignmentNode,
+    before,
+  );
   if (!thrown) return false;
   const replacement = new ThrowNode(
     [store.list[store.index].addrRange[0], throwStatement.addrRange[1]],

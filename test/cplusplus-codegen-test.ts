@@ -620,6 +620,14 @@ assert(
     recoverCPlusPlusRuntimeSemantics(body, resolve);
     return body.statements;
   }
+  const unknown = scalar("x1");
+  assert(
+    "unresolved exceptions keep the runtime call",
+    unknown.length === 3 &&
+      unknown[2] instanceof ExprStmtNode &&
+      unknown[2].expr instanceof CallExpr &&
+      unknown[2].expr.func === "__cxa_throw",
+  );
   const bool = scalar("reloc._ZTIb");
   assert(
     "the exception type determines the scalar conversion",

@@ -172,3 +172,33 @@ assert(
 );
 
 console.log("cplusplus-ir: all assertions passed");
+
+import { recoverOutlinedExceptions } from "../src/semantics/CPlusPlus.ts";
+
+for (const reg of ["x2", "x1"]) {
+  const fn = new IRFunction("example", 16, new TypeInfo("void", 0));
+  const call = new IRInstruction(16, 20, IROpcode.Call, []);
+  call.callTarget = "sym._OUTLINED_FUNCTION_7";
+  call.callTargetAddr = 32;
+  fn.createBlock(16).addInstruction(call);
+  recoverOutlinedExceptions(fn, {
+    getOpsAt: () => [
+      {
+        addr: 32,
+        size: 4,
+        mnemonic: "mov",
+        opex: {
+          operands: [{ type: "reg", value: reg }, { type: "imm", value: 0 }],
+        },
+      },
+      { addr: 36, size: 4, mnemonic: "b", type: "jmp", jump: 80 },
+    ],
+    getNameAt: () => "sym.imp.__cxa_throw",
+  });
+  assert(
+    "only forward a helper preserving the type argument " + reg,
+    reg === "x2"
+      ? call.callTargetAddr === 80 && call.explicitCallArgs?.length === 3
+      : call.callTargetAddr === 32 && !call.explicitCallArgs,
+  );
+}

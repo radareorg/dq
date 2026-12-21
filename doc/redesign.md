@@ -4530,3 +4530,10 @@ lines and numeric W/X references from 328 to 309. The call histogram,
 took 4.74 and 4.80 seconds, insufficient for a speed claim. Production
 code grew by 115 lines overall, mainly for pointer naming. The size
 and output reduction goals remain open.
+
+### C++ · Preserve exception arguments across outlined helpers
+
+Resolve the ARM64 immediate and direct tail jump before argument recovery.
+Keep unknown helpers intact and report incomplete scalar throws instead of
+inventing an exception value. Recompiled all nine functions from the existing
+optimized throw binary and passed the original type, value and message driver.
