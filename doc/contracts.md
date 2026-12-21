@@ -74,6 +74,22 @@ After `make cfabric`, include the full CFabric plugin on macOS with
 `make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
 Use the corresponding `.so` path on Linux.
 
+## Measure verification coverage
+
+Run `make test-verify-ls` from the repository root with a solver-enabled
+`radius2` on PATH. It builds the local plugin, analyzes `/bin/ls` with
+`aaa` and runs `pdqvi` and `pdqvd` at each function entry. Open
+`build/ls-verification.tsv` for the function names, addresses, scopes and
+command output. The target reports imports separately and counts one result
+per command per function, including functions with several obligations.
+It fails on a refutation, missing output, a changed function inventory or
+a solver launch failure. Inconclusive results are reported as coverage gaps.
+
+Read the scope before counting proofs. A `prologue`, `early` or `callSetup`
+result covers part of the function. A `wrapper` assumes a normal ABI return.
+A `flow` can include branches with destination-only checks. None of these
+scopes certifies behavior inside an external callee.
+
 ## Check saved arguments in main
 
 On the tested macOS arm64 build, `main` has no single return expression.
@@ -163,6 +179,60 @@ value, even at repeated addresses. A counterexample may therefore require
 changing memory between reads. It covers neither address validity nor the
 behavior of the called function. Stores and unmodeled instructions prevent
 this proof. A shorter scoped check may still succeed.
+
+## Verify conditional dispatch
+
+On the tested macOS arm64 build, the function at `0x100002528` chooses
+one of three external destinations. Run
+
+```sh
+r2 -q -c 'aaa;s 0x100002528;pdq;pdqvi;pdqvd' /bin/ls
+```
+
+The first two 32-bit loads supply `m0` and `m1`. When either is nonzero
+the dispatcher branches immediately. Only the other path reads `m2`.
+The next step in a `flow` can therefore be a guarded transfer such as
+
+```json
+{"when":"(m0 | m1) != 0","tail":{"target":"0x100003e98","args":["x0"]}}
+```
+
+Each matching transfer ends the path. The final `flow.tail` covers the
+remaining inputs. The checker verifies the destination under each guard,
+the listed outgoing arguments, the ordered reads and preservation of SP
+and LR. In this example `pdqvi` checks forwarding X0. The decompiler
+represents the transfers as external gotos, so `pdqvd` checks their
+destinations with empty argument lists and labels them `destination only`.
+Neither check executes the destination functions.
+
+## Verify a wrapper across a returning call
+
+These two wrappers call `putchar` with the original argument. One returns
+1 and the other returns 0, even when the callee reports an error.
+
+```sh
+r2 -q -c 'aaa;pdqvd @ 0x100003288;pdqvd @ 0x1000038e4' /bin/ls
+```
+
+An example contract for the first wrapper is
+
+```json
+{"arch":"aarch64","bits":32,"wrapper":{"target":"0x100004658","args":["w0"],"w0":1}}
+```
+
+The checker verifies a single direct BL within a balanced 16-byte FP/LR
+frame. Each `args` entry names an input register to compare against the
+corresponding outgoing argument position. A W name compares 32 bits and
+an X name compares 64. Inference records all eight register positions.
+The AST check uses the arguments and widths recovered by the decompiler.
+
+The return check treats X0 through X18 after BL as arbitrary values
+(`post0` through `post18` in counterexamples). It assumes the callee
+returns normally, preserves the ABI's saved registers, restores SP and
+leaves the caller's saved frame intact. Matching signing and authentication
+instructions, including RETAA and RETAB, must pair correctly. Authentication
+success and normal stack access are assumptions. Callee side effects and
+termination are outside the proof.
 
 ## Check constant arguments at a call
 
