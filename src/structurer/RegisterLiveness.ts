@@ -43,3 +43,22 @@ export function callBoundary(
   ) if (role) live.add(role);
   return { inst, live };
 }
+
+/** Count each machine input once per occurrence, including implicit
+ * callee reads. A discarded statement can release its own inputs. */
+export function countMachineReads(
+  stmts: AstNode[],
+  arch: ArchModel,
+  observe?: (node: AstNode) => void,
+) {
+  const counts = new Map<string, number>();
+  const adjust = (names: string[], delta: number) => {
+    for (const name of names) {
+      const n = (counts.get(name) ?? 0) + delta;
+      if (n) counts.set(name, n);
+      else counts.delete(name);
+    }
+  };
+  adjust(machineReads(stmts, arch, "all", observe), 1);
+  return { counts, adjust };
+}

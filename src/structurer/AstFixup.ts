@@ -8,7 +8,7 @@ import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
-import { callBoundary } from "./RegisterLiveness.ts";
+import { callBoundary, countMachineReads } from "./RegisterLiveness.ts";
 import { type IRInstruction, type IRVariableFact, TypeInfo } from "../ir/IR.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import {
@@ -939,15 +939,7 @@ export class AstFixup {
     if (containsStateBarrier(stmts)) return;
     // A sibling branch or a shared tail can consume the write. Subtract
     // this statement's own inputs before testing all overlapping views.
-    const counts = new Map<string, number>();
-    const adjust = (names: string[], delta: number) => {
-      for (const name of names) {
-        const n = (counts.get(name) ?? 0) + delta;
-        if (n) counts.set(name, n);
-        else counts.delete(name);
-      }
-    };
-    adjust(machineReads(stmts, arch), 1);
+    const { counts, adjust } = countMachineReads(stmts, arch);
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];

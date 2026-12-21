@@ -50,7 +50,11 @@ import { type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
-import { type Boundary, callBoundary } from "./RegisterLiveness.ts";
+import {
+  type Boundary,
+  callBoundary,
+  countMachineReads,
+} from "./RegisterLiveness.ts";
 import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
@@ -2340,73 +2344,56 @@ export class PrologueEpilogueFilter {
    * var_20h` prologue/epilogue noise so the register keeps its value.
    */
   private collapseSpillRestores(stmts: AstNode[]): void {
-    const reads = new Map<string, number>();
     const writes = new Map<string, number>();
-    const bump = (m: Map<string, number>, k: string) =>
-      m.set(k, (m.get(k) || 0) + 1);
-    forEachStatementList(stmts, (list) => {
-      for (const stmt of list) {
-        const rd = new Set(machineReads(stmt, this.arch));
-        for (const n of rd) bump(reads, n);
-        const write = variableWrite(stmt);
-        if (write?.value) bump(writes, write.name);
+    const { counts: reads } = countMachineReads(stmts, this.arch, (node) => {
+      const write = variableWrite(node);
+      if (write?.value) {
+        writes.set(write.name, (writes.get(write.name) ?? 0) + 1);
       }
     });
-
     forEachStatementList(stmts, (list) => {
       for (let i = 0; i < list.length; i++) {
-        const src = this.simpleCopySource(list[i]);
-        if (!src) continue;
-        const slot = variableWrite(list[i])?.name;
-        if (!slot || writes.get(slot) !== 1 || (reads.get(slot) || 0) !== 1) {
-          continue;
-        }
+        const save = variableWrite(list[i]);
+        if (!(save?.value instanceof VarRefExpr)) continue;
+        const slot = save.name, src = save.value.name;
+        if (writes.get(slot) !== 1 || reads.get(slot) !== 1) continue;
+        if (
+          this.arch.isRegister(slot) &&
+          (this.arch.registerBitWidth(slot) < this.arch.registerBitWidth(src) ||
+            [...this.arch.registerViews(slot)].some((view) =>
+              view !== slot && (reads.has(view) || writes.has(view))
+            ))
+        ) continue;
+        const aliases = this.arch.registerViews(src);
+        const volatile = [src, slot].some((name) =>
+          this.arch.isRegister(name) &&
+          !this.arch.isCalleeSavedRegister(name)
+        );
         for (let j = i + 1; j < list.length; j++) {
-          if (this.simpleCopySource(list[j]) !== slot) {
-            // `R2 = R1` is only equivalent while R1 still holds the spilled
-            // value: stop at any write to R1, and at calls or join points
-            // unless R1 is preserved across calls.
-            if (this.clobbersCopySource(list[j], src)) break;
-            continue;
+          const stmt = list[j], restore = variableWrite(stmt);
+          if (
+            restore?.value instanceof VarRefExpr && restore.value.name === slot
+          ) {
+            if (restore.name === src) list.splice(j, 1);
+            else if (stmt instanceof VariableDeclNode) {
+              stmt.initializer = save.value;
+            } else if (stmt instanceof AssignmentNode) stmt.value = save.value;
+            list.splice(i--, 1);
+            break;
           }
-          const dst = variableWrite(list[j])?.name;
-          if (!dst) break;
-          if (dst === src) {
-            list.splice(j, 1); // identity restore
-          } else {
-            this.retargetCopySource(list[j], src);
-          }
-          list.splice(i, 1);
-          i--;
-          break;
+          // The source must retain every bit until the restore.
+          if (
+            someAst(stmt, (node) => {
+              const write = variableWrite(node);
+              return node instanceof LabelNode ||
+                node.kind === AstKind.TupleAssignment ||
+                volatile && node instanceof CallExpr ||
+                !!write && aliases.has(write.name);
+            })
+          ) break;
         }
       }
     });
-  }
-
-  /** Whether `stmt` may change the value held by register/variable `name`. */
-  private clobbersCopySource(stmt: AstNode, name: string): boolean {
-    const preserved = this.arch.isCalleeSavedRegister(name) ||
-      !this.arch.isRegister(name);
-    return someAst(stmt, (node) => {
-      if (!preserved && node.kind === AstKind.Label) return true;
-      if (!preserved && node.kind === AstKind.Call) return true;
-      return variableWrite(node)?.name === name;
-    });
-  }
-
-  private simpleCopySource(stmt: AstNode): string | undefined {
-    const value = variableWrite(stmt)?.value;
-    return value instanceof VarRefExpr ? value.name : undefined;
-  }
-
-  private retargetCopySource(stmt: AstNode, name: string): void {
-    const ref = new VarRefExpr([0, 0], name);
-    if (stmt.kind === AstKind.VariableDecl) {
-      (stmt as VariableDeclNode).initializer = ref;
-    } else if (stmt.kind === AstKind.Assignment) {
-      (stmt as AssignmentNode).value = ref;
-    }
   }
 
   /**

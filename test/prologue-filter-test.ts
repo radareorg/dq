@@ -65,6 +65,32 @@ const filter = new PrologueEpilogueFilter();
   });
   const cleanup = new PrologueEpilogueFilter(arch);
   const reg = (name: string) => new VarRefExpr([0, 1], name);
+  for (const written of ["middle", "part", "source"]) {
+    const save = new AssignmentNode([0, 1], reg("slot"), reg("whole"));
+    const restore = new AssignmentNode([2, 3], reg("result"), reg("slot"));
+    const list = [
+      save,
+      new AssignmentNode([1, 2], reg(written), new ConstExpr([1, 2], 7)),
+      restore,
+      new ReturnNode([3, 4], reg("result")),
+    ];
+    cleanup.eliminateDeadCode(list);
+    assert(
+      "spill copy respects overlapping source write " + written,
+      restore.value.toString() === (written === "source" ? "whole" : "slot"),
+    );
+  }
+  const narrow = new AssignmentNode([0, 1], reg("part"), reg("source"));
+  const widened = new AssignmentNode([1, 2], reg("result"), reg("part"));
+  cleanup.eliminateDeadCode([
+    narrow,
+    widened,
+    new ReturnNode([2, 3], reg("result")),
+  ]);
+  assert(
+    "a byte spill truncates the restored value",
+    widened.value.toString() === "part",
+  );
   // Both sweeps can run before register temporaries have been folded.
   for (const sweep of ["reduceToMeaningful", "eliminateDeadCode"] as const) {
     const live = (name: string, written: string, read: string) => {

@@ -4484,3 +4484,12 @@ On /bin/ls main this removes the redundant w10 bitwise expression
 and one x8 address assignment. The output falls from 600 to 598
 lines. Focused AST and prologue tests cover both positive and
 negative cases.
+
+### P1 · Share machine input counts and preserve spill widths
+
+Count explicit and hidden machine reads once per occurrence.
+Collect writes during the same traversal for spill recovery.
+Do not collapse a register spill through a narrower view, a label,
+a volatile slot across a call, or a write overlapping the saved
+source. A shifted-byte regression reproduced an incorrect restore
+before this change. An independent source still folds.
