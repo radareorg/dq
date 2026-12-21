@@ -5300,3 +5300,11 @@ The Android class table and function table can disagree. A Closure getter
 was labeled with a SocketControlMessage receiver. Require the exact owner
 and method on non-static getter signatures before exposing the metadata.
 The shared body keeps its underlying load.
+
+### Dart · Execute getters from two Android snapshots
+
+Set R2FLUTTER_BINS to r2flutter's test/bins directory in addition to
+the hello target variables. The flutter-binary target resolves getter
+addresses from each class table and runs the recovered bodies with small
+Dart stand-ins. Verify that both slot widths return the exact field object.
+The check does not execute the Android applications.

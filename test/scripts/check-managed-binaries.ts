@@ -35,6 +35,10 @@ async function recover(binary: string, names: string[]) {
     }
     return "0x" + matches[0].vaddr.toString(16);
   });
+  return recoverAt(binary, addresses);
+}
+
+async function recoverAt(binary: string, addresses: string[]) {
   const flutterPath = flutterPlugin && await Deno.realPath(flutterPlugin);
   if (flutterPath && !/^[\w./+-]+$/.test(flutterPath)) {
     throw Error("Expected a simple r2flutter plugin path");
@@ -134,6 +138,47 @@ ${methods}`,
   const result = await run("dart", "hello.dart");
   if (result !== "Hello, Dart!\n") {
     throw Error("Unexpected Dart output\n" + methods);
+  }
+  const bins = Deno.env.get("R2FLUTTER_BINS");
+  if (!bins) return;
+  const path = await Deno.realPath(flutterPlugin);
+  for (
+    const [sample, owner, field] of [["first", "_ExternalBuffer", "end"], [
+      "w0rdle",
+      "TextSpan",
+      "onExit",
+    ]]
+  ) {
+    const binary = await Deno.realPath(
+      bins + "/android/" + sample + "/libapp.so",
+    );
+    const classes: {
+      name: string;
+      methods?: { name: string; entry: number }[];
+    }[] = JSON.parse(
+      await run(r2, "-NNq", "-c", "L " + path + ";r2flutter -q -j -c", binary),
+    );
+    const matches = classes.filter((c) => c.name.split("@")[0] === owner)
+      .flatMap((c) => c.methods ?? []).filter((m) => m.name === "get:" + field);
+    if (matches.length !== 1 || !Number.isSafeInteger(matches[0].entry)) {
+      throw Error("Missing unique getter " + field);
+    }
+    const getter = await recoverAt(binary, [
+      "0x" + matches[0].entry.toString(16),
+    ]);
+    if (!getter.includes("return receiver." + field + ";")) {
+      throw Error("Missing Dart field\n" + getter);
+    }
+    const fn = /dynamic (\w+)\(/.exec(getter)?.[1];
+    if (!fn) throw Error(getter);
+    await Deno.writeTextFile(
+      dir + "/getter.dart",
+      `class ${owner} { final Object ${field}=Object(); }
+${getter}
+void main(){final x=${owner}(); if(!identical(${fn}(x), x.${field})) throw StateError('wrong field');}
+`,
+    );
+    await run("dart", "getter.dart");
   }
 }
 
