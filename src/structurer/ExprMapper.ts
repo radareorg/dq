@@ -1,3 +1,4 @@
+import { interiorAddress } from "../semantics/MemoryAddress.ts";
 import { registerDefinitionBefore } from "../analysis/RegisterInputs.ts";
 // src/structurer/ExprMapper.ts
 // Extracted from Structurer.ts - handles mapping IR expressions to AST expressions
@@ -1022,7 +1023,21 @@ export class ExprMapper {
         if (field) return field;
       }
     }
-    if (delta !== 0) return;
+    if (delta !== 0) {
+      const element = this.memoryValueType(mr);
+      if (
+        !element || !bits || bits % 8 || delta < 0 ||
+        delta + bits / 8 > global.size
+      ) return;
+      const base = new UnaryExpr(
+        range,
+        UnaryOperator.AddressOf,
+        new VarRefExpr(range, global.name, type),
+      );
+      const address = interiorAddress(base, delta, element, mr.address.bits);
+      address.address = { ...mr.address, absolute: addr };
+      return new MemExpr(range, address, element);
+    }
     if (union || bits !== global.size * 8) {
       const address = new UnaryExpr(
         range,

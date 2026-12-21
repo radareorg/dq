@@ -10,6 +10,28 @@ import { typeShape } from "../types/CTypeParser.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { TypeInfo } from "../ir/IR.ts";
 
+/** Offset in bytes first, then select the width of the actual access. */
+export function interiorAddress(
+  base: ExprNode,
+  offset: number,
+  element: TypeInfo,
+  bits: number,
+): CastExpr {
+  const range = base.addrRange;
+  const bytes = new CastExpr(
+    range,
+    TypeInfo.pointer(TypeInfo.integer(8, false), bits),
+    base,
+  );
+  const at = new BinaryExpr(
+    range,
+    BinaryOperator.Add,
+    bytes,
+    new ConstExpr(range, offset),
+  );
+  return new CastExpr(range, TypeInfo.pointer(element, bits), at);
+}
+
 /** A byte-addressed pointer plus an element-scaled index. */
 export function indexedByteAddress(
   expression: ExprNode,

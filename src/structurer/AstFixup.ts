@@ -1,4 +1,7 @@
-import { constantByteAddress } from "../semantics/MemoryAddress.ts";
+import {
+  constantByteAddress,
+  interiorAddress,
+} from "../semantics/MemoryAddress.ts";
 import type { entryFrame } from "./StackSlot.ts";
 import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
@@ -584,19 +587,12 @@ export class AstFixup {
         if (!delta || !(parent instanceof MemExpr) || !parent.typeInfo) {
           return ref;
         }
-        const bits = arch.stackSlotSize() * 8;
-        const bytes = new CastExpr(
-          range,
-          TypeInfo.pointer(TypeInfo.integer(8, false), bits),
+        return interiorAddress(
           ref,
+          delta,
+          parent.typeInfo,
+          arch.stackSlotSize() * 8,
         );
-        const at = new BinaryExpr(
-          range,
-          BinaryOperator.Add,
-          bytes,
-          new ConstExpr(range, delta),
-        );
-        return new CastExpr(range, TypeInfo.pointer(parent.typeInfo, bits), at);
       });
     }
     return names;

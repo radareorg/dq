@@ -9,7 +9,11 @@ import {
   IRRegister,
   MemoryExpression,
 } from "../src/ir/IR.ts";
-import { ArrayAccessExpr, MemberAccessExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  ArrayAccessExpr,
+  MemberAccessExpr,
+  MemExpr,
+} from "../src/ast/HighLevelAST.ts";
 
 function assert(ok: boolean, message: string) {
   if (!ok) throw Error(message);
@@ -86,6 +90,16 @@ assert(
   !(load(261) instanceof MemberAccessExpr) &&
     !(load(260, 16) instanceof MemberAccessExpr),
   "no crossing or partial field",
+);
+const partial = load(260, 16);
+assert(
+  partial instanceof MemExpr && partial.expr.address?.absolute === 260 &&
+    partial.typeInfo?.size === 16 && partial.toString().includes("point"),
+  "partial field keeps its object, displacement and access width",
+);
+assert(
+  !load(261).toString().includes("point"),
+  "crossing the object end cannot claim a field",
 );
 assert(
   load(524).toString() === "values[3]" &&

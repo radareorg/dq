@@ -3684,3 +3684,9 @@ printable bytes. psj returned "sJ". Consult the cached relocation and
 rebase indexes before accepting guessed text. The fourth argument now
 retains the table address. Named relocations and unnamed rebases both
 have focused tests.
+
+### P1 · Preserve partial global field addresses
+
+When an access fits inside an object but does not match an entire member,
+keep the object and its byte displacement. Share the typed byte offset
+calculation with stack subfields. A crossing access stays unresolved.
