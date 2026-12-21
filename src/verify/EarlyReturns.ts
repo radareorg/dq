@@ -1,3 +1,4 @@
+import { comparisonOps } from "./BranchInference.ts";
 import {
   BinaryExpr,
   CastExpr,
@@ -80,10 +81,7 @@ export function checkEarly(
   }];
 }
 
-function astCase(ast: FunctionNode, pc: number) {
-  const index = ast.body.statements.findIndex((s) =>
-    s instanceof IfNode && s.condition.addrRange[0] === pc
-  );
+export function astCase(ast: FunctionNode, index: number) {
   const node = ast.body.statements[index];
   if (
     !(node instanceof IfNode) || node.elseBlock ||
@@ -122,9 +120,21 @@ function astCase(ast: FunctionNode, pc: number) {
     ? "s" + cond.op
     : cond.op;
   return {
-    when: left + " " + op + " " + right,
+    left,
+    op,
+    right,
     w0: Number(BigInt.asIntN(32, BigInt(expr.value))),
   };
+}
+
+export function constantReturn(code: ReadonlyMap<number, number>, pc: number) {
+  const mov = code.get(pc);
+  if (
+    mov === undefined || code.get(pc + 4) !== 0xd65f03c0 ||
+    ![0x52800000, 0x12800000].includes((mov & 0xffe0001f) >>> 0)
+  ) return;
+  const imm = (mov >>> 5) & 65535;
+  return mov & 0x40000000 ? imm : ~imm;
 }
 
 // Recognize a chain of branches around constant-return blocks. In AST
@@ -145,36 +155,24 @@ export function earlyReturns(
   pc += 4;
   const cases: EarlyReturns["cases"] = [];
   while (cases.length < 16) {
-    const branch = code.get(pc), mov = code.get(pc + 4);
-    if (
-      branch === undefined || ((branch & 0xfffffff0) >>> 0) !== 0x54000060 ||
-      mov === undefined || code.get(pc + 8) !== 0xd65f03c0
-    ) break;
-    const op = [
-      "!=",
-      "==",
-      "<",
-      ">=",
-      "",
-      "",
-      "",
-      "",
-      "<=",
-      ">",
-      "s<",
-      "s>=",
-      "s<=",
-      "s>",
-    ][branch & 15];
-    if (!op || ![0x52800000, 0x12800000].includes((mov & 0xffe0001f) >>> 0)) {
+    const branch = code.get(pc);
+    if (branch === undefined || ((branch & 0xfffffff0) >>> 0) !== 0x54000060) {
       break;
     }
-    const imm = (mov >>> 5) & 65535;
-    const item = ast
-      ? astCase(ast, pc)
-      : { when: `x${a} ${op} x${b}`, w0: mov & 0x40000000 ? imm : ~imm };
-    if (!item) return;
-    cases.push(item);
+    const op = comparisonOps[(branch & 15) ^ 1];
+    const w0 = constantReturn(code, pc + 4);
+    if (!op || w0 === undefined) break;
+    if (ast) {
+      const index = ast.body.statements.findIndex((s) =>
+        s instanceof IfNode && s.condition.addrRange[0] === pc
+      );
+      const item = astCase(ast, index);
+      if (!item) return;
+      cases.push({
+        when: [item.left, item.op, item.right].join(" "),
+        w0: item.w0,
+      });
+    } else cases.push({ when: `x${a} ${op} x${b}`, w0 });
     pc += 12;
   }
   if (!cases.length || !code.has(pc)) return;

@@ -14,12 +14,18 @@ interface Frame {
   before: string[];
   seen: Set<number>;
 }
+export interface ReadTrace {
+  reads: { index: number; bits: 32 | 64; address: string; guard: string }[];
+  tails: { guard: string; destination: number }[];
+}
 export interface CallChecks {
+  trace?: ReadTrace;
   visits: Map<number, Snapshot[]>;
   badLinks: string[];
   tail?: { target: number; mismatches: string[] };
 }
 interface State {
+  readCount: number;
   frames: Frame[];
   counts: Map<number, number>;
   depth: number;
@@ -169,6 +175,14 @@ export function execute(
       }
       if (matches(0xfc000000, 0x14000000)) { // B imm26
         const destination = pc + ((word << 6) >> 6) * 4;
+        if (calls?.trace && !code.has(destination)) {
+          if (!isAddress(destination)) {
+            throw Error("invalid tail destination" + where);
+          }
+          calls.trace.tails.push({ guard: state.guard, destination });
+          exits.push(state);
+          return;
+        }
         if (calls?.tail && !code.has(destination)) {
           if (!isAddress(destination)) {
             throw Error("invalid tail destination" + where);
@@ -207,6 +221,26 @@ export function execute(
           ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), bits)
           : b;
         state.cmp = [lhs, rhs];
+      } else if (calls?.trace && matches(0x9f000000, 0x90000000)) {
+        // ADRP uses the page containing this instruction.
+        const pages = ((word << 8) >> 13) * 4 + ((word >>> 29) & 3);
+        result = bv(pc - pc % 4096 + pages * 4096, 64);
+      } else if (calls?.trace && matches(0xbfc00000, 0xb9400000) && rn !== 31) {
+        // LDR Wt/Xt, [Xn, #imm]. Give each dynamic read its own value.
+        const width = word >>> 30 === 3 ? 64 : 32;
+        const offset = ((word >>> 10) & 4095) * (width / 8);
+        const address = `(bvadd ${state.regs[rn]} ${bv(offset, 64)})`;
+        const index = state.readCount++;
+        if (index >= 16) throw Error("read limit" + where);
+        calls.trace.reads.push({
+          index,
+          bits: width,
+          address,
+          guard: state.guard,
+        });
+        result = width === 64
+          ? "m" + index
+          : `((_ zero_extend 32) ${view("m" + index, 32)})`;
       } else if (
         bounds?.cells.length && (matches(0xff800000, 0xf9000000) ||
           (matches(0xff000000, 0xa9000000) || matches(0xff800000, 0xa8800000)))
@@ -268,7 +302,14 @@ export function execute(
   }
   walk(
     entry,
-    { frames: [], counts: new Map(), depth: 0, regs: [...regs], guard: "true" },
+    {
+      readCount: 0,
+      frames: [],
+      counts: new Map(),
+      depth: 0,
+      regs: [...regs],
+      guard: "true",
+    },
     new Set(),
   );
   if (!exits.length) throw Error("no terminating path");

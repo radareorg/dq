@@ -1,3 +1,4 @@
+import { checkReadFlow, type ReadFlow } from "./ReadFlow.ts";
 import { checkEarly, type EarlyReturns } from "./EarlyReturns.ts";
 import { checkPrologue } from "./Prologue.ts";
 import { type Target, targetFor } from "./Targets.ts";
@@ -9,6 +10,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  flow?: ReadFlow;
   early?: EarlyReturns;
   prologue?: { before: string; saves: Record<string, string> };
   tail?: { target: string | number; args: string[] };
@@ -75,6 +77,7 @@ export function queries(
         "loops",
         "calls",
         "tail",
+        "flow",
         "early",
         "prologue",
       ].includes(k)
@@ -92,6 +95,13 @@ export function queries(
     initial: string[],
     current = initial,
   ) => parseExpression(target, text, bits, initial, current);
+  if (c.flow !== undefined) {
+    if (
+      target.arch !== "aarch64" || bits !== 64 ||
+      Object.keys(c).some((k) => !["arch", "bits", "flow"].includes(k))
+    ) throw Error("expected a standalone AArch64 read flow");
+    return checkReadFlow(code, entry, target, c.flow);
+  }
   if (c.early !== undefined) {
     if (
       target.arch !== "aarch64" || bits !== 64 ||

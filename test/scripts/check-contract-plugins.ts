@@ -66,6 +66,20 @@ for (
     const verdict = run("pdqvd", bytes);
     if (!verdict.includes(expected)) throw Error(bytes + " " + verdict);
   }
+  const compareBytes =
+    "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a10191020000141f2003d50000018bc0035fd6";
+  const compare = run(
+    "e scr.color=0;pdq;pdqvd",
+    compareBytes,
+    "arm",
+    "af sym.imp.strcoll @ 104;af",
+  );
+  if (
+    !compare.includes("bool is_equal") || compare.includes("zf ?") ||
+    !compare.includes(
+      "PROVED decompiled AST all exits, 7 ordered reads, 4 W0 cases, tail 0x68",
+    )
+  ) throw Error(compare);
   const early = run(
     "pdqvd",
     "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd600a0019121a00191760f0014",

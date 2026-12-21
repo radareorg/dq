@@ -2,6 +2,23 @@ import { armArithmetic } from "./IntegerIR.ts";
 import type { Contract } from "./Contract.ts";
 import type { IRExpression } from "../ir/IR.ts";
 
+export const comparisonOps = [
+  "==",
+  "!=",
+  ">=",
+  "<",
+  "",
+  "",
+  "",
+  "",
+  ">",
+  "<=",
+  "s>=",
+  "s<",
+  "s>",
+  "s<=",
+] as const;
+
 // Compose a candidate over each acyclic path. The verifier still checks
 // the candidate against the machine model before exposing it to callers.
 export function branchReturn(
@@ -28,22 +45,7 @@ export function branchReturn(
       return i === 31 ? "0" : values.get(reg(i)) ?? reg(i);
     }
     function test(cc: number) {
-      const op = [
-        "==",
-        "!=",
-        ">=",
-        "<",
-        "",
-        "",
-        "",
-        "",
-        ">",
-        "<=",
-        "s>=",
-        "s<",
-        "s>",
-        "s<=",
-      ][cc];
+      const op = comparisonOps[cc];
       if (!cmp || !op) throw Error("missing comparison");
       return limit(`(${cmp[0]} ${op} ${cmp[1]})`);
     }

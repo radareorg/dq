@@ -1,3 +1,4 @@
+import { inferFlow } from "./InferFlow.ts";
 import { earlyReturns } from "./EarlyReturns.ts";
 import { branchReturn } from "./BranchInference.ts";
 import { prologue } from "./Prologue.ts";
@@ -45,7 +46,8 @@ export function infer(
     return inferReturn(code, entry, arch);
   } catch (error) {
     const partial = arch === "aarch64" &&
-      (branchReturn(code, entry, renderInteger) ?? earlyReturns(code, entry) ??
+      (branchReturn(code, entry, renderInteger) ?? inferFlow(code, entry) ??
+        earlyReturns(code, entry) ??
         prologue(code, entry));
     if (partial) return partial;
     throw error;

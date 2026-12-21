@@ -629,3 +629,72 @@ await check(
   2,
   "standalone",
 );
+
+// Relocate the example to a raw image. Keep the two backwards branches to
+// shared constant-return blocks and the final pointer permutation.
+const flowBytes =
+  "hex://283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a1019102000014";
+const comparator: Contract = JSON.parse(
+  await Deno.readTextFile("examples/contracts/ls-comparator.json"),
+);
+const flow = comparator.flow!;
+flow.tail.target = "0x68";
+flow.steps[10] = { read: "0xc02c", bits: 32 };
+await check("flow infer", flowBytes, "--infer aarch64", 0, '"target":"0x68"');
+await check(
+  "flow replay",
+  flowBytes,
+  comparator,
+  0,
+  "PROVED all exits, 7 ordered reads, 4 W0 cases",
+);
+for (
+  const [name, from, to] of [
+    ["first field", "0a1940f9", "0a1d40f9"],
+    ["read width", "0a1940f9", "0a1940b9"],
+    ["second field", "081d40f9", "081940f9"],
+    ["global address", "08b10091", "08c10091"],
+    ["sign", "6d000054", "69000054"],
+    ["late comparison", "0cffff54", "0bffff54"],
+    ["negative return", "00008012", "20008012"],
+    ["select flags", "2900809a", "2910809a"],
+    ["tail target", "02000014", "03000014"],
+    ["tail offset", "21a10191", "21c10191"],
+    ["missing load", "081d40f9", "1f2003d5"],
+  ]
+) {
+  await check(
+    "flow refutes " + name,
+    flowBytes.replace(from, to),
+    comparator,
+    1,
+    "REFUTED all exits",
+  );
+}
+await check(
+  "flow rejects store",
+  flowBytes.replace("283040f9", "283000f9"),
+  comparator,
+  2,
+  "unsupported instruction",
+);
+await check(
+  "flow rejects forward reference",
+  flowBytes,
+  {
+    ...comparator,
+    flow: {
+      ...flow,
+      steps: [{ read: "m0", bits: 64 }, ...flow.steps.slice(1)],
+    },
+  },
+  2,
+  "undeclared memory cell",
+);
+await check(
+  "flow reversed arguments through temporary",
+  "hex://093040f9293140f92a3040f94a3140f93f010aeb6d00005420008052c0035fd66a00005400008012c0035fd6e80300aa20a0019101a10191670f0014",
+  "--infer aarch64",
+  0,
+  '"args":["(x1 + 104)","(x0 + 104)"]',
+);

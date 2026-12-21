@@ -1,3 +1,4 @@
+import { flowContract } from "./FlowEquivalence.ts";
 import { earlyReturns } from "./EarlyReturns.ts";
 import { ReturnNode } from "../ast/HighLevelAST.ts";
 import { statementContract } from "./Statements.ts";
@@ -15,8 +16,8 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
-  "pdqvd                Check the decompiled AArch64 return, tail arguments or prologue saves",
-  "pdqvi                Infer and check a return, tail transfer or prologue contract",
+  "pdqvd                Check AArch64 returns, reads, tail arguments or scoped assertions",
+  "pdqvi                Infer and check a return, read flow, tail or scoped contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
 
@@ -52,7 +53,7 @@ function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
         ? returnContract(ast)
         : statementContract(ast);
     } catch (error) {
-      const partial = earlyReturns(code, entry, ast) ??
+      const partial = flowContract(ast) ?? earlyReturns(code, entry, ast) ??
         prologue(code, entry, ast);
       if (partial) return partial;
       throw error;
@@ -117,7 +118,7 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
       }
       if (mode === "d") {
         q.label = "decompiled " +
-          (contract.prologue || contract.early
+          (contract.flow || contract.prologue || contract.early
             ? "AST "
             : contract.bits + "-bit AST ") +
           q.label;
