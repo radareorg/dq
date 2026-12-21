@@ -559,6 +559,11 @@ export class IRInstruction {
   isCall(): boolean {
     return this.opcode === IROpcode.Call;
   }
+  /** A guarded call may not run. A source statement already accounts for its call. */
+  canReplayCall(): boolean {
+    return this.isCall() && !this.conditionalCall && !this.sourceStatement &&
+      !this.callSummary?.doesNotReturn;
+  }
   isJump(): boolean {
     return this.opcode === IROpcode.Jmp || this.opcode === IROpcode.CJmp;
   }

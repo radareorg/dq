@@ -213,6 +213,19 @@ for (
     countAst(f.mappedReturn.expr, (n) => n instanceof CallExpr) === 0,
   );
 }
+{
+  const f = fixture();
+  f.call.conditionalCall = new RegisterExpression(new IRRegister("zf", 1));
+  const ret = f.mapper.mapInstruction(
+    f.ret,
+    f.block,
+    f.block.instructions.indexOf(f.ret),
+  ) as ReturnNode;
+  assert(
+    "return recovery cannot replay a guarded producer",
+    countAst(ret.expr, (n) => n instanceof CallExpr) === 0,
+  );
+}
 const wide = fixture(false, "eq", [], 64);
 assert(
   "narrow result view cannot erase a wide call-result conversion",

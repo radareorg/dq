@@ -881,7 +881,7 @@ export class InstructionMapper {
       ) {
         return undefined;
       }
-      if (prev.opcode === IROpcode.Call || prev.isCall()) {
+      if (prev.isCall()) {
         if (
           readRegister && prev.preservedRegisters &&
           this.ctx.callArgRecovery.archModel().isPreservedByCall(
@@ -889,7 +889,7 @@ export class InstructionMapper {
             readRegister,
           )
         ) continue;
-        if (!allowCallResult) return undefined;
+        if (!allowCallResult || !prev.canReplayCall()) return undefined;
         const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
         const storage = call.returnStorage ??
           this.ctx.callArgRecovery.archModel().returnStorageForType(

@@ -2294,10 +2294,8 @@ export class CallSiteAnalyzer {
   }
 
   private returnsIn(inst: IRInstruction, register: string): boolean {
-    // A guarded call may leave the incoming register untouched. A source
-    // statement already accounts for its call. Neither can be replayed.
     if (
-      inst.conditionalCall || inst.sourceStatement ||
+      !inst.canReplayCall() ||
       arcOperandRegister(this.callTargetName(inst) ?? "")
     ) return false;
     const storage = inst.callStorage?.returnRegister;

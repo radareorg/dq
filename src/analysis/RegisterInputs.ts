@@ -395,9 +395,7 @@ export function reachingCallIndex(
       instructionHasStateBarrier(inst) || inst.isJump() || inst.isReturn() ||
       someRegisterWrite(inst, (reg) => aliases.has(reg))
     ) break;
-    if (inst.isCall()) {
-      return inst.conditionalCall || inst.sourceStatement ? -1 : i;
-    }
+    if (inst.isCall()) return inst.canReplayCall() ? i : -1;
   }
   return -1;
 }

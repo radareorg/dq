@@ -4163,3 +4163,9 @@ from 42 to 36 and numeric W/X register mentions from 388 to 347. Named
 global references rose from 120 to 146. Call-name counts were unchanged.
 These counts measure output shape. They cannot establish equivalence or
 a speedup. Mixed-width select proofs remain outside the checked subset.
+
+### P0 · Gate replay of call results
+
+Use the same call eligibility check for arguments, conditions and returns.
+A guarded, already materialized or nonreturning producer cannot become a
+fresh unconditional call. The cset and callsite regressions passed.
