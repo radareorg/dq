@@ -255,16 +255,7 @@ export function combineSwiftSmallStringReturn(
     : undefined;
 }
 
-/**
- * The register through which a Swift callee receives the address of an
- * indirect (memory) result. arm64 reserves x8 for it; other targets are not
- * modelled and yield undefined.
- */
-export function swiftIndirectResultRegister(
-  arch: Pick<ArchModel, "isRegister" | "isLinkRegister">,
-): string | undefined {
-  return arch.isRegister("x8") && arch.isLinkRegister("x30") ? "x8" : undefined;
-}
+export { indirectResultRegister as swiftIndirectResultRegister } from "../arch/ArchUtils.ts";
 
 /** Which word of a two-word Swift String an expression denotes. */
 export type SwiftStringWord = "lo" | "hi";

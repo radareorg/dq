@@ -49,7 +49,12 @@ import { type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
-import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
+import { cScalarBits } from "../types/CTypeParser.ts";
+import {
+  ArchModel,
+  indirectResultRegister,
+  MIN_MAPPED_ADDR,
+} from "../arch/ArchUtils.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 interface StatementPaths {
@@ -1873,6 +1878,7 @@ export class PrologueEpilogueFilter {
     const boundary = (call: AstNode | undefined): Boundary | undefined => {
       if (
         !(call instanceof CallExpr) || call.callee || call.syscall ||
+        call.branchTargets || call.machineClobbers ||
         containsStateBarrier(call)
       ) return;
       const inst = calls.get(call.addrRange[0]);
@@ -1885,9 +1891,22 @@ export class PrologueEpilogueFilter {
       const live = new Set([
         ...machineReads(call, this.arch),
         ...abi?.argumentRegisters ?? this.arch.getArgumentRegisters(),
+        ...call.argumentStorage ?? [],
+        ...this.arch.registerVarargs(inst)?.floating ?? [],
       ]);
-      if (abi?.receiverRegister) live.add(abi.receiverRegister);
-      if (abi?.errorRegister) live.add(abi.errorRegister);
+      const result = call.typeInfo;
+      for (
+        const role of [
+          abi ? abi.receiverRegister : this.arch.selfRegisterName(),
+          abi ? abi.errorRegister : this.arch.errorRegisterName(),
+          call.swiftError?.storage,
+          !result ||
+            (!result.isPointer && result.name !== "void" &&
+              !cScalarBits(result.name))
+            ? indirectResultRegister(this.arch)
+            : undefined,
+        ]
+      ) if (role) live.add(role);
       return { inst, live };
     };
     const copy = (b?: Boundary) => b && { inst: b.inst, live: new Set(b.live) };

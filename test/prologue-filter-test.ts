@@ -31,7 +31,13 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { walkAst } from "../src/ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
-import { IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
+import {
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+  TypeInfo,
+} from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
@@ -2999,6 +3005,14 @@ const flag = (name: string, v: number) =>
   const inst = new IRInstruction(4, 8, IROpcode.Call);
   inst.callTarget = "next";
   inst.callStorage = { argumentRegisters: ["x0"], preservedRegisters: ["x20"] };
+  const arm64 = new PrologueEpilogueFilter(ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "LR", reg: "x30" }],
+    reg_info: ["x8", "x9", "x30"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: 64 * i,
+    })),
+  }));
   for (const edge of ["direct", "missing", "shared"]) {
     for (const name of ["x9", "x20", "x0", "x8"]) {
       const addr = new UnaryExpr(
@@ -3035,6 +3049,29 @@ const flag = (name: string, v: number) =>
         arm.statements.push(new GotoNode(r, 16));
         if (edge === "shared") {
           loop.body.statements.push(new LabelNode([16, 20], "tail"), ...tail);
+        }
+      }
+      if (edge === "direct") {
+        const kept = () => {
+          const list = [setup, new ExprStmtNode(r, call)];
+          arm64.removeDeadAddressSetup(list, [inst]);
+          return list.includes(setup);
+        };
+        if (name === "x8") {
+          assert("unknown results can use a hidden buffer", kept());
+          call.typeInfo = TypeInfo.integer(32);
+          assert("scalar results release the buffer register", !kept());
+          call.typeInfo = undefined;
+        }
+        if (name === "x9") {
+          call.argumentStorage = ["x9"];
+          assert("AST call slots protect implicit arguments", kept());
+          call.argumentStorage = undefined;
+          inst.conditionalCall = new RegisterExpression(
+            new IRRegister("x0", 64),
+          );
+          assert("skipped calls cannot kill scratch registers", kept());
+          inst.conditionalCall = undefined;
         }
       }
       const branch = new BlockNode(r, [setup]);

@@ -127,6 +127,13 @@ for (const [wide, narrow] of [...X86_WIDTH_ALIASES]) {
  */
 export const MIN_MAPPED_ADDR = 0x10000;
 
+/** AArch64 passes an indirect result buffer separately from argument slots. */
+export function indirectResultRegister(
+  arch: Pick<ArchModel, "isRegister" | "isLinkRegister">,
+) {
+  return arch.isRegister("x8") && arch.isLinkRegister("x30") ? "x8" : undefined;
+}
+
 type RegisterGroup = ReadonlySet<string>;
 // The shared group is the identity. Unknown names have no physical ID.
 type RegisterKey = RegisterGroup | string;

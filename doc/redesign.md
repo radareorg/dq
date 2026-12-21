@@ -3948,3 +3948,11 @@ such as global_common144 still need symbol evidence.
 Production TypeScript grew by 128 lines across nine files (381 added,
 253 removed). The shared comparisons reduced code, while the control
 flow and liveness proofs account for most of the added implementation.
+
+### P0 · Protect implicit inputs at address cleanup
+
+Share the AArch64 indirect result register with Swift recovery. Keep
+the buffer live for unknown or aggregate results, plus explicit AST
+argument storage, floating slots, receiver and error inputs. Skip
+conditional and non-ABI calls. Focused ABI and filter checks pass.
+The local /bin/ls output is unchanged from fd743b3.
