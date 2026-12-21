@@ -1,6 +1,7 @@
 // test/ifelse-synthesizer-test.ts
 // Focused tests for fact-gated if/else synthesis.
 
+import { GotoLabeler } from "../src/structurer/GotoLabeler.ts";
 import { IfElseSynthesizer } from "../src/structurer/IfElseSynthesizer.ts";
 import {
   AssignmentNode,
@@ -691,5 +692,56 @@ for (const indirect of [true, false]) {
   assert(
     "a sibling landing before the shared exit is outside the moved arm",
     arm.statements.length === 1 && arm.statements[0] instanceof IfNode,
+  );
+}
+
+for (
+  const mode of ["closed", "external", "indirect", "wrong exit", "fallthrough"]
+) {
+  const nested = skipIf(8, 32, "x", "y");
+  const left = printfStmt(12, "left"),
+    right = printfStmt(32, "right"),
+    shared = printfStmt(36, "shared"),
+    fallback = printfStmt(20, "fallback");
+  const outer = new IfNode(
+    [4, 20],
+    new VarRefExpr([4, 8], "ready"),
+    new BlockNode([8, 20], [nested, left, new GotoNode([16, 20], 36)]),
+  );
+  const skip = new GotoNode([24, 28], 40);
+  if (mode === "wrong exit") skip.label = "unrelated";
+  const arm = new BlockNode([4, 40], [
+    outer,
+    fallback,
+    ...mode === "fallthrough" ? [] : [skip],
+    right,
+    shared,
+  ]);
+  const dispatch = new CallExpr([0, 4], "dispatch", []);
+  if (mode === "indirect") dispatch.branchTargets = [32];
+  const root = new BlockNode([0, 44], [
+    mode === "external"
+      ? new GotoNode([0, 4], 32)
+      : new ExprStmtNode([0, 4], dispatch),
+    new IfNode([0, 40], new VarRefExpr([0, 4], "enabled"), arm),
+    printfStmt(40, "after"),
+  ]);
+  const synth = new IfElseSynthesizer();
+  new GotoLabeler().labelGotos(
+    root,
+    undefined,
+    (list) => synth.synthesizeEscapingArmBranches(list, true),
+  );
+  assert(
+    "nested exits require a closed diamond " + mode,
+    mode === "closed"
+      ? arm.statements.length === 1 &&
+        outer.thenBlock.statements.length === 2 &&
+        outer.thenBlock.statements[0] === nested &&
+        outer.thenBlock.statements[1] === shared &&
+        outer.elseBlock?.statements[0] === fallback &&
+        nested.thenBlock.statements[0] === right &&
+        nested.elseBlock?.statements[0] === left
+      : !outer.elseBlock && arm.statements.includes(shared),
   );
 }

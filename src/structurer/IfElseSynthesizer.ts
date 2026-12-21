@@ -938,6 +938,68 @@ export class IfElseSynthesizer {
       node instanceof GotoNode && node.label !== labelNameForAddr(node.target));
   }
 
+  /** if (a) goto T; F; goto X; T: S; X: becomes if (a) S else F.
+   * A taken arm with a prefix can jump past another entry in S.
+   * Keep that edge and its labels until the nested diamond is visited. */
+  private foldLabeledDiamond(
+    list: AstNode[],
+    index: number,
+    continuation: LabelNode | undefined,
+    entered: ReturnType<typeof entryCheck>,
+  ) {
+    const guard = list[index];
+    const jump = exitJump(guard);
+    if (!(guard instanceof IfNode) || !jump) return false;
+    const matches = (node: AstNode | undefined, edge: GotoNode) =>
+      node instanceof LabelNode &&
+      node.name === edge.label && node.addrRange[0] === edge.target;
+    const landing = list.findIndex((node, i) =>
+      i > index && matches(node, jump)
+    );
+    if (landing < index + 2) return false;
+    let start = landing;
+    while (start > index + 1 && !(list[start - 1] instanceof GotoNode)) start--;
+    const skip = list[start - 1];
+    if (!(skip instanceof GotoNode && list[start] instanceof LabelNode)) {
+      return false;
+    }
+    const end = matches(continuation, skip)
+      ? list.length
+      : list.findIndex((node, i) => i > landing && matches(node, skip));
+    if (end <= landing) return false;
+    const region = list.slice(index, end);
+    if (
+      someAst(
+        region,
+        (n) => n.kind === AstKind.VariableDecl || n.kind === AstKind.Try,
+      ) ||
+      entered(
+        region,
+        this.rangeForStatements(list.slice(index, start)),
+        skip.target,
+      ) ||
+      entered(
+        region,
+        this.rangeForStatements(list.slice(start, end)),
+        skip.target,
+      )
+    ) return false;
+    const fallback = list.slice(index + 1, start - 1);
+    const taken = guard.thenBlock.statements;
+    if (start === landing) taken.pop();
+    taken.push(...list.slice(start, end));
+    if (fallback.length) {
+      guard.elseBlock = new BlockNode(
+        this.rangeForStatements(fallback),
+        fallback,
+      );
+    }
+    guard.thenBlock.addrRange = this.rangeForStatements(taken);
+    guard.addrRange = this.rangeForStatements(region);
+    list.splice(index + 1, end - index - 1);
+    return true;
+  }
+
   /**
    * Structure guards that escape a nested if-arm. VM bytecode commonly uses
    * this shape. For native code require a resolved continuation label
@@ -947,10 +1009,14 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     labeled = false,
     entered = entryCheck(stmts),
+    continuation?: LabelNode,
   ): boolean {
     let changed = false;
     for (let index = 0; index < stmts.length; index++) {
       const stmt = stmts[index];
+      if (
+        labeled && this.foldLabeledDiamond(stmts, index, continuation, entered)
+      ) changed = true;
       // A shared final select can live on the two fallthrough paths.
       // Require a resolved exit in each arm so this cannot grow a tree
       // of copies or introduce work on a path that skipped the select.
@@ -976,9 +1042,15 @@ export class IfElseSynthesizer {
         changed = true;
       }
       for (const child of childStatementLists(stmt)) {
-        changed = this.synthesizeEscapingArmBranches(child, labeled, entered) ||
-          changed;
         const next = stmts[index + 1];
+        changed = this.synthesizeEscapingArmBranches(
+          child,
+          labeled,
+          entered,
+          stmt instanceof IfNode && next instanceof LabelNode
+            ? next
+            : undefined,
+        ) || changed;
         if (
           labeled && (!(next instanceof LabelNode) ||
             next.name !== labelNameForAddr(next.addrRange[0]) ||

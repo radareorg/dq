@@ -4430,3 +4430,16 @@ that only the removed edge entered the second test. Keep the first
 jump so the pending tail lookup sees the new single predecessor.
 On /bin/ls the null check still short-circuits the strcmp calls.
 The shared store stays single and two gotos disappear.
+
+### Recover nested branches with a shared continuation
+
+Use resolved label names and addresses to pair a jump from the
+taken arm with the fallthrough path's jump to the common exit.
+The exit can follow the enclosing if. Retain interior labels until
+nested arms are visited, and check the two physical spans separately
+so a sibling block between them cannot hide a valid inner branch.
+
+Reject outside entries, missing transfers, declarations and exception
+regions. A regression checks both direct and indirect entries and
+verifies that the original calls remain in their respective arms
+with one shared continuation.
