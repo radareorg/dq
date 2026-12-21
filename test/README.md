@@ -321,3 +321,17 @@ by symbol, recompile the output of pdql and compare results on six inputs.
 Dart requires an SDK with dartaotruntime beside the dart executable
 and AOT snapshots with named local symbols. These opt-in checks complement
 the typed AST cases in `make -C test managed-runtime`.
+
+For native IL2CPP, provide an ARM64 Unity binary with adjacent
+`global-metadata.dat` and the r2unity core plugin. From the project root run
+
+```sh
+IL2CPP_BINARY=/path/to/UnityFramework \
+R2UNITY_PLUGIN=/path/to/core_r2unity.dylib make -C test il2cpp-binary
+```
+
+This opt-in check uses the flags and method comments from `r2unity-s*`
+for six UnityEngine.Mathf methods. It requires the float and int overloads
+of Min, Max and Clamp with standard argument names. Mono runs the recovered
+C# against reference expressions, including NaN, infinities and signed zero.
+It does not launch Unity or require a committed copy of a Unity project.

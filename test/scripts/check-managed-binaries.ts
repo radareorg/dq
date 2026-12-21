@@ -143,8 +143,89 @@ async function dart() {
     throw Error("Dart output differs\n" + methods);
   }
 }
+
+// Use the importer's own names and signatures. Import only the arithmetic
+// overloads under test, avoiding full native analysis of a Unity project.
+async function il2cpp() {
+  const binary = await Deno.realPath(Deno.env.get("IL2CPP_BINARY") ?? "");
+  const unity = await Deno.realPath(Deno.env.get("R2UNITY_PLUGIN") ?? "");
+  if (!/^[\w./+-]+$/.test(unity)) {
+    throw Error("Expected a simple r2unity plugin path");
+  }
+  const script = await run(
+    r2,
+    "-NNq",
+    "-e",
+    "scr.color=false",
+    "-c",
+    "L " + unity + ";r2unity-s*",
+    binary,
+  );
+  const methods = new Map<string, string>();
+  const imports: string[] = [];
+  for (
+    const m of script.matchAll(
+      /^'@(0x[\da-f]+)'f (sym\.unity\.[\w.]+)\n'@\1'CCu (Method: \[[\w.]+\] public static UnityEngine\.Mathf\.(Min|Max|Clamp)\([\w:,]+\):(float|int))$/gm,
+    )
+  ) {
+    const [, addr, flag, comment, name, type] = m;
+    const args = (name === "Clamp" ? ["value", "min", "max"] : ["a", "b"]).map(
+      (n) => type + ":" + n,
+    );
+    if (!comment.endsWith("(" + args.join(",") + "):" + type)) continue;
+    if (methods.has(name + type)) {
+      throw Error("Ambiguous Mathf method " + comment);
+    }
+    methods.set(name + type, addr);
+    imports.push(
+      "'@" + addr + "'f " + flag,
+      "'@" + addr + "'CCu " + comment,
+      "af @ " + addr,
+    );
+  }
+  if (new Set(methods.values()).size !== 6) {
+    throw Error("Expected six distinct Mathf overloads from r2unity-s*");
+  }
+  await Deno.writeTextFile(dir + "/methods.r2", imports.join("\n") + "\n");
+  const source = await run(
+    r2,
+    "-NNq",
+    "-e",
+    "scr.color=false",
+    ...(/\.(so|dylib)$/.test(plugin) ? ["-c", "L " + plugin] : ["-i", plugin]),
+    "-c",
+    ". methods.r2;pdqe.lang=csharp > /dev/null;pdqe.recompile=true > /dev/null;pdql " +
+      [...methods.values()].join(" "),
+    binary,
+  );
+  await Deno.writeTextFile(
+    dir + "/Managed.cs",
+    `using System;
+class Managed {
+${source}
+static void Check(float actual,float expected){
+ if(BitConverter.ToInt32(BitConverter.GetBytes(actual),0)!=BitConverter.ToInt32(BitConverter.GetBytes(expected),0))throw new Exception("float mismatch");
+}
+static void Main(){
+ foreach(float a in new float[]{float.NaN,float.NegativeInfinity,-1,-0f,0f,1,float.PositiveInfinity})
+ foreach(float b in new float[]{float.NaN,-1,-0f,0f,1}){
+ Check(Min(a,b),a<b?a:b);
+ Check(Max(a,b),a>b?a:b);
+ Check(Clamp(a,b,0),a<b?b:a>0?0:a);
+ }
+ foreach(int a in new int[]{int.MinValue,-1,0,1,int.MaxValue})
+ foreach(int b in new int[]{-1,0,1})
+ if(Min(a,b)!=Math.Min(a,b)||Max(a,b)!=Math.Max(a,b)||Clamp(a,b,0)!=(a<b?b:a>0?0:a))throw new Exception("integer mismatch");
+}
+}`,
+  );
+  await run("mcs", "-warnaserror", "Managed.cs");
+  await run("mono", "Managed.exe");
+}
+
 try {
-  if (language === "csharp") await csharp();
+  if (language === "il2cpp") await il2cpp();
+  else if (language === "csharp") await csharp();
   else if (language === "dart") await dart();
   else throw Error("Unknown target");
   console.log("PASS " + language + " binary roundtrip");

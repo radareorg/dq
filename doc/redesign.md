@@ -5089,3 +5089,12 @@ A complete 32-bit mask on two scalar float alternatives describes the
 register write. Drop it even when its address was symbolized. Partial
 masks remain. Verified nested selects against UnityEngine.Mathf ARM64
 methods with r2unity metadata.
+
+### IL2CPP · Native Unity execution check
+
+The optional il2cpp-binary target obtains six Mathf overloads from
+r2unity, resolves addresses in the supplied build and recompiles recovered
+C# with warnings as errors. Mono compares the output to independent
+expressions, including bitwise float results. Verified against the local
+ARM64 MiniMetro UnityFramework with v31 metadata. Field names still need
+independent offset evidence.
