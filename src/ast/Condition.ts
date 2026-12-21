@@ -61,17 +61,26 @@ export function nullPointer(node: AstNode | undefined): boolean {
       nullLiteral(node.expr);
 }
 
+/** Preserve the condition and evaluate it once, including unordered FP tests. */
+export function booleanSelection(value: AstNode | undefined) {
+  if (!(value instanceof ConditionalExpr)) return;
+  const yes = booleanValue(value.whenTrue);
+  if (yes !== undefined && booleanValue(value.whenFalse) === !yes) {
+    return { condition: value.condition, negated: !yes };
+  }
+}
+
 /** Integer materialization of a truth-valued comparison. */
 export function integerPredicate(
   value: AstNode | undefined,
 ): BinaryExpr | undefined {
+  const match = booleanSelection(value);
+  if (!match || match.negated) return;
+  const { condition } = match;
   if (
-    value instanceof ConditionalExpr && value.condition instanceof BinaryExpr &&
-    (isComparisonOperator(value.condition.op) || value.condition.op === "&&" ||
-      value.condition.op === "||") &&
-    booleanValue(value.whenTrue) === true &&
-    booleanValue(value.whenFalse) === false
-  ) return value.condition;
+    condition instanceof BinaryExpr && (isComparisonOperator(condition.op) ||
+      condition.op === "&&" || condition.op === "||")
+  ) return condition;
 }
 
 /** Comparisons plus `&&`, `||` and `instanceof`: every truth-valued operator. */

@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { integerLimit } from "./IntegerLimits.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 // src/codegen/CCodeGenerator.ts
@@ -70,7 +71,6 @@ import {
   FormatSlot,
 } from "../semantics/Printf.ts";
 import {
-  booleanValue,
   integerPredicate,
   isComparisonOperator,
   nullPointer,
@@ -795,16 +795,14 @@ ${pad}}`;
       return this.nullPointerLiteral;
     }
     if (target?.pointerDepth === 0 && target.scalar?.category === "boolean") {
-      const bit = booleanValue(node);
-      if (bit !== undefined) return String(bit);
+      const bit = renderBoolean(
+        node,
+        (v) => this.generateExpression(v, indent),
+      );
+      if (bit !== undefined) return bit;
     }
-    const predicate = integerPredicate(node);
-    if (predicate) {
-      if (
-        target?.pointerDepth === 0 &&
-        (target.scalar?.category === "integer" ||
-          target.scalar?.category === "boolean")
-      ) node = predicate;
+    if (target?.pointerDepth === 0 && target.scalar?.category === "integer") {
+      node = integerPredicate(node) ?? node;
     }
     return this.generateValue(node, type, indent);
   }

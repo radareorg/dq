@@ -4690,3 +4690,12 @@ null or null_mut from raw pointer mutability. Swift only accepts nil for
 optional pointer results and preserves Bool?'s separate spare value.
 Go keeps a concrete typed nil when boxing it into an interface. Tests
 cover plain and cast zero, BigInt, integer results and typed Go nils.
+
+### Boolean selections · Keep the original condition
+
+Match opposite canonical bits in the AST. At a boolean destination
+render the condition once using the language's truth test. Negate the
+whole test for 0 : 1 so an unordered floating comparison remains correct.
+Do not collapse equal arms, other integers or an inverse selection at an
+integer destination. Vala consumes the same match before rendering its
+boolean AST. The integer predicate helper retains its narrower contract.

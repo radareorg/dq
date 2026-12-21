@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
 import { convertIntegerLiteral } from "../ast/Integer.ts";
@@ -36,11 +37,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import {
-  booleanValue,
-  isBooleanShaped,
-  nullLiteral,
-} from "../ast/Condition.ts";
+import { isBooleanShaped, nullLiteral } from "../ast/Condition.ts";
 import { localFacts, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
@@ -371,19 +368,8 @@ export class GoCodeGenerator implements CodeGenerator {
       }
     }
     if (expected === "bool") {
-      const bit = booleanValue(n);
-      if (bit !== undefined) return String(bit);
-    }
-    if (
-      expected === "bool" && n instanceof ConditionalExpr &&
-      n.whenTrue instanceof ConstExpr && n.whenFalse instanceof ConstExpr
-    ) {
-      if (n.whenTrue.value === 1 && n.whenFalse.value === 0) {
-        return this.condition(n.condition);
-      }
-      if (n.whenTrue.value === 0 && n.whenFalse.value === 1) {
-        return `(!${this.condition(n.condition)})`;
-      }
+      const bit = renderBoolean(n, (v) => this.condition(v));
+      if (bit !== undefined) return bit;
     }
     if (
       n instanceof ConstExpr && expected && /^u?int(8|16|32|64)$/.test(expected)

@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 // Kotlin backend for Dalvik/DEX decompilation.
 //
 // Renders the language-neutral AST as Kotlin source. Exact DEX method
@@ -50,11 +51,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import {
-  booleanValue,
-  invertCondition,
-  isBooleanOperator,
-} from "../ast/Condition.ts";
+import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
 import {
   commonSwitchAssignment,
   elseIfChain,
@@ -927,6 +924,10 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
 
   /** Render a value for a slot of known type: 0 -> null/false, ints -> chars. */
   private generateTyped(expr: ExprNode, expected: string | undefined): string {
+    if (expected === "Boolean" || expected === "Boolean?") {
+      const text = renderBoolean(expr, (v) => this.condition(v));
+      if (text !== undefined) return text;
+    }
     if (expr.kind === AstKind.Conditional && expected) {
       const n = expr as ConditionalExpr;
       return `if (${this.condition(n.condition)}) ${
@@ -945,8 +946,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (expr.kind === AstKind.Const && expected) {
       const constant = expr as ConstExpr;
       const base = expected.replace(/\?$/, "");
-      const bit = base === "Boolean" ? booleanValue(constant) : undefined;
-      if (bit !== undefined) return String(bit);
       if (typeof constant.value === "number") {
         if (
           constant.value === 0 && !this.isScalarType(base) && base !== "Any" &&

@@ -1,11 +1,16 @@
-import { booleanValue } from "../src/ast/Condition.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { booleanSelection, booleanValue } from "../src/ast/Condition.ts";
 import {
+  BinaryExpr,
   BlockNode,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
   ReturnNode,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { GoCodeGenerator } from "../src/codegen/GoCodeGenerator.ts";
@@ -31,8 +36,6 @@ function check(
     )
   ) throw Error(code + " expected " + expected);
 }
-import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
-import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
 const c = new CCodeGenerator(), cpp = new CPlusPlusCodeGenerator();
 const go = new GoCodeGenerator(),
   rust = new RustCodeGenerator(),
@@ -91,3 +94,33 @@ for (const value of [0, 0n]) {
   check(swift, new TypeInfo("Int?", 64), zero, "0");
 }
 check(swift, new TypeInfo("Bool?", 8), new ConstExpr(r, 2n), "nil");
+
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+const flag = new VarRefExpr(r, "flag", bool);
+const select = (
+  yes: number | bigint,
+  no: number | bigint,
+  condition: ExprNode = flag,
+) =>
+  new ConditionalExpr(
+    r,
+    condition,
+    new ConstExpr(r, yes),
+    new ConstExpr(r, no),
+  );
+for (const renderer of [c, cpp, go, rust, swift]) {
+  check(renderer, bool, select(1n, 0), "flag");
+  check(renderer, bool, select(0n, 1), "!(flag)");
+}
+const less = new BinaryExpr(
+  r,
+  BinaryOperator.Lt,
+  new VarRefExpr(r, "x", TypeInfo.float(64)),
+  new VarRefExpr(r, "y", TypeInfo.float(64)),
+);
+less.floatCompareBits = 64;
+check(swift, bool, select(0, 1, less), "!((x < y))");
+check(c, TypeInfo.integer(32), select(0, 1), "(flag ? 0 : 1)");
+for (const value of [select(0, 0), select(1, 1), select(1, 2), select(-1, 0)]) {
+  if (booleanSelection(value)) throw Error("unsafe ternary simplification");
+}

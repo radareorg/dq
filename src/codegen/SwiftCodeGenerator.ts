@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import { unsignedHighProduct } from "../ast/Integer.ts";
 // src/codegen/SwiftCodeGenerator.ts
@@ -280,7 +281,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         ) return `${pad}return nil`;
         // A Bool-returning function's `return 0/1` reads as false/true.
         if (this.returnType === "Bool" || this.returnType === "Bool?") {
-          const bit = booleanValue(n.expr);
+          const bit = renderBoolean(n.expr, (v) => this.condition(v));
           if (bit !== undefined) return `${pad}return ${bit}`;
         }
         // A logical shift of the high bit returns 0 or 1. Swift's UInt64(x)

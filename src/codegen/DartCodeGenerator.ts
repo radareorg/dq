@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 // src/codegen/DartCodeGenerator.ts
 // Dart backend: renders the high-level AST as Dart-flavored pseudocode for
 // AOT-compiled Flutter snapshots.
@@ -168,7 +169,7 @@ export class DartCodeGenerator implements CodeGenerator {
       case AstKind.Return: {
         const n = node as ReturnNode;
         if (this.returnIsBool) {
-          const bit = booleanValue(n.expr);
+          const bit = renderBoolean(n.expr, (v) => this.condition(v));
           if (bit !== undefined) return `${pad}return ${bit};`;
         }
         const expr = n.expr
@@ -338,7 +339,9 @@ export class DartCodeGenerator implements CodeGenerator {
   /** Conditions must be bool in Dart; scalars compare against zero. */
   private condition(expr: ExprNode): string {
     const text = this.generateExpression(expr);
-    return isBooleanShaped(expr) ? text : `${text} != 0`;
+    return isBooleanShaped(expr) || dartSourceType(expr.typeInfo) === "bool"
+      ? text
+      : `${text} != 0`;
   }
 
   public generateExpression(node: ExprNode): string {

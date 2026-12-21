@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
 // Java backend for Dalvik/DEX decompilation.
 //
@@ -38,7 +39,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
+import { isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasMethodFlag,
   javaIdentifier,
@@ -575,8 +576,10 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
   }
 
   private assignmentValue(type: string, expr: ExprNode): string {
-    const bit = type === "boolean" ? booleanValue(expr) : undefined;
-    if (bit !== undefined) return String(bit);
+    const bit = type === "boolean"
+      ? renderBoolean(expr, (v) => this.condition(v))
+      : undefined;
+    if (bit !== undefined) return bit;
     return this.generateExpression(expr);
   }
 

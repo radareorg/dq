@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 // C# backend for CLR/CIL and IL2CPP decompilation.
 
@@ -782,8 +783,10 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   private assignmentValue(type: string, expression: ExprNode): string {
-    const bit = type === "bool" ? booleanValue(expression) : undefined;
-    if (bit !== undefined) return String(bit);
+    const bit = type === "bool"
+      ? renderBoolean(expression, (v) => this.condition(v))
+      : undefined;
+    if (bit !== undefined) return bit;
     if (
       expression.kind === AstKind.Const &&
       Number((expression as ConstExpr).value) === 0 &&

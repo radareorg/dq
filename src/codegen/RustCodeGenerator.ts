@@ -1,3 +1,4 @@
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
@@ -300,8 +301,8 @@ export class RustCodeGenerator implements CodeGenerator {
         : "core::ptr::null()";
     }
     if (expected === "bool") {
-      const bit = booleanValue(node);
-      if (bit !== undefined) return String(bit);
+      const bit = renderBoolean(node, (v) => this.condition(v));
+      if (bit !== undefined) return bit;
     }
     if (
       node instanceof ConstExpr && typeof node.value === "string" &&

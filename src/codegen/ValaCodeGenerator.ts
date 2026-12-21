@@ -6,7 +6,6 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
-  ConditionalExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
@@ -19,6 +18,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  booleanSelection,
   booleanValue,
   isBooleanShaped,
   nullPointer,
@@ -90,29 +90,21 @@ export class ValaCodeGenerator extends CCodeGenerator {
     }(${parameters}) {\n${this.generateBlock(fn.body, 1)}}\n`;
   }
   private boolean(value: ExprNode): ExprNode {
+    const bit = booleanValue(value);
+    if (bit !== undefined) return new VarRefExpr(value.addrRange, String(bit));
+    const match = booleanSelection(value);
+    if (match) {
+      const condition = this.boolean(match.condition);
+      return match.negated
+        ? new UnaryExpr(value.addrRange, UnaryOperator.LogicalNot, condition)
+        : condition;
+    }
     if (
       isBooleanShaped(value) || this.sourceType(value.typeInfo) === "bool" ||
       value instanceof VarRefExpr && this.boolVariables.has(value.name)
     ) {
       return value;
     }
-    if (value instanceof ConditionalExpr) {
-      const yes = value.whenTrue, no = value.whenFalse;
-      if (yes instanceof ConstExpr && no instanceof ConstExpr) {
-        if (yes.value === 1 && no.value === 0) {
-          return this.boolean(value.condition);
-        }
-        if (yes.value === 0 && no.value === 1) {
-          return new UnaryExpr(
-            value.addrRange,
-            UnaryOperator.LogicalNot,
-            this.boolean(value.condition),
-          );
-        }
-      }
-    }
-    const bit = booleanValue(value);
-    if (bit !== undefined) return new VarRefExpr(value.addrRange, String(bit));
     return new BinaryExpr(
       value.addrRange,
       BinaryOperator.Ne,
