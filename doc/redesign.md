@@ -3788,3 +3788,10 @@ Track uses back from the next overwrite in a straight-line run.
 Substitute literals only when the entire intervening lifetime is known.
 Keep indirect writes, hardware effects, calls, aliases and labels as
 boundaries. On /bin/ls this removed 13 lines and 26 register references.
+
+### P2 · Use shared AST traversal for cleanup
+
+Use the statement-list visitor for nested address cleanup and trailing
+returns, including catch clauses. Share direct write recognition across
+spills, instrumentation and write-only removal. Indirect stores never
+qualify as plain register copies.

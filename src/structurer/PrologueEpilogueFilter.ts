@@ -1509,7 +1509,7 @@ export class PrologueEpilogueFilter {
           const call = expr as CallExpr;
           const aliases = this.callResultAliases(call);
           const overwritten = stmts.slice(j + 1, idx).some((candidate) => {
-            const target = this.declOrAssignTarget(candidate);
+            const target = variableWrite(candidate)?.name;
             return !!target &&
               Array.from(aliases).some((alias) =>
                 this.arch.sameRegister(alias, target)
@@ -1876,13 +1876,17 @@ export class PrologueEpilogueFilter {
     const retained = stmts.slice();
     const scopeReads = new Set<string>();
     this.collectReadNames(stmts, scopeReads);
+    forEachStatementList(stmts, (list) => {
+      if (list !== stmts) {
+        this.removeDeadAddressBaseAssignments(list, scopeReads);
+      }
+    }, "post");
     const live = new Set<string>();
     const readsBelow = new Set<string>();
     const out: AstNode[] = [];
 
     for (let i = stmts.length - 1; i >= 0; i--) {
       const stmt = stmts[i];
-      this.removeDeadAddressBaseAssignmentsInNested(stmt, scopeReads);
 
       if (stmt.kind === AstKind.Assignment) {
         const assignment = stmt as AssignmentNode;
@@ -1918,69 +1922,11 @@ export class PrologueEpilogueFilter {
     return out.reverse();
   }
 
-  private removeDeadAddressBaseAssignmentsInNested(
-    stmt: AstNode,
-    scopeReads: Set<string>,
-  ): void {
-    if (stmt.kind === AstKind.If) {
-      const node = stmt as IfNode;
-      this.removeDeadAddressBaseAssignments(
-        node.thenBlock.statements,
-        scopeReads,
-      );
-      if (node.elseBlock) {
-        this.removeDeadAddressBaseAssignments(
-          node.elseBlock.statements,
-          scopeReads,
-        );
-      }
-      return;
-    }
-
-    if (stmt.kind === AstKind.Loop) {
-      const node = stmt as LoopNode;
-      this.removeDeadAddressBaseAssignments(node.body.statements, scopeReads);
-      return;
-    }
-
-    if (stmt.kind === AstKind.Switch) {
-      const node = stmt as SwitchNode;
-      for (const caseNode of node.cases) {
-        this.removeDeadAddressBaseAssignments(
-          caseNode.body.statements,
-          scopeReads,
-        );
-      }
-      return;
-    }
-
-    if (stmt.kind === AstKind.Try) {
-      const node = stmt as TryNode;
-      this.removeDeadAddressBaseAssignments(
-        node.tryBlock.statements,
-        scopeReads,
-      );
-      if (node.catchBlock) {
-        this.removeDeadAddressBaseAssignments(
-          node.catchBlock.statements,
-          scopeReads,
-        );
-      }
-      if (node.finallyBlock) {
-        this.removeDeadAddressBaseAssignments(
-          node.finallyBlock.statements,
-          scopeReads,
-        );
-      }
-    }
-  }
-
   private removeDeadAddressBaseAssignments(
     stmts: AstNode[],
     scopeReads: Set<string>,
   ): void {
     for (let i = 0; i < stmts.length; i++) {
-      this.removeDeadAddressBaseAssignmentsInNested(stmts[i], scopeReads);
       const stmt = stmts[i];
       if (stmt.kind !== AstKind.Assignment) continue;
       const assignment = stmt as AssignmentNode;
@@ -2416,7 +2362,7 @@ export class PrologueEpilogueFilter {
       const stmt = stmts[i];
       const isDecl = stmt.kind === AstKind.VariableDecl;
       const isAssign = stmt.kind === AstKind.Assignment;
-      const target = this.declOrAssignTarget(stmt);
+      const target = variableWrite(stmt)?.name;
       const value = isDecl
         ? (stmt as VariableDeclNode).initializer
         : isAssign
@@ -2529,15 +2475,8 @@ export class PrologueEpilogueFilter {
         const rd = new Set<string>();
         this.collectReadNames(stmt, rd);
         for (const n of rd) bump(reads, n);
-        // A bare (initializer-less) declaration is not a definition.
-        if (
-          stmt.kind === AstKind.VariableDecl &&
-          !(stmt as VariableDeclNode).initializer
-        ) {
-          continue;
-        }
-        const t = this.declOrAssignTarget(stmt);
-        if (t) bump(writes, t);
+        const write = variableWrite(stmt);
+        if (write?.value) bump(writes, write.name);
       }
     });
 
@@ -2545,7 +2484,7 @@ export class PrologueEpilogueFilter {
       for (let i = 0; i < list.length; i++) {
         const src = this.simpleCopySource(list[i]);
         if (!src) continue;
-        const slot = this.declOrAssignTarget(list[i]);
+        const slot = variableWrite(list[i])?.name;
         if (!slot || writes.get(slot) !== 1 || (reads.get(slot) || 0) !== 1) {
           continue;
         }
@@ -2557,7 +2496,7 @@ export class PrologueEpilogueFilter {
             if (this.clobbersCopySource(list[j], src)) break;
             continue;
           }
-          const dst = this.declOrAssignTarget(list[j]);
+          const dst = variableWrite(list[j])?.name;
           if (!dst) break;
           if (dst === src) {
             list.splice(j, 1); // identity restore
@@ -2579,30 +2518,13 @@ export class PrologueEpilogueFilter {
     return someAst(stmt, (node) => {
       if (!preserved && node.kind === AstKind.Label) return true;
       if (!preserved && node.kind === AstKind.Call) return true;
-      return this.declOrAssignTarget(node) === name;
+      return variableWrite(node)?.name === name;
     });
   }
 
-  private declOrAssignTarget(stmt: AstNode): string | undefined {
-    if (stmt.kind === AstKind.VariableDecl) {
-      return (stmt as VariableDeclNode).name;
-    }
-    if (stmt.kind === AstKind.Assignment) {
-      return this.assignmentTargetName(stmt as AssignmentNode);
-    }
-    return undefined;
-  }
-
-  /** The source variable name of a plain `x = y` copy (decl or assign). */
   private simpleCopySource(stmt: AstNode): string | undefined {
-    const value = stmt.kind === AstKind.VariableDecl
-      ? (stmt as VariableDeclNode).initializer
-      : stmt.kind === AstKind.Assignment
-      ? (stmt as AssignmentNode).value
-      : undefined;
-    return value && value.kind === AstKind.VarRef
-      ? (value as VarRefExpr).name
-      : undefined;
+    const value = variableWrite(stmt)?.value;
+    return value instanceof VarRefExpr ? value.name : undefined;
   }
 
   private retargetCopySource(stmt: AstNode, name: string): void {
@@ -2723,7 +2645,7 @@ export class PrologueEpilogueFilter {
           !(inc instanceof AssignmentNode) ||
           !(store instanceof AssignmentNode)
         ) continue;
-        const t = this.declOrAssignTarget(load);
+        const t = variableWrite(load)?.name;
         if (!t || !this.arch.isRegister(t)) continue;
         const loaded = load instanceof VariableDeclNode
           ? load.initializer
@@ -2812,23 +2734,9 @@ export class PrologueEpilogueFilter {
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        const isDecl = stmt.kind === AstKind.VariableDecl;
-        const isAssign = stmt.kind === AstKind.Assignment;
-        if (!isDecl && !isAssign) continue;
-        const name = isDecl
-          ? (stmt as VariableDeclNode).name
-          : this.assignmentTargetName(stmt as AssignmentNode);
-        if (!name || this.arch.isRead(name, reads)) continue;
-        if (stmt instanceof AssignmentNode && stmt.indirectStore) continue;
-        // A store THROUGH a pointer (deref/index target) has an effect.
-        if (
-          isAssign && (stmt as AssignmentNode).target.kind !== AstKind.VarRef
-        ) {
-          continue;
-        }
-        const value = isDecl
-          ? (stmt as VariableDeclNode).initializer
-          : (stmt as AssignmentNode).value;
+        const write = variableWrite(stmt);
+        if (!write || this.arch.isRead(write.name, reads)) continue;
+        const { name, value } = write;
         // An xchg can save the result of a call into ESIL's temporary.
         // When the other register is restored the temporary is unread,
         // but the call itself must still execute.

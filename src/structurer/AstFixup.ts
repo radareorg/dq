@@ -1477,7 +1477,7 @@ export class AstFixup {
    * never removed.
    */
   removeUnreachableTrailingReturns(stmts: AstNode[]): void {
-    const visit = (list: AstNode[]): void => {
+    forEachStatementList(stmts, (list) => {
       while (list.length >= 2) {
         const last = list[list.length - 1];
         const prev = list[list.length - 2];
@@ -1490,31 +1490,7 @@ export class AstFixup {
         }
         list.pop();
       }
-      for (const stmt of list) {
-        if (stmt.kind === AstKind.If) {
-          const node = stmt as IfNode;
-          visit(node.thenBlock.statements);
-          if (node.elseBlock) visit(node.elseBlock.statements);
-        } else if (stmt.kind === AstKind.Loop) {
-          visit((stmt as LoopNode).body.statements);
-        } else if (stmt.kind === AstKind.Switch) {
-          for (const caseNode of (stmt as SwitchNode).cases) {
-            visit(caseNode.body.statements);
-          }
-        } else if (stmt.kind === AstKind.Try) {
-          const node = stmt as TryNode;
-          visit(node.tryBlock.statements);
-          if (node.catchBlock) visit(node.catchBlock.statements);
-          for (const clause of node.catchClauses) {
-            if (clause.body) visit(clause.body.statements);
-          }
-          if (node.finallyBlock) visit(node.finallyBlock.statements);
-        } else if (stmt.kind === AstKind.Block) {
-          visit((stmt as BlockNode).statements);
-        }
-      }
-    };
-    visit(stmts);
+    });
   }
 
   ensureReturn(
