@@ -4241,3 +4241,32 @@ Stop at the flag writer and decode the expression there. Reuse
 the condition operator table for stored sign and zero tests and
 map both operands at the producer with scoped cursor restoration.
 Remove the redundant second subtraction decoder.
+
+### P0–P2 · Return and condition recovery measurements
+
+Compared isolated JS bundles at e02f539 and 63c6b21 using the same
+seven existing binaries and serial r2 commands as the previous check.
+Production source changed by +421/−469 lines, a net reduction of 48.
+InstructionMapper alone lost 111 net lines.
+
+| Input | Lines before → after | Wall time in ms before → after |
+| --- | --- | --- |
+| ARM64 cpp-templates O0 | 6 → 6 | 460 → 455 |
+| ARM64 cpp-templates O2 | 5 → 5 | 440 → 446 |
+| ARM64 switch-calls O2 | 42 → 42 | 726 → 738 |
+| ARM64 switch-calls Oz | 39 → 39 | 599 → 606 |
+| x86-64 loop-for | 9 → 9 | 459 → 490 |
+| SPARC32 delay_sparc_call | 13 → 13 | 406 → 422 |
+| ARM64 /bin/ls main | 624 → 615 | 4756 → 4852 |
+
+The first five outputs were byte-identical. SPARC captures the call in
+o0 and returns it after restoring the frame. In ls, gotos fell from 36
+to 35 and numeric W/X register mentions from 347 to 332. Named globals
+and call-name counts were unchanged. The remaining jumps include shared
+entries and exits. Keep testing their reachability before moving them.
+
+These are single process timings including startup and analysis. Six
+samples were slower and one was faster. Repeated measurements would
+be needed to separate a regression from noise. Radius2 proved both
+mixed-width directions in the final bundle. The fixture comparisons
+measure output shape and do not prove whole-function equivalence.
