@@ -5119,3 +5119,11 @@ durable lock or origin is assumed across sessions.
 Decode signed comparisons, zero branches and sign-bit tests only inside
 the verified append loop. The slice roundtrip compares positive, below-seven,
 nonzero and negative filters in default and unoptimized builds.
+
+### C# · Check both execution paths
+
+The same six native IL2CPP checks passed on Temple Run's ARM64
+UnityFramework. Set IL2CPP_BINARY to the binary beside its metadata and
+R2UNITY_PLUGIN to the core plugin for `make -C test il2cpp-binary`.
+The separate CIL test checks that a false boolean guard skips a null
+receiver and that the true arm reads the field.

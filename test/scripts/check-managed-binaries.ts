@@ -58,9 +58,11 @@ async function csharp() {
 ${methods}
 public static void Main(){
  System.Console.WriteLine(Read(null));
+ System.Console.WriteLine(ReadIf(false,null));
  foreach(int n in new int[]{int.MinValue,-1,0,1,42,int.MaxValue}){
  var p=new Probe();
  p.Set(n);
+ System.Console.WriteLine(ReadIf(true,p));
  System.Console.WriteLine("{0} {1} {2} {3} {4}",Twice(n),Positive(n),Diff(n,7),Read(p),p.Add(1));
  }
 }}`;
@@ -72,6 +74,7 @@ public static void Main(){
     "original",
     `
  public static int Read(Probe p){return p==null?0:p.value;}
+ public static int ReadIf(bool enabled,Probe p){return enabled?p.value:0;}
  public void Set(int n){value=n;}
  public int Add(int n){return value+n;}
  public static int Twice(int x){return x+x;}
@@ -83,6 +86,7 @@ public static void Main(){
     "Probe.Set",
     "Probe.Add",
     "Probe.Read",
+    "Probe.ReadIf",
     "Probe.Twice",
     "Probe.Positive",
     "Probe.Diff",
