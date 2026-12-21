@@ -22,6 +22,7 @@ import {
   BlockNode,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
@@ -38,8 +39,37 @@ import {
 import {
   astChildren,
   forEachStatementList,
+  rewriteExpressions,
   someAst,
+  variableWrite,
 } from "../ast/AstTraversal.ts";
+
+import { isBooleanShaped, negateExpression } from "../ast/Condition.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+
+// On ARM64 the Dart VM keeps null in x22. In the 16-byte aligned
+// layout true and false occupy the next two slots after the null object.
+// Require both addresses together so unrelated pointer offsets stay intact.
+export function recoverDartBooleanSelections(body: BlockNode) {
+  if (someAst(body, (n) => /^[xw]22$/.test(variableWrite(n)?.name ?? ""))) {
+    return;
+  }
+  const offset = (expr: ExprNode) =>
+    expr instanceof BinaryExpr && expr.op === BinaryOperator.Add &&
+      expr.left instanceof VarRefExpr && expr.left.name === "x22" &&
+      expr.right instanceof ConstExpr
+      ? expr.right.value
+      : undefined;
+  rewriteExpressions(body, (expr) => {
+    if (
+      !(expr instanceof ConditionalExpr) || !isBooleanShaped(expr.condition)
+    ) return expr;
+    const yes = offset(expr.whenTrue), no = offset(expr.whenFalse);
+    if (yes === 32 && no === 48) return expr.condition;
+    if (yes === 48 && no === 32) return negateExpression(expr.condition);
+    return expr;
+  });
+}
 
 const DART_SP = /^[wx]15$/i;
 const DART_FP = /^(?:[wx]29|fp)$/i;

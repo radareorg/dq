@@ -42,7 +42,10 @@ import {
   valaBindingsFromGir,
 } from "../semantics/ValaBindings.ts";
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
-import { recoverDartRuntime } from "../semantics/DartRuntime.ts";
+import {
+  recoverDartBooleanSelections,
+  recoverDartRuntime,
+} from "../semantics/DartRuntime.ts";
 import { recoverIl2CppRuntime } from "../semantics/Il2CppRuntime.ts";
 import { recoverHermesForIn } from "../semantics/Hermes.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -243,6 +246,7 @@ function transformFunction(
     splitCatchSelectorDispatch(astFn.body);
   }
   if (r2Client.isDartSnapshot()) {
+    if (arch.arm.aarch64) recoverDartBooleanSelections(astFn.body);
     recoverDartRuntime(
       astFn.body,
       (addr) => r2Client.resolveDartPoolAddress(addr),

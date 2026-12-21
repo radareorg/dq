@@ -4950,3 +4950,9 @@ ran in both languages with nulls, numeric zero and an empty collection.
 Run make -C test csharp-binary with mcs and Mono. Resolve three methods
 by symbol in a fresh optimized assembly, recompile the emitted methods
 unchanged and compare outputs for six inputs including signed extremes.
+
+### Dart · ARM64 Boolean singleton selection
+
+Fold the paired true and false addresses relative to the Dart null register
+before type inference. Require a Boolean condition, both known offsets and
+no write to x22 or w22. A fresh AOT comparison now returns bool directly.

@@ -4,7 +4,10 @@ import { TypeInfo } from "../src/ir/IR.ts";
 // Smi boxing, compressed array elements and label/goto loops; plus the
 // constant decisions DartSmi makes for untagged values.
 
-import { recoverDartRuntime } from "../src/semantics/DartRuntime.ts";
+import {
+  recoverDartBooleanSelections,
+  recoverDartRuntime,
+} from "../src/semantics/DartRuntime.ts";
 import { DartCodeGenerator } from "../src/codegen/DartCodeGenerator.ts";
 import {
   AssignmentNode,
@@ -12,6 +15,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
@@ -246,4 +250,33 @@ function render(stmts: AstNode[]): string {
   assert("inverted stack check removed", !text.includes("fn_stackoverflow"));
   assert("write barrier removed", !text.includes("fn_barrier"));
   assert("guarded body kept", text.includes("store((x1 + 15), x0);"));
+}
+
+{
+  const address = (offset: number) =>
+    bin(BinaryOperator.Add, v("x22"), c(offset));
+  const positive = bin(BinaryOperator.Gt, v("arg1"), c(0));
+  function select(a: number, b: number, clobber = false) {
+    const result = set(
+      "result",
+      new ConditionalExpr(r, positive, address(a), address(b)),
+    );
+    const body = new BlockNode(
+      r,
+      clobber ? [set("w22", c(0)), result] : [result],
+    );
+    recoverDartBooleanSelections(body);
+    return result.value;
+  }
+  assert("paired Dart booleans", select(32, 48) === positive);
+  const inverse = select(48, 32);
+  assert(
+    "reverse boolean choice",
+    inverse instanceof BinaryExpr && inverse.op === BinaryOperator.Le,
+  );
+  assert(
+    "unknown offsets and overwritten null register stay explicit",
+    select(32, 64) instanceof ConditionalExpr &&
+      select(32, 48, true) instanceof ConditionalExpr,
+  );
 }
