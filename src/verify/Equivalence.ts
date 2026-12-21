@@ -3,6 +3,7 @@ import {
   BinaryExpr,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   type FunctionNode,
   ReturnNode,
@@ -54,6 +55,23 @@ export function returnContract(ast: FunctionNode): Contract {
         !/^u?int(32|64)_t$/.test(type.name) || !type.size || type.size < width
       )
     ) throw Error("unsupported AST operand type");
+    if (node instanceof ConditionalExpr) {
+      const cmp = node.condition;
+      // Truncating either side of an ordered comparison changes its truth.
+      if (
+        !(cmp instanceof BinaryExpr) || cmp.floating || cmp.floatCompareBits ||
+        cmp.integer?.bits !== width ||
+        !["==", "!=", "<", "<=", ">", ">="].includes(cmp.op)
+      ) {
+        throw Error("expected a same-width integer comparison");
+      }
+      const op = cmp.integer.signed && /^[<>]/.test(cmp.op)
+        ? "s" + cmp.op
+        : cmp.op;
+      return `((${lower(cmp.left)} ${op} ${lower(cmp.right)}) ? ${
+        lower(node.whenTrue)
+      } : ${lower(node.whenFalse)})`;
+    }
     if (node instanceof CastExpr && !node.safeCast) return lower(node.expr);
     if (node instanceof VarRefExpr) {
       const params = signature.parameters.filter((p) => p.name === node.name);

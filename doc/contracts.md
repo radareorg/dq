@@ -108,6 +108,16 @@ values. It makes no claim about pointer authentication, later branches,
 calls or the function result. Loads and control transfers inside the
 prefix give INCONCLUSIVE. Whole-function contracts keep their usual scope.
 
+## Verify an integer select
+
+A parenthesized conditional `((w0 s> w1) ? w0 : w1)` selects the signed
+maximum. Use `>` for unsigned ordering. The comparison and both values
+use the contract width. For example, run
+`r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdqvd' hex://1f00016b00c0811ac0035fd6`.
+The decompiled comparison must have an explicit integer width matching
+the return width. A 64-bit comparison selecting 32-bit values remains
+inconclusive because truncation can change the predicate.
+
 ## Verify comparator wrappers in /bin/ls
 
 Does a reverse comparator swap its inputs and still call the intended

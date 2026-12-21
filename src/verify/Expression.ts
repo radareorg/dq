@@ -72,7 +72,13 @@ export function parseExpression(
     const token = tokens[pos++];
     if (!token) throw Error("missing operand in " + text);
     if (token === "(") {
-      const term = parse();
+      let term = parse();
+      if (tokens[pos] === "?") {
+        pos++;
+        const yes = parse();
+        if (tokens[pos++] !== ":") throw Error("missing : in select");
+        term = `(ite ${term} ${yes} ${parse()})`;
+      }
       if (tokens[pos++] !== ")") throw Error("missing )");
       return term;
     }

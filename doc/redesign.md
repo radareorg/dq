@@ -4071,3 +4071,10 @@ CMP W0,W1 followed by CSEL GT and HI previously rendered the same
 fact, including in compact C. Only shift a signed bound to its
 predecessor when that value fits. This replaces the mapper's duplicate
 relation switch. Regression cases cover GT, HI and INT32_MIN.
+
+### P0 · Prove integer select returns
+
+Check typed same-width conditional returns against AArch64 instructions.
+Radius2 proved signed and unsigned 32-bit selects, a signed 64-bit select
+and subtraction. Keep mixed-width comparisons inconclusive until the
+verifier can model their conversions. The contract plugin checks passed.

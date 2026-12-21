@@ -38,6 +38,30 @@ for (
   if (!equivalent.includes("PROVED decompiled 32-bit AST returns (w0 + 1)")) {
     throw Error(equivalent);
   }
+  for (
+    const [bytes, expected] of [
+      [
+        "1f00016b00c0811ac0035fd6",
+        "PROVED decompiled 32-bit AST returns ((w0 s> w1) ? w0 : w1)",
+      ],
+      [
+        "1f00016b0080811ac0035fd6",
+        "PROVED decompiled 32-bit AST returns ((w0 > w1) ? w0 : w1)",
+      ],
+      [
+        "1f0001eb00c0819ac0035fd6",
+        "PROVED decompiled 64-bit AST returns ((x0 s> x1) ? x0 : x1)",
+      ],
+      [
+        "1f0001eb00c0811ac0035fd6",
+        "INCONCLUSIVE expected a same-width integer comparison",
+      ],
+      ["00040051c0035fd6", "PROVED decompiled 32-bit AST returns (w0 - 1)"],
+    ]
+  ) {
+    const verdict = run("pdqvd", bytes);
+    if (!verdict.includes(expected)) throw Error(bytes + " " + verdict);
+  }
   // Change only the decompiler's ESIL input. Machine bytes still add one.
   const changed = run("ahe 2,w0,+,w0,=,w0,x0,=;pdqvd");
   if (!changed.includes("REFUTED decompiled 32-bit AST returns (w0 + 2)")) {
