@@ -1499,23 +1499,14 @@ export class ExprMapper {
     addr: number,
   ): { name: string; offset: number } | undefined {
     const fd = this.formattedFlagAt(addr);
-    // A GOT slot named only by a covering `segment.__DATA_CONST` flag reads as
-    // a synthetic `global.*`; the reloc table names it precisely
-    // (`reloc.__stack_chk_guard`). Prefer the reloc when the flag was generic.
-    if (fd === undefined || fd.name.startsWith("global.")) {
-      const reloc = this.ctx.r2?.getRelocNameAt?.(addr);
-      if (reloc) return { name: reloc, offset: 0 };
-      const symbol = this.ctx.r2?.getNameAt?.(addr);
-      if (symbol && !/^(?:section|segment|global)\./.test(symbol)) {
-        return { name: symbol, offset: 0 };
-      }
-    }
-    if (fd) return fd;
-
-    const name = this.ctx.r2?.getNameAt?.(addr);
-    return typeof name === "string" && name.length > 0
+    if (fd && !fd.offset && !fd.name.startsWith("global.")) return fd;
+    // A relocation or exact symbol is stronger evidence than a covering flag.
+    const name = this.ctx.r2?.getRelocNameAt?.(addr) ||
+      this.ctx.r2?.getNameAt?.(addr);
+    return name && name !== fd?.name &&
+        !/^(?:section|segment|global)\./.test(name)
       ? { name, offset: 0 }
-      : undefined;
+      : fd;
   }
 
   private formattedFlagAt(

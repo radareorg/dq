@@ -289,6 +289,18 @@ assert(
   symbolStore === "*((uint32_t *)(obj_optind)) = w8;",
 );
 
+const objectFlag = () => ({ name: "obj.table", addr: 0x10000c0cc, size: 16 });
+assert(
+  "an exact symbol identifies a slot inside a larger object",
+  mappedStore({ getFlagAt: objectFlag, getNameAt: () => "obj.slot" }) ===
+    "*((uint32_t *)(obj_slot)) = w8;",
+);
+assert(
+  "a covering name alone cannot erase a displacement",
+  mappedStore({ getFlagAt: objectFlag, getNameAt: () => "obj.table" }).includes(
+    "obj_table + 8",
+  ),
+);
 const covering = mappedStoreNode({
   getFlagAt: () => ({ name: "obj.___profc_main", addr: 0x10000c0cc, size: 16 }),
 }) as AssignmentNode;

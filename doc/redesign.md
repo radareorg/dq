@@ -3998,3 +3998,10 @@ Loop and branch recovery use one traversal. A continue cannot target
 an outer loop through an inner loop. A break must also stop at a nested
 switch. When moving a loop exit region, check all other direct and
 indirect entries to the region. Traversal, branch and loop tests pass.
+
+### P2 · Prefer exact identities inside global objects
+
+When an address has only a covering flag, consult the relocation
+and exact symbol at that address. Preserve the byte displacement
+if the lookup repeats the covering name. Address and storage tests
+exercise both outcomes.
