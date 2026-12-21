@@ -33,8 +33,20 @@ for (
   const local = JSON.parse(run("pdqvj", "4800003400040011c0035fd6"));
   if (
     local.status !== "PROVED" || local.completeBlocks !== 3 ||
-    local.proved !== 3 || local.transfers !== 2
+    local.proved !== 3 || local.transfers !== 2 || !local.entryClosed ||
+    local.closedBlocks !== 3
   ) throw Error(JSON.stringify(local));
+  const loop = JSON.parse(run("pdqvj", "00000034c0035fd6"));
+  if (!loop.entryClosed || loop.closedBlocks !== 2) {
+    throw Error(JSON.stringify(loop));
+  }
+  const blocked = JSON.parse(
+    run("ahe 2,w0,+,w0,=,w0,x0,= @ 4;pdqvj", "4800003400040011c0035fd6"),
+  );
+  if (
+    blocked.entryClosed || blocked.closedBlocks !== 1 ||
+    blocked.status !== "REFUTED"
+  ) throw Error(JSON.stringify(blocked));
   const mismatch = run("ahe 2,w0,+,w0,=,w0,x0,=;s 4;pdqvb");
   if (!mismatch.includes("REFUTED 0x0") || !mismatch.includes("PROVED 0x4")) {
     throw Error(mismatch);
@@ -60,6 +72,7 @@ for (
     ]]
   ) {
     const result = run("pdqvx", bytes);
+    if (!result.includes("entry open")) throw Error(result);
     if (!result.includes("PROVED 0x0") || !result.includes(reason)) {
       throw Error(result);
     }

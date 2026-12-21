@@ -19,7 +19,7 @@ import { regionCommand } from "./RegionCommands.ts";
 
 const help = [
   "pdqvb                Check local AArch64 byte/ESIL effects in the current block",
-  "pdqvf                Show local effect coverage by block in this function",
+  "pdqvf                Show local effects and closed blocks in this function",
   "pdqva                Summarize local checks across analyzed functions",
   "pdqvj                Print function local checks as JSON",
   "pdqvx                Explain unchecked effects and assumptions",

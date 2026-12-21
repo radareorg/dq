@@ -56,6 +56,42 @@ function check(batch: [Step, string][], solve: (query: string) => string) {
   }
 }
 
+// Compute the greatest set of proved blocks closed under all direct
+// successors, treating RET as an exit. Propagating exclusions backwards
+// keeps a fully checked cycle without needing a bound on loop iterations.
+function closedRegion(
+  blocks: {
+    addr: number;
+    status: Status;
+    steps: Step[];
+    successors: number[];
+  }[],
+) {
+  const closed = new Set(blocks.map((b) => b.addr));
+  const predecessors = new Map<number, number[]>();
+  const excluded: number[] = [];
+  for (const block of blocks) {
+    if (
+      block.status !== "PROVED" || block.steps.some((s) => s.boundary) ||
+      block.successors.some((addr) => !closed.has(addr))
+    ) excluded.push(block.addr);
+    for (const addr of block.successors) {
+      const parents = predecessors.get(addr) ?? [];
+      parents.push(block.addr);
+      predecessors.set(addr, parents);
+    }
+  }
+  while (excluded.length) {
+    const addr = excluded.pop()!;
+    if (closed.delete(addr)) {
+      for (const parent of predecessors.get(addr) ?? []) {
+        excluded.push(parent);
+      }
+    }
+  }
+  return closed;
+}
+
 export function regions(
   fn: FunctionCFG & { addr: number; name: string },
   solve: (query: string) => string,
@@ -115,12 +151,18 @@ export function regions(
       }
       return step;
     });
-    return { addr: b.addr, steps };
+    return {
+      addr: b.addr,
+      steps,
+      successors: [b.jump, b.fail].filter((v): v is number => v !== undefined),
+    };
   });
   for (let i = 0; i < batch.length; i += 48) {
     check(batch.slice(i, i + 48), solve);
   }
-  const blocks = pending.map((b) => ({ ...b, status: status(b.steps) }));
+  const checked = pending.map((b) => ({ ...b, status: status(b.steps) }));
+  const closed = closedRegion(checked);
+  const blocks = checked.map((b) => ({ ...b, closed: closed.has(b.addr) }));
   const steps = blocks.flatMap((b) => b.steps);
   const count = (items: { status: Status }[]) =>
     items.filter((s) => s.status === "PROVED").length;
@@ -136,6 +178,8 @@ export function regions(
     proved: count(steps),
     total: steps.length,
     completeBlocks: count(blocks),
+    closedBlocks: closed.size,
+    entryClosed: seek === undefined ? closed.has(fn.addr) : undefined,
     transfers: count(edges),
     blocks,
   };
