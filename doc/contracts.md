@@ -578,8 +578,11 @@ a direct branch out of the function. The checker observes registers at
 that exit. Faults, interrupts, mapped-address validity and
 runtime code changes are outside the model.
 
-Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,
-immediate ADD, SUB and CMP, MOVZ, MOVN, CSEL, B, CBZ, CBNZ, B.cond, NOP and RET X30.
+Supported AArch64 forms include unshifted register and immediate ADD, SUB,
+CMP, AND, ORR and EOR, unshifted register BIC, MOVZ, MOVN, MOVK, CSEL, B,
+CBZ, CBNZ, B.cond, NOP and RET X30. Logical immediates use the rotated,
+repeated mask encoded in the instruction. MOVK replaces a single 16-bit
+field and preserves the other bits within the destination width.
 Conditional selects and B.cond require a prior modeled CMP and support EQ, NE,
 HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
 The [verification checklist](verification-plan.md) describes SP arithmetic,
@@ -643,7 +646,7 @@ pdqva
 On the macOS binary tested here, `pdqvb` checked 18 of 19 instructions in the
 entry block. The stack saves, comparison and conditional branch passed.
 Only the pointer authentication instruction `pacibsp` had no ESIL.
-Across main, `pdqvf` reported 722 of 771 effects proved and 120 of 153 blocks
+Across main, `pdqvf` reported 741 of 771 effects proved and 129 of 153 blocks
 complete. Counts depend on the binary and radare2 analysis. The sweep counts
 each function's blocks separately, including shared code. Unavailable functions
 are excluded from the instruction totals.
@@ -666,6 +669,13 @@ The checker decodes instruction bytes independently of the ESIL supplied by
 `agfj`. It matches effect structure and asks radius2 whether any register input
 can make the values differ. A satisfiable batch is split until the mismatching
 instructions are isolated. Register arithmetic uses modular bit vectors.
+Local checks also cover `adr`, immediate `tst`, and `add` or `sub` with
+a constant left shift of the second register. For `ldrsw`, the checker
+requires a four-byte read followed by sign extension and compares the
+effective address for unsigned offsets or an X register index with scale
+one or four. These local checks assume successful reads. They do not
+establish which addresses the function can access at runtime.
+
 For immediate and unshifted register `cmp`, the checker recognizes the
 exact ESIL template for all four NZCV flags, including inverted borrow and
 signed overflow. It assumes the standard ESIL flag primitives. A missing
