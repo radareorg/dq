@@ -74,6 +74,7 @@ for (
       "e09f00b20001a8720000210a7f01007211000010c0035fd6",
       "008480b90068a1b80078a1b8960e178bc0035fd6",
       "8019407a8419437a08fd4993c0035fd6",
+      "080500710001016b2805891a080500f12805899ac0035fd6",
       "1f0400311f0400b11f0440311f00012b8419433a841143ba841143fac0035fd6",
     ]
   ) {
@@ -94,6 +95,13 @@ for (
   }
   const wrongTarget = run("ahe x17,pc,:=;pdqvb", "00021fd6");
   if (!wrongTarget.includes("REFUTED 0x0")) throw Error(wrongTarget);
+  const wrongInc = run(
+    "ahe zf,!,?{,2,x9,+,}{,x9,},x8,=;pdqvb",
+    "2805899ac0035fd6",
+  );
+  if (!wrongInc.includes("REFUTED 0x0")) throw Error(wrongInc);
+  const missingFlags = run("ahe 1,x8,-,x8,=;pdqvb", "080500f1c0035fd6");
+  if (!missingFlags.includes("INCONCLUSIVE 0x0")) throw Error(missingFlags);
   const wrongCmn = run(
     "ahe 0x2,-1,*,w0,==,$z,zf,:=,31,$s,nf,:=,31,$c,cf,:=,31,$o,vf,:=;pdqvb",
     "1f040031c0035fd6",

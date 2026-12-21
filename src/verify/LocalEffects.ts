@@ -191,6 +191,7 @@ export interface Effect {
   kind:
     | "flags"
     | "register"
+    | "register+flags"
     | "load"
     | "store"
     | "branch"
@@ -269,6 +270,45 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
         ? ((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1)
         : undefined,
     );
+  }
+
+  const subImm = (word & 0x7f800000) === 0x71000000;
+  if (rd !== 31 && (subImm || (word & 0x7fe0fc00) === 0x6b000000)) {
+    // SUBS writes the same flags as CMP, then commits the difference.
+    // The full expression must reuse precisely the two compared inputs.
+    destination(tokens, rd, bits);
+    const result = tokens.splice(-3);
+    requireForm(
+      result.length === 3 && result[0] === tokens[0] &&
+        result[1] === tokens[1] && result[2] === "-",
+    );
+    const flags = comparison(
+      word,
+      tokens,
+      bits,
+      subImm
+        ? ((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1)
+        : undefined,
+    );
+    return { kind: "register+flags", equal: flags.equal };
+  }
+  const increment = (word & 0x7fe00c00) === 0x1a800400 &&
+    rn === ((word >>> 16) & 31) && rn !== 31;
+  if (rd !== 31 && increment) {
+    destination(tokens, rd, bits);
+    const cond = ((word >>> 12) & 15) ^ 1;
+    const tail = tokens.splice(-7);
+    requireForm(
+      tokens.join(",") === conditions[cond] && tail[0] === "?{" &&
+        tail[3] === "+" && tail[4] === "}{" && tail[6] === "}",
+    );
+    const base = view(registers[rn], bits);
+    const yes = equal(
+      `(bvadd ${base} ${bv(1, bits)})`,
+      view(expression(tail.slice(1, 4)), bits),
+    );
+    const no = equal(base, view(operand(tail[5]), bits));
+    return { kind: "register", equal: `(and ${yes} ${no})` };
   }
 
   const set = (word & 0x7fff0fe0) === 0x1a9f07e0;
