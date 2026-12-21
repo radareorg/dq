@@ -1157,7 +1157,7 @@ export class LoopSynthesizer {
     }
   }
 
-  /** A closed dispatch cannot fall through. Move a detached linear tail
+  /** A closed dispatch cannot fall through. Move a detached tail
    * to its sole case jump without copying it or moving shared entries. */
   private moveCaseTails(
     dispatch: SwitchNode,
@@ -1180,11 +1180,24 @@ export class LoopSynthesizer {
       );
       if (start < 0 || start > 0 && !terminal(tail[start - 1])) continue;
       let end = start + 1;
-      while (tail[end] instanceof AssignmentNode) end++;
-      if (end >= tail.length - 1 || !terminal(tail[end])) continue;
+      while (end < tail.length && !terminal(tail[end])) end++;
+      if (end >= tail.length - 1) continue;
+      // The first label disappears. Interior labels move with the region,
+      // so every edge to them must originate inside it.
       if (collectBranchTargets([...body, ...tail], jump).has(jump.target)) {
         continue;
       }
+      const outside = collectBranchTargets([
+        ...body,
+        ...tail.slice(0, start),
+        ...tail.slice(end + 1),
+      ], jump);
+      if (
+        someAst(
+          tail.slice(start + 1, end),
+          (n) => n instanceof LabelNode && outside.has(n.addrRange[0]),
+        )
+      ) continue;
       const moved = tail.splice(start, end - start + 1);
       list.splice(idx, 1, ...moved.slice(1));
     }

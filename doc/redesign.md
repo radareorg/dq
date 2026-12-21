@@ -4221,3 +4221,10 @@ same-width address copy or pure Boolean mask input. Keep labels,
 aliases, open lifetimes and immutable declarations as barriers. C
 and C++ use the same zero-or-one check for bitwise operands and
 integer stores. Four comparator copies disappear from ls.
+
+### P2 · Recover guarded switch tails
+
+Move a detached region with internal branches into its sole case
+when it ends at a loop transfer. Keep all labels with outside entries
+in the shared tail. The ls color parser now follows its option case,
+removing the jump to 0x100000d74 without duplicating any calls.

@@ -1693,6 +1693,8 @@ for (
   const mode of [
     "closed",
     "unique",
+    "guarded tail",
+    "second entry",
     "shared",
     "external",
     "break",
@@ -1730,6 +1732,11 @@ for (
   }
   const jumpTable = new CallExpr(r, "indirect", []);
   jumpTable.branchTargets = [12];
+  if (mode === "second entry") {
+    dispatch.cases.push(
+      new SwitchCase(r, 1, new BlockNode(r, [new GotoNode(r, 20)])),
+    );
+  }
   if (mode === "shared") {
     dispatch.cases.push(
       new SwitchCase(r, 1, new BlockNode(r, [new GotoNode(r, 12)])),
@@ -1742,6 +1749,19 @@ for (
     new LabelNode(r, "label_4"),
     loop,
     new LabelNode([12, 12], "label_c"),
+    ...(mode === "guarded tail" || mode === "second entry"
+      ? [
+        new IfNode(
+          r,
+          new VarRefExpr(r, "skip"),
+          new BlockNode(r, [new GotoNode(r, 20)]),
+        ),
+        new ExprStmtNode(r, new CallExpr(r, "step", [])),
+        new LabelNode([20, 20], "label_14"),
+        new GotoNode(r, 4),
+        new LabelNode([24, 24], "label_18"),
+      ]
+      : []),
     ...(mode === "unique" || mode === "shared"
       ? [new GotoNode(r, 4), new LabelNode([16, 16], "label_10")]
       : []),
@@ -1751,7 +1771,12 @@ for (
   new LoopSynthesizer().recoverDispatchTails(list);
   assert(
     "move shared tails only inside a closed dispatch: " + mode,
-    mode === "unique"
+    mode === "guarded tail"
+      ? arm.statements[0] instanceof IfNode &&
+        arm.statements.at(-1) instanceof ContinueNode
+      : mode === "second entry"
+      ? arm.statements[0] instanceof GotoNode && loop.body.statements.length > 3
+      : mode === "unique"
       ? arm.statements[0] instanceof ContinueNode
       : mode === "shared"
       ? arm.statements[0] instanceof GotoNode &&
