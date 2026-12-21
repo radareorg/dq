@@ -17,6 +17,7 @@ import {
   BlockNode,
   CallExpr,
   cloneAst,
+  ConditionalExpr,
   ContinueNode,
   ExprNode,
   GotoNode,
@@ -31,6 +32,7 @@ import {
 import {
   childStatementLists,
   collectBranchTargets,
+  containsObservableEffect,
   dropRedundantGuard,
   gotoSites,
   someAst,
@@ -950,6 +952,13 @@ export class IfElseSynthesizer {
     return changed;
   }
 
+  private closedArm(child: AstNode[], movingSelect = false): boolean {
+    return !someAst(child, (node) =>
+      node instanceof LabelNode ||
+      movingSelect && node.kind === AstKind.VariableDecl ||
+      node instanceof GotoNode && node.label !== labelNameForAddr(node.target));
+  }
+
   /**
    * Structure guards that escape a nested if-arm. VM bytecode commonly uses
    * this shape. For native code require a resolved continuation label
@@ -959,16 +968,37 @@ export class IfElseSynthesizer {
     let changed = false;
     for (let index = 0; index < stmts.length; index++) {
       const stmt = stmts[index];
+      // A shared final select can live on the two fallthrough paths.
+      // Require a resolved exit in each arm so this cannot grow a tree
+      // of copies or introduce work on a path that skipped the select.
+      const select = stmts[index + 1], exit = stmts[index + 2];
+      if (
+        labeled && stmt instanceof IfNode && stmt.elseBlock &&
+        select instanceof AssignmentNode && !select.indirectStore &&
+        select.target instanceof VarRefExpr &&
+        select.value instanceof ConditionalExpr &&
+        exit instanceof LabelNode &&
+        exit.name === labelNameForAddr(exit.addrRange[0]) &&
+        !containsObservableEffect(select, () => false, true) &&
+        [stmt.thenBlock, stmt.elseBlock].every((arm) =>
+          arm.statements.some((s) =>
+            this.singleGotoBranch(s)?.label === exit.name
+          ) &&
+          this.closedArm(arm.statements, true)
+        )
+      ) {
+        stmt.thenBlock.statements.push(select);
+        stmt.elseBlock.statements.push(cloneAst(select));
+        stmts.splice(index + 1, 1);
+        changed = true;
+      }
       for (const child of childStatementLists(stmt)) {
         changed = this.synthesizeEscapingArmBranches(child, labeled) || changed;
         const next = stmts[index + 1];
         if (
           labeled && (!(next instanceof LabelNode) ||
             next.name !== labelNameForAddr(next.addrRange[0]) ||
-            someAst(child, (node) =>
-              node instanceof LabelNode ||
-              node instanceof GotoNode &&
-                node.label !== labelNameForAddr(node.target)))
+            !this.closedArm(child))
         ) continue;
         const continuation = next?.addrRange?.[0];
         if (stmt.kind === AstKind.If && typeof continuation === "number") {

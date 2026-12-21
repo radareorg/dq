@@ -9,6 +9,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprStmtNode,
   GotoNode,
@@ -605,5 +606,41 @@ for (const entry of [false, true]) {
   assert(
     "labeled continuation guards require a closed arm " + entry,
     changed === !entry,
+  );
+}
+
+for (const effect of [false, true]) {
+  const arm = (at: number) =>
+    new BlockNode([at, at + 8], [
+      skipIf(at, 24, "a", "b"),
+      printfStmt(at + 4, "work"),
+    ]);
+  const left = arm(4), right = arm(12);
+  const r: [number, number] = [20, 24];
+  const select = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "x0"),
+    new ConditionalExpr(
+      r,
+      new VarRefExpr(r, "flag"),
+      effect ? new CallExpr(r, "f", []) : new VarRefExpr(r, "x1"),
+      new VarRefExpr(r, "x2"),
+    ),
+  );
+  const list = [
+    new IfNode([0, 20], new VarRefExpr([0, 4], "c"), left, right),
+    select,
+    new LabelNode([24, 24], "label_18"),
+  ];
+  new IfElseSynthesizer().synthesizeEscapingArmBranches(list, true);
+  assert(
+    "only pure shared selects move inside both fallthrough guards " + effect,
+    effect
+      ? list[1] === select
+      : list.length === 2 && [left, right].every((arm) =>
+        arm.statements.length === 1 &&
+        (arm.statements[0] as IfNode).thenBlock.statements[1] instanceof
+          AssignmentNode
+      ),
   );
 }

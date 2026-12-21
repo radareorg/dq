@@ -4092,3 +4092,10 @@ Index call instructions once for both setup cleanups. Prefer the
 callee's explicit argument storage and consult its preservation facts
 before dropping a folded setup. A guarded call cannot prove a kill.
 Focused cleanup, lifting, live-out and join tests passed.
+
+### P2 · Structure exits around a shared select
+
+For resolved closed arms, move a pure select to each fallthrough
+and let the existing guard recovery handle the exits. Reject loads,
+effectful calls, scoped declarations and alternate entries. On /bin/ls
+the comparator choice lost six gotos and retained both priority orders.
