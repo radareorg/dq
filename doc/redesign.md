@@ -5270,3 +5270,11 @@ when the function table reports a single name. Require a matching owner,
 a non-static, non-late field and an aligned in-bounds offset measured in
 the snapshot's compressed word size. The Android first fixture shares
 several getter bodies across unrelated classes.
+
+### Dart · Distinguish receiver and result registers
+
+Recognize a verified StringBase getter receiving a pool constant through
+R1, including a frame spill of R0. A matched two-register constructor setup
+uses R1 and R2. Keep the explicit null input and avoid adding R0 as a third
+argument. The first Android sample now emits the console call separately
+and each codeUnits call once.

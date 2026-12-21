@@ -11,7 +11,7 @@ import {
 
 import {
   recoverDartBooleanSelections,
-  recoverDartPoolArgument,
+  recoverDartCall,
   recoverDartRuntime,
   recoverDartStackGuard,
 } from "../src/semantics/DartRuntime.ts";
@@ -357,7 +357,7 @@ for (
   const call = new IRInstruction(8, 12, IROpcode.Call);
   call.mnemonic = "bl";
   call.callTargetAddr = 100;
-  recoverDartPoolArgument(call, prev, {
+  recoverDartCall(call, [prev], {
     getDartFunction: () => ({ signature }),
     resolveDartPoolRef: (off) =>
       off === 0x1750 ? { kind: "string", name: "Hello, Dart!" } : undefined,
@@ -404,5 +404,28 @@ for (const op of [BinaryOperator.Gt, BinaryOperator.Le]) {
     "resolve pool reads without rewriting store destinations",
     reads === 1 && store.target === dst && store.value instanceof ConstExpr &&
       store.value.value === "hello",
+  );
+}
+
+for (const kind of ["Constructor", "RegularFunction"]) {
+  const copy = new IRInstruction(0, 4, IROpcode.Assign);
+  copy.disasm = "mov x2, x0";
+  const prep = new IRInstruction(4, 8, IROpcode.Assign);
+  prep.disasm = "mov x1, x22";
+  const invoke = new IRInstruction(8, 12, IROpcode.Call);
+  invoke.callTargetAddr = 100;
+  invoke.mnemonic = "bl";
+  recoverDartCall(invoke, [copy, prep], {
+    getDartFunction: () => ({
+      name: "method.Items.Items.fromList",
+      signature: "dynamic(Items)",
+    }),
+    getDartMethod: () => ({ name: "Items.fromList", kind, owner: "Items" }),
+  });
+  assert(
+    "Dart constructor register evidence " + kind,
+    kind === "Constructor"
+      ? invoke.callStorage?.argumentRegisters.join() === "x1,x2"
+      : !invoke.callStorage,
   );
 }

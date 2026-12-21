@@ -1,5 +1,5 @@
 import {
-  recoverDartPoolArgument,
+  recoverDartCall,
   recoverDartStackGuard,
 } from "../semantics/DartRuntime.ts";
 import {
@@ -1124,7 +1124,7 @@ export class IRBuilder {
         }
 
         if (arm64 && this.sourceLanguage === "dart" && inst.isCall()) {
-          recoverDartPoolArgument(inst, bb.instructions.at(-1), this.r2);
+          recoverDartCall(inst, bb.instructions, this.r2);
         }
         // Attach comment annotation
         if (commentMap.has(inst.addr)) {

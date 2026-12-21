@@ -797,28 +797,60 @@ export function recoverDartStackGuard(
   };
 }
 
-// A Dart single-argument call may pass a constant in R1 with no stack
-// push. Capture the argument before dead-register elimination drops it.
-export function recoverDartPoolArgument(
+// The Dart ARM64 result register is not a leading C argument. Bound
+// recovery to register inputs proved by both the call setup and metadata.
+export function recoverDartCall(
   call: IRInstruction,
-  previous: IRInstruction | undefined,
-  client: Pick<Radare2Interface, "getDartFunction" | "resolveDartPoolRef">,
+  prefix: readonly IRInstruction[],
+  client: Pick<
+    Radare2Interface,
+    "getDartFunction" | "getDartMethod" | "resolveDartPoolRef"
+  >,
 ) {
+  let prev = prefix.at(-1);
   if (
-    !previous || previous.endAddr !== call.addr || previous.unlifted?.length ||
+    !prev || prev.endAddr !== call.addr || prev.unlifted?.length ||
     call.unlifted?.length ||
     call.mnemonic !== "bl" || call.callTargetAddr === undefined ||
-    call.conditionalCall || call.explicitCallArgs || call.sourceCall
+    call.conditionalCall ||
+    call.explicitCallArgs || call.sourceCall
   ) return;
+  const target = client.getDartFunction?.(call.callTargetAddr);
+  if (!target?.signature) return;
+  const earlier = prefix.at(-2);
+  if (earlier && earlier.endAddr === prev.addr && !earlier.unlifted?.length) {
+    // Saving a live result to a frame slot leaves the receiver intact.
+    if (/^stur x0, \[x29, -(?:0x[0-9a-f]+|[0-9]+)\]$/.test(prev.disasm ?? "")) {
+      prev = earlier;
+    } else if (
+      prev.disasm === "mov x1, x22" && earlier.disasm === "mov x2, x0"
+    ) {
+      const method = client.getDartMethod?.(call.callTargetAddr);
+      if (
+        method?.kind !== "Constructor" ||
+        !target.signature.endsWith("(" + method.owner + ")") ||
+        target.name !== "method." + method.owner + "." + method.name
+      ) return;
+      call.callStorage = {
+        ...call.callStorage,
+        argumentRegisters: ["x1", "x2"],
+      };
+      return;
+    }
+  }
   const load = /^ldr x1, \[x27, (0x[0-9a-f]+|[0-9]+)\]$/.exec(
-    previous.disasm ?? "",
+    prev.disasm ?? "",
   );
   if (!load) return;
-  const target = client.getDartFunction?.(call.callTargetAddr);
-  if (
-    !target?.signature ||
-    !/^[^()]+\((?:dynamic|String|Object\??)\)$/.test(target.signature)
-  ) return;
+  if (!/^[^()]+\((?:dynamic|String|Object\??)\)$/.test(target.signature)) {
+    if (!target.name?.includes(".get:")) return;
+    const method = client.getDartMethod?.(call.callTargetAddr);
+    if (
+      !method || method.kind !== "GetterFunction" ||
+      !/^_StringBase@\d+$/.test(method.owner) ||
+      !target.signature.endsWith("(" + method.owner + ")")
+    ) return;
+  }
   const offset = Number(load[1]);
   const slot = client.resolveDartPoolRef?.(offset);
   if (!slot || !POOL_STRING_KINDS.has(slot.kind)) return;
