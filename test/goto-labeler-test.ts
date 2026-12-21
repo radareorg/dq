@@ -7,7 +7,9 @@ import {
   BinaryExpr,
   BlockNode,
   BreakNode,
+  CallExpr,
   ConstExpr,
+  ExprStmtNode,
   GotoNode,
   IfNode,
   LabelNode,
@@ -249,3 +251,18 @@ assert(
     generator.generateStatement(new GotoNode([0, 4], 4, "done"), 2) ===
       "        goto done;",
 );
+
+{
+  const test = new CallExpr([4, 8], "poll", []);
+  const body = new BlockNode([4, 12], [
+    new IfNode([4, 8], test, new BlockNode([4, 8], [new GotoNode([4, 8], 8)])),
+    new ExprStmtNode([8, 12], new CallExpr([8, 12], "done", [])),
+  ]);
+  new GotoLabeler().labelGotos(body);
+  assert(
+    "the fallthrough condition still executes once",
+    body.statements.length === 2 &&
+      body.statements[0] instanceof ExprStmtNode &&
+      body.statements[0].expr === test,
+  );
+}

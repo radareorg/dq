@@ -11,6 +11,7 @@ import {
 import {
   childStatementLists,
   collectBranchTargets,
+  dropRedundantGuard,
   forEachStatementList,
 } from "../ast/AstTraversal.ts";
 
@@ -230,7 +231,7 @@ export class GotoLabeler {
       }
 
       if (!this.isNoOpConditionalGoto(stmt, next)) continue;
-      stmts.splice(i, 1);
+      dropRedundantGuard(stmts, i);
       i--;
     }
   }

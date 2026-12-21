@@ -31,6 +31,7 @@ import {
 import {
   childStatementLists,
   collectBranchTargets,
+  dropRedundantGuard,
   someAst,
 } from "../ast/AstTraversal.ts";
 import { invertCondition } from "../ast/Condition.ts";
@@ -1060,7 +1061,7 @@ export class IfElseSynthesizer {
 
       const body = stmts.slice(index + 1);
       if (body.length === 0) {
-        stmts.splice(index, 1);
+        dropRedundantGuard(stmts, index);
         changed = true;
         continue;
       }

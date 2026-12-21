@@ -3761,3 +3761,9 @@ Share layout resolution between addresses and memory accesses. Exact
 element and field starts retain their absolute address, including
 &points[1].y. A byte inside y cannot be rendered as &points[1].y.
 Keep width checks for loads and stores.
+
+### P0 · Retain evaluation of redundant guards
+
+Both label cleanup and branch recovery use one rule to discard a
+fallthrough jump. Keep an observable condition as an expression statement
+so a call in the test still runs exactly once.

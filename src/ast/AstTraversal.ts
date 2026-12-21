@@ -98,6 +98,14 @@ export function statementTerminates(node: AstNode | undefined): boolean {
   return false;
 }
 
+/** Removing a jump to fallthrough must still evaluate an effectful test. */
+export function dropRedundantGuard(list: AstNode[], index: number): void {
+  const guard = list[index] as IfNode;
+  if (containsObservableEffect(guard.condition, undefined, true)) {
+    list[index] = new ExprStmtNode(guard.addrRange, guard.condition);
+  } else list.splice(index, 1);
+}
+
 /** Explicit structural schema for AST children; metadata is never traversed. */
 export const CHILD_KEYS: Readonly<Partial<Record<AstKind, readonly string[]>>> =
   {
