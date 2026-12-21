@@ -4742,3 +4742,11 @@ result words before emitting get(i)?.checked_add(k)?.checked_mul(k)
 or the reverse order. Also handle checked subtraction. Four recovered
 functions from a separate optimized sample passed 140 comparisons with
 Rust Option operations. This remains a closed region with no other effects.
+
+### C++ · Preserve shared exception regions across calls
+
+Accept straight-line chains of protected integer calls only while the
+landing pad sees the same saved state. Adjacent ranges must agree on every
+handler and selector. Retain unused call results as statements. Recompiled
+an optimized standalone pair of wrappers and compared all 12 executions
+including throws from either call. Destructor-bearing paths remain explicit.

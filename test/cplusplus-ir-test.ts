@@ -67,7 +67,7 @@ assert(
 
 // A landing pad after RET returns through the same epilogue as the try.
 // Alter one fact at a time to ensure partial matches leave the input intact.
-function wrapper() {
+function wrapper(two = false) {
   const int = new TypeInfo("int", 32);
   const ir = new IRFunction("wrapper", 0x1000, int);
   ir.args = [{ name: "x", ref: "x0", type: int }];
@@ -99,6 +99,7 @@ function wrapper() {
   emit("stp", [fp, lr, new IRMemoryRef(sp, -16)]).bytes = "fd7bbfa9";
   emit("mov", [fp, sp]);
   const risk = call("risk", 0x2000);
+  const second = two ? call("step", 0x2010) : risk;
   const restore = emit("ldp", [fp, lr, new IRMemoryRef(sp), imm(16)]);
   restore.bytes = "fd7bc1a8";
   emit("ret", [], IROpcode.Ret);
@@ -111,18 +112,21 @@ function wrapper() {
   ir.exceptionHandlers.push({
     index: 0,
     from: risk.addr,
-    to: risk.endAddr,
+    to: second.endAddr,
     handler: begin.addr,
     filter: 0,
     kind: "catch",
     typeFilter: 1,
     catchAll: true,
   });
-  return { ir, risk, restore, end, branch };
+  return { ir, risk, second, restore, end, branch };
 }
 
-function recovers(change?: (input: ReturnType<typeof wrapper>) => void) {
-  const input = wrapper();
+function recovers(
+  change?: (input: ReturnType<typeof wrapper>) => void,
+  two = false,
+) {
+  const input = wrapper(two);
   change?.(input);
   const original = new ReturnNode([0x1000, 0x1004]);
   const body = new BlockNode([0x1000, 0x1030], [original]);
@@ -142,6 +146,24 @@ function recovers(change?: (input: ReturnType<typeof wrapper>) => void) {
   return body.statements[0] instanceof TryNode;
 }
 
+assert("two calls under one handler", recovers(undefined, true));
+for (const shared of [true, false]) {
+  const ok = recovers(({ ir, second }) => {
+    const first = ir.exceptionHandlers[0];
+    ir.exceptionHandlers.push({
+      ...first,
+      index: 1,
+      from: second.addr,
+      handler: first.handler + (shared ? 0 : 4),
+    });
+    first.to = second.addr;
+  }, true);
+  assert("only identical adjacent landing pads can merge", ok === shared);
+}
+assert(
+  "do not move a call inside a shorter try",
+  !recovers(({ ir, risk }) => ir.exceptionHandlers[0].to = risk.endAddr, true),
+);
 assert("a shared epilogue allows one protected call", recovers());
 assert(
   "no try without exception metadata",

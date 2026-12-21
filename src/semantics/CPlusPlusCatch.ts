@@ -442,9 +442,29 @@ export function recoverCPlusPlusCatch(
     !first || ir.exceptionHandlers.length > 18 || ir.returnType?.name !== "int"
   ) return;
   const handlers = ir.exceptionHandlers.filter((h) => h.from === first.from);
+  // Adjacent call sites can have distinct LSDA entries for one try.
+  // Never cross a different selector, cleanup, handler or filter order.
+  const covered = new Set(handlers);
+  let limit = first.to;
+  while (limit > first.from) {
+    const next = ir.exceptionHandlers.filter((h) => h.from === limit);
+    if (
+      !next.length || next.length !== handlers.length || next[0].to <= limit ||
+      !next.every((h, i) =>
+        h.to === next[0].to && h.handler === first.handler &&
+        h.kind === "catch" && h.type === handlers[i].type &&
+        h.catchAll === handlers[i].catchAll &&
+        h.filter === handlers[i].filter &&
+        h.typeFilter === handlers[i].typeFilter
+      )
+    ) break;
+    for (const h of next) covered.add(h);
+    limit = next[0].to;
+  }
   const unwind = new Map<number, IRExceptionHandler>();
   for (const h of ir.exceptionHandlers) {
-    if (h.from === first.from) continue;
+    if (covered.has(h)) continue;
+    if (h.from < limit && h.to > first.from) return;
     if (h.to !== h.from + 4 || unwind.has(h.from)) return;
     unwind.set(h.from, h);
   }
@@ -494,30 +514,48 @@ export function recoverCPlusPlusCatch(
     ) return;
     op = code.get(op.endAddr);
   }
-  if (
-    !op || op.mnemonic !== "bl" || op.conditionalCall || !op.callTarget ||
-    !op.callTargetAddr ||
-    op.addr < first.from || op.addr >= first.to ||
-    op.callTargetAddr !== integer(op.operands[0])
-  ) return;
-  const method = resolve(op.callTargetAddr, op.callTarget);
-  if (
-    !method || method.owner || method.parameterTypes.length > 8 ||
-    method.parameterTypes.some((t) => t !== "int")
-  ) return;
-  const args: ExprNode[] = [];
-  for (let i = 0; i < method.parameterTypes.length; i++) {
-    const value = state.get("x" + i);
-    if (!(value instanceof ExprNode)) return;
-    args.push(value);
+  // Keep the landing-pad state identical at every possible throw.
+  // Between calls only the volatile argument register may be reloaded.
+  const prior: ExprStmtNode[] = [];
+  let call: CallExpr | undefined;
+  while (op && op.addr >= first.from && op.addr < limit) {
+    if (call && op.mnemonic === "mov" && reg(op.operands[0]) === "x0") {
+      if (!move(op, state)) return;
+      op = code.get(op.endAddr);
+      continue;
+    }
+    if (
+      op.mnemonic !== "bl" || !op.isCall() || op.conditionalCall ||
+      !op.callTarget ||
+      !op.callTargetAddr || op.endAddr > limit ||
+      op.callTargetAddr !== integer(op.operands[0])
+    ) return;
+    const method = resolve(op.callTargetAddr, op.callTarget);
+    if (
+      !method || method.owner || method.parameterTypes.length > 8 ||
+      method.parameterTypes.some((t) => t !== "int")
+    ) return;
+    const args: ExprNode[] = [];
+    for (let i = 0; i < method.parameterTypes.length; i++) {
+      const arg = state.get("x" + i);
+      if (!(arg instanceof ExprNode)) return;
+      args.push(arg);
+    }
+    if (call && !args.includes(call)) {
+      prior.push(new ExprStmtNode(call.addrRange, call));
+    }
+    call = new CallExpr([op.addr, op.endAddr], op.callTarget, args);
+    call.targetAddr = op.callTargetAddr;
+    clobber(state);
+    state.set("x0", call);
+    op = code.get(op.endAddr);
   }
-  const call = new CallExpr([op.addr, op.endAddr], op.callTarget, args);
-  call.targetAddr = op.callTargetAddr;
-  clobber(state);
+  if (!call) return;
   let error = "error";
   while (ir.args.some((arg) => arg.name === error)) error += "_";
   const normal = traceReturn(ir, code, new Map(state), call, error, unwind);
   if (!normal) return;
+  normal.statements.unshift(...prior);
   const clauses: TryNode["catchClauses"] = [];
   for (const handler of handlers) {
     const block = traceReturn(

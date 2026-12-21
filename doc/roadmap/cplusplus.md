@@ -27,11 +27,13 @@ with a diagnostic. More complex helper bodies remain explicit.
 
 ## 2. Preserve object lifetimes through exceptions
 
-The [ARM64 catch pass](../../src/semantics/CPlusPlusCatch.ts) handles one
-protected call in an integer wrapper. Extend it in small steps.
+The [ARM64 catch pass](../../src/semantics/CPlusPlusCatch.ts) handles integer
+wrappers with consecutive direct calls and a shared landing pad. A later
+call may consume the previous result or reload an argument into x0.
 
-- [ ] Give two calls different protected ranges and a shared handler. Make
-      either call throw independently. Check which calls ran and how often.
+- [x] Check adjacent protected ranges with the same handler in IR. Execute
+      a shared-range sample where either call throws. Compare call order,
+      arguments and results for nested and discarded first results.
 - [ ] Construct two guards and record their destructors on return, throw and
       rethrow. Make the second constructor fail. Only the first guard should be
       destroyed on that path.
