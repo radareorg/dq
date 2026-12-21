@@ -87,3 +87,55 @@ for (
     throw Error(code);
   }
 }
+
+import { RustCodeGenerator } from "../src/codegen/RustCodeGenerator.ts";
+import { GoCodeGenerator } from "../src/codegen/GoCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+
+for (
+  const [signed, bits, rust, go, cpp] of [
+    [false, 64, "u64::MAX", "math.MaxUint64", "UT64_MAX"],
+    [false, 32, "u32::MAX", "math.MaxUint32", "UT32_MAX"],
+    [true, 64, "-1", "-1", "-1"],
+  ] as const
+) {
+  const fn = new FunctionNode([0, 4], "bound", {
+    name: "bound",
+    returnType: TypeInfo.integer(bits, signed),
+    parameters: [],
+    returnTypeSource: "r2",
+  }, new BlockNode([0, 4], [new ReturnNode([0, 4], shared)]));
+  new TypePropagator().propagate(fn);
+  for (
+    const [renderer, expected] of [
+      [new RustCodeGenerator(), rust],
+      [new GoCodeGenerator(), go],
+      [new CPlusPlusCodeGenerator(), cpp],
+    ] as const
+  ) {
+    const code = renderer.generateFunction(fn);
+    if (!code.includes("return " + expected) || shared.value !== -1) {
+      throw Error(code);
+    }
+  }
+}
+
+// A limit in the original type need not be a limit after conversion.
+const widened = new FunctionNode(
+  [0, 4],
+  "widen",
+  {
+    name: "widen",
+    returnType: TypeInfo.integer(64, false),
+    parameters: [],
+  },
+  new BlockNode([0, 4], [
+    new ReturnNode(
+      [0, 4],
+      new ConstExpr([0, 4], 255, TypeInfo.integer(8, false)),
+    ),
+  ]),
+);
+const go = new GoCodeGenerator();
+const code = go.generateFunction(widened);
+if (!code.includes("return 255") || go.imports.has("math")) throw Error(code);

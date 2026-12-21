@@ -1,6 +1,6 @@
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
-import { exactInteger } from "../ir/ConstantFolding.ts";
+import { convertIntegerLiteral } from "../ast/Integer.ts";
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
 import {
@@ -40,6 +40,7 @@ import { isBooleanShaped } from "../ast/Condition.ts";
 import { localFacts, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
+  goScalarType,
   goSourceType,
   goStringLiteral,
   goSymbolName,
@@ -356,18 +357,14 @@ export class GoCodeGenerator implements CodeGenerator {
         return `(!${this.condition(n.condition)})`;
       }
     }
-    const actual = this.type(n), text = this.generateExpression(n);
-    const integer = expected && /^(u?int)(8|16|32|64)$/.exec(expected);
-    if (integer && n instanceof ConstExpr && typeof n.value !== "string") {
-      const value = exactInteger(n.value);
-      if (value !== undefined) {
-        return String(
-          integer[1] === "uint"
-            ? BigInt.asUintN(Number(integer[2]), value)
-            : BigInt.asIntN(Number(integer[2]), value),
-        );
-      }
+    if (
+      n instanceof ConstExpr && expected && /^u?int(8|16|32|64)$/.test(expected)
+    ) {
+      return this.generateExpression(
+        convertIntegerLiteral(n, goScalarType(expected)),
+      );
     }
+    const actual = this.type(n), text = this.generateExpression(n);
     if (expected === "bool" && !isBooleanShaped(n) && actual !== "bool") {
       return n instanceof ConstExpr && typeof n.value === "number"
         ? String(n.value !== 0)

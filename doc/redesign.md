@@ -4663,3 +4663,12 @@ Use the descriptor byte size for pointers, int, uint and uintptr when
 building analysis types. Checked both four-byte and eight-byte descriptors.
 This change concerns type recovery only. Register layout still depends
 on the target ABI.
+
+### Integer returns · Convert before choosing a limit name
+
+Declared integer results can carry signedness in their type spelling.
+Use the same AST integer conversion for these returns, arguments, casts
+and Go's fixed-width coercions. Render the converted value once so Go
+only imports math when a limit survives conversion. Checked a shared -1
+under signed and unsigned declarations in Rust, C++ and Go, plus a Go
+uint8 maximum widened to uint64 without an unused import.

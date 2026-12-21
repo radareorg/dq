@@ -1,3 +1,4 @@
+import { convertIntegerLiteral } from "../ast/Integer.ts";
 import { variableWrite } from "../ast/AstTraversal.ts";
 import { isBooleanOperator } from "../ast/Condition.ts";
 import { type FixedAddress, FixedAddresses } from "../ir/Storage.ts";
@@ -1274,7 +1275,7 @@ export class TypePropagator {
       for (const arg of expr.args) this.inferExpr(arg);
       const signature = this.callType(expr);
       expr.args = expr.args.map((arg, index) =>
-        this.convertIntegerLiteral(arg, signature?.parameterTypes[index])
+        convertIntegerLiteral(arg, signature?.parameterTypes[index])
       );
       const known = expr.typeInfo ||
         signature?.returnType;
@@ -1296,49 +1297,11 @@ export class TypePropagator {
         expr.address = expr.expr.address;
         expr.typeInfo = source;
       }
-      expr.expr = this.convertIntegerLiteral(expr.expr, expr.toType);
+      expr.expr = convertIntegerLiteral(expr.expr, expr.toType);
       return expr.typeInfo;
     }
     // default
     return expr.typeInfo ?? TypeInfo.integer(32);
-  }
-
-  /** Interpret bits at a known integer conversion boundary, not at a register write. */
-  private convertIntegerLiteral<T extends AstNode | undefined>(
-    expr: T,
-    type: TypeInfo | undefined,
-  ): T | ConstExpr {
-    if (
-      !(expr instanceof ConstExpr) || !type ||
-      (typeof expr.value !== "number" && typeof expr.value !== "bigint") ||
-      type.isPointer || type.isArray ||
-      expr.asciiComment || expr.doubleValue !== undefined
-    ) return expr;
-    const shape = typeShape(type);
-    const scalar = shape?.scalar;
-    if (
-      shape?.pointerDepth || shape?.arraySuffix || expr.address ||
-      (type.signed === undefined &&
-        (!scalar || !["integer", "character"].includes(scalar.category)))
-    ) return expr;
-    const bits = type.signed !== undefined ? type.size : scalar?.bits;
-    if (!bits || !Number.isInteger(bits) || bits < 1 || bits > 64) return expr;
-    const value = exactInteger(expr.value);
-    if (value === undefined) return expr;
-    const unsigned = type.signed !== undefined
-      ? !type.signed
-      : scalar?.unsigned;
-    const converted = unsigned
-      ? BigInt.asUintN(bits, value)
-      : BigInt.asIntN(bits, value);
-    const numeric = Number(converted);
-    const result = new ConstExpr(
-      expr.addrRange,
-      Number.isSafeInteger(numeric) ? numeric : converted,
-      type,
-    );
-    result.integerFormat = expr.integerFormat;
-    return result;
   }
 
   /** ESIL encodes unsigned 64-bit ordering by biasing a signed comparison. */
@@ -1803,9 +1766,13 @@ export class TypePropagator {
       sig.returnTypeSource === "default";
     // A single machine body can implement both signed and unsigned entries.
     // Interpret each literal at the declared return boundary, never by address.
-    if (!refinable && sig.returnType?.signed !== undefined) {
+    if (
+      !refinable && sig.returnType?.size &&
+      (sig.returnType.signed !== undefined ||
+        typeShape(sig.returnType)?.scalar?.category === "integer")
+    ) {
       for (const ret of candidates) {
-        ret.expr = this.convertIntegerLiteral(ret.expr, sig.returnType);
+        ret.expr = convertIntegerLiteral(ret.expr, sig.returnType);
       }
     }
     const writeWidth = sig.returnRegisterWriteWidth;
