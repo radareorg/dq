@@ -418,6 +418,7 @@ export class CallArgRecovery {
     }
     return {
       types,
+      variadic: types.length < sig.args.length,
       takesNoArguments: !sig.args.length && !call.callSummary?.variadic,
     };
   }

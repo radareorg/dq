@@ -3714,3 +3714,10 @@ Skip stale stack snapshots after contiguous outgoing stores and defer
 the Objective-C scan when a super dispatch snapshot suffices. A two-slot
 regression needs a literal from each source. The /bin/ls output stayed
 byte-identical through the two P2 changes.
+
+### P0 follow-up · Keep variadic import prototypes
+
+For imports missing an afcfj signature, use the existing named type
+lookup. Preserve the ellipsis when deriving the fixed argument count.
+The ABI still decides where extra arguments live. On /bin/ls ioctl
+now receives x8 holding &var_60h, and errx receives x23 for its %s.

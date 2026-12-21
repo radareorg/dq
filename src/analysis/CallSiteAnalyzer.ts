@@ -672,7 +672,7 @@ export class CallSiteAnalyzer {
     const registers = format &&
       this.ctx.callArgRecovery.archModel().registerVarargs(callInst);
     const cf = target ? coreFoundationCallInfo(target) : undefined;
-    const variadic = format !== undefined || cf?.variadic ||
+    const variadic = format !== undefined || cf?.variadic || params?.variadic ||
       callInst.callSummary?.variadic;
     const onStack = variadic && !messageInfo && !callInst.objcDispatch &&
         !this.ctx.callArgRecovery.usesStackArguments(callInst)

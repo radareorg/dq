@@ -3313,6 +3313,9 @@ export class Radare2Client implements Radare2Interface {
     if (this.cache.bpfBinary && !result?.return) {
       result = this.bpfCallableSignature(name) ?? result;
     }
+    if (!result && name.startsWith("sym.imp.")) {
+      result = callableSignature(this.lookupFunctionTypeByName(name));
+    }
     cache.set(key, result);
     return result;
   }

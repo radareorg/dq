@@ -590,6 +590,20 @@ function analyzer(
         : printArgs.args.length === 1 && !printArgs.consumedAddrs?.length,
     );
   }
+  const imported = call(invoke.addr, "user_log");
+  imported.callTarget = "user_log";
+  for (const onStack of [true, false]) {
+    const fact = analyzer([...instructions.slice(0, -1), imported], undefined, {
+      ...metadata,
+      variadicOnStack: () => onStack,
+    }).recoverCallArgs(imported);
+    assert(
+      "a prototype ellipsis uses the ABI even without a function summary",
+      !!fact.consumedAddrs?.includes(instructions[2].addr) === onStack &&
+        (!onStack ||
+          fact.args[1] instanceof ConstExpr && fact.args[1].value === 7),
+    );
+  }
   invoke.callSummary.variadicOnStack = true;
   const bounded = analyzer(
     instructions,

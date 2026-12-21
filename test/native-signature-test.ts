@@ -119,3 +119,18 @@ assert(
   commands.slice(startCommands).filter((cmd) => cmd === "k anal/types/*")
     .length === 1,
 );
+
+functionTypes = [{
+  name: "send_log",
+  ret: "int",
+  args: [{ name: "level", type: "int" }, { name: "...", type: "..." }],
+}];
+const imports = new Radare2Client(new MetadataContext(pipe));
+assert(
+  "an import without afcfj retains the type database ellipsis",
+  imports.getCallableSignature("sym.imp._send_log")?.args?.[1].type === "...",
+);
+assert(
+  "an ordinary symbol cannot inherit an unrelated import signature",
+  !imports.getCallableSignature("sym._send_log"),
+);
