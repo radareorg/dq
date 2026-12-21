@@ -3070,7 +3070,7 @@ const flag = (name: string, v: number) =>
         (store.value === value) === (name === "x9"),
     );
   }
-  for (const edge of ["direct", "missing", "shared"]) {
+  for (const edge of ["direct", "missing", "shared", "fallthrough"]) {
     for (const name of ["x9", "x20", "x0", "x8"]) {
       const addr = new UnaryExpr(
         r,
@@ -3101,7 +3101,12 @@ const flag = (name: string, v: number) =>
           ]),
         ]),
       );
-      if (edge !== "direct") {
+      if (edge === "fallthrough") {
+        const dispatch = loop.body.statements[1] as SwitchNode;
+        dispatch.cases.push(
+          new SwitchCase(r, 2, new BlockNode(r, arm.statements.splice(1))),
+        );
+      } else if (edge !== "direct") {
         const tail = arm.statements.splice(1);
         arm.statements.push(new GotoNode(r, 16));
         if (edge === "shared") {

@@ -4380,3 +4380,12 @@ baseline and 4.84 s for the final /bin/ls run. The faster local
 scan has no demonstrated end-to-end speedup. The size targets
 remain open. Further jump reduction needs evidence about shared
 entries and fallthrough before moving code across branches.
+
+### Carry call liveness across switch fallthrough
+
+Walk cases backwards so a fallthrough path sees the same call
+boundary and live registers as an explicit jump to that body.
+A read in the following case keeps the address setup live. A
+continue uses the loop header, and the final case starts without
+a presumed call. The regression distinguishes x9 from a live base,
+an argument and a preserved register.

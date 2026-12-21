@@ -1865,8 +1865,13 @@ export class PrologueEpilogueFilter {
             : undefined;
           prune(body, start, start);
         } else if (stmt instanceof SwitchNode) {
-          for (const arm of stmt.cases) {
-            prune(arm.body.statements, undefined, header);
+          // A case without a terminating transfer inherits its successor's
+          // live inputs. The last case has no proven call on fallthrough.
+          let entry: Boundary | undefined;
+          for (let j = stmt.cases.length - 1; j >= 0; j--) {
+            const arm = stmt.cases[j];
+            entry = prune(arm.body.statements, entry, header);
+            if (arm.whereCondition || arm.swiftPattern) entry = undefined;
           }
         } else if (
           state && stmt instanceof VariableDeclNode &&
@@ -1926,6 +1931,7 @@ export class PrologueEpilogueFilter {
           stmt instanceof ExprStmtNode ? stmt.expr : variableWrite(stmt)?.value,
         );
       }
+      return state;
     };
     prune(stmts);
   }
