@@ -3754,3 +3754,10 @@ getenv result. The tgetent argument also retains env_term.
 Reuse pointer flow for full-width addresses of known stack locals.
 Substitute only direct call arguments. /bin/ls now passes &var_60h to
 ioctl. An intervening register overwrite suppresses the substitution.
+
+### P1 · Name addresses within declared global records
+
+Share layout resolution between addresses and memory accesses. Exact
+element and field starts retain their absolute address, including
+&points[1].y. A byte inside y cannot be rendered as &points[1].y.
+Keep width checks for loads and stores.

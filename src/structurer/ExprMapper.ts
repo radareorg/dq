@@ -53,7 +53,10 @@ import {
   unaryOps,
 } from "../ir/IRTypes.ts";
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
-import { Radare2Interface } from "../r2/RadareInterface.ts";
+import {
+  type GlobalVariableInfo,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
   type DalvikAstContext,
@@ -313,6 +316,32 @@ export class ExprMapper {
             const selector = this.ctx.r2?.getObjCSelectorAt?.(addr);
             if (selector) return new ConstExpr(range, selector);
             const global = this.ctx.r2?.getGlobalAt?.(addr);
+            if (!global) {
+              const object = this.ctx.r2?.getGlobalContaining?.(addr);
+              if (
+                object && addr > object.addr &&
+                this.isCleanSymbolName(object.name)
+              ) {
+                const field = this.globalMember(
+                  object,
+                  range,
+                  addr - object.addr,
+                );
+                if (field) {
+                  const ref = new UnaryExpr(
+                    range,
+                    UnaryOperator.AddressOf,
+                    field,
+                  );
+                  ref.address = {
+                    bits: expr.constant.size || 64,
+                    unit: "bytes",
+                    absolute: addr,
+                  };
+                  return ref;
+                }
+              }
+            }
             const nameAt = global?.name ?? this.ctx.r2?.getNameAt?.(addr);
             try {
               this.log.debug(
@@ -981,6 +1010,45 @@ export class ExprMapper {
     return this.mapExpr(expr, true);
   }
 
+  /** An address needs an exact member start. A load also needs its width. */
+  private globalMember(
+    global: GlobalVariableInfo,
+    range: AddrRange,
+    delta: number,
+    bytes?: number,
+    type = this.ctx.r2?.parseCType?.(global.type),
+  ): ExprNode | undefined {
+    if (delta < 0 || delta + (bytes ?? 1) > global.size) return;
+    const shape = typeShape(global.type);
+    if (!shape || !shape.arraySuffix && (shape.pointerDepth || shape.scalar)) {
+      return;
+    }
+    const base = new VarRefExpr(range, global.name, type);
+    if (shape.arraySuffix) {
+      if (!type?.isArray || type.size !== global.size * 8) return;
+      return arrayMember(
+        base,
+        global.type,
+        global.size,
+        delta,
+        bytes,
+        this.structLayouts(),
+      );
+    }
+    const member = structAccess(
+      base,
+      shape.catalogBase,
+      delta,
+      this.structLayouts(),
+      false,
+      bytes,
+    );
+    if (
+      member && !bytes && delta + (member.typeInfo?.size ?? 0) / 8 > global.size
+    ) return;
+    return member;
+  }
+
   private globalMemory(
     mr: IRMemoryRef,
     addr: number,
@@ -993,35 +1061,9 @@ export class ExprMapper {
     const bits = mr.sizeUnit === "bytes" ? (mr.size ?? 0) * 8 : mr.size;
     const type = this.ctx.r2?.parseCType?.(global.type);
     const delta = addr - global.addr;
-    let union = false;
-    if (
-      bits && bits % 8 === 0 && delta >= 0 && delta + bits / 8 <= global.size
-    ) {
-      const base = new VarRefExpr(range, global.name, type);
-      if (type?.isArray && type.size === global.size * 8) {
-        const item = arrayMember(
-          base,
-          global.type,
-          global.size,
-          delta,
-          bits / 8,
-          this.structLayouts(),
-        );
-        if (item) return item;
-      }
-      const shape = typeShape(global.type);
-      if (shape && !shape.pointerDepth && !shape.arraySuffix && !shape.scalar) {
-        union = !!this.structLayouts().get(shape.catalogBase)?.[0]?.union;
-        const field = structAccess(
-          base,
-          shape.catalogBase,
-          delta,
-          this.structLayouts(),
-          false,
-          bits / 8,
-        );
-        if (field) return field;
-      }
+    if (bits && bits % 8 === 0) {
+      const field = this.globalMember(global, range, delta, bits / 8, type);
+      if (field) return field;
     }
     if (delta !== 0) {
       const element = this.memoryValueType(mr);
@@ -1038,6 +1080,9 @@ export class ExprMapper {
       address.address = { ...mr.address, absolute: addr };
       return new MemExpr(range, address, element);
     }
+    const shape = typeShape(global.type);
+    const union = shape && !shape.scalar && !shape.pointerDepth &&
+      this.structLayouts().get(shape.catalogBase)?.[0]?.union;
     if (union || bits !== global.size * 8) {
       const address = new UnaryExpr(
         range,

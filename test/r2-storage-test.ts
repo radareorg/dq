@@ -3,6 +3,8 @@ import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import {
+  ConstantExpression,
+  IRConstant,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -29,6 +31,7 @@ const rows: Record<string, unknown> = {
     }, { name: "f", type: "float", offset: 0, size: 4 }],
   }],
   avgj: [
+    { addr: 0x20000, name: "points", type: "Point[2]", size: 16 },
     { addr: 1280, name: "pairs", type: "Point[2]", size: 16 },
     { addr: 1536, name: "batch", type: "Batch", size: 20 },
     { addr: 1024, name: "word", type: "Word", size: 4 },
@@ -76,6 +79,21 @@ const mapper = new ExprMapper({
   localVarMap: new StackSlotNameMap(),
   getArgRegisters: () => [],
 });
+function address(offset: number) {
+  return mapper.mapExpr(
+    new ConstantExpression(new IRConstant(0x20000 + offset, 64)),
+  );
+}
+assert(
+  address(12).toString() === "(&points[1].y)" &&
+    address(12).address?.absolute === 0x2000c &&
+    address(8).toString() === "(&points[1])",
+  "address constants use the declared array and embedded field",
+);
+assert(
+  !address(13).toString().includes(".y"),
+  "an interior byte is not the field address",
+);
 function load(addr: number, bits = 32) {
   return mapper.mapExpr(
     new MemoryExpression(new IRMemoryRef(undefined, addr, undefined, 1, bits)),

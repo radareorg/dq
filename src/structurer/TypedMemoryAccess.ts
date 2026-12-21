@@ -49,7 +49,7 @@ export function arrayMember(
   type: string,
   bytes: number,
   offset: number,
-  access: number,
+  access: number | undefined,
   layouts: StructLayouts,
   depth = 0,
 ): ExprNode | undefined {
@@ -59,7 +59,7 @@ export function arrayMember(
   if (
     !shape || !count || !Number.isSafeInteger(stride) || stride <= 0 ||
     offset < 0 ||
-    offset + access > bytes || offset % stride + access > stride
+    offset + (access ?? 1) > bytes || offset % stride + (access ?? 1) > stride
   ) return;
   const item = new ArrayAccessExpr(
     base.addrRange,
@@ -72,6 +72,7 @@ export function arrayMember(
         !!shape.pointerDepth,
       ),
   );
+  if (access === undefined && offset % stride === 0) return item;
   if (
     !shape.pointerDepth && layouts.has(shape.catalogBase) && access !== stride
   ) {
@@ -123,7 +124,7 @@ export function structAccess(
     arrow,
   );
   const sub = offset - field.offset;
-  if (accessBytes && shape?.arraySuffix) {
+  if ((accessBytes || sub) && shape?.arraySuffix) {
     return arrayMember(
       member,
       field.type,
