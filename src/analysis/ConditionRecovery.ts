@@ -230,6 +230,51 @@ export function preservesConditionFlags(
       ));
 }
 
+function operandBits(op: IROperand): number | undefined {
+  const mem = memoryReference(op);
+  if (mem) return memoryBitWidth(mem);
+  if (op instanceof RegisterExpression) return op.register.size;
+  if (op instanceof ConstantExpression) return op.constant.size;
+  if (
+    op && typeof op === "object" && "size" in op &&
+    typeof op.size === "number"
+  ) return op.size;
+}
+
+/** The flag producer fixes the comparison width independently of the
+ * selected values and the eventual source parameter declarations. */
+export function integerComparison(
+  range: [number, number],
+  code: string,
+  operand: IROperand,
+  left: ExprNode,
+  right: ExprNode,
+) {
+  const op = conditionCodeToOperator(code);
+  if (!op || /^(mi|pl|s|ns)$/.test(code)) return;
+  const bits = operandBits(operand);
+  const signed = /^(?:gt|ge|lt|le|g|l|nl|nge|nle|ng|jg|jge|jl|jle)$/.test(code);
+  const test = new BinaryExpr(range, op, left, right);
+  if (!bits || ![8, 16, 32, 64].includes(bits)) return test;
+  test.integer = integerSemantics(bits, signed);
+  // Preserve the strict-bound spelling only when the predecessor fits.
+  if (
+    op === BinaryOperator.Ge && signed && right instanceof ConstExpr &&
+    (typeof right.value === "bigint" ||
+      typeof right.value === "number" && Number.isSafeInteger(right.value))
+  ) {
+    const n = BigInt(right.value);
+    if (n === BigInt.asIntN(bits, n) && n > -(1n << BigInt(bits - 1))) {
+      test.op = BinaryOperator.Gt;
+      test.right = new ConstExpr(
+        range,
+        typeof right.value === "bigint" ? n - 1n : right.value - 1,
+      );
+    }
+  }
+  return test;
+}
+
 export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
@@ -473,7 +518,7 @@ export class ConditionRecovery {
     // unsigned ordering, even if an earlier mov zero-extended that load.
     // The ESIL subtraction itself may have the host word width.
     if (/^j(?:g|ge|l|le|a|ae|b|be)$/.test(code ?? "")) {
-      const bits = this.operandBits(operands[0]);
+      const bits = operandBits(operands[0]);
       if (bits && [8, 16, 32, 64].includes(bits)) {
         const test = new BinaryExpr(range, op, left, right);
         test.integer = integerSemantics(bits, /^j[gl]/.test(code!));
@@ -492,7 +537,7 @@ export class ConditionRecovery {
       /^(?:hi|ls|lo|hs|cc|cs|a|ae|b|be|ja|jae|jb|jbe|bhi|bls|blo|bhs|bcc|bcs)$/
         .test(code ?? "")
     ) {
-      const bits = this.operandBits(operands[0]) ?? left.typeInfo?.size;
+      const bits = operandBits(operands[0]) ?? left.typeInfo?.size;
       if (
         bits && [8, 16, 32, 64].includes(bits) &&
         left.typeInfo?.signed !== false
@@ -897,7 +942,7 @@ export class ConditionRecovery {
             : invertComparison(materialized) as BinaryExpr | undefined;
         }
       }
-      const size = this.operandBits(reg);
+      const size = operandBits(reg);
       const width = size && size > 0 ? size : 64;
       // Testing the top bit is a sign test: render it as one.
       if (bit === width - 1) {
@@ -1064,16 +1109,5 @@ export class ConditionRecovery {
 
   private isDirectBranchCondition(code: string): boolean {
     return isCompareBranchMnemonic(code);
-  }
-
-  private operandBits(op: IROperand): number | undefined {
-    const mem = memoryReference(op);
-    if (mem) return memoryBitWidth(mem);
-    if (op instanceof RegisterExpression) return op.register.size;
-    if (op instanceof ConstantExpression) return op.constant.size;
-    if (
-      op && typeof op === "object" && "size" in op &&
-      typeof op.size === "number"
-    ) return op.size;
   }
 }

@@ -107,6 +107,7 @@ import {
   type BranchConditionFact,
   ConditionRecovery,
   floatComparison,
+  integerComparison,
   overflowCondition,
   predecessorCompare,
   preservesConditionFlags,
@@ -1261,7 +1262,7 @@ export class InstructionMapper {
     if (!condition) return;
     if (
       select.signed !== undefined && condition instanceof BinaryExpr &&
-      !inst.sourceCondition
+      !condition.integer && !inst.sourceCondition
     ) {
       condition.integer = integerSemantics(
         condition.left.integer?.bits ?? condition.left.typeInfo?.size ?? 64,
@@ -1591,168 +1592,13 @@ export class InstructionMapper {
           new ConstExpr(range, 0),
         );
       }
-      // Selects use the producer's width even if the recovered
-      // parameter or an inlined alternative has a different C type.
-      if (
-        cmp.left instanceof IRRegister &&
-        [8, 16, 32, 64].includes(cmp.left.size) &&
-        (this.ctx.callArgRecovery.recompile ||
-          cmp.kind === ComparisonKind.SignedThreshold)
-      ) {
-        const relation = conditionCodeToOperator(code);
-        if (relation) {
-          const test = new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            relation,
-            left,
-            right,
-          );
-          test.integer = integerSemantics(
-            cmp.left.size,
-            /^(?:gt|ge|lt|le|g|l|nl|nge|nle|ng)$/.test(code),
-          );
-          return test;
-        }
-      }
-      const zero = new ConstExpr([prev.addr, prev.endAddr], 0);
-      const unsigned = (
-        signedSide: BinaryOperator,
-        ordinarySide: BinaryOperator,
-      ): BinaryExpr | undefined => {
-        if (rightValue === undefined || rightValue < 0) return undefined;
-        return new BinaryExpr(
-          [prev.addr, prev.endAddr],
-          signedSide === BinaryOperator.Ge
-            ? BinaryOperator.LogAnd
-            : BinaryOperator.LogOr,
-          new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            signedSide,
-            left,
-            zero,
-          ),
-          new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            ordinarySide,
-            left,
-            right,
-          ),
-        );
-      };
-
-      switch (code) {
-        case "ge":
-        case "nl":
-          if (rightValue !== undefined) {
-            return new BinaryExpr(
-              [prev.addr, prev.endAddr],
-              BinaryOperator.Gt,
-              left,
-              new ConstExpr(
-                [prev.addr, prev.endAddr],
-                typeof rightValue === "bigint"
-                  ? rightValue - 1n
-                  : rightValue - 1,
-              ),
-            );
-          }
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Ge,
-            left,
-            right,
-          );
-        case "g":
-        case "gt":
-        case "nle":
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Gt,
-            left,
-            right,
-          );
-        case "l":
-        case "lt":
-        case "nge":
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Lt,
-            left,
-            right,
-          );
-        case "le":
-        case "ng":
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Le,
-            left,
-            right,
-          );
-        case "lo":
-        case "cc":
-        case "b":
-        case "nae":
-        case "c":
-          // Unsigned x < small-positive c is exactly
-          // `(x >= 0 && x < c)` when x is displayed as a signed integer.
-          return unsigned(BinaryOperator.Ge, BinaryOperator.Lt) ??
-            new BinaryExpr(
-              [prev.addr, prev.endAddr],
-              BinaryOperator.Lt,
-              left,
-              right,
-            );
-        case "hs":
-        case "cs":
-        case "ae":
-        case "nb":
-        case "nc":
-          return unsigned(BinaryOperator.Lt, BinaryOperator.Ge) ??
-            new BinaryExpr(
-              [prev.addr, prev.endAddr],
-              BinaryOperator.Ge,
-              left,
-              right,
-            );
-        case "hi":
-        case "a":
-        case "nbe":
-          return unsigned(BinaryOperator.Lt, BinaryOperator.Gt) ??
-            new BinaryExpr(
-              [prev.addr, prev.endAddr],
-              BinaryOperator.Gt,
-              left,
-              right,
-            );
-        case "ls":
-        case "be":
-        case "na":
-          return unsigned(BinaryOperator.Ge, BinaryOperator.Le) ??
-            new BinaryExpr(
-              [prev.addr, prev.endAddr],
-              BinaryOperator.Le,
-              left,
-              right,
-            );
-        case "e":
-        case "z":
-        case "eq":
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Eq,
-            left,
-            right,
-          );
-        case "ne":
-        case "nz":
-          return new BinaryExpr(
-            [prev.addr, prev.endAddr],
-            BinaryOperator.Ne,
-            left,
-            right,
-          );
-      }
-      return undefined;
+      return integerComparison(
+        [prev.addr, prev.endAddr],
+        code,
+        cmp.left,
+        left,
+        right,
+      );
     }
     return undefined;
   }

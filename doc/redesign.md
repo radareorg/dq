@@ -4063,3 +4063,11 @@ and direct register shuffles. Require a separate exact callee entry,
 full-width copies and no extra effects in each move. Local edges and
 incomplete moves stay jumps. On the synthetic wrapper, radius2 proved
 the swap into target 0x14 and refuted a duplicated second argument.
+
+### P0 · Recover signed and unsigned select widths
+
+CMP W0,W1 followed by CSEL GT and HI previously rendered the same
+64-bit signed comparison. Keep width and ordering in the comparison
+fact, including in compact C. Only shift a signed bound to its
+predecessor when that value fits. This replaces the mapper's duplicate
+relation switch. Regression cases cover GT, HI and INT32_MIN.

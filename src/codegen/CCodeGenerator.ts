@@ -113,6 +113,7 @@ export class CCodeGenerator implements CodeGenerator {
   private integerC = new IntegerC(
     (expression) => this.generateExpression(expression, 0),
     () => this.showCasts(),
+    (node) => this.storageType(node),
   );
 
   declare casts?: boolean;

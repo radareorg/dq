@@ -6,6 +6,7 @@ import {
   ExprNode,
   MemExpr,
   UnaryExpr,
+  VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { typeShape } from "../types/CTypeParser.ts";
 
@@ -15,6 +16,7 @@ export class IntegerC {
   constructor(
     private render: (expression: ExprNode) => string,
     private showCasts: () => boolean = () => true,
+    private storage?: (node: VarRefExpr) => Parameters<typeof typeShape>[0],
   ) {}
 
   private cast(type: string, value: string): string {
@@ -176,12 +178,24 @@ export class IntegerC {
       // A raw load renders as uintN_t even in compact mode. Keep the
       // signed view for comparisons or an empty-stack test becomes >= 0
       // on an unsigned value, which is always true.
-      const operand = (node: ExprNode, text: string) =>
-        !cast
+      const operand = (node: ExprNode, text: string) => {
+        if (
+          !this.showCasts() && node instanceof VarRefExpr &&
+          ["<", "<=", ">", ">=", "==", "!="].includes(op)
+        ) {
+          const shape = typeShape(this.storage?.(node) ?? node.typeInfo);
+          const scalar = shape?.scalar;
+          if (
+            !shape?.pointerDepth && scalar && (scalar.bits > bits ||
+              (op !== "==" && op !== "!=" && scalar.unsigned === type.signed))
+          ) return `(${cast ? s : u})${text}`;
+        }
+        return !cast
           ? text
           : node instanceof MemExpr
           ? `(${s})${text}`
           : this.cast(s, text);
+      };
       return `(${operand(expression.left, left)} ${op} ${
         operand(expression.right, right)
       })`;

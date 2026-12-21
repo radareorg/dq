@@ -2,7 +2,11 @@
 // Focused tests for normalized condition facts.
 
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
-import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import {
+  ConditionRecovery,
+  integerComparison,
+} from "../src/analysis/ConditionRecovery.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -29,6 +33,7 @@ import {
   MemoryExpression,
   OpaqueValueExpression,
   RegisterExpression,
+  TypeInfo,
 } from "../src/ir/IR.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -38,6 +43,31 @@ function assert(name: string, ok: boolean): void {
 
 function reg(name: string): IRRegister {
   return new IRRegister(name, 64);
+}
+
+{
+  const word = new IRRegister("w0", 32);
+  const a = new VarRefExpr([0, 4], "a", TypeInfo.integer(64));
+  const b = new VarRefExpr([0, 4], "b", TypeInfo.integer(64));
+  const generator = new CCodeGenerator();
+  for (const [code, type] of [["gt", "int32_t"], ["hi", "uint32_t"]]) {
+    const test = integerComparison([0, 4], code, word, a, b)!;
+    assert(
+      "compact C preserves " + code + " at W width",
+      generator.generateExpression(test, 0) === `((${type})a > (${type})b)`,
+    );
+  }
+  const min = integerComparison(
+    [0, 4],
+    "ge",
+    word,
+    a,
+    new ConstExpr([0, 4], -2147483648),
+  );
+  assert(
+    "the minimum signed bound has no predecessor",
+    min?.op === BinaryOperator.Ge,
+  );
 }
 
 const cmp = new IRInstruction(0x1000, 0x1004, IROpcode.Cmp, [
