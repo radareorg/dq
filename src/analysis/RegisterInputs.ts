@@ -239,7 +239,14 @@ export function registerWriteIndex(
 ) {
   type Span = { end: number; write: ReturnType<typeof registerWriteBefore> };
   let spans: Map<string, Span> | undefined;
+  let length = insts.length;
+  function refresh() {
+    if (length === insts.length) return;
+    length = insts.length;
+    spans = positions = undefined;
+  }
   function read(name: string, before: number) {
+    refresh();
     const span = spans?.get(name);
     const reuse = span && before > (span.write?.idx ?? -1) ? span : undefined;
     if (reuse && before <= reuse.end) return reuse.write;
@@ -264,6 +271,7 @@ export function registerWriteIndex(
   // or a frozen read address. Match indexOf/findIndex on duplicate keys.
   let positions: Map<IRInstruction | number, number> | undefined;
   function position(key: IRInstruction | number) {
+    refresh();
     if (!positions) {
       positions = new Map();
       for (let i = insts.length - 1; i >= 0; i--) {

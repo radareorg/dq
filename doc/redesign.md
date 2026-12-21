@@ -4106,3 +4106,11 @@ Use the same zero-or-one rule for integer initializers, assignments
 and returns in C and C++. Preserve selects in arguments for overloads.
 The integer mask tests passed. A separate cset test reproduced a stale
 call in both the baseline and this revision.
+
+### P1 · Invalidate stale instruction positions
+
+A call inserted before a previously mapped return left its old index
+in the flattened fallback scan. Invalidate positions and cached writes
+when the stream length changes. Test single-use unsigned bounds and
+genuine two-read predicates separately. Rebuild the index for in-place
+edits that leave the instruction count unchanged.

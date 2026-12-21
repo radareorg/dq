@@ -43,6 +43,7 @@ function fixture(
   insert: IRInstruction[] = [],
   resultBits = 32,
   priorBlock = false,
+  compareSelf = false,
 ) {
   const full = x86 ? "rax" : "x0";
   const low = x86 ? "eax" : "w0";
@@ -67,7 +68,10 @@ function fixture(
     0x1010,
     0x1014,
     IROpcode.Cmp,
-    [new IRRegister(low, 32), new IRConstant(0, 32)],
+    [
+      new IRRegister(low, 32),
+      compareSelf ? new IRRegister(low, 32) : new IRConstant(0, 32),
+    ],
     undefined,
     undefined,
     "cmp",
@@ -322,7 +326,12 @@ for (
     ) === 0,
   );
 }
-const multiple = fixture(false, "ae");
+const unsigned = fixture(false, "ae");
+assert(
+  "an unsigned bound evaluates its producer once",
+  countAst(unsigned.mappedReturn.expr, (n) => n instanceof CallExpr) === 1,
+);
+const multiple = fixture(false, "ae", [], 32, false, true);
 assert(
   "a condition using the old result twice cannot duplicate its call",
   multiple.mappedReturn.expr instanceof VarRefExpr,
