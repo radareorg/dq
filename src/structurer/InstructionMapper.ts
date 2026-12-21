@@ -1450,6 +1450,16 @@ export class InstructionMapper {
     return narrow;
   }
 
+  private conditionRecovery(consumer: IRInstruction) {
+    return new ConditionRecovery(
+      this.ctx.currentInsts,
+      (op) => this.mapConditionOperand(consumer, op),
+      (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
+      this.ctx.instructionBlocks,
+      (i) => this.preservesConditionFlags(i),
+    );
+  }
+
   private buildConditionFromRecentCmp(
     inst: IRInstruction,
     code: string,
@@ -1470,17 +1480,7 @@ export class InstructionMapper {
         prev.isCall() || prev.isJump() || prev.isReturn()
       ) return undefined;
       if (isConditionalCompare(prev)) {
-        const recovery = new ConditionRecovery(
-          this.ctx.currentInsts,
-          (op) => this.mapConditionOperand(inst, op),
-          (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
-        );
-        return recovery.equalityChain(
-          idx,
-          blocks,
-          (i) => this.preservesConditionFlags(i),
-        ) ??
-          recovery.conditionFromConsumer(inst, prev);
+        return this.conditionRecovery(inst).conditionFromConsumer(inst, prev);
       }
       if (code === "vs" || code === "vc") {
         if (!prev.setsFlags && prev.opcode !== IROpcode.Cmp) {
@@ -2285,19 +2285,7 @@ export class InstructionMapper {
     const insts = this.ctx.currentInsts;
     const index = insts.indexOf(branch);
     if (index < 0) return undefined;
-    const recovery = new ConditionRecovery(
-      insts,
-      (op) => this.mapConditionOperand(branch, op),
-      (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
-    );
-    if (!branch.branchPredicate && !branch.sourceCondition) {
-      const chain = recovery.equalityChain(
-        index,
-        this.ctx.instructionBlocks,
-        (i) => this.preservesConditionFlags(i),
-      );
-      if (chain) return chain;
-    }
+    const recovery = this.conditionRecovery(branch);
     const current = this.ctx.basicBlocks?.get(branch.addr);
     const cmp = current &&
       predecessorCompare(current, branch, this.ctx.functionEntry);
@@ -2311,19 +2299,9 @@ export class InstructionMapper {
       const armResult = fact.cmpIdx < index &&
         (code === "eq" || code === "ne") &&
         armFlagResult(fact.cmp);
-      let producerStart = fact.cmpIdx;
-      let compound = false;
-      if (isConditionalCompare(fact.cmp)) {
-        const previous = recovery.nearestCompareBefore(fact.cmpIdx);
-        if (
-          previous?.inst.opcode === IROpcode.Cmp &&
-          selectComparison(previous.inst) &&
-          !instructionHasStateBarrier(fact.cmp) && !fact.cmp.unlifted?.length
-        ) {
-          producerStart = previous.idx;
-          compound = true;
-        }
-      }
+      // Conditional chains validate each input at its producer.
+      if (isConditionalCompare(fact.cmp)) return fact.condition;
+      const producerStart = fact.cmpIdx;
       const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
       const block = blocks?.get(branch.addr);
@@ -2407,17 +2385,17 @@ export class InstructionMapper {
       if (
         !instructionHasStateBarrier(insts[producerStart]) &&
         !insts[producerStart].unlifted?.length &&
-        !between.some((inst) =>
-          !(compound && inst === fact.cmp) && (
-            instructionHasStateBarrier(inst) || inst.unlifted?.length ||
-            inst.isCall() || inst.isJump() || inst.isReturn() ||
-            inst.setsFlags ||
-            inst.opcode === IROpcode.Cmp ||
-            someRegisterWrite(inst, (name) =>
-              this.ctx.callArgRecovery.isFlagRegister(name))
+        !between.some((inst) => (
+          instructionHasStateBarrier(inst) || inst.unlifted?.length ||
+          inst.isCall() || inst.isJump() || inst.isReturn() ||
+          inst.setsFlags ||
+          inst.opcode === IROpcode.Cmp ||
+          someRegisterWrite(
+            inst,
+            (name) => this.ctx.callArgRecovery.isFlagRegister(name),
           )
-        ) &&
-        (fact.cmpIdx === index || compound || storedZeroTest ||
+        )) &&
+        (fact.cmpIdx === index || storedZeroTest ||
           selectComparison(fact.cmp) !== undefined ||
           /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&
         !(memoryRead &&

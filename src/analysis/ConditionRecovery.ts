@@ -5,7 +5,10 @@ import {
   ExprNode,
 } from "../ast/HighLevelAST.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
-import { invertCondition as invertComparison } from "../ast/Condition.ts";
+import {
+  invertComparisonOperator,
+  invertCondition as invertComparison,
+} from "../ast/Condition.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -194,6 +197,8 @@ export class ConditionRecovery {
     private insts: IRInstruction[],
     private mapOperandFn: (op: IROperand) => ExprNode,
     private sameRegister = sameRegisterWithoutProfile,
+    private blocks?: ReadonlyMap<number, number>,
+    private preservesFlags?: (inst: IRInstruction) => boolean,
   ) {}
 
   branchFactAt(branchIdx: number): BranchConditionFact | undefined {
@@ -293,8 +298,6 @@ export class ConditionRecovery {
     cmp: IRInstruction,
   ): BinaryExpr | undefined {
     if (isConditionalCompare(cmp)) {
-      // Only CCMP compares by subtraction. CCMN adds and FP has unordered flags.
-      if (normalizeMnemonic(cmp.mnemonic ?? "") !== "ccmp") return;
       return this.conditionFromConditionalCompare(consumer, cmp);
     }
     const code = this.conditionCode(consumer);
@@ -564,42 +567,47 @@ export class ConditionRecovery {
     return this.mapOperandFn(reg);
   }
 
-  /** Walk the required Z test backwards. A skipped comparison whose
-   * NZCV satisfies the test yields !guard || pair, otherwise guard && pair.
-   * Check each operand from its own comparison to the consumer. */
-  equalityChain(
-    index: number,
-    blocks: ReadonlyMap<number, number> | undefined,
-    preservesFlags: (inst: IRInstruction) => boolean,
+  /** Work backwards from the consumer. When skipped flags satisfy the
+   * test, negate the guard and join with OR. Otherwise join with AND.
+   * Check each input only across writes after its own comparison. */
+  private conditionFromConditionalCompare(
+    consumer: IRInstruction,
+    cmp: IRInstruction,
   ): BinaryExpr | undefined {
-    const consumer = this.insts[index];
-    const last = this.insts[index - 1]?.mnemonic;
-    if (!consumer || last !== "ccmp" && last !== "fccmp") return;
-    const code = this.conditionCode(consumer);
-    if (code !== "eq" && code !== "ne") return;
+    const index = this.insts.indexOf(consumer);
+    const last = normalizeMnemonic(cmp.mnemonic ?? "");
     const floating = last === "fccmp";
-    const block = blocks?.get(consumer.addr);
+    if (!floating && last !== "ccmp") return;
+    let code = this.conditionCode(consumer);
+    if (!code || floating && code !== "eq" && code !== "ne") return;
+    const block = this.blocks?.get(consumer.addr);
     const range: [number, number] = [consumer.addr, consumer.endAddr];
     const terms: { pair: BinaryExpr; op: BinaryOperator }[] = [];
     const changed = new Set<string>();
-    let equal = code === "eq";
+    let negate = false;
     for (let i = index - 1; i >= 0; i--) {
       const inst = this.insts[i];
       if (
         inst.endAddr !== this.insts[i + 1].addr ||
-        blocks && (block === undefined || blocks.get(inst.addr) !== block) ||
+        this.blocks &&
+          (block === undefined || this.blocks.get(inst.addr) !== block) ||
         instructionHasStateBarrier(inst) || inst.unlifted?.length ||
         inst.isCall() || inst.isJump() || inst.isReturn()
       ) return;
-      const first = inst.mnemonic === (floating ? "fcmp" : "cmp");
-      if (!first && inst.mnemonic !== last) {
-        if (floating || !preservesFlags(inst)) return;
+      const name = normalizeMnemonic(inst.mnemonic ?? "");
+      const first = inst.opcode === IROpcode.Cmp &&
+        (floating ? name === "fcmp" : !name || name === "cmp");
+      if (!first && name !== last) {
+        if (
+          floating || isConditionalCompare(inst) || !this.preservesFlags?.(inst)
+        ) return;
         someRegisterWrite(inst, (name) => {
           changed.add(name);
           return false;
         });
         continue;
       }
+      if (!terms.length && inst !== cmp) return;
       const [left, right, flags] = inst.operands;
       if (
         !(left instanceof IRRegister) ||
@@ -609,19 +617,25 @@ export class ConditionRecovery {
           right instanceof IRRegister && this.sameRegister(name, right.name)
         )
       ) return;
+      const op = this.conditionOperator(code);
+      const test = op && negate ? invertComparisonOperator(op) : op;
+      if (!test) return;
       const pair = new BinaryExpr(
         range,
-        equal ? BinaryOperator.Eq : BinaryOperator.Ne,
+        test,
         this.mapOperandFn(left),
         this.mapOperandFn(right),
       );
-      if (floating && (left.size === 32 || left.size === 64)) {
-        pair.floatCompareBits = left.size;
+      if (left.size === 32 || left.size === 64) {
+        if (floating) pair.floatCompareBits = left.size;
+        else if (test !== BinaryOperator.Eq && test !== BinaryOperator.Ne) {
+          pair.integer = integerSemantics(
+            left.size,
+            /^(ge|gt|le|lt)$/.test(code),
+          );
+        }
       }
       if (first) {
-        if (inst.opcode !== IROpcode.Cmp || !floating && terms.length < 2) {
-          return;
-        }
         let result = pair;
         for (const term of terms.reverse()) {
           result = new BinaryExpr(range, term.op, result, term.pair);
@@ -630,74 +644,21 @@ export class ConditionRecovery {
       }
       const guard = this.conditionCode(inst) ??
         this.trailingConditionCode(inst);
-      if (guard !== "eq" && guard !== "ne" || !(flags instanceof IRConstant)) {
-        return;
-      }
+      if (!guard || !(flags instanceof IRConstant)) return;
       const nzcv = Number(flags.value);
       if (
         !Number.isInteger(nzcv) || nzcv < 0 || nzcv > 15 ||
         floating && (guard !== "eq" || (nzcv & 4))
       ) return;
-      const skip = !!(nzcv & 4) === equal;
+      const holds = this.nzcvSatisfies(nzcv, code);
+      if (holds === undefined) return;
+      negate = holds !== negate;
       terms.push({
         pair,
-        op: skip ? BinaryOperator.LogOr : BinaryOperator.LogAnd,
+        op: negate ? BinaryOperator.LogOr : BinaryOperator.LogAnd,
       });
-      equal = (guard === "eq") !== skip;
+      code = guard;
     }
-  }
-
-  /**
-   * `cmp A; ccmp B, C, #nzcv, cc1; <consumer cc2>` evaluates to
-   * `(A cc1) ? (B cc2 C) : (nzcv satisfies cc2)`, i.e. a short-circuit
-   * `(A cc1) && (B cc2 C)` when the immediate fails cc2 and
-   * `!(A cc1) || (B cc2 C)` when it satisfies it.
-   */
-  private conditionFromConditionalCompare(
-    consumer: IRInstruction,
-    ccmp: IRInstruction,
-  ): BinaryExpr | undefined {
-    const ops = ccmp.operands;
-    if (!ops || ops.length < 3) return undefined;
-    const cc1 = this.conditionCode(ccmp) ?? this.trailingConditionCode(ccmp);
-    const code2 = this.conditionCode(consumer);
-    const op1 = cc1 ? this.conditionOperator(cc1) : undefined;
-    const op2 = code2 ? this.conditionOperator(code2) : undefined;
-    if (!op1 || !op2 || !code2) return undefined;
-
-    const ccmpIdx = this.insts.indexOf(ccmp);
-    if (ccmpIdx < 0) return undefined;
-    const prev = this.nearestCompareBefore(ccmpIdx);
-    if (!prev) return undefined;
-    const prevOps = isConditionalCompare(prev.inst)
-      ? undefined
-      : this.compareOperands(prev.inst);
-    if (!prevOps) return undefined;
-
-    const nzcv = Number(operandLiteral(ops[2]));
-    if (!Number.isInteger(nzcv)) return undefined;
-    const immHolds = this.nzcvSatisfies(nzcv, code2);
-    if (immHolds === undefined) return undefined;
-
-    const range: [number, number] = [consumer.addr, consumer.endAddr];
-    const first = new BinaryExpr(
-      range,
-      op1,
-      this.mapOperandFn(prevOps[0]),
-      this.mapOperandFn(prevOps[1]),
-    );
-    const second = new BinaryExpr(
-      range,
-      op2,
-      this.mapOperandFn(ops[0]),
-      this.mapOperandFn(ops[1]),
-    );
-    if (!immHolds) {
-      return new BinaryExpr(range, BinaryOperator.LogAnd, first, second);
-    }
-    const notFirst = ConditionRecovery.invertCondition(first);
-    if (!notFirst) return undefined;
-    return new BinaryExpr(range, BinaryOperator.LogOr, notFirst, second);
   }
 
   /** Fallback for older r2 output without the opex.cc predicate. */

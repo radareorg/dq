@@ -3876,3 +3876,13 @@ Use the call site's register index to locate the copy. A partial write,
 guarded update or intervening control transfer can block forwarding.
 Require the producer and consumer to share a block and retain the
 existing distance and additional-reader checks. The call-site tests pass.
+
+### P2 · One conditional comparison walk
+
+Branches, selects and materialized booleans use the same backward
+walk for one or more conditional compares. Track the required predicate
+and its inversion through each NZCV fallback. Retain the width and
+signedness of ordered comparisons. Reject discontinuous instructions,
+invalid flags and stale operands, including in the two-comparison case.
+The diamond fixture now models adjacent instructions on its clean path.
+Four focused condition suites pass.

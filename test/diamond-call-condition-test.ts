@@ -362,6 +362,7 @@ for (const barrier of ["none", "operand overwrite", "call", "unknown"]) {
       new UnknownEffectExpression("unknown"),
     )
     : undefined;
+  if (!middle) cmp.endAddr = ccmp.addr;
   const { fn, r2, branch } = fixture(
     [cmp, ...(middle ? [middle] : []), ccmp],
     "eq",

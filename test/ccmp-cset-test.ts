@@ -147,8 +147,8 @@ function equality(
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
 }
 
-function skipped(regName: string) {
-  return equality(false, 3, "ne", (ops) => {
+function skipped(regName: string, count = 3) {
+  return equality(false, count, "ne", (ops) => {
     ops[1].condCode = ops[2].condCode = "ne";
     const setup = op(4, IROpcode.Assign, "mov", [
       reg(regName),
@@ -172,6 +172,14 @@ assert(
 assert(
   "overwriting an earlier operand invalidates the chain",
   !skipped("w0").includes("x0"),
+);
+assert(
+  "a single ccmp also rejects stale operands",
+  !skipped("w0", 2).includes("x0"),
+);
+assert(
+  "out-of-range flags cannot become a comparison",
+  !materialize(16, "ge", "lt").includes("x0"),
 );
 const six = equality(false, 6, "eq");
 assert(
