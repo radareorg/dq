@@ -35,6 +35,10 @@ export function report(
     name === "other" || BigInt(value) !== 0n
   );
   return "REFUTED " + query.label +
-    "\nEntry registers (omitted registers are zero)\n" +
+    "\n" +
+    (query.regionStart
+      ? "Registers at " + query.regionStart
+      : "Entry registers") +
+    " (omitted registers are zero)\n" +
     JSON.stringify(Object.fromEntries(entries));
 }

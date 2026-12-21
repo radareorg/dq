@@ -584,3 +584,48 @@ await check(
   2,
   "cannot infer",
 );
+const compareRegion =
+  "hex://283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6c0035fd6";
+const early = {
+  from: "0x10",
+  until: "0x2c",
+  cases: [{ when: "x10 s> x11", w0: 1 }, { when: "x10 s< x11", w0: -1 }],
+};
+await check(
+  "early infer",
+  compareRegion,
+  "--infer aarch64",
+  0,
+  '"when":"x10 s> x11"',
+);
+await check(
+  "early verify",
+  compareRegion,
+  { bits: 64, early },
+  0,
+  "PROVED early returns",
+);
+await check(
+  "early wrong result",
+  compareRegion,
+  {
+    bits: 64,
+    early: { ...early, cases: [{ when: "x10 s> x11", w0: 2 }, early.cases[1]] },
+  },
+  1,
+  "Registers at 0x10",
+);
+await check(
+  "early wrong continuation",
+  compareRegion,
+  { bits: 64, early: { ...early, cases: early.cases.slice(0, 1) } },
+  1,
+  "REFUTED",
+);
+await check(
+  "early rejects mixed scope",
+  compareRegion,
+  { bits: 64, early, returns: "x0" },
+  2,
+  "standalone",
+);

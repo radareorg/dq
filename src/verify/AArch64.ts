@@ -65,6 +65,7 @@ export function execute(
   bounds?: Bounds,
   loops?: LoopChecks,
   calls?: CallChecks,
+  stop?: { pc: number; guards: string[] },
 ) {
   const exits: State[] = [];
   let steps = 0;
@@ -76,6 +77,11 @@ export function execute(
   }
   function walk(pc: number, state: State, seen: Set<number>) {
     while (true) {
+      if (stop?.pc === pc) {
+        stop.guards.push(state.guard);
+        exits.push(state);
+        return;
+      }
       const where = " at 0x" + pc.toString(16);
       const limit = loops?.limits.get(pc);
       if (limit !== undefined && loops) {

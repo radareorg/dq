@@ -1,3 +1,4 @@
+import { earlyReturns } from "./EarlyReturns.ts";
 import { ReturnNode } from "../ast/HighLevelAST.ts";
 import { statementContract } from "./Statements.ts";
 import { prologue } from "./Prologue.ts";
@@ -51,7 +52,8 @@ function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
         ? returnContract(ast)
         : statementContract(ast);
     } catch (error) {
-      const partial = prologue(code, entry, ast);
+      const partial = earlyReturns(code, entry, ast) ??
+        prologue(code, entry, ast);
       if (partial) return partial;
       throw error;
     }
@@ -115,7 +117,10 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
       }
       if (mode === "d") {
         q.label = "decompiled " +
-          (contract.prologue ? "AST " : contract.bits + "-bit AST ") + q.label;
+          (contract.prologue || contract.early
+            ? "AST "
+            : contract.bits + "-bit AST ") +
+          q.label;
       }
       if (mode !== "i") r2.log(report(q, model));
     }

@@ -77,12 +77,16 @@ export function armArithmetic(word: number): IntegerWrite | undefined {
   const rd = word & 31, rn = (word >>> 5) & 31, rm = (word >>> 16) & 31;
   const read = (i: number) => i === 31 ? literal(0, bits) : reg(i, bits);
   const destination = rd === 31 ? null : rd;
-  if ((word & 0x7f800000) === 0x52800000) {
+  if ((word & 0x3f800000) === 0x12800000) {
     const shift = ((word >>> 21) & 3) * 16;
-    if (shift >= bits) throw Error("invalid MOVZ");
+    if (shift >= bits) throw Error("invalid MOVZ or MOVN");
+    const imm = BigInt((word >>> 5) & 65535) << BigInt(shift);
     return {
       destination,
-      value: literal(BigInt((word >>> 5) & 65535) << BigInt(shift), bits),
+      value: literal(
+        BigInt.asUintN(bits, word & 0x40000000 ? imm : ~imm),
+        bits,
+      ),
     };
   }
   if ((word & 0x3f800000) === 0x11000000) {

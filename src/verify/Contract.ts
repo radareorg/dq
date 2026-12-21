@@ -1,3 +1,4 @@
+import { checkEarly, type EarlyReturns } from "./EarlyReturns.ts";
 import { checkPrologue } from "./Prologue.ts";
 import { type Target, targetFor } from "./Targets.ts";
 import { parseExpression, register } from "./Expression.ts";
@@ -8,6 +9,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  early?: EarlyReturns;
   prologue?: { before: string; saves: Record<string, string> };
   tail?: { target: string | number; args: string[] };
   calls?: {
@@ -31,6 +33,7 @@ export interface Contract {
 }
 
 export interface Query {
+  regionStart?: string;
   label: string;
   smt: string;
   variables: string[];
@@ -72,6 +75,7 @@ export function queries(
         "loops",
         "calls",
         "tail",
+        "early",
         "prologue",
       ].includes(k)
     )
@@ -88,6 +92,13 @@ export function queries(
     initial: string[],
     current = initial,
   ) => parseExpression(target, text, bits, initial, current);
+  if (c.early !== undefined) {
+    if (
+      target.arch !== "aarch64" || bits !== 64 ||
+      Object.keys(c).some((k) => !["arch", "bits", "early"].includes(k))
+    ) throw Error("expected a standalone early return contract");
+    return checkEarly(code, target, c.early);
+  }
   if (c.prologue !== undefined) {
     if (
       target.arch !== "aarch64" || bits !== 64 ||

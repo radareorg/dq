@@ -62,6 +62,15 @@ for (
     const verdict = run("pdqvd", bytes);
     if (!verdict.includes(expected)) throw Error(bytes + " " + verdict);
   }
+  const early = run(
+    "pdqvd",
+    "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd600a0019121a00191760f0014",
+  );
+  if (
+    !early.includes(
+      "PROVED decompiled AST early returns from 0x10 only, x10 s> x11 -> w0 = 1, x10 s< x11 -> w0 = -1, otherwise continue at 0x2c",
+    )
+  ) throw Error(early);
   const incrementIfNonzero = run("pdqvd", "4000003400040011c0035fd6");
   if (
     !incrementIfNonzero.includes(
