@@ -294,3 +294,15 @@ and checks both division paths, including the number of cleanup calls.
 
 `make -C test kotlin-runtime` uses `kotlinc` and `kotlin` to execute
 Point equality and both division paths. Use `make -C test jvm-runtime` for both.
+
+### Roundtrip quality measurements
+
+Set `ROUNDTRIP_METRICS=1` on a roundtrip run to write
+`test/.out/roundtrip/quality.jsonl`. The first line counts physical lines in
+tracked TypeScript under src. Each following line records a recovered program,
+its language and the number of optimization modes built and matched against
+the original. Failed builds and mismatches are recorded before the suite stops.
+Time covers the r2 process, analysis and decompilation. Compare identical
+fixtures, hosts and plugin builds. Counts of unresolved markers, helper names,
+temporary names and casts are textual indicators for review. A cast can be
+necessary. A missing row means the program did not reach recompilation.

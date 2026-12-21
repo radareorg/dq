@@ -205,6 +205,44 @@ async function nativeRuns(binary: string, inputs: string[][]) {
   return runs;
 }
 
+// Keep measurement optional and in-process. Record partial progress as
+// well, so failing programs don't disappear from the quality report.
+const metrics = Deno.env.get("ROUNDTRIP_METRICS") === "1";
+const report = `${out}/quality.jsonl`;
+if (metrics) {
+  await Deno.mkdir(out, { recursive: true });
+  const files = await run("git", [
+    "-C",
+    root + "..",
+    "ls-files",
+    "-z",
+    "src/*.ts",
+  ]);
+  let lines = 0;
+  for (const file of decoder.decode(files.stdout).split("\0").filter(Boolean)) {
+    const source = await Deno.readTextFile(root + "../" + file);
+    lines += (source.match(/\n/g)?.length ?? 0) +
+      Number(!!source && !source.endsWith("\n"));
+  }
+  await Deno.writeTextFile(
+    report,
+    JSON.stringify({ host, productionLines: lines }) + "\n",
+  );
+}
+
+function indicators(source: string) {
+  const count = (re: RegExp) => source.match(re)?.length ?? 0;
+  return {
+    unresolved: count(/unresolved control flow|__reflow_control_\w+/g),
+    helpers: count(/\b(?:runtime\.|swift_|__cxa_|_Unwind_|__reflow_)\w+/g),
+    temporaries:
+      new Set(source.match(/\b(?:var_|tmp_|local_|[xwr])\d+\b/g)).size,
+    casts: count(
+      /\b(?:unsafe\.Pointer|unsafeBitCast|(?:static|reinterpret|const|dynamic)_cast|[Uu]?Int(?:8|16|32|64)?|u?int(?:8|16|32|64)(?:_t)?)\s*[(<]|\(\s*(?:u?int(?:8|16|32|64)_t|int|void\s*\*)\s*\)/g,
+    ),
+  };
+}
+
 let programs = 0, executions = 0;
 async function roundtrip(
   name: string,
@@ -235,6 +273,7 @@ async function roundtrip(
     ? ["i:go apply > /dev/null", ...targets.map((t) => `s ${t};af- $$;af`)]
       .join(";")
     : "aaa";
+  const started = performance.now();
   const result = await run(
     r2,
     [
@@ -253,6 +292,17 @@ async function roundtrip(
     false,
     lang === "go" ? 180000 : 30000,
   );
+  const elapsedMs = Math.round(performance.now() - started);
+  const quality = metrics
+    ? {
+      name,
+      lang,
+      elapsedMs,
+      ...indicators(decoder.decode(result.stdout)),
+      built: 0,
+      matched: 0,
+    }
+    : undefined;
   await Deno.writeFile(source, result.stdout);
   const optimizations = lang === "go"
     ? ["-N -l", "default"]
@@ -266,23 +316,35 @@ async function roundtrip(
   const files = options.cDriver
     ? ["-DREBUILT", "-include", source, options.cDriver]
     : [source, ...options.driver ?? []];
-  if (lang === "go") await run(go, ["vet", "-unsafeptr", ...files]);
-  for (const opt of optimizations) {
-    const suffix = opt === "default" ? "-default" : opt.replaceAll(" ", "");
-    const executable = `${out}/${name}${suffix}`;
-    if (lang === "go") {
-      await run(go, [
-        "build",
-        ...opt === "default" ? [] : [`-gcflags=${opt}`],
-        "-o",
-        executable,
-        ...files,
-      ]);
-    } else {
-      await run(compiler, [...flags, opt, ...files, "-o", executable]);
+  try {
+    if (lang === "go") await run(go, ["vet", "-unsafeptr", ...files]);
+    for (const opt of optimizations) {
+      const suffix = opt === "default" ? "-default" : opt.replaceAll(" ", "");
+      const executable = `${out}/${name}${suffix}`;
+      if (lang === "go") {
+        await run(go, [
+          "build",
+          ...opt === "default" ? [] : [`-gcflags=${opt}`],
+          "-o",
+          executable,
+          ...files,
+        ]);
+      } else {
+        await run(compiler, [...flags, opt, ...files, "-o", executable]);
+      }
+      if (quality) quality.built++;
+      await checkProgram(executable, runs);
+      if (quality) quality.matched++;
+      executions += runs.length;
     }
-    await checkProgram(executable, runs);
-    executions += runs.length;
+  } finally {
+    if (quality) {
+      await Deno.writeTextFile(
+        report,
+        JSON.stringify({ ...quality, expected: optimizations.length }) + "\n",
+        { append: true },
+      );
+    }
   }
   programs++;
   console.log(`PASS ${name} (${optimizations.join(", ")})`);

@@ -4896,3 +4896,10 @@ Bind optional fields by ABI storage, including signatures that omit unused
 payload registers. A single guarded scalar field uses safe access and the
 shared coalescing operator. Preserve the guard for arithmetic over multiple
 fields. Compiled tuple and struct probes covered nil and signed limits.
+
+### Quality · Measure existing roundtrips
+
+ROUNDTRIP_METRICS=1 records per-program build and behavioral outcomes,
+r2 elapsed time and review indicators alongside tracked production line
+counts. Include failures before stopping. Compare matched hosts and inputs.
+Five Go programs passed ten rebuilt runs on Darwin ARM64.
