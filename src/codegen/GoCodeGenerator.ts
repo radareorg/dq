@@ -36,7 +36,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import { localFacts, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
@@ -346,6 +346,10 @@ export class GoCodeGenerator implements CodeGenerator {
       : `(${text} != ${this.type(n)?.startsWith("*") ? "nil" : "0"})`;
   }
   private coerce(n: ExprNode, expected?: string): string {
+    if (expected === "bool") {
+      const bit = booleanValue(n);
+      if (bit !== undefined) return String(bit);
+    }
     if (
       expected === "bool" && n instanceof ConditionalExpr &&
       n.whenTrue instanceof ConstExpr && n.whenFalse instanceof ConstExpr
@@ -439,7 +443,7 @@ export class GoCodeGenerator implements CodeGenerator {
         return typeof n.value === "string"
           ? goStringLiteral(n.value)
           : n.typeInfo?.name === "bool"
-          ? String(n.value !== 0)
+          ? String(n.value !== 0 && n.value !== 0n)
           : String(n.value);
       }
       case AstKind.VarRef:

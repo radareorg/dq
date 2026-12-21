@@ -30,7 +30,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasLoopContinue,
   localFacts,
@@ -48,7 +48,6 @@ export class RustCodeGenerator implements CodeGenerator {
   private currentCrate = "";
   private continueLabel?: string;
   private breakLabel?: string;
-  private returnsBool = false;
   private returnType = "()";
   private variableTypes = new Map<string, string>();
   constructor(private humanizeSymbols = true) {}
@@ -73,7 +72,6 @@ export class RustCodeGenerator implements CodeGenerator {
     for (const p of sig.parameters) {
       this.variableTypes.set(p.name, rustSourceType(p.type));
     }
-    this.returnsBool = ret === "bool";
     const { assigned, declarations } = localFacts(fn.body);
     for (const node of declarations.values()) {
       this.variableTypes.set(node.name, rustSourceType(node.typeInfo));
@@ -148,13 +146,9 @@ export class RustCodeGenerator implements CodeGenerator {
         return `${pad}${this.generateExpression((node as ExprStmtNode).expr)};`;
       case AstKind.Return: {
         const n = node as ReturnNode;
-        let value = n.expr
+        const value = n.expr
           ? this.coerce(n.expr as ExprNode, this.returnType)
           : "";
-        if (
-          this.returnsBool && n.expr instanceof ConstExpr &&
-          [0, 1].includes(n.expr.value as number)
-        ) value = String(n.expr.value === 1);
         return `${pad}return${value ? " " + value : ""};`;
       }
       case AstKind.If: {
@@ -296,6 +290,10 @@ export class RustCodeGenerator implements CodeGenerator {
   }
 
   private coerce(node: ExprNode, expected?: string): string {
+    if (expected === "bool") {
+      const bit = booleanValue(node);
+      if (bit !== undefined) return String(bit);
+    }
     if (
       node instanceof ConstExpr && typeof node.value === "string" &&
       (expected === "*const i8" || expected === "*const u8")
@@ -325,9 +323,8 @@ export class RustCodeGenerator implements CodeGenerator {
       case AstKind.Const: {
         const n = node as ConstExpr;
         if (typeof n.value === "string") return rustStringLiteral(n.value);
-        if (n.typeInfo?.name === "bool" && [0, 1].includes(n.value as number)) {
-          return String(n.value === 1);
-        }
+        const bit = n.typeInfo?.name === "bool" ? booleanValue(n) : undefined;
+        if (bit !== undefined) return String(bit);
         return namedIntegerLimit(n, rustSourceType(n.typeInfo), "rust") ??
           String(n.value);
       }

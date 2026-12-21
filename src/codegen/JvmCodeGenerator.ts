@@ -1,3 +1,4 @@
+import { booleanValue } from "../ast/Condition.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
 // Shared JVM rendering and register-local bookkeeping for Java and Kotlin.
@@ -509,9 +510,8 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     const type = this.sourceType(
       n.javaType ?? n.typeInfo,
     );
-    if (type === this.sourceType("Z") && (n.value === 0 || n.value === 1)) {
-      return n.value === 1 ? "true" : "false";
-    }
+    const bit = type === this.sourceType("Z") ? booleanValue(n) : undefined;
+    if (bit !== undefined) return String(bit);
     if (type === this.sourceType("C") && Number.isInteger(n.value)) {
       return this.charLiteral(Number(n.value));
     }

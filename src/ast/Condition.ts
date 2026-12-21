@@ -36,6 +36,17 @@ export function isComparisonOperator(operator: BinaryOperator): boolean {
   return INVERSE[operator] !== undefined;
 }
 
+/** Decode only canonical boolean bits. The caller supplies the type context. */
+export function booleanValue(node: AstNode | undefined): boolean | undefined {
+  if (
+    !(node instanceof ConstExpr) || node.literalKind || node.address ||
+    node.asciiComment !== undefined || node.integerFormat ||
+    node.doubleValue !== undefined
+  ) return;
+  if (node.value === 0 || node.value === 0n) return false;
+  if (node.value === 1 || node.value === 1n) return true;
+}
+
 /** Integer materialization of a truth-valued comparison. */
 export function integerPredicate(
   value: AstNode | undefined,
@@ -44,8 +55,8 @@ export function integerPredicate(
     value instanceof ConditionalExpr && value.condition instanceof BinaryExpr &&
     (isComparisonOperator(value.condition.op) || value.condition.op === "&&" ||
       value.condition.op === "||") &&
-    value.whenTrue instanceof ConstExpr && value.whenTrue.value === 1 &&
-    value.whenFalse instanceof ConstExpr && value.whenFalse.value === 0
+    booleanValue(value.whenTrue) === true &&
+    booleanValue(value.whenFalse) === false
   ) return value.condition;
 }
 

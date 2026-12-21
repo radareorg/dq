@@ -18,7 +18,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { normalizeRuntimeSymbolName } from "../semantics/RuntimeSymbol.ts";
 import {
@@ -106,14 +106,8 @@ export class ValaCodeGenerator extends CCodeGenerator {
         }
       }
     }
-    if (
-      value instanceof ConstExpr && (value.value === 0 || value.value === 1)
-    ) {
-      return new VarRefExpr(
-        value.addrRange,
-        value.value === 1 ? "true" : "false",
-      );
-    }
+    const bit = booleanValue(value);
+    if (bit !== undefined) return new VarRefExpr(value.addrRange, String(bit));
     return new BinaryExpr(
       value.addrRange,
       BinaryOperator.Ne,

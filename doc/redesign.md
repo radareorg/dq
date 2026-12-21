@@ -4672,3 +4672,11 @@ and Go's fixed-width coercions. Render the converted value once so Go
 only imports math when a limit survives conversion. Checked a shared -1
 under signed and unsigned declarations in Rust, C++ and Go, plus a Go
 uint8 maximum widened to uint64 without an unused import.
+
+### Typed literals · Decode boolean bits once
+
+Use booleanValue for canonical 0 and 1 in Number and BigInt form. Keep
+strings, addresses and annotated literals out of the matcher. The caller
+must establish boolean context. Rust now uses its ordinary coercion path
+for boolean returns. Checked typed and untyped returns in Go, Rust and
+Swift, including the Go 0n case that previously produced true.

@@ -38,7 +38,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
   hasMethodFlag,
   javaIdentifier,
@@ -575,10 +575,8 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
   }
 
   private assignmentValue(type: string, expr: ExprNode): string {
-    if (
-      type === "boolean" && expr.kind === AstKind.Const &&
-      ((expr as ConstExpr).value === 0 || (expr as ConstExpr).value === 1)
-    ) return (expr as ConstExpr).value === 1 ? "true" : "false";
+    const bit = type === "boolean" ? booleanValue(expr) : undefined;
+    if (bit !== undefined) return String(bit);
     return this.generateExpression(expr);
   }
 

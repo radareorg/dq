@@ -38,7 +38,7 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator, type FunctionParameter } from "../ir/IRTypes.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
   csharpIdentifier,
   type CSharpMethodSignature,
@@ -657,9 +657,8 @@ export class CSharpCodeGenerator implements CodeGenerator {
         .replace(/\u2029/g, "\\u2029");
     }
     const type = csharpSourceType(constant.typeInfo);
-    if (type === "bool" && (constant.value === 0 || constant.value === 1)) {
-      return constant.value === 1 ? "true" : "false";
-    }
+    const bit = type === "bool" ? booleanValue(constant) : undefined;
+    if (bit !== undefined) return String(bit);
     const limit = !this.dartSnapshot &&
       namedIntegerLimit(constant, type, "csharp");
     if (limit) return limit;
@@ -783,11 +782,8 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   private assignmentValue(type: string, expression: ExprNode): string {
-    if (
-      type === "bool" && expression.kind === AstKind.Const &&
-      ((expression as ConstExpr).value === 0 ||
-        (expression as ConstExpr).value === 1)
-    ) return (expression as ConstExpr).value === 1 ? "true" : "false";
+    const bit = type === "bool" ? booleanValue(expression) : undefined;
+    if (bit !== undefined) return String(bit);
     if (
       expression.kind === AstKind.Const &&
       Number((expression as ConstExpr).value) === 0 &&

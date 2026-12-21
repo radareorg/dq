@@ -50,7 +50,11 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { invertCondition, isBooleanOperator } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  invertCondition,
+  isBooleanOperator,
+} from "../ast/Condition.ts";
 import {
   commonSwitchAssignment,
   elseIfChain,
@@ -941,16 +945,13 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (expr.kind === AstKind.Const && expected) {
       const constant = expr as ConstExpr;
       const base = expected.replace(/\?$/, "");
+      const bit = base === "Boolean" ? booleanValue(constant) : undefined;
+      if (bit !== undefined) return String(bit);
       if (typeof constant.value === "number") {
         if (
           constant.value === 0 && !this.isScalarType(base) && base !== "Any" &&
           base !== "Unit"
         ) return "null";
-        if (
-          base === "Boolean" && (constant.value === 0 || constant.value === 1)
-        ) {
-          return constant.value === 1 ? "true" : "false";
-        }
         if (base === "Char" && Number.isInteger(constant.value)) {
           return kotlinCharLiteral(constant.value);
         }

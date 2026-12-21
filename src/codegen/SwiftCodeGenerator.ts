@@ -41,7 +41,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
   lowerObjectiveCMessageToSwift,
   type SwiftMemberCall,
@@ -275,9 +275,9 @@ export class SwiftCodeGenerator implements CodeGenerator {
       case AstKind.Return: {
         const n = node as ReturnNode;
         // A Bool-returning function's `return 0/1` reads as false/true.
-        if (this.returnIsBool && n.expr && n.expr.kind === AstKind.Const) {
-          const v = (n.expr as ConstExpr).value;
-          if (v === 0 || v === 1) return `${pad}return ${v === 1}`;
+        if (this.returnIsBool || this.returnIsOptionalBool) {
+          const bit = booleanValue(n.expr);
+          if (bit !== undefined) return `${pad}return ${bit}`;
         }
         // A logical shift of the high bit returns 0 or 1. Swift's UInt64(x)
         // traps on negative Int, so spell the signed test directly.
@@ -297,9 +297,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if (
           this.returnIsOptionalBool && n.expr && n.expr.kind === AstKind.Const
         ) {
-          const v = Number((n.expr as ConstExpr).value);
-          if (v === 0 || v === 1) return `${pad}return ${v === 1}`;
-          if (v === 2) return `${pad}return nil`;
+          const v = (n.expr as ConstExpr).value;
+          if (v === 2 || v === 2n) return `${pad}return nil`;
         }
         const expr = n.expr
           ? " " + this.generateExpression(n.expr as ExprNode)
@@ -599,11 +598,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if ((tn === "double" || tn === "Double") && Object.is(n.value, -0)) {
           return "-0.0";
         }
-        if (
-          (tn === "bool" || tn === "Bool") && (n.value === 0 || n.value === 1)
-        ) {
-          return `${n.value === 1}`;
-        }
+        const bit = (tn === "bool" || tn === "Bool")
+          ? booleanValue(n)
+          : undefined;
+        if (bit !== undefined) return String(bit);
         if (typeof n.value === "string") return swiftStringLiteral(n.value);
         if (
           (tn === "double" || tn === "Double") && typeof n.value === "number" &&

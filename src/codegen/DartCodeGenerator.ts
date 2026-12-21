@@ -42,7 +42,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
-import { isBooleanShaped } from "../ast/Condition.ts";
+import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
   cleanDartType,
   dartSourceType,
@@ -167,9 +167,9 @@ export class DartCodeGenerator implements CodeGenerator {
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
-        if (this.returnIsBool && n.expr && n.expr.kind === AstKind.Const) {
-          const v = (n.expr as ConstExpr).value;
-          if (v === 0 || v === 1) return `${pad}return ${v === 1};`;
+        if (this.returnIsBool) {
+          const bit = booleanValue(n.expr);
+          if (bit !== undefined) return `${pad}return ${bit};`;
         }
         const expr = n.expr
           ? " " + this.generateExpression(n.expr as ExprNode)
@@ -416,11 +416,10 @@ export class DartCodeGenerator implements CodeGenerator {
 
   private generateConst(n: ConstExpr): string {
     const tn = n.typeInfo?.name;
-    if (
-      (tn === "bool" || tn === "int1_t") && (n.value === 0 || n.value === 1)
-    ) {
-      return `${n.value === 1}`;
-    }
+    const bit = (tn === "bool" || tn === "int1_t")
+      ? booleanValue(n)
+      : undefined;
+    if (bit !== undefined) return String(bit);
     if (typeof n.value === "string") return this.dartString(n.value);
     const ascii = n.asciiComment;
     if (typeof ascii === "string") return this.dartString(ascii);
