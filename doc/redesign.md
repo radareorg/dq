@@ -5225,3 +5225,11 @@ A direct call immediately after an R1 pool load can use a resolved string
 when its single parameter accepts one. Attach the literal to the IR call
 before register cleanup. Reject conflicting slot offsets and absent names.
 The hello.aot print helper now emits `printToConsole('Hello, Dart!')`.
+
+### Dart · Merge source signatures without rebinding arguments
+
+Move type and parameter selection into DartTypes. Keep names used in the
+body, split nested generics at top-level commas only and never invent a
+formal named this. The hello fixture has a dynamic closure parameter in
+r2flutter even though the original source declares no parameters. Treat
+the plugin arity as a hint and retain referenced ABI parameters.

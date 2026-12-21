@@ -6,7 +6,9 @@
 // widths and calling conventions; this module lowers those to the Dart
 // spellings a reader expects (`int`, `double`, `bool`, `String`, ...).
 
-import type { ConstExpr } from "../ast/HighLevelAST.ts";
+import { splitTopLevel } from "../utils/DelimitedText.ts";
+import { localFacts } from "../ast/AstTraversal.ts";
+import type { ConstExpr, FunctionNode } from "../ast/HighLevelAST.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { type TypeInput, typeShape } from "../types/CTypeParser.ts";
 import { cSourceType } from "./CSourceTypes.ts";
@@ -47,18 +49,40 @@ export function cleanDartType(token?: string): string {
 
 /**
  * Parse a recovered Dart function signature string of the form
- * `RET(T0,T1,...)` (T0 is the receiver) into its return token and argument
+ * `RET(T0,T1,...)` (T0 can be a receiver) into its return token and argument
  * tokens. Returns undefined when the string is not in that shape.
  */
 export function parseDartSignature(
   sig: string,
 ): { ret: string; args: string[] } | undefined {
   const open = sig.indexOf("(");
-  if (open < 0 || !sig.endsWith(")")) return undefined;
+  if (open < 1 || !sig.endsWith(")")) return undefined;
   const ret = sig.slice(0, open).trim();
   const inner = sig.slice(open + 1, -1).trim();
-  const args = inner === "" ? [] : inner.split(",").map((a) => a.trim());
+  const args = inner === "" ? [] : splitTopLevel(inner);
   return { ret, args };
+}
+
+/** Metadata supplies types, not parameter names. Preserve bindings used
+ * in the body and never synthesize the reserved word "this" as a formal. */
+export function dartSignature(fn: FunctionNode, raw?: string) {
+  const sig = fn.signature;
+  const parsed = raw ? parseDartSignature(raw) : undefined;
+  const types = parsed?.args.map(cleanDartType);
+  let params = sig.parameters;
+  if (types && types.length !== params.length && params.length) {
+    // Drop unused ABI guesses (including C main's argc/argv), never a
+    // declaration needed by a body reference.
+    const { referenced } = localFacts(fn.body);
+    if (!params.some((p) => referenced.has(p.name))) params = [];
+  }
+  const args = types && (!params.length || types.length === params.length)
+    ? types.map((type, i) => ({ type, name: params[i]?.name ?? "arg" + i }))
+    : params.map((p) => ({ type: dartSourceType(p.type), name: p.name }));
+  const ret = parsed
+    ? cleanDartType(parsed.ret)
+    : dartSourceType(sig.returnType);
+  return { args, ret };
 }
 
 /** Canonical analysis type for a Dart tagged integer (Smi/Mint). */

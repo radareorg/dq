@@ -45,10 +45,9 @@ import {
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
 import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
 import {
-  cleanDartType,
+  dartSignature,
   dartSourceType,
   decodeSmi,
-  parseDartSignature,
 } from "../semantics/DartTypes.ts";
 import { analyzeDartConstants } from "../semantics/DartSmi.ts";
 import type { DartPoolRef } from "../r2/Radare2Client.ts";
@@ -103,35 +102,12 @@ export class DartCodeGenerator implements CodeGenerator {
     return humanized.replace(/^method\./, "");
   }
 
-  /** The recovered Dart signature (cleaned types) for a function, if any. */
-  private dartSignature(
-    fn: FunctionNode,
-  ): { ret: string; args: string[] } | undefined {
-    const addr = fn.addrRange?.[0];
-    if (!this.sigResolver || typeof addr !== "number") return undefined;
-    const raw = this.sigResolver(addr);
-    if (!raw) return undefined;
-    const parsed = parseDartSignature(raw);
-    if (!parsed) return undefined;
-    return {
-      ret: cleanDartType(parsed.ret),
-      args: parsed.args.map(cleanDartType),
-    };
-  }
-
   generateFunction(fn: FunctionNode): string {
-    const sig = fn.signature;
-    // Prefer the Dart-recovered signature (receiver + return type) when
-    // available; it is more accurate than the register-derived one.
-    const dartSig = this.dartSignature(fn);
-    const params = dartSig
-      ? dartSig.args
-        .map((t, i) => `${t} ${i === 0 ? "this" : "arg" + i}`)
-        .join(", ")
-      : sig.parameters
-        .map((p) => `${dartSourceType(p.type)} ${p.name}`)
-        .join(", ");
-    const ret = dartSig ? dartSig.ret : dartSourceType(sig.returnType);
+    const { args, ret } = dartSignature(
+      fn,
+      this.sigResolver?.(fn.addrRange[0]),
+    );
+    const params = args.map((p) => p.type + " " + p.name).join(", ");
     this.returnIsBool = ret === "bool";
     let out = "";
     if (fn.annotation) out += `// ${fn.annotation}\n`;

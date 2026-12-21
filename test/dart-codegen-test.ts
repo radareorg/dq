@@ -276,12 +276,12 @@ assert(
     g.generateExpression(new VarRefExpr(r, "x28")) === "heap",
 );
 
-// A recovered Dart signature types the function header: receiver `this` gets
-// the owner class, the return and parameter types are cleaned of hash suffixes.
+// Recovered argument types do not prove an instance receiver.
 {
   const sigs: Record<number, string> = {
     0x1000: "String(_StringBase@0150898,dynamic)",
     0x2000: "dynamic(WordService)",
+    0x3000: "bool(Map<String, int>)",
   };
   const gs = new DartCodeGenerator(
     true,
@@ -298,12 +298,41 @@ assert(
       ),
     );
   assert(
-    "recovered signature types receiver, params and return",
-    mk(0x1000).startsWith("String Foo.bar(_StringBase this, dynamic arg1) {"),
+    "nested generic remains one argument",
+    mk(0x3000).includes("(Map<String, int> arg0)"),
+  );
+  const fn = new FunctionNode(
+    r,
+    "ready",
+    {
+      name: "ready",
+      parameters: [{ name: "items", type: { name: "void *" } }],
+      returnType: { name: "int" },
+    } as any,
+    new BlockNode(r, [new ReturnNode(r, new VarRefExpr(r, "items"))]),
+  );
+  const mismatch = new DartCodeGenerator(true, undefined, () => "dynamic()")
+    .generateFunction(fn);
+  assert(
+    "metadata cannot drop a referenced parameter",
+    mismatch.includes(" items)"),
+  );
+  const named = new DartCodeGenerator(
+    true,
+    undefined,
+    () => "dynamic(List<int>)",
+  ).generateFunction(fn);
+  assert(
+    "metadata retains the parameter binding used by the body",
+    named.includes("List<int> items") && named.includes("return items;"),
   );
   assert(
-    "receiver-only signature types this and return",
-    mk(0x2000).startsWith("dynamic Foo.bar(WordService this) {"),
+    "recovered signature types receiver, params and return",
+    mk(0x1000).startsWith("String Foo.bar(_StringBase arg0, dynamic arg1) {"),
+  );
+  assert(
+    "single argument uses a legal Dart name",
+    mk(0x2000).startsWith("dynamic Foo.bar(WordService arg0) {"),
   );
 }
 
