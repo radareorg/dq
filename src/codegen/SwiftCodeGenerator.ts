@@ -1,3 +1,4 @@
+import { unsignedHighProduct } from "../ast/Integer.ts";
 // src/codegen/SwiftCodeGenerator.ts
 // Swift backend: renders the high-level AST as Swift-flavored pseudocode.
 // Local transfers use loops, switches and labeled do blocks. Residual
@@ -645,6 +646,24 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Binary: {
         const n = node as BinaryExpr;
+        const product = unsignedHighProduct(n);
+        if (product) {
+          const word = (operand: ExprNode) => {
+            if (
+              operand instanceof ConstExpr &&
+              (typeof operand.value === "bigint" ||
+                typeof operand.value === "number" &&
+                  Number.isSafeInteger(operand.value))
+            ) {
+              return "UInt64(" + BigInt.asUintN(64, BigInt(operand.value)) +
+                ")";
+            }
+            return "UInt64(truncatingIfNeeded: " +
+              this.generateExpression(operand) + ")";
+          };
+          return word(product.left) + ".multipliedFullWidth(by: " +
+            word(product.right) + ").high";
+        }
         if (
           (n.op === "!=" || n.op === "==") && n.right instanceof ConstExpr &&
           n.right.value === 0 &&
@@ -745,6 +764,10 @@ export class SwiftCodeGenerator implements CodeGenerator {
         const n = node as CastExpr;
         const inner = this.generateExpression(n.expr as ExprNode);
         const type = swiftSourceType(n.toType);
+        if (
+          type === "UInt64" && n.expr instanceof BinaryExpr &&
+          unsignedHighProduct(n.expr)
+        ) return inner;
         if (n.registerTruncation && /^U?Int(8|16|32|64)$/.test(type)) {
           if (
             n.expr instanceof CastExpr && n.expr.toType.name === n.toType.name

@@ -4537,3 +4537,10 @@ Resolve the ARM64 immediate and direct tail jump before argument recovery.
 Keep unknown helpers intact and report incomplete scalar throws instead of
 inventing an exception value. Recompiled all nine functions from the existing
 optimized throw binary and passed the original type, value and message driver.
+
+### Swift · Preserve the high word of an unsigned product
+
+Match the two unsigned 128-bit operations from ESIL L* in the AST and
+render Swift's multipliedFullWidth(by:).high. Leave ordinary wrapping
+products alone. Recompiled an optimized UInt64 division by 3600 and
+checked eight values from zero to UInt64.max.

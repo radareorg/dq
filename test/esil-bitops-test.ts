@@ -1,3 +1,4 @@
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { foldIntegerExpression } from "../src/ir/ConstantFolding.ts";
@@ -108,3 +109,13 @@ for (
   if (!code.startsWith(expected)) throw Error(code);
 }
 console.log("PASS bit counts, multiply halves and pending operands");
+
+const swift = new SwiftCodeGenerator();
+const wide = swift.generateExpression(mapper.mapExpr(high));
+if (!wide.includes(".multipliedFullWidth(by:") || !wide.endsWith(".high")) {
+  throw Error(wide);
+}
+const narrow = swift.generateExpression(
+  mapper.mapExpr(parser.parse("64,a,b,*,>>")!),
+);
+if (narrow.includes("multipliedFullWidth")) throw Error(narrow);
