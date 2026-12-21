@@ -1,6 +1,7 @@
 // src/structurer/StackSlot.ts
 // Typed identity for stack/frame slots used by local variable recovery.
 
+import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import {
   AssignExpression,
   ConditionalEffectExpression,
@@ -101,9 +102,47 @@ export class OutgoingStackSlots {
   }
 }
 
+/** Host SP slots refer to the allocated frame. A save between two
+ * decrements still uses the earlier SP, even at the same displacement. */
+export function entryFrame(entry: readonly IRInstruction[], arch: ArchModel) {
+  let sp = 0, fp: number | undefined;
+  const saves = new Map<IRMemoryRef, number>();
+  for (const inst of entry) {
+    if (
+      inst.isCall() || inst.isJump() || inst.isReturn() ||
+      instructionHasStateBarrier(inst)
+    ) break;
+    for (const effect of instructionExprs(inst)) {
+      if (!(effect instanceof AssignExpression)) continue;
+      const ref = memoryReference(effect.dst);
+      if (
+        ref && hasFixedBaseOffset(ref) && arch.isStackPointer(ref.base.name)
+      ) saves.set(ref, sp);
+      if (!(effect.dst instanceof RegisterExpression)) continue;
+      const name = effect.dst.register.name;
+      if (!arch.isStackBase(name)) continue;
+      const adjust = constantAdjustment(effect.src);
+      const base = adjust?.base ?? effect.src;
+      const offset = adjust ? adjust.offset : 0;
+      if (
+        !(base instanceof RegisterExpression) ||
+        !arch.isStackPointer(base.register.name) || offset === undefined ||
+        !Number.isSafeInteger(sp + offset)
+      ) return;
+      if (arch.isFramePointer(name)) fp = sp + offset;
+      else if (offset < 0) sp += offset;
+      else return;
+    }
+  }
+  return { sp, fp, saves };
+}
+
 export class StackSlotNameMap extends Map<FixedAddress, string> {
   private addresses = new FixedAddresses();
-  constructor(readonly arch?: ArchModel) {
+  constructor(
+    readonly arch?: ArchModel,
+    readonly frame?: ReturnType<typeof entryFrame>,
+  ) {
     super();
   }
   setSlot(slot: StackSlotId, name: string): this {
@@ -123,6 +162,10 @@ export class StackSlotNameMap extends Map<FixedAddress, string> {
 
   getMemoryRef(ref: IRMemoryRef): string | undefined {
     const slot = stackSlotFromMemoryRef(ref, this.arch);
+    const saved = this.frame?.saves.get(ref);
+    if (slot && this.frame && saved !== undefined) {
+      slot.offset += saved - this.frame.sp;
+    }
     return slot ? this.getSlot(slot) : undefined;
   }
 }

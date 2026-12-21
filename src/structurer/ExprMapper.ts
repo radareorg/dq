@@ -1161,7 +1161,7 @@ export class ExprMapper {
     if (
       !stackSnapshots || !localVarFacts?.length ||
       this.ctx.preserveStackMemory ||
-      !inst || !mr.base || mr.index || mr.offset !== 0 || mr.hardwareRegister ||
+      !inst || !hasFixedBaseOffset(mr) || mr.hardwareRegister ||
       !expr.integer?.bits || !(inst.expr instanceof AssignExpression) ||
       (inst.expr.src !== expr && inst.expr.dst !== expr) ||
       instructionExprs(inst).length !== 1
@@ -1179,7 +1179,8 @@ export class ExprMapper {
     for (const { storage, type, kind, confidence, name } of localVarFacts) {
       if (
         kind !== "local" || confidence !== "high" || storage.kind !== "stack" ||
-        storage.offset !== address.offset || type?.size !== expr.integer.bits ||
+        storage.offset !== address.offset + mr.offset ||
+        type?.size !== expr.integer.bits ||
         !type.name || /\[|\bvolatile\b/.test(type.name) ||
         !arch.isStackBase(storage.base)
       ) continue;

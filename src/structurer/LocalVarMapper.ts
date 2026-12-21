@@ -1,10 +1,14 @@
 import type { IRFunction } from "../ir/IR.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
-import { stackSlotFromRef, StackSlotNameMap } from "./StackSlot.ts";
+import { entryFrame, stackSlotFromRef, StackSlotNameMap } from "./StackSlot.ts";
 
 export class LocalVarMapper {
   buildLocalVarMap(irf: IRFunction, arch?: ArchModel): StackSlotNameMap {
-    const names = new StackSlotNameMap(arch);
+    const names = new StackSlotNameMap(
+      arch,
+      arch &&
+        entryFrame(irf.basicBlocks.get(irf.addr)?.instructions ?? [], arch),
+    );
     for (const { storage, name } of irf.localVarFacts) {
       if (storage.kind === "stack") names.setSlot(storage, name);
     }

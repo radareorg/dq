@@ -3658,3 +3658,13 @@ the result and the successor prepares the next argument, keep the first
 register live even without a prototype. On /bin/ls the second strtonum
 now reads x0 assigned from env_columns2 and retains all four arguments.
 The producer executes once. A second predecessor blocks this inference.
+
+### P0 · Recover locals across split stack allocations
+
+Use entry stack adjustments to distinguish saves from locals with the
+same displacement. Keep FP anchored across later allocations and resolve
+expanded addresses to the corresponding declared object. Preserve byte
+offsets and load widths inside a slot. Drop fixed frame setup only after
+its last external read disappears. On /bin/ls the save of x24 no longer
+initializes the buffer, both strtonum calls take &var_70h, and the window
+size read stays 16 bits at byte two. The rendered main has no raw SP or FP.

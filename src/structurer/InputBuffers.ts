@@ -1,3 +1,4 @@
+import { entryFrame } from "./StackSlot.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -23,13 +24,10 @@ import {
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
-  BinaryOpExpression,
-  ConstantExpression,
   type IRFunction,
   type IRInstruction,
   type IRVariableFact,
   MemoryExpression,
-  RegisterExpression,
   TypeInfo,
 } from "../ir/IR.ts";
 import { isAutoNamedSlot } from "./AstFixup.ts";
@@ -45,22 +43,8 @@ function stackOffsets(
   entry: IRInstruction[],
   arch: ArchModel,
 ): Map<string, number> {
-  let frame: number | undefined;
-  for (const { expr } of entry) {
-    if (
-      !(expr instanceof AssignExpression &&
-        expr.dst instanceof RegisterExpression)
-    ) continue;
-    if (arch.isStackPointer(expr.dst.register.name)) frame = undefined;
-    if (!arch.isFramePointer(expr.dst.register.name)) continue;
-    const src = expr.src;
-    frame = src instanceof BinaryOpExpression && src.op === "+" &&
-        src.left instanceof RegisterExpression &&
-        arch.isStackPointer(src.left.register.name) &&
-        src.right instanceof ConstantExpression
-      ? Number(src.right.constant.value)
-      : undefined;
-  }
+  const layout = entryFrame(entry, arch);
+  const frame = layout?.fp === undefined ? undefined : layout.fp - layout.sp;
   const offsets = new Map<string, number>();
   for (const { name, storage } of locals) {
     if (storage.kind !== "stack") continue;

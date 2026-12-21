@@ -3,6 +3,9 @@
 
 import {
   AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -11,11 +14,14 @@ import {
   RegisterExpression,
 } from "../src/ir/IR.ts";
 import {
+  entryFrame,
   stackSlotFromBaseOffset,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
 } from "../src/structurer/StackSlot.ts";
 
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
 function assert(name: string, ok: boolean): void {
   if (!ok) {
     throw new Error(`FAIL ${name}`);
@@ -146,3 +152,42 @@ assert(
   distinct.getMemoryRef(byte) === "outgoing" &&
     stackSlotFromMemoryRef(byte)?.width === 8,
 );
+
+{
+  const arch = ArchModel.fromRegisterProfile();
+  const sp = new IRRegister("sp", 64);
+  const saved = new IRMemoryRef(sp, 32), local = new IRMemoryRef(sp, 32);
+  const adjust = (name: string, amount: number) =>
+    new AssignExpression(
+      new RegisterExpression(new IRRegister(name, 64)),
+      new BinaryOpExpression(
+        amount < 0 ? BinaryOperator.Sub : BinaryOperator.Add,
+        new RegisterExpression(sp),
+        new ConstantExpression(new IRConstant(Math.abs(amount), 64)),
+      ),
+    );
+  const frame = entryFrame(
+    [
+      adjust("sp", -96),
+      new AssignExpression(
+        new MemoryExpression(saved),
+        new RegisterExpression(new IRRegister("x24", 64)),
+      ),
+      adjust("fp", 80),
+      adjust("sp", -1600),
+    ].map((e, i) => new IRInstruction(i, i + 1, IROpcode.Assign, [], e)),
+    arch,
+  );
+  const names = new StackSlotNameMap(arch, frame);
+  names.setMemoryRef(local, "buffer");
+  names.setMemoryRef(new IRMemoryRef(sp, 1632), "spill");
+  assert(
+    "the frame pointer keeps its position across another allocation",
+    frame?.fp === -16 && frame.sp === -1696,
+  );
+  assert(
+    "a save between allocations cannot initialize the later local",
+    names.getMemoryRef(saved) === "spill" &&
+      names.getMemoryRef(local) === "buffer",
+  );
+}

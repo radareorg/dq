@@ -783,13 +783,14 @@ export class Structurer {
       }
     }
     if (
-      !customFrame && spVariables.size > 0 &&
+      !customFrame && irf.localVarFacts.length > 0 &&
       !this.currentInsts.some((inst) => isInlineSyscall(inst, this.arch))
     ) {
       const added = this.astFixup.resolveStackAddresses(
         filtered,
-        (name) => this.arch.isStackPointer(name),
-        (offset) => spVariables.get(offset),
+        this.arch,
+        irf.localVarFacts,
+        this.localVarMap.frame,
       );
       if (added.size) declareLocals(filtered, added);
     }
@@ -945,6 +946,7 @@ export class Structurer {
       }
       if (!customFrame && native) {
         foldStackProtector(reduced, arch, this.currentInsts);
+        this.prologueFilter.removeUnusedFrame(reduced);
       }
     }
     this.astFixup.pruneUnusedDeclarations(reduced);

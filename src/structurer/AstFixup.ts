@@ -1,8 +1,10 @@
+import { constantByteAddress } from "../semantics/MemoryAddress.ts";
+import type { entryFrame } from "./StackSlot.ts";
 import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
-import { TypeInfo } from "../ir/IR.ts";
+import { type IRVariableFact, TypeInfo } from "../ir/IR.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import {
   ArrayAccessExpr,
@@ -509,41 +511,92 @@ export class AstFixup {
    * store and its access width intact. Report new names during this walk. */
   resolveStackAddresses(
     stmts: AstNode[],
-    isStackPointer: (name: string) => boolean,
-    variableAtOffset: (offset: number) => string | undefined,
+    arch: ArchModel,
+    locals: readonly IRVariableFact[],
+    frame: ReturnType<typeof entryFrame>,
   ): Set<string> {
     const names = new Set<string>();
+    const slots = new Map<number, string | undefined>();
+    const widths = new Map<number, number>();
+    for (const { storage, name } of locals) {
+      if (storage.kind !== "stack") continue;
+      const base = storage.baseRole === "frame" ? frame?.fp : frame?.sp ?? 0;
+      if (base === undefined) continue;
+      const at = base + storage.offset;
+      slots.set(at, slots.has(at) ? undefined : name);
+      if (storage.width) widths.set(at, storage.width / 8);
+    }
     for (const stmt of stmts) {
-      rewriteExpressions(stmt, (node) => {
+      rewriteExpressions(stmt, (node, parent) => {
         if (
-          !(node instanceof BinaryExpr) || node.op !== BinaryOperator.Add ||
-          !(node.right instanceof ConstExpr)
+          !(node instanceof BinaryExpr) ||
+          parent instanceof AssignmentNode &&
+            parent.target instanceof VarRefExpr &&
+            arch.isStackBase(parent.target.name)
         ) return node;
-        const offset = node.right.value;
+        const address = constantByteAddress(node);
+        if (!address || !Number.isSafeInteger(address.offset)) return node;
+        const { base, offset } = address;
+        let location: number;
+        if (arch.isFramePointer(base.name) && frame?.fp !== undefined) {
+          location = frame.fp + offset;
+        } else if (arch.isStackPointer(base.name)) {
+          if (node.left instanceof BinaryExpr) {
+            if (
+              !frame || offset < frame.sp || offset >= 0 ||
+              !(node.right instanceof ConstExpr) ||
+              typeof node.right.value !== "number"
+            ) return node;
+            const inner = constantByteAddress(node.left);
+            if (
+              !inner || inner.offset !== frame.sp && inner.offset !== frame.fp
+            ) return node;
+            location = offset;
+          } else if (offset >= 0) location = (frame?.sp ?? 0) + offset;
+          else return node;
+        } else return node;
+        let name = slots.get(location);
+        let delta = 0;
+        // A narrow read inside a declared slot must retain its byte offset.
         if (
-          typeof offset !== "number" || !Number.isSafeInteger(offset) ||
-          offset < 0
-        ) return node;
-        let base = node.left;
-        // An entry-relative address (sp - frame) + K denotes a local
-        // only for K inside that frame.
-        if (
-          base instanceof BinaryExpr && base.op === BinaryOperator.Sub &&
-          base.right instanceof ConstExpr &&
-          typeof base.right.value === "number" &&
-          Number.isSafeInteger(base.right.value) && offset < base.right.value
-        ) base = base.left;
-        if (!(base instanceof VarRefExpr) || !isStackPointer(base.name)) {
-          return node;
+          !name && !slots.has(location) && parent instanceof MemExpr &&
+          parent.typeInfo?.size
+        ) {
+          for (const [start, width] of widths) {
+            if (
+              location > start &&
+              location + parent.typeInfo.size / 8 <= start + width
+            ) {
+              if (delta) return node;
+              delta = location - start;
+              name = slots.get(start);
+            }
+          }
         }
-        const name = variableAtOffset(offset);
         if (!name) return node;
         names.add(name);
-        return new UnaryExpr(
-          node.addrRange,
+        const range = node.addrRange;
+        const ref = new UnaryExpr(
+          range,
           UnaryOperator.AddressOf,
-          new VarRefExpr(node.addrRange, name),
+          new VarRefExpr(range, name),
         );
+        if (!delta || !(parent instanceof MemExpr) || !parent.typeInfo) {
+          return ref;
+        }
+        const bits = arch.stackSlotSize() * 8;
+        const bytes = new CastExpr(
+          range,
+          TypeInfo.pointer(TypeInfo.integer(8, false), bits),
+          ref,
+        );
+        const at = new BinaryExpr(
+          range,
+          BinaryOperator.Add,
+          bytes,
+          new ConstExpr(range, delta),
+        );
+        return new CastExpr(range, TypeInfo.pointer(parent.typeInfo, bits), at);
       });
     }
     return names;

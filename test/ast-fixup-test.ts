@@ -1448,13 +1448,39 @@ assert(
       frame,
       new ConstExpr(range, offset),
     );
+  const cleanup = new PrologueEpilogueFilter(
+    ArchModel.fromRegisterProfile({
+      alias_info: [{ role_str: "SP", reg: "top" }],
+      reg_info: [{ name: "top", size: 64 }],
+    }),
+  );
+  const setup = new AssignmentNode(range, sp, frame);
+  const uses = [setup, new ReturnNode(range, address(8))];
+  cleanup.removeUnusedFrame(uses);
+  assert(
+    "the frame remains while a raw stack address escapes",
+    uses.length === 2,
+  );
+  uses.pop();
+  cleanup.removeUnusedFrame(uses);
+  assert("unobserved stack updates disappear", !uses.length);
   const load = new MemExpr(range, address(8), TypeInfo.integer(8));
   const outside = address(16);
   const call = new CallExpr(range, "consume", [load, outside, address(8)]);
   const names = new AstFixup().resolveStackAddresses(
     [new ExprStmtNode(range, call)],
-    (name) => name === "top",
-    (offset) => "slot" + offset,
+    ArchModel.fromRegisterProfile({
+      alias_info: [{ role_str: "SP", reg: "top" }],
+      reg_info: [{ name: "top", size: 64 }],
+    }),
+    [8, 16].map((offset) => ({
+      kind: "local",
+      name: "slot" + offset,
+      storage: { kind: "stack", base: "top", baseRole: "stack", offset },
+      source: "afvj",
+      confidence: "high",
+    })),
+    { sp: -16, fp: undefined, saves: new Map() },
   );
   assert(
     "frame address rewrite reports each new local once",

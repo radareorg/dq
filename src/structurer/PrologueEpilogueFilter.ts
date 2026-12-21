@@ -289,11 +289,7 @@ export class PrologueEpilogueFilter {
       };
       for (let i = 0; i < list.length; i++) {
         const n = list[i];
-        const write = n instanceof VariableDeclNode
-          ? { name: n.name, value: n.initializer }
-          : n instanceof AssignmentNode && n.target instanceof VarRefExpr
-          ? { name: n.target.name, value: n.value }
-          : undefined;
+        const write = variableWrite(n);
         if (write) {
           const stack = write.value && stackAddress(write.value);
           addresses.delete(write.name);
@@ -318,22 +314,40 @@ export class PrologueEpilogueFilter {
     const reads = variableReadNames(stmts);
     forEachStatementList(stmts, (list) => {
       for (let i = list.length - 1; i >= 0; i--) {
-        const n = list[i];
-        const name = n instanceof VariableDeclNode
-          ? n.name
-          : n instanceof AssignmentNode && n.target instanceof VarRefExpr
-          ? n.target.name
-          : undefined;
+        const write = variableWrite(list[i]);
         if (
-          name && seeds.has(name) && !reads.has(name) &&
-          !containsObservableEffect(
-            n instanceof VariableDeclNode
-              ? n.initializer
-              : (n as AssignmentNode).value,
-          )
+          write && seeds.has(write.name) && !reads.has(write.name) &&
+          !containsObservableEffect(write.value)
         ) list.splice(i, 1);
       }
     });
+  }
+
+  removeUnusedFrame(stmts: AstNode[]): void {
+    if (
+      this.preserveMachineState || containsStateBarrier(stmts) ||
+      someAst(stmts, (n) => n instanceof CallExpr && n.callKind === "syscall")
+    ) return;
+    // A chain of fixed SP/FP adjustments can keep itself live even when
+    // all actual accesses now refer to locals. Drop the whole chain only
+    // if no other statement observes either register.
+    const setup = stmts.filter((stmt) => {
+      const write = variableWrite(stmt);
+      if (
+        !write?.value || !this.arch.isStackBase(write.name) ||
+        containsObservableEffect(stmt)
+      ) return false;
+      const addr = constantByteAddress(write.value as ExprNode);
+      return !!addr && this.arch.isStackBase(addr.base.name);
+    });
+    if (
+      setup.length &&
+      !machineReads(stmts.filter((s) => !setup.includes(s)), this.arch).some(
+        (name) => this.arch.isStackBase(name),
+      )
+    ) {
+      for (const stmt of setup) stmts.splice(stmts.indexOf(stmt), 1);
+    }
   }
 
   /**
