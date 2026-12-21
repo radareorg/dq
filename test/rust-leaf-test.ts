@@ -120,13 +120,27 @@ console.log(
 );
 
 for (
-  const variant of ["valid", "signed", "effect", "mask", "jump", "payload"]
+  const variant of [
+    "valid",
+    "chain",
+    "carry",
+    "wrong exit",
+    "signed",
+    "effect",
+    "mask",
+    "jump",
+    "payload",
+  ]
 ) {
   const ir = new IRFunction("scaled", 0x1000);
+  const chain = ["chain", "carry", "wrong exit"].includes(variant);
   const ops = [
     "cmp x2, x1",
     variant === "signed" ? "b.ge 0x101c" : "b.hs 0x101c",
     "ldr w9, [x0, x2, lsl 2]",
+    ...chain
+      ? ["adds w9, w9, w3", variant === "carry" ? "b.lo 0x1024" : "b.hs 0x1024"]
+      : [],
     ...variant === "effect" ? ["str w9, [x4]"] : [],
     variant === "payload" ? "umull x0, w9, w3" : "umull x1, w9, w3",
     variant === "mask" ? "tst x1, 1" : "tst x1, -0x100000000",
@@ -138,19 +152,36 @@ for (
   const absent = ir.addr + 4 * (ops.length - 2);
   ir.addEdge(ir.addr, ir.addr + 8);
   ir.addEdge(ir.addr, absent);
+  if (chain) {
+    ir.addEdge(ir.addr + 8, ir.addr + 20);
+    ir.addEdge(ir.addr + 8, absent);
+  }
   for (const [i, op] of ops.entries()) {
     const addr = ir.addr + 4 * i;
     const inst = new IRInstruction(
       addr,
       addr + 4,
-      op === "ret" ? IROpcode.Ret : i === 1 ? IROpcode.CJmp : IROpcode.Assign,
+      op === "ret"
+        ? IROpcode.Ret
+        : i === 1 || chain && i === 4
+        ? IROpcode.CJmp
+        : IROpcode.Assign,
       [],
     );
+    if (chain && i === 4) {
+      inst.jump = variant === "wrong exit" ? absent + 4 : absent;
+    }
     if (i === 1) inst.jump = variant === "jump" ? absent + 4 : absent;
     inst.disasm = op;
     ir.addInstruction(
       inst,
-      addr >= absent ? absent : i < 2 ? ir.addr : ir.addr + 8,
+      addr >= absent
+        ? absent
+        : chain && i >= 5
+        ? ir.addr + 20
+        : i < 2
+        ? ir.addr
+        : ir.addr + 8,
     );
   }
   const fn = new FunctionNode([ir.addr, absent + 8], "scaled", {
@@ -167,7 +198,12 @@ for (
     }],
   });
   if (
-    ok !== (variant === "valid") ||
-    ok && !generator.generateFunction(fn).includes("xs.get(i)?.checked_mul(k)")
+    ok !== (variant === "valid" || variant === "chain") ||
+    ok &&
+      !generator.generateFunction(fn).includes(
+        chain
+          ? "xs.get(i)?.checked_add(k)?.checked_mul(k)"
+          : "xs.get(i)?.checked_mul(k)",
+      )
   ) throw Error(variant);
 }

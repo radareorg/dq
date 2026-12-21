@@ -4733,3 +4733,12 @@ clear and copy. Keep unsafe.Slice when capacity is observable or the
 source, element width or word order differs. Recovered wipe now uses
 clear(b). Running the aggregate driver against fresh output matched the
 existing native binary including spare capacity and nil input.
+
+### Rust · Compose checked arithmetic after a slice lookup
+
+On ARM64, require a common None exit from the bounds check and the
+intermediate overflow check. Validate the carried register and both
+result words before emitting get(i)?.checked_add(k)?.checked_mul(k)
+or the reverse order. Also handle checked subtraction. Four recovered
+functions from a separate optimized sample passed 140 comparisons with
+Rust Option operations. This remains a closed region with no other effects.

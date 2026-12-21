@@ -100,14 +100,15 @@ export function recoverRustLeaf(
 ): boolean {
   const { args, ret } = source;
   if (
-    !args.length || args.length > 3 || ir.basicBlocks.size > 3 ||
+    !args.length || args.length > 3 ||
+    ir.basicBlocks.size > (args.length === 3 ? 4 : 3) ||
     fn.attributes.noreturn || fn.attributes.interrupt || fn.rust?.nocall ||
     new Set(args.map((a) => rustIdentifier(a.name))).size !== args.length
   ) return false;
   const blocks = [...ir.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
   const insts = blocks.flatMap((b) => b.instructions);
   if (
-    !insts.length || insts.length > (args.length === 3 ? 9 : 6) ||
+    !insts.length || insts.length > (args.length === 3 ? 12 : 6) ||
     insts.some((i, index) =>
       i.addr !== ir.addr + 4 * index || i.endAddr !== i.addr + 4 ||
       i.isCall() || i.unlifted?.length
@@ -131,28 +132,64 @@ export function recoverRustLeaf(
   const slice = /^&\[([iu](?:8|16|32|64|size))\]$/.exec(type);
   let value: CallExpr | undefined;
   if (args.length === 3) {
-    // The slice occupies x0:x1. Only the in-bounds path reads the element.
-    // The high half of the 64-bit product decides the Option tag in w0.
-    const [head, body, absent] = blocks;
-    const load = /^ldr (w(?:[0-9]|[12][0-9]|30)), \[x0, x2, lsl 2\]$/.exec(
-      ops[2],
-    );
+    // A slice occupies x0:x1. Each failed check must reach the same
+    // None return. Only the successful path may load or use the payload.
+    const head = blocks[0], tail = blocks.at(-2), absent = blocks.at(-1)!;
+    const guarded = (index: number) => {
+      const block = blocks[index];
+      return block.successors.size === 2 && block.successors.has(absent) &&
+        block.successors.has(blocks[index + 1]) &&
+        block.instructions.at(-1)?.jump === absent.addr;
+    };
     if (
-      blocks.length !== 3 || type !== "&[u32]" || args[1].type !== "usize" ||
+      !tail || blocks.length < 3 || type !== "&[u32]" ||
+      args[1].type !== "usize" ||
       args[2].type !== "u32" || ret !== "Option<u32>" ||
-      head.instructions.length !== 2 || body.instructions.length !== 5 ||
-      absent.instructions.length !== 2 || head.successors.size !== 2 ||
-      !head.successors.has(body) || !head.successors.has(absent) ||
-      body.successors.size || absent.successors.size ||
-      insts[1].jump !== absent.addr || !insts[6].isReturn() ||
+      head.instructions.length !== 2 || !guarded(0) ||
+      absent.instructions.length !== 2 || tail.successors.size ||
+      absent.successors.size ||
       ops[0] !== "cmp x2, x1" || !ops[1].startsWith("b.hs ") ||
-      !load || load[1] === "w3" || ops[3] !== `umull x1, ${load[1]}, w3` ||
-      !/^tst x1, (-0x100000000|0xffffffff00000000)$/.test(ops[4]) ||
-      ops[5] !== "cset w0, eq" || ops[6] !== "ret" || ops[7] !== "mov w0, 0"
+      ops.at(-1) !== "mov w0, 0" || ops.at(-2) !== "ret" ||
+      !insts.at(-3)?.isReturn()
     ) return false;
+    const reg = /^ldr w([0-9]|[12][0-9]|30), \[x0, x2, lsl 2\]$/.exec(ops[2])
+      ?.[1];
+    if (!reg || reg === "3") return false;
     const element = method(x, "get", [y]);
     element.callKind = "rust-try";
-    value = method(element, "checked_mul", [values[2]]);
+    value = element;
+    const product = (i: number, dst: string) =>
+      ops[i] === `umull x${dst}, w${reg}, w3` &&
+      (ops[i + 1] === `tst x${dst}, -0x100000000` ||
+        ops[i + 1] === `tst x${dst}, 0xffffffff00000000`);
+    let start = 3;
+    if (blocks.length === 4) {
+      if (!guarded(1)) return false;
+      start = 2 + blocks[1].instructions.length;
+      if (start === 6 && product(3, reg) && ops[5].startsWith("b.ne ")) {
+        value = method(value, "checked_mul", [values[2]]);
+      } else if (
+        start === 5 && ops[3] === `adds w${reg}, w${reg}, w3` &&
+        ops[4].startsWith("b.hs ")
+      ) {
+        value = method(value, "checked_add", [values[2]]);
+      } else return false;
+      value.callKind = "rust-try";
+    }
+    const last = ops.slice(start, -2);
+    if (last.length === 3 && product(start, "1") && last[2] === "cset w0, eq") {
+      value = method(value, "checked_mul", [values[2]]);
+    } else if (
+      last.length === 3 && reg !== "1" && last[0] === `add w1, w${reg}, w3` &&
+      last[1] === `cmp w1, w${reg}` && last[2] === "cset w0, hs"
+    ) {
+      value = method(value, "checked_add", [values[2]]);
+    } else if (
+      last.length === 2 && last[0] === `subs w1, w${reg}, w3` &&
+      last[1] === "cset w0, hs"
+    ) {
+      value = method(value, "checked_sub", [values[2]]);
+    } else return false;
   } else if (blocks.length === 3 && args.length === 1 && slice?.[1] === ret) {
     const [head, body, empty] = blocks;
     const load: Record<string, string> = {
