@@ -5242,3 +5242,10 @@ Run `make -C test flutter-binary dart-binary`. The first check executes
 the recovered main and print together with a console adapter and expects
 one greeting. The second compares fresh arithmetic and nullable methods
 against their originals. Neither check installs the plugin.
+
+### Dart · Require a named overflow stub in the AST fallback
+
+An application can read a thread field at the same displacement and
+branch to its own call. Keep both branch polarities unless the call is a
+known overflow stub with trivial arguments. Check out-of-line label users
+and the return edge before removing either end.

@@ -76,11 +76,17 @@ function render(stmts: AstNode[]): string {
     new LabelNode(r, "label_20"),
     new ReturnNode(r, v("x0")),
     new LabelNode(r, "label_40"),
-    new ExprStmtNode(r, call("fn_stackoverflow")),
+    new ExprStmtNode(
+      r,
+      call("stub__iso_stub_StackOverflowSharedWithoutFPURegsStub"),
+    ),
     new GotoNode(r, 0x20, "label_20"),
   ]);
   assert("stack check removed", !text.includes("thr + 56"));
-  assert("stub tail removed", !text.includes("fn_stackoverflow"));
+  assert(
+    "stub tail removed",
+    !text.includes("stub__iso_stub_StackOverflowSharedWithoutFPURegsStub"),
+  );
   assert("orphan label removed", !text.includes("label_20"));
 }
 
@@ -251,10 +257,16 @@ function render(stmts: AstNode[]): string {
         new LabelNode(r, "label_60"),
       ]),
     ),
-    new ExprStmtNode(r, call("fn_stackoverflow")),
+    new ExprStmtNode(
+      r,
+      call("stub__iso_stub_StackOverflowSharedWithoutFPURegsStub"),
+    ),
     new GotoNode(r, 0x50, "label_50"),
   ]);
-  assert("inverted stack check removed", !text.includes("fn_stackoverflow"));
+  assert(
+    "inverted stack check removed",
+    !text.includes("stub__iso_stub_StackOverflowSharedWithoutFPURegsStub"),
+  );
   assert("write barrier removed", !text.includes("fn_barrier"));
   assert("guarded body kept", text.includes("store((x1 + 15), x0);"));
 }
@@ -357,5 +369,24 @@ for (
       ? arg instanceof ConstantExpression &&
         arg.constant.resolvedString === "Hello, Dart!"
       : !arg,
+  );
+}
+
+for (const op of [BinaryOperator.Gt, BinaryOperator.Le]) {
+  const user = new ExprStmtNode(r, call("recordLimit"));
+  const text = render([
+    set("x16", mem(bin(BinaryOperator.Add, v("x26"), c(56)))),
+    new IfNode(
+      r,
+      bin(op, v("x15"), v("x16")),
+      new BlockNode(r, [
+        op === BinaryOperator.Gt ? new ReturnNode(r, v("x0")) : user,
+      ]),
+    ),
+    ...(op === BinaryOperator.Gt ? [user] : []),
+  ]);
+  assert(
+    "stack-shaped application check stays conditional " + op,
+    text.includes("recordLimit(") && text.includes("if ("),
   );
 }

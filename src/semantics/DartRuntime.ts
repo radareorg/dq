@@ -39,6 +39,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  countAst,
   forEachStatementList,
   rewriteExpressions,
   someAst,
@@ -206,58 +207,46 @@ function isStackLimitLoad(stmt: AstNode): string | undefined {
     : undefined;
 }
 
-/** `if (SP <= limit) { goto L | call(...) }` for the given limit register. */
-function stackCheckTarget(
-  stmt: AstNode,
-  limit: string,
-): string | null | undefined {
-  const body = thenOnly(stmt);
-  const cond = binary((stmt as IfNode).condition, "<=");
-  if (!body || !cond) return undefined;
-  if (
-    !DART_SP.test(varName(cond.left) ?? "") || varName(cond.right) !== limit
-  ) {
-    return undefined;
-  }
-  if (body.length !== 1) return undefined;
-  const only = body[0];
-  if (only.kind === AstKind.Goto) return (only as GotoNode).label;
-  const call = only.kind === AstKind.ExprStmt
-    ? unwrap((only as ExprStmtNode).expr)
-    : write(only)?.value;
-  return call && unwrap(call)?.kind === AstKind.Call ? null : undefined;
+const overflowStub =
+  /^(?:sym\.)?(?:stub__iso_stub_|stub\.)StackOverflowShared(?:Without|With)FPURegsStub$/;
+
+function overflowCall(stmt?: AstNode) {
+  const expr = stmt instanceof ExprStmtNode && unwrap(stmt.expr);
+  return expr instanceof CallExpr && !expr.callee &&
+    overflowStub.test(expr.func) &&
+    expr.args.every((arg) =>
+      arg instanceof VarRefExpr || arg instanceof ConstExpr
+    );
 }
 
-function removeStackChecks(stmts: AstNode[], stubLabels: Set<string>): void {
+function removeStackChecks(stmts: AstNode[]): void {
   forEachStatementList(stmts, (list) => {
     for (let i = 0; i + 1 < list.length; i++) {
       const limit = isStackLimitLoad(list[i]);
       if (!limit) continue;
-      const target = stackCheckTarget(list[i + 1], limit);
-      if (target === undefined) continue;
-      if (target) stubLabels.add(target);
-      list.splice(i, 2);
-      i--;
-    }
-  });
-}
-
-/** Drop `stub: call(...); goto back;` tails reached only from stack checks. */
-function removeStubTails(stmts: AstNode[], stubLabels: Set<string>): void {
-  forEachStatementList(stmts, (list) => {
-    for (let i = 0; i + 2 < list.length; i++) {
-      const label = list[i];
+      const check = list[i + 1];
+      const body = thenOnly(check);
+      const cond = check instanceof IfNode && binary(check.condition, "<=");
       if (
-        label.kind !== AstKind.Label ||
-        !stubLabels.has((label as LabelNode).name) ||
-        list[i + 2].kind !== AstKind.Goto
+        !cond || !DART_SP.test(varName(cond.left) ?? "") ||
+        varName(cond.right) !== limit ||
+        body?.length !== 1
       ) continue;
-      const call = list[i + 1].kind === AstKind.ExprStmt
-        ? unwrap((list[i + 1] as ExprStmtNode).expr)
-        : write(list[i + 1])?.value;
-      if (unwrap(call)?.kind !== AstKind.Call) continue;
-      list.splice(i, 3);
-      i--;
+      const only = body[0];
+      if (only instanceof GotoNode) {
+        const resume = list[i + 2];
+        const tail = list.length - 3;
+        const label = list[tail], back = list[tail + 2];
+        if (
+          !(resume instanceof LabelNode) || !(label instanceof LabelNode) ||
+          label.name !== only.label ||
+          gotoCount(stmts, label.name) !== 1 || !overflowCall(list[tail + 1]) ||
+          !(back instanceof GotoNode) || back.label !== resume.name ||
+          !(list[tail - 1] instanceof ReturnNode)
+        ) continue;
+        list.splice(tail, 3);
+      } else if (!overflowCall(only)) continue;
+      list.splice(i--, 2);
     }
   });
 }
@@ -380,12 +369,7 @@ function foldSmiBoxing(stmts: AstNode[]): void {
 }
 
 function gotoCount(stmts: AstNode[], label: string): number {
-  let count = 0;
-  someAst(stmts, (n) => {
-    if (n.kind === AstKind.Goto && (n as GotoNode).label === label) count++;
-    return false;
-  });
-  return count;
+  return countAst(stmts, (n) => n instanceof GotoNode && n.label === label);
 }
 
 /** `L: if (c) { body; goto L; }` → `while (c) { body }` when L has one user. */
@@ -642,17 +626,16 @@ function removeInvertedStackChecks(stmts: AstNode[]): void {
         !cond || !DART_SP.test(varName(cond.left) ?? "") ||
         varName(cond.right) !== limit
       ) continue;
-      let end = j + 1;
-      const stub = list[end];
-      const stubCall = stub &&
-        (stub.kind === AstKind.ExprStmt
-          ? unwrap((stub as ExprStmtNode).expr)
-          : write(stub)?.value);
-      if (unwrap(stubCall)?.kind === AstKind.Call) end++;
-      if (
-        label && list[end]?.kind === AstKind.Goto &&
-        (list[end] as GotoNode).label === label
-      ) end++;
+      if (!overflowCall(list[j + 1])) continue;
+      let end = j + 2;
+      if (label) {
+        const back = list[end];
+        if (
+          !(back instanceof GotoNode) || back.label !== label ||
+          gotoCount(stmts, label) !== 1
+        ) continue;
+        end++;
+      }
       list.splice(i, end - i, ...body!);
       i += body!.length - 1;
     }
@@ -763,9 +746,7 @@ export function recoverDartRuntime(
 ): void {
   const stmts = body.statements;
   if (poolLookup) resolvePoolStrings(stmts, poolLookup);
-  const stubLabels = new Set<string>();
-  removeStackChecks(stmts, stubLabels);
-  removeStubTails(stmts, stubLabels);
+  removeStackChecks(stmts);
   removeInvertedStackChecks(stmts);
   removeWriteBarriers(stmts);
   removeFrameNoise(stmts);
@@ -809,8 +790,7 @@ export function recoverDartStackGuard(
     !resume.opcode?.startsWith("b ") || resume.jump !== head.fail ||
     !call.opcode?.startsWith("bl ") ||
     call.jump === undefined ||
-    !/^(?:stub__iso_stub_|stub\.)StackOverflowShared(?:Without|With)FPURegsStub$/
-      .test(nameAt(call.jump) ?? "")
+    !overflowStub.test(nameAt(call.jump) ?? "")
   ) return cfg;
   const body = head.fail;
   return {
