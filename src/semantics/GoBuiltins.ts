@@ -31,6 +31,7 @@ import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
   | "append"
+  | "filterPositive"
   | "make"
   | "__go_reslice"
   | "len"
@@ -365,6 +366,112 @@ function checkedBounds(
 }
 
 /** Only replace complete CFGs with proven helper calls and no other effects. */
+// The fast edge and runtime fallback must agree on the store block.
+// Callers prove the live registers around this four-instruction operation.
+function growsOne(ops: InstructionInfo[], type: GoType, at: Lookup) {
+  return ops.length === 4 && code(ops[0]) === "orr x3, xzr, 1" &&
+    typeDescriptor(ops.slice(1, 3), true, type, "x4") &&
+    runtimeTarget(ops[3], at) === "runtime.growslice";
+}
+
+function onlyEdge(from: BasicBlockInfo, to: BasicBlockInfo) {
+  return from.succs.length === 1 && from.succs[0] === to.addr;
+}
+
+function positiveRange(
+  blocks: BasicBlockInfo[],
+  entry: BasicBlockInfo,
+  element: GoType,
+  restore: string[],
+  at: Lookup,
+) {
+  const ops = entry.ops.filter(meaningful);
+  const header = blocks.find((b) => onlyEdge(entry, b));
+  const bounds = header && branchArms(blocks, header);
+  const test = bounds && branchArms(blocks, bounds.fall);
+  const append = test && branchArms(blocks, test.fall);
+  if (!header || !bounds || !test || !append) return false;
+  const step = blocks.find((b) => onlyEdge(test.taken, b));
+  if (
+    !step || !onlyEdge(step, header) || !onlyEdge(append.taken, step) ||
+    !onlyEdge(append.fall, append.taken) || bounds.taken.succs.length ||
+    new Set([
+        entry,
+        header,
+        step,
+        bounds.taken,
+        bounds.fall,
+        test.taken,
+        test.fall,
+        append.taken,
+        append.fall,
+      ]).size !== 9
+  ) return false;
+  const jump = (b: BasicBlockInfo) => "0x" + b.addr.toString(16);
+  const matches = (b: BasicBlockInfo, ...expected: string[]) =>
+    exact(b.ops.filter(meaningful).map(code), ...expected);
+  // A fresh non-nil slice, with capacity equal to the original length.
+  if (
+    !exact(
+      ops.slice(3, 5).map(code),
+      "str x1, [sp, 0x80]",
+      "str x0, [sp, 0x78]",
+    ) ||
+    !typeDescriptor(ops.slice(5, 7), true, element) ||
+    !exact(ops.slice(7, 9).map(code), "mov x2, x1", "mov x1, xzr") ||
+    runtimeTarget(ops[9], at) !== "runtime.makeslice" ||
+    !exact(
+      ops.slice(10).map(code),
+      "mov x3, xzr",
+      "ldr x4, [sp, 0x80]",
+      "ldr x5, [sp, 0x78]",
+      "mov x1, x4",
+      "mov x2, xzr",
+      "b " + jump(header),
+    )
+  ) return false;
+  const grow = append.fall.ops.filter(meaningful);
+  return matches(header, "cmp x1, x3", "b.le " + jump(bounds.taken)) &&
+    matches(
+      bounds.fall,
+      "ldr x6, [x5, x3, lsl 3]",
+      "cmp x6, 0",
+      "b.le " + jump(test.taken),
+    ) &&
+    matches(test.taken, "mov x7, x2", "b " + jump(step)) &&
+    matches(
+      test.fall,
+      "add x7, x2, 1",
+      "cmp x4, x7",
+      "b.hs " + jump(append.taken),
+    ) &&
+    exact(
+      grow.slice(0, 4).map(code),
+      "str x3, [sp, 0x60]",
+      "str x6, [sp, 0x58]",
+      "mov x1, x7",
+      "mov x2, x4",
+    ) &&
+    growsOne(grow.slice(4, 8), element, at) &&
+    exact(
+      grow.slice(8).map(code),
+      "ldr x3, [sp, 0x60]",
+      "ldr x5, [sp, 0x78]",
+      "ldr x6, [sp, 0x58]",
+      "mov x7, x1",
+      "mov x4, x2",
+      "ldr x1, [sp, 0x80]",
+    ) &&
+    matches(
+      append.taken,
+      "sub x8, x7, 1",
+      "str x6, [x0, x8, lsl 3]",
+      "b " + jump(step),
+    ) &&
+    matches(step, "add x3, x3, 1", "mov x2, x7") &&
+    matches(bounds.taken, "mov x1, x2", "mov x2, x4", ...restore);
+}
+
 export function identifyGoBuiltin(
   cfg: FunctionCFG,
   entry: number,
@@ -377,7 +484,7 @@ export function identifyGoBuiltin(
     !container || params.length > 4 ||
     (container.kind !== GoKind.Map && container.kind !== GoKind.Chan &&
       results[0]?.kind !== GoKind.Slice) ||
-    results.length > 3 || cfg.blocks.length > 8 ||
+    results.length > 3 || cfg.blocks.length > 10 ||
     cfg.exceptionHandlers?.length
   ) return;
   const head = cfg.blocks.find((b) => b.addr === entry);
@@ -406,6 +513,11 @@ export function identifyGoBuiltin(
     if (
       !sameType(container, slice) || !sameType(container.element, slice.element)
     ) return;
+    if (
+      count === 9 && size === 112 && params.length === 1 &&
+      integer(slice.element) &&
+      positiveRange(cfg.blocks, body, slice.element, restore, at)
+    ) return "filterPositive";
     const indices = params.length - 1;
     if (
       size === 16 && indices && count === 2 * indices + 1 &&
@@ -447,8 +559,7 @@ export function identifyGoBuiltin(
     if (
       (wide ||
         slice.element.kind === GoKind.Uint8 && slice.element.size === 1) &&
-      !taken.succs.length && fall.succs.length === 1 &&
-      fall.succs[0] === taken.addr &&
+      !taken.succs.length && onlyEdge(fall, taken) &&
       exact(
         text.slice(3),
         "str x0, [sp, 0x68]",
@@ -457,9 +568,7 @@ export function identifyGoBuiltin(
         `b.hs 0x${taken.addr.toString(16)}`,
       ) &&
       next.length === 6 && code(next[0]) === `${store}, [sp, 0x80]` &&
-      code(next[1]) === "orr x3, xzr, 1" &&
-      typeDescriptor(next.slice(2, 4), true, slice.element, "x4") &&
-      runtimeTarget(next[4], at) === "runtime.growslice" &&
+      growsOne(next.slice(1, 5), slice.element, at) &&
       code(next[5]) === `${load}, [sp, 0x80]` &&
       exact(
         taken.ops.filter(meaningful).map(code),
@@ -656,6 +765,10 @@ export function applyGoBuiltin(
   const args = parameters.map((p) => new VarRefExpr(range, p.name, p.type));
   const names = new Set(args.map((a) => goIdentifier(a.name)));
   if (names.size !== args.length || names.has(op)) return;
+  if (
+    op === "filterPositive" &&
+    ["make", "append", "len", "int"].some((n) => names.has(n))
+  ) return;
   fn.signature.parameters = parameters;
   const results = sig.results.map(sourceType);
   fn.signature.returnTypes = results;
@@ -668,6 +781,38 @@ export function applyGoBuiltin(
     body.push(new VariableDeclNode(range, name, type));
     return new VarRefExpr(range, name, type);
   };
+  if (op === "filterPositive") {
+    const integer = sourceType(sig.results[0].element!);
+    const out = local("result", results[0]), item = local("item", integer);
+    const alloc = new CallExpr(range, "make", [
+      new ConstExpr(range, 0),
+      new CallExpr(range, "len", args, integer),
+    ], results[0]);
+    alloc.callKind = "go-make";
+    const loop = new LoopNode(range, LoopType.ForIn);
+    loop.iterationVariable = item;
+    loop.iterable = args[0];
+    const append = new CallExpr(range, "append", [out, item], results[0]);
+    loop.body.statements.push(
+      new IfNode(
+        range,
+        new BinaryExpr(
+          range,
+          BinaryOperator.Gt,
+          item,
+          new ConstExpr(range, 0),
+          TypeInfo.boolean(),
+        ),
+        new BlockNode(range, [new AssignmentNode(range, out, append)]),
+      ),
+    );
+    body.push(
+      new AssignmentNode(range, out, alloc),
+      loop,
+      new ReturnNode(range, out),
+    );
+    return;
+  }
   if (op === "mapIncrement" || op === "mapSet" || op === "mapRangeIncrement") {
     const map = sig.parameters[0].type;
     const type = sourceType(map.element!);

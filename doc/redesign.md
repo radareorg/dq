@@ -4977,3 +4977,11 @@ Keep the existing exact block-local pass enabled. Invalidate overlapping
 registers on ordinary writes and exclude floating and mismatched-width
 assignments. Substitute before folding so nested uses do not depend on
 unrelated rewrites. A modular reference checks 1,800 boundary cases.
+
+### Go · Conditional append in a range loop
+
+Share the one-element growslice proof with the standalone append case.
+On arm64 verify both loop updates, runtime descriptors, spills and the
+fresh allocation before emitting a positive integer filter. Other loop
+layouts still use normal lifting. The slices roundtrip compares capacity,
+nil, values and input independence in optimized and unoptimized builds.

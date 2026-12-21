@@ -20,6 +20,18 @@ func probe(i, j, k int, full bool) {
 }
 
 func main() {
+	for _, a := range [][]int{nil, {}, {-1, 0}, {1, -2, 3, 0, 1 << 62, -1 << 62}} {
+		b := Filter(a)
+		println(b == nil, len(b), cap(b))
+		for _, x := range b {
+			println(x)
+		}
+		if len(b) > 0 {
+			b[0] = 42
+			println(a[0])
+		}
+	}
+
 	for i := -1; i < 6; i++ {
 		for j := -1; j < 6; j++ {
 			probe(i, j, 0, false)

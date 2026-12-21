@@ -1106,7 +1106,7 @@ if (languages.includes("go")) {
         ? [{
           name: "slices",
           file: `${fixtures}/slices.go`,
-          targets: "main.window main.limit main.reserve main.push",
+          targets: "main.window main.limit main.reserve main.push main.Filter",
           driver: "slices-main.go",
         }]
         : [],

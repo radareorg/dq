@@ -11,3 +11,14 @@ func reserve(n, c int) []byte { return make([]byte, n, c) }
 
 //go:noinline
 func push(a []int, x int) []int { return append(a, x) }
+
+//go:noinline
+func Filter(values []int) []int {
+	result := make([]int, 0, len(values))
+	for _, v := range values {
+		if v > 0 {
+			result = append(result, v)
+		}
+	}
+	return result
+}
