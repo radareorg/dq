@@ -489,3 +489,24 @@ for (const managed of [false, true]) {
     body.statements.length === 2 && ret.expr instanceof VarRefExpr,
   );
 }
+
+{
+  const call = producer(TypeInfo.pointer(TypeInfo.integer(8)));
+  const store = new AssignmentNode(
+    [0x1004, 0x1008],
+    new MemExpr(range, ref("x8")),
+    ref("x0"),
+  );
+  const body: AstNode[] = [
+    new ExprStmtNode(range, call),
+    store,
+    new IfNode([0x1008, 0x100c], ref("x0"), new BlockNode(range, [])),
+  ];
+  filter.foldCallResultsIntoAssignments(body);
+  assert(
+    "a store and a following test share a single result definition",
+    body[0] instanceof AssignmentNode && body[0].value === call &&
+      body[0].target.toString() === "x0" && store.value.toString() === "x0" &&
+      countAst(body, (node) => node === call) === 1,
+  );
+}

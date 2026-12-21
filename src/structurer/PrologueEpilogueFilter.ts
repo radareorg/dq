@@ -1404,6 +1404,8 @@ export class PrologueEpilogueFilter {
         (!includeFirstEffect || index > start) &&
         (containsObservableEffect(stmt) || this.isControlBoundary(stmt))
       ) {
+        // The boundary can itself consume the result (store, then test).
+        if (includeFirstEffect) reads += this.countAliasReads(stmt, aliases);
         break;
       }
       reads += this.countAliasReads(stmt, aliases);

@@ -3840,3 +3840,9 @@ A successful skipped test inverts the guard and uses OR. Otherwise use
 the guard and AND. Reject changed inputs, unknown effects and block
 boundaries. On /bin/ls the two NE guards and zero fallbacks give
 (w13 != 0 && w12 == 0) || w10 != 0. The intervening load remains explicit.
+
+### P0 · Retain a stored result used by the next test
+
+Include uses in the statement that ends a straight-line scan. In /bin/ls
+tgetstr("op", ...) now defines x0 once, the store reads x0 and the branch
+tests the same value. Other tgetstr calls still fold into single stores.
