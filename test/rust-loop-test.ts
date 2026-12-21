@@ -181,7 +181,7 @@ for (
   );
 }
 
-import { recoverRustOptionTests } from "../src/semantics/Rust.ts";
+import { recoverRustValues } from "../src/semantics/Rust.ts";
 for (
   const [type, op, expected] of [
     ["Option<&i64>", BinaryOperator.Ne, "n.is_some()"],
@@ -201,7 +201,9 @@ for (
     new VarRefExpr(range, "n", t),
     new ConstExpr(range, 0n),
   );
-  const effect = new ExprStmtNode(range, new CallExpr(range, "audit", []));
+  const audit = new CallExpr(range, "_audit", []);
+  audit.targetAddr = 0x1000;
+  const effect = new ExprStmtNode(range, audit);
   const branch = new IfNode(range, test, new BlockNode(range, [effect]));
   const fn = new FunctionNode(range, "guard", {
     name: "guard",
@@ -209,7 +211,12 @@ for (
     returnType: new TypeInfo("void", 0),
   }, new BlockNode(range, [branch]));
   const source = { name: "guard", ret: "()", args: [{ name: "n", type }] };
-  recoverRustOptionTests(fn, source);
+  recoverRustValues(
+    fn,
+    source,
+    (addr) => addr === 0x1000 ? "audit" : undefined,
+  );
+  if (audit.func !== "audit") throw Error("linked Rust name");
   if (
     (expected
       ? new RustCodeGenerator().generateExpression(branch.condition) !==
@@ -224,6 +231,6 @@ for (
       new ConstExpr(range, 1),
     ),
   );
-  recoverRustOptionTests(fn, source);
+  recoverRustValues(fn, source);
   if (branch.condition !== test) throw Error("overwritten option");
 }

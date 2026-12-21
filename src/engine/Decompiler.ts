@@ -34,10 +34,7 @@ import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
 import { applyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { recoverRustLeaf } from "../semantics/RustLeaf.ts";
-import {
-  recoverRustLoopCopies,
-  recoverRustOptionTests,
-} from "../semantics/Rust.ts";
+import { recoverRustLoopCopies, recoverRustValues } from "../semantics/Rust.ts";
 import {
   safeValaGirPath,
   safeValaVapiPath,
@@ -318,7 +315,11 @@ function transformFunction(
       pointerBits === 64 && r2Client.getByteOrder?.() !== "big"
     ) {
       if (!recoverRustLeaf(astFn, irFn, source.signature)) {
-        recoverRustOptionTests(astFn, source.signature);
+        recoverRustValues(
+          astFn,
+          source.signature,
+          (addr) => r2Client.getRustSource?.(addr)?.signature?.name,
+        );
       }
     }
     recoverRustLoopCopies(astFn, arch);

@@ -41,9 +41,10 @@ export function rustMethod(
 
 // Only thin references and NonZero integers have a proven zero niche here.
 // A normal Option<T> may store a separate discriminant and payload.
-export function recoverRustOptionTests(
+export function recoverRustValues(
   fn: FunctionNode,
   source: NativeSourcePrototype,
+  nameAt?: (addr: number) => string | undefined,
 ) {
   const options = new Map(
     source.args.filter((a) =>
@@ -53,10 +54,21 @@ export function recoverRustOptionTests(
       )
     ).map((a) => [a.name, a.type]),
   );
-  if (!options.size) return;
-  const { assigned, addressTaken, declarations } = localFacts(fn.body);
+  if (!options.size && !nameAt) return;
+  const facts = options.size ? localFacts(fn.body) : undefined;
   rewriteExpressions(fn.body, (expr) => {
+    // A Mach-O linker prefix is not part of the Rust identifier. Check
+    // the linked prototype before changing a leading underscore.
     if (
+      expr instanceof CallExpr && !expr.callee &&
+      expr.targetAddr !== undefined &&
+      expr.func.startsWith("_") &&
+      nameAt?.(expr.targetAddr) === expr.func.slice(1)
+    ) {
+      expr.func = expr.func.slice(1);
+    }
+    if (
+      !facts ||
       !(expr instanceof BinaryExpr) || expr.floating || expr.floatCompareBits ||
       (expr.op !== "==" && expr.op !== "!=")
     ) return expr;
@@ -68,8 +80,8 @@ export function recoverRustOptionTests(
     if (
       !(value instanceof VarRefExpr) || !value.typeInfo ||
       options.get(value.name) !== value.typeInfo.name ||
-      assigned.has(value.name) ||
-      addressTaken.has(value.name) || declarations.has(value.name)
+      facts.assigned.has(value.name) ||
+      facts.addressTaken.has(value.name) || facts.declarations.has(value.name)
     ) return expr;
     const test = rustMethod(value, expr.op === "==" ? "is_none" : "is_some");
     test.addrRange = expr.addrRange;

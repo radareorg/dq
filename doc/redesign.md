@@ -4777,3 +4777,10 @@ test of a thin optional integer reference or NonZero integer into
 is_none or is_some. This runs independently of whole-function recognition
 and leaves the guarded statements in place. Keep ordinary Option payloads,
 wide references, shadowed or overwritten slots and unknown types explicit.
+
+### Rust · Match direct calls to linked source names
+
+In the non-leaf value walk, remove a linker underscore only when the
+call target's own source signature confirms the exact remaining name.
+An optimized sample now compiles with its original audit symbol. The
+None path skipped the call and Some(&0) executed it exactly once.
