@@ -106,6 +106,56 @@ function comparison(
   return { kind: "flags", equal: `(= ${expected} ${operand(right)})` };
 }
 
+// CMN sets NZCV as an addition. ESIL compares a against -b, leaving
+// old=a and cur=a-(-b). Its overflow primitive XORs the carries into
+// and out of the sign bit. Compare that with the signed addition rule.
+function additionFlags(
+  word: number,
+  tokens: string[],
+  bits: number,
+  immediate?: number,
+): Effect {
+  const rn = (word >>> 5) & 31, rm = (word >>> 16) & 31, sign = bits - 1;
+  const name = (i: number) => (bits === 64 ? "x" : "w") + (i === 31 ? "zr" : i);
+  const left = rn === 31 && immediate !== undefined ? "sp" : name(rn);
+  requireForm(left !== "sp" || bits === 64);
+  const split = tokens.indexOf("-1");
+  requireForm(
+    split > 0 &&
+      tokens.slice(split).join(",") ===
+        `-1,*,${left},==,$z,zf,:=,${sign},$s,nf,:=,${sign},$c,cf,:=,${sign},$o,vf,:=`,
+  );
+  const a = view(operand(left), bits);
+  const b = immediate === undefined
+    ? view(operand(name(rm)), bits)
+    : bv(immediate, bits);
+  let src: string;
+  if (split === 3 && tokens[0] === "12" && tokens[2] === "<<") {
+    src = scaled(view(operand(tokens[1]), bits), 12, bits);
+  } else {
+    requireForm(split === 1);
+    src = view(operand(tokens[0]), bits);
+  }
+  const sum = `(bvadd ${a} ${b})`;
+  const cur = `(bvsub ${a} (bvsub ${bv(0, bits)} ${src}))`;
+  const carry = `(bvult ${cur} ${a})`;
+  const intoSign = `(bvult ${view(cur, sign)} ${view(a, sign)})`;
+  const negative = (v: string) => `(bvslt ${v} ${bv(0, bits)})`;
+  const overflow = `(and (= ${negative(a)} ${negative(b)}) (not (= ${
+    negative(a)
+  } ${negative(sum)})))`;
+  // Only flags are observable. Different sums can set the same flags.
+  const zero = (v: string) => `(= ${v} ${bv(0, bits)})`;
+  const nz = `(and (= ${negative(sum)} ${negative(cur)}) (= ${zero(sum)} ${
+    zero(cur)
+  }))`;
+  return {
+    kind: "flags",
+    equal:
+      `(and ${nz} (and (= (bvult ${sum} ${b}) ${carry}) (= ${overflow} (not (= ${carry} ${intoSign})))))`,
+  };
+}
+
 // Exact 64-bit stack pair templates. With SP as base neither transfer
 // can overwrite the address register. The second event is always at +8.
 function stackPair(word: number, tokens: string[]): Effect {
@@ -178,9 +228,8 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       equal: equal(bv(logicalMask(word), 64), operand(mask)),
     };
   }
-  if ((word & 0x7fe00c10) === 0x7a400800 && rn !== 31) {
-    // CCMP immediate. The false arm replaces only PSTATE.NZCV. Decode
-    // the comparison immediate from bits 20:16 instead of CMP's imm12.
+  if ((word & 0x3fe00410) === 0x3a400000 && rn !== 31) {
+    // CCMP and CCMN replace PSTATE.NZCV on the false arm.
     const start = tokens.indexOf("?{"), otherwise = tokens.indexOf("}{");
     requireForm(
       start > 0 && otherwise > start &&
@@ -188,11 +237,12 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
         tokens.slice(otherwise + 1).join(",") ===
           `pstate,1,28,1,<<,-,&,28,${word & 15},<<,|,pstate,:=,}`,
     );
-    return comparison(
+    const flags = word & 0x40000000 ? comparison : additionFlags;
+    return flags(
       word,
       tokens.slice(start + 1, otherwise),
       bits,
-      (word >>> 16) & 31,
+      word & 0x800 ? (word >>> 16) & 31 : undefined,
     );
   }
   // SBFM Xd,Xn,#shift,#63 is the 64-bit ASR immediate alias.
@@ -208,9 +258,10 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       equal: equal(bv((word >>> 16) & 63, 64), operand(tokens[0])),
     };
   }
-  const cmpImmediate = (word & 0x7f80001f) === 0x7100001f;
-  if (cmpImmediate || (word & 0x7fe0fc1f) === 0x6b00001f) {
-    return comparison(
+  const cmpImmediate = (word & 0x3f80001f) === 0x3100001f;
+  if (cmpImmediate || (word & 0x3fe0fc1f) === 0x2b00001f) {
+    const flags = word & 0x40000000 ? comparison : additionFlags;
+    return flags(
       word,
       tokens,
       bits,
