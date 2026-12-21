@@ -4459,3 +4459,14 @@ parent. Return recovery can now walk outward without a tree search
 per enclosing arm. Reuse the same address ownership data to retain
 labels for jumps that are themselves targeted. Stop at loops and
 honor the managed-code option that disables arm continuation.
+
+### Nested exit recovery measurements
+
+Compare the previous 607-line /bin/ls snapshot with the same
+isolated build plus 0645461, cf178b0, 8b6226d and ed9d2eb. The
+result has 600 lines, 28 gotos (down from 32) and 18 labels (down
+from 21). Every remaining goto has exactly one matching label.
+Call spelling counts, 146 global references and 328 numbered W/X
+register references stayed constant. Those checks describe the
+output and do not establish semantic equivalence. Production
+TypeScript changed by +187/-191 across the two synthesizers.
