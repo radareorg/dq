@@ -17,10 +17,14 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConstantExpression,
   IRConstant,
+  type IRExpression,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
@@ -704,5 +708,31 @@ assert(
   assert(
     "an address inside the segment keeps its synthetic name",
     mapper.formattedFlagAt(0x2010)?.name.startsWith("global.") === true,
+  );
+}
+
+{
+  // `ldrb w8, [x24], 1` advances x24 by `1 + (x24 + 0)`.
+  const reg = new RegisterExpression(
+    new IRRegister("x24", 64),
+  );
+  const literal = (value: number) =>
+    new ConstantExpression(new IRConstant(value, 64));
+  const add = (left: IRExpression, right: IRExpression) =>
+    new BinaryOpExpression(
+      BinaryOperator.Add,
+      left,
+      right,
+      integerSemantics(64),
+    );
+  const mapper = new ExprMapper({
+    currentInsts: [],
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  assert(
+    "a post-index update reads as one addition",
+    mapper.mapExpr(add(literal(1), add(reg, literal(0)))).toString() ===
+      "(x24 + 1)",
   );
 }

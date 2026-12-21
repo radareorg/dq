@@ -714,11 +714,22 @@ export class ExprMapper {
       const op = binaryOps.get(expr.op);
       if (!op) return this.unknownValue(expr.op, undefined, left, right);
       const floating = expr.floating;
+      // Post-indexed accesses lift to `1 + (x + 0)`. Write `x + 1`.
+      const isLiteral = (value: ExprNode): value is ConstExpr =>
+        value instanceof ConstExpr && typeof value.value !== "string";
+      const sum = expr.op === BinaryOperator.Add && !floating;
+      const swap = sum && isLiteral(left) && !isLiteral(right);
+      const [first, second] = swap ? [right, left] : [left, right];
+      if (
+        sum && isLiteral(second) && Number(second.value) === 0 &&
+        first.integer && expr.integer &&
+        first.integer.bits <= expr.integer.bits
+      ) return first;
       const binary = new BinaryExpr(
         range,
         op,
-        left,
-        right,
+        first,
+        second,
         floating === 32 || floating === 64
           ? TypeInfo.float(floating)
           : undefined,
