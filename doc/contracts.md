@@ -640,10 +640,10 @@ pdqvj
 pdqva
 ```
 
-On the macOS binary tested here, `pdqvb` checked 10 of 19 instructions in the
-entry block. The frame pointer addition passed. The pointer authentication
-instruction had no ESIL and the comparison that sets flags was unsupported.
-Across main, `pdqvf` reported 663 of 771 effects proved and 102 of 153 blocks
+On the macOS binary tested here, `pdqvb` checked 18 of 19 instructions in the
+entry block. The stack saves, comparison and conditional branch passed.
+Only the pointer authentication instruction `pacibsp` had no ESIL.
+Across main, `pdqvf` reported 722 of 771 effects proved and 120 of 153 blocks
 complete. Counts depend on the binary and radare2 analysis. The sweep counts
 each function's blocks separately, including shared code. Unavailable functions
 are excluded from the instruction totals.
@@ -666,7 +666,18 @@ The checker decodes instruction bytes independently of the ESIL supplied by
 `agfj`. It matches effect structure and asks radius2 whether any register input
 can make the values differ. A satisfiable batch is split until the mismatching
 instructions are isolated. Register arithmetic uses modular bit vectors.
-Supported single loads and stores compare address, width and destination or
+For immediate and unshifted register `cmp`, the checker recognizes the
+exact ESIL template for all four NZCV flags, including inverted borrow and
+signed overflow. It assumes the standard ESIL flag primitives. A missing
+flag assignment leaves the instruction inconclusive. For `csel` and `cset`,
+it matches the condition and checks both result arms. For `tbz` and `tbnz`,
+it compares the selected bit and checks both successors.
+
+The checker recognizes 64-bit SP-relative `stp` and `ldp` templates with
+fixed offsets, pre-indexed saves and post-indexed restores. It checks both
+registers, the eight-byte spacing, offset and any SP update. Single loads
+and stores with unsigned scaled or signed unscaled offsets compare
+address, width and destination or
 stored value, assuming successful accesses to the same memory. Direct calls
 check the link and target with PC advanced by four. Continuing after a call
 assumes identical returning callee behavior. Conditional branches use incoming
