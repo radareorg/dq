@@ -214,11 +214,15 @@ export class ExprMapper {
       if (numeric) return numeric;
       const args = [this.mapExpr(expr.value)];
       if (expr.size) args.push(this.mapExpr(expr.size));
-      return new CallExpr(
+      const call = new CallExpr(
         range,
         `__reflow_esil_${expr.operation.toLowerCase()}`,
         args,
       );
+      if (expr.operation === "F2D" || expr.operation === "D2F") {
+        call.callKind = "pure-intrinsic";
+      }
+      return call;
     }
     if (expr instanceof ConditionalExpression) {
       return new ConditionalExpr(

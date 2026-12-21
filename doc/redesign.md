@@ -4627,3 +4627,10 @@ the string stride and restored map. Recompiled both optimized examples.
 Checked empty input, repeated keys, embedded NUL, missing versus stored
 zero and the nil-map panic. Reject extra stores or mismatched calls,
 edges, stride, key homes or descriptors. Other loop shapes stay explicit.
+
+### Effects · Treat floating representation conversions as pure
+
+Mark ESIL F2D and D2F as pure intrinsics until floating recovery consumes
+them. Their operands still contribute effects. The normal unread-register
+sweep now drops the redundant x0 conversion from the Swift overload.
+All 12 execution cases pass without compiler warnings.

@@ -26,7 +26,7 @@ import { EsilParser } from "../src/r2/esil.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { recoverArmVfpValues } from "../src/semantics/ArmVfp.ts";
-import { countAst } from "../src/ast/AstTraversal.ts";
+import { containsObservableEffect, countAst } from "../src/ast/AstTraversal.ts";
 
 const r: [number, number] = [0x1000, 0x1100];
 const sizes = new Map([["s0", 32], ["s1", 32], ["fpscr", 32]]);
@@ -44,6 +44,16 @@ const mapper = new ExprMapper({
   localVarMap: new StackSlotNameMap(),
   getArgRegisters: () => [],
 });
+for (const op of ["F2D", "D2F"]) {
+  const conversion = mapper.mapExpr(parser.parse("32,s0," + op)!);
+  if (
+    !(conversion instanceof CallExpr) || containsObservableEffect(conversion)
+  ) throw Error("pure conversion " + op);
+  conversion.args[0] = new CallExpr(r, "readSample", []);
+  if (!containsObservableEffect(conversion)) {
+    throw Error("lost argument evaluation " + op);
+  }
+}
 // Compare s0 with s1, preserving FPSCR controls and producing ARM's four
 // ordered/unordered NZCV outcomes. This is scalar VFP, independent of firmware.
 const cmp =
