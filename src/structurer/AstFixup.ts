@@ -47,6 +47,7 @@ import {
   someAst,
   statementTerminates,
   storeAddressExpression,
+  variableNames,
   variableReadNames,
   variableWrite,
   walkAst,
@@ -479,11 +480,7 @@ export class AstFixup {
           overwritten.clear();
           continue;
         }
-        const assignment = stmt instanceof AssignmentNode;
-        const name = assignment
-          ? stmt.target instanceof VarRefExpr ? stmt.target.name : undefined
-          : stmt.name;
-        const value = assignment ? stmt.value : stmt.initializer;
+        const { name, value } = variableWrite(stmt) ?? {};
         const reads = variableReadNames(stmt);
         if (
           name && value &&
@@ -493,7 +490,7 @@ export class AstFixup {
             overwritten.has(name) &&
             !(arch.isFlagRegister(name) && arch.isRead(name, reads))
           ) {
-            if (assignment) list.splice(i, 1);
+            if (stmt instanceof AssignmentNode) list.splice(i, 1);
             else stmt.initializer = undefined;
             continue;
           }
@@ -1268,7 +1265,7 @@ export class AstFixup {
     localVarMap: { values(): Iterable<string> },
     typeOf?: (name: string) => TypeInfo | undefined,
     excludedNames: ReadonlySet<string> = new Set(),
-    refs: ReadonlySet<string> = this.collectVarRefs(stmts),
+    refs: ReadonlySet<string> = variableNames(stmts),
   ): void {
     const existingDecls = new Set<string>();
     for (const s of stmts) {
@@ -1357,7 +1354,7 @@ export class AstFixup {
       if (s.kind !== AstKind.VariableDecl) continue;
       const decl = s as VariableDeclNode;
       if (decl.initializer !== undefined) continue;
-      refs ??= this.collectVarRefs(stmts);
+      refs ??= variableNames(stmts);
       if (!refs.has(decl.name)) {
         stmts.splice(i, 1);
       }
@@ -1422,29 +1419,20 @@ export class AstFixup {
         pending.set(s.name, i);
         continue;
       }
-      // Width normalization and parameter names can turn a copy into x = x.
-      // Ignore it before counting references, even in a nested block.
+      const write = s instanceof AssignmentNode ? variableWrite(s) : undefined;
       if (
-        s instanceof AssignmentNode && !s.indirectStore &&
-        s.target instanceof VarRefExpr &&
-        s.value instanceof VarRefExpr && s.target.name === s.value.name
+        write?.value instanceof VarRefExpr && write.name === write.value.name
       ) {
         removed.add(i);
         continue;
       }
       if (!pending.size) continue;
-      if (
-        !(s instanceof AssignmentNode && !s.indirectStore &&
-          s.target instanceof VarRefExpr)
-      ) {
-        walkAst(s, markUse);
-        continue;
-      }
-      walkAst(s.value, markUse);
-      const index = pending.get(s.target.name);
+      walkAst(write?.value ?? s, markUse);
+      if (!write) continue;
+      const index = pending.get(write.name);
       if (index === undefined) continue;
       const decl = stmts[index] as VariableDeclNode;
-      decl.initializer = s.value;
+      decl.initializer = write.value;
       decl.addrRange = s.addrRange;
       stmts[i] = decl;
       removed.add(index);
@@ -1458,17 +1446,6 @@ export class AstFixup {
     stmts.length = write;
   }
 
-  private collectVarRefs(node: AstNode | readonly AstNode[]): Set<string> {
-    const refs = new Set<string>();
-    walkAst(node, (child) => {
-      if (child instanceof VarRefExpr) refs.add(child.name);
-    });
-    return refs;
-  }
-
-  /**
-   * Ensure there's a return statement at the end
-   */
   /**
    * Drop a trailing `return` rendered unreachable because the statement before
    * it already returns on every path (e.g. an if/else where both arms return).

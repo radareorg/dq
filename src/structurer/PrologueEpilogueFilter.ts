@@ -38,6 +38,7 @@ import {
   rewriteExpressions,
   someAst,
   storeAddressExpression,
+  variableNames,
   variableReadNames,
   variableReads,
   variableWrite,
@@ -196,8 +197,7 @@ export class PrologueEpilogueFilter {
       fp.addrRange[1] !== stmts[index].addrRange[0]
     ) return false;
     const rest = stmts.slice(index + 1);
-    const reads = new Set<string>();
-    this.collectReadNames(rest, reads);
+    const reads = new Set(machineReads(rest, this.arch));
     return ![...this.arch.overlappingRegisters(name)].some((reg) =>
       reads.has(reg)
     ) &&
@@ -415,8 +415,7 @@ export class PrologueEpilogueFilter {
             // When the call still spells the register in its arguments
             // (path-dependent argument kept as a register), this
             // assignment is its reaching definition — keep it.
-            const reads = new Set<string>();
-            this.collectReadNames(nxt, reads);
+            const reads = new Set(machineReads(nxt, this.arch));
             const aliases = this.arch.aliasesOf(tname);
             if (Array.from(aliases).some((alias) => reads.has(alias))) {
               continue;
@@ -550,8 +549,7 @@ export class PrologueEpilogueFilter {
     const aliases = this.arch.aliasesOf(nm);
     for (let k = 0; k < stmts.length; k++) {
       if (k === defIdx || k === consumerIdx) continue;
-      const reads = new Set<string>();
-      this.collectReadNames(stmts[k], reads);
+      const reads = new Set(machineReads(stmts[k], this.arch));
       if (Array.from(aliases).some((alias) => reads.has(alias))) return true;
     }
     return false;
@@ -1127,7 +1125,7 @@ export class PrologueEpilogueFilter {
         n.kind === AstKind.Call &&
         !!this.pointerReturnCallBaseName(n as CallExpr))
     ) return;
-    const usedNames = this.collectNames(stmts);
+    const usedNames = variableNames(stmts, true);
 
     // Visit each statement in its own block. Never hoist a call out of
     // a conditional arm, a short-circuit expression, or a loop test.
@@ -1342,16 +1340,6 @@ export class PrologueEpilogueFilter {
       return `env_${this.sanitizeIdentifier(firstArg.value)}`;
     }
     return `${name}_result`;
-  }
-
-  private collectNames(stmts: AstNode[]): Set<string> {
-    const names = new Set<string>();
-    walkAst(stmts, (node) => {
-      if (node instanceof VariableDeclNode || node instanceof VarRefExpr) {
-        names.add(node.name);
-      }
-    });
-    return names;
   }
 
   private makeUniqueName(baseName: string, usedNames: Set<string>): string {
@@ -1629,8 +1617,7 @@ export class PrologueEpilogueFilter {
     isFlagRegister: (name: string) => boolean,
   ): void {
     for (let pass = 0; pass < 8; pass++) {
-      const reads = new Set<string>();
-      for (const stmt of stmts) this.collectReadNames(stmt, reads);
+      const reads = new Set(machineReads(stmts, this.arch));
 
       let removed = false;
       forEachStatementList(stmts, (list) => {
@@ -1794,8 +1781,7 @@ export class PrologueEpilogueFilter {
     if (containsStateBarrier(stmts)) return stmts.slice();
     const hasGotos = someAst(stmts, (node) => node.kind === AstKind.Goto);
     const retained = stmts.slice();
-    const scopeReads = new Set<string>();
-    this.collectReadNames(stmts, scopeReads);
+    const scopeReads = new Set(machineReads(stmts, this.arch));
     forEachStatementList(stmts, (list) => {
       if (list !== stmts) {
         this.removeDeadAddressBaseAssignments(list, scopeReads);
@@ -2333,8 +2319,7 @@ export class PrologueEpilogueFilter {
       m.set(k, (m.get(k) || 0) + 1);
     forEachStatementList(stmts, (list) => {
       for (const stmt of list) {
-        const rd = new Set<string>();
-        this.collectReadNames(stmt, rd);
+        const rd = new Set(machineReads(stmt, this.arch));
         for (const n of rd) bump(reads, n);
         const write = variableWrite(stmt);
         if (write?.value) bump(writes, write.name);
@@ -2583,11 +2568,7 @@ export class PrologueEpilogueFilter {
     ) {
       return true;
     }
-    const reads = new Set<string>();
-    this.collectReadNames(value, reads);
-    reads.delete(target);
-    // Self-update (x = x + 1) or a constant expression: nothing external.
-    return reads.size === 0;
+    return machineReads(value, this.arch).every((name) => name === target);
   }
 
   private removeWriteOnly(stmts: AstNode[], reads: Set<string>): boolean {

@@ -415,6 +415,20 @@ export function storeAddressExpression(target: ExprNode): ExprNode | undefined {
     : undefined;
 }
 
+export function variableNames(
+  root: AstNode | readonly AstNode[],
+  includeDeclarations = false,
+) {
+  const names = new Set<string>();
+  walkAst(root, (node) => {
+    if (
+      node instanceof VarRefExpr ||
+      includeDeclarations && node instanceof VariableDeclNode
+    ) names.add(node.name);
+  });
+  return names;
+}
+
 /** Local names needed by declaration, alias and mutability policies.
  * Initializers establish storage. Only subsequent writes require mutability. */
 export function localFacts(body: AstNode | readonly AstNode[]) {
@@ -446,27 +460,16 @@ export function unassignedLocalReads(
   arch: ArchModel,
 ): Set<number> {
   const sites = new Set<number>();
-  const locals = new Set(
-    body.statements.filter((n): n is VariableDeclNode =>
-      n instanceof VariableDeclNode && !n.initializer &&
-      !arch.isRegister(n.name)
-    ).map((n) => n.name),
-  );
-  if (!locals.size) return sites;
-  walkAst(body, (node) => {
-    if (
-      node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf &&
-      node.operand instanceof VarRefExpr
-    ) locals.delete(node.operand.name);
-  });
+  let escaped: Set<string> | undefined;
   const visit = (block: BlockNode, pending: Set<string>): Set<string> => {
     for (const stmt of block.statements) {
       if (
         block === body && stmt instanceof VariableDeclNode &&
         !stmt.initializer &&
-        locals.has(stmt.name)
+        !arch.isRegister(stmt.name)
       ) {
-        pending.add(stmt.name);
+        escaped ??= localFacts(body).addressTaken;
+        if (!escaped.has(stmt.name)) pending.add(stmt.name);
         continue;
       }
       if (!pending.size) continue;
@@ -503,7 +506,7 @@ export function unassignedLocalReads(
     }
     return pending;
   };
-  if (locals.size) visit(body, new Set());
+  visit(body, new Set());
   return sites;
 }
 

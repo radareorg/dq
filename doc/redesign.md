@@ -3815,3 +3815,9 @@ slice from every assignment to its following return.
 At each recovered call, track blocking reads and writes backwards in
 the same list. Stop at incoming edges and intervening effects. This
 replaces a search for the next call from every argument assignment.
+
+### P2 · Share local naming and definition checks
+
+Collect names through the same AST visitor for declarations and
+materialized results. Use the same direct write facts when merging
+declarations, removing overwritten registers and counting uses.
