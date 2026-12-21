@@ -1151,7 +1151,9 @@ export class LoopSynthesizer {
       }
       this.normalizeLoopContinues(tail, new Set([header.addrRange[0]]));
       this.moveCaseTails(dispatch, body, tail);
-      tail.pop(); // The final back edge is implicit.
+      if (tail.at(-1) instanceof ContinueNode) {
+        tail.pop();
+      }
       body.push(...tail);
       stmts.splice(i + 1, end - i);
     }
@@ -1173,7 +1175,8 @@ export class LoopSynthesizer {
     const terminal = (n: AstNode) =>
       n instanceof GotoNode || n instanceof ContinueNode;
     const sites = gotoSites([dispatch], "continue");
-    for (const { jump, list, idx } of sites.reverse()) {
+    while (sites.length) {
+      const { jump, list, idx } = sites.pop()!;
       const start = tail.findIndex((n) =>
         n instanceof LabelNode && n.name === jump.label &&
         n.addrRange[0] === jump.target
@@ -1181,7 +1184,7 @@ export class LoopSynthesizer {
       if (start < 0 || start > 0 && !terminal(tail[start - 1])) continue;
       let end = start + 1;
       while (end < tail.length && !terminal(tail[end])) end++;
-      if (end >= tail.length - 1) continue;
+      if (end === tail.length) continue;
       // The first label disappears. Interior labels move with the region,
       // so every edge to them must originate inside it.
       if (collectBranchTargets([...body, ...tail], jump).has(jump.target)) {
@@ -1198,8 +1201,16 @@ export class LoopSynthesizer {
           (n) => n instanceof LabelNode && outside.has(n.addrRange[0]),
         )
       ) continue;
-      const moved = tail.splice(start, end - start + 1);
-      list.splice(idx, 1, ...moved.slice(1));
+      const moved = tail.splice(start, end - start + 1).slice(1);
+      list.splice(idx, 1, ...moved);
+      // The moved body may itself jump to another detached case.
+      for (const site of gotoSites(moved)) {
+        sites.push(
+          site.list === moved
+            ? { list, idx: idx + site.idx, jump: site.jump }
+            : site,
+        );
+      }
     }
   }
 

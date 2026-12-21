@@ -4320,3 +4320,10 @@ In a Deno microbenchmark, five alternating timed rounds after warmup
 visited 131072 NOPs per round with block checks. Median traversal time
 fell from 4.61 to 2.73 ms for 8-instruction regions and from 5.06 to
 2.75 ms for 128. This isolates traversal overhead only.
+
+### P2 · Follow single-entry switch tails
+
+Follow jumps exposed by moving a case body, including a final tail
+ending in the loop back edge. Remove only an implicit continue from
+the remaining tail. Shared labels, indirect entries and nested loop
+bindings still limit movement. This removes one jump in /bin/ls.

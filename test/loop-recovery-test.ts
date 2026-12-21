@@ -1693,6 +1693,7 @@ for (
   const mode of [
     "closed",
     "unique",
+    "chain",
     "guarded tail",
     "second entry",
     "shared",
@@ -1762,6 +1763,9 @@ for (
         new LabelNode([24, 24], "label_18"),
       ]
       : []),
+    ...(mode === "chain"
+      ? [new GotoNode(r, 16), new LabelNode([16, 16], "label_10")]
+      : []),
     ...(mode === "unique" || mode === "shared"
       ? [new GotoNode(r, 4), new LabelNode([16, 16], "label_10")]
       : []),
@@ -1781,6 +1785,10 @@ for (
       : mode === "shared"
       ? arm.statements[0] instanceof GotoNode &&
         loop.body.statements.length === 5
-      : loop.body.statements.length === (mode === "closed" ? 3 : size),
+      : mode === "closed" || mode === "chain"
+      ? loop.body.statements.length === size &&
+        arm.statements[0] instanceof ExprStmtNode &&
+        arm.statements[1] instanceof ContinueNode
+      : loop.body.statements.length === size,
   );
 }
