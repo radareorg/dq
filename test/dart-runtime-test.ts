@@ -13,6 +13,7 @@ import {
   dartCompressedValue,
   recoverDartBooleanSelections,
   recoverDartCall,
+  recoverDartFactories,
   recoverDartGetter,
   recoverDartRuntime,
   recoverDartStackGuard,
@@ -505,5 +506,31 @@ for (
     mode === "stack" || mode === "register"
       ? ret.expr?.toString() === "receiver.y"
       : ret.expr === value,
+  );
+}
+
+for (const library of ["dart:typed_data", "package:app"]) {
+  const factory = new CallExpr(r, "new_Uint8List.fromList", [
+    v("x22"),
+    v("values"),
+  ]);
+  factory.targetAddr = 42;
+  factory.argumentStorage = ["x1", "x2"];
+  recoverDartFactories(new BlockNode(r, [new ReturnNode(r, factory)]), {
+    getDartFunction: () => ({ name: "method.Uint8List.Uint8List.fromList" }),
+    getDartMethod: () => ({
+      library,
+      kind: "Constructor",
+      name: "Uint8List.fromList",
+      owner: "Uint8List",
+    }),
+  });
+  assert(
+    "typed list factory " + library,
+    library === "dart:typed_data"
+      ? factory.toString() === "Uint8List.fromList(values)" &&
+        factory.argumentStorage.join() === "x2" &&
+        factory.typeInfo?.name === "Uint8List"
+      : factory.args.length === 2,
   );
 }

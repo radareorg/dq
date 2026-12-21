@@ -44,6 +44,7 @@ import {
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
 import {
   recoverDartBooleanSelections,
+  recoverDartFactories,
   recoverDartGetter,
   recoverDartNullable,
   recoverDartRuntime,
@@ -297,6 +298,9 @@ function transformFunction(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
+  if (lang === "dart" && arch.arm.aarch64 && r2Client.isDartSnapshot()) {
+    recoverDartFactories(astFn.body, r2Client);
+  }
   if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
   if (
     lang === "c" && !unlifted.size &&

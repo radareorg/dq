@@ -923,3 +923,31 @@ export function recoverDartGetter(
     name,
   );
 }
+
+// Non-generic typed list factories receive a hidden null type vector in R1.
+// Only recover calls whose register pair was established by recoverDartCall.
+export function recoverDartFactories(
+  body: BlockNode,
+  client: Pick<Radare2Interface, "getDartMethod" | "getDartFunction">,
+) {
+  rewriteExpressions(body, (call) => {
+    if (
+      !(call instanceof CallExpr) || call.callee ||
+      call.targetAddr === undefined ||
+      call.args.length !== 2 || varName(call.args[0]) !== "x22" ||
+      call.argumentStorage?.join() !== "x1,x2"
+    ) return call;
+    const method = client.getDartMethod?.(call.targetAddr);
+    if (
+      method?.library !== "dart:typed_data" || method.kind !== "Constructor" ||
+      method.name !== method.owner + ".fromList" ||
+      client.getDartFunction?.(call.targetAddr)?.name !==
+        "method." + method.owner + "." + method.name
+    ) return call;
+    call.func = method.name;
+    call.args = call.args.slice(1);
+    call.argumentStorage = ["x2"];
+    call.typeInfo = new TypeInfo(method.owner, 64);
+    return call;
+  });
+}

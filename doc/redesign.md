@@ -5308,3 +5308,9 @@ the hello target variables. The flutter-binary target resolves getter
 addresses from each class table and runs the recovered bodies with small
 Dart stand-ins. Verify that both slot widths return the exact field object.
 The check does not execute the Android applications.
+
+### Dart · Typed list factories
+
+Use the class library and constructor identity together with the recovered
+R1/R2 argument pair. Android first now prints Uint8List.fromList(values)
+without the VM null type vector. Preserve application lookalikes.

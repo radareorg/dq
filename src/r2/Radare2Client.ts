@@ -4930,6 +4930,7 @@ export class Radare2Client implements Radare2Interface {
               continue;
             }
             const method: DartMethod = {
+              library: cls.library?.name,
               name: m.name,
               owner: m.owner,
               kind: m.kind,

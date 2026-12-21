@@ -751,6 +751,7 @@ export interface Radare2Interface {
 
 /** Unambiguous owner of one r2flutter entry, with a checked field layout. */
 export interface DartMethod {
+  library?: string;
   owner: string;
   name: string;
   kind: string;
