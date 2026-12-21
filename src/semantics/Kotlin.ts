@@ -565,8 +565,8 @@ function mayBeNull(node: AstNode | undefined): boolean {
     return mayBeNull((node as ConditionalExpr).whenTrue) ||
       mayBeNull((node as ConditionalExpr).whenFalse);
   }
-  if (node.kind === AstKind.Call && (node as CallExpr).func === "__elvis") {
-    return mayBeNull((node as CallExpr).args[1]);
+  if (node instanceof BinaryExpr && node.op === BinaryOperator.Coalesce) {
+    return mayBeNull(node.right);
   }
   return (node instanceof CallExpr || node instanceof MemberAccessExpr) &&
     !!node.safeCall;
@@ -607,24 +607,23 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
       present.typeInfo?.name;
     const absentIsNull = isNullConstant(absent) &&
       (isReferenceTypeName(presentType) || varName(present) === test.name);
-    if (varName(present) === test.name) {
-      const elvis = new CallExpr(range, "__elvis", [present, absent]);
-      elvis.typeInfo = conditional.typeInfo;
-      elvis.javaType = conditional.javaType;
-      return elvis;
-    }
-    if (
-      (present instanceof CallExpr || present instanceof MemberAccessExpr) &&
-      receiverName(present) === test.name
-    ) {
+    if (varName(present) !== test.name) {
+      if (
+        !(present instanceof CallExpr || present instanceof MemberAccessExpr) ||
+        receiverName(present) !== test.name
+      ) return expr;
       present.safeCall = true;
       if (absentIsNull) return present;
-      const elvis = new CallExpr(range, "__elvis", [present, absent]);
-      elvis.typeInfo = conditional.typeInfo;
-      elvis.javaType = conditional.javaType;
-      return elvis;
     }
-    return expr;
+    const elvis = new BinaryExpr(
+      range,
+      BinaryOperator.Coalesce,
+      present,
+      absent,
+      conditional.typeInfo,
+    );
+    elvis.javaType = conditional.javaType;
+    return elvis;
   });
 }
 

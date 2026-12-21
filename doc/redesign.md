@@ -4883,3 +4883,9 @@ checked signed addition and unsigned multiplication at both extremes.
 Run make -C test hermes-runtime with Node and both Hermes plugins.
 Use fresh pdql output and the original source. Check one evaluation, strict
 receiver identity and argument values including NaN and signed zero.
+
+### Kotlin · Use the common coalescing operator
+
+Represent Elvis expressions as BinaryOperator.Coalesce. Keep receiver
+evidence in Kotlin recovery and preserve expected types for fallback
+literals. The renderer no longer treats a synthetic call as an operator.

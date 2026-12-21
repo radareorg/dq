@@ -362,9 +362,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       case AstKind.Call: {
         const call = node as CallExpr;
         if (call.func === "__string_template") return "String";
-        if (call.func === "__elvis") {
-          return this.valueType(call.args[0]) ?? this.valueType(call.args[1]);
-        }
         if (call.func === "__compare") return "Int";
         const method = parseJavaMethodDescriptor(call.func);
         if (method) {
@@ -935,13 +932,10 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       } else ${this.generateTyped(n.whenFalse, expected)}`;
     }
     if (
-      expr.kind === AstKind.Call && (expr as CallExpr).func === "__elvis" &&
+      expr instanceof BinaryExpr && expr.op === BinaryOperator.Coalesce &&
       expected
     ) {
-      const [value, fallback] = (expr as CallExpr).args;
-      return `${this.generateExpression(value)} ?: ${
-        this.generateTyped(fallback, expected)
-      }`;
+      return this.generateBinary(expr, expected);
     }
     if (expr.kind === AstKind.Const && expected) {
       const constant = expr as ConstExpr;
@@ -1490,6 +1484,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       case BinaryOperator.Or:
       case BinaryOperator.Xor:
         return 10; // infix functions
+      case BinaryOperator.Coalesce:
+        return 9;
       case BinaryOperator.InstanceOf:
       case BinaryOperator.In:
         return 8;
@@ -1537,12 +1533,19 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     return this.parenthesize(text);
   }
 
-  protected generateBinary(n: BinaryExpr): string {
+  protected generateBinary(n: BinaryExpr, expected?: string): string {
     const left = n.left as ExprNode;
     const right = n.right as ExprNode;
     const l = () => this.operand(left, n, this.generateExpression(left), true);
     const r = () => this.operand(right, n, this.generateExpression(right));
     switch (n.op) {
+      case BinaryOperator.Coalesce:
+        return l() + " ?: " +
+          this.operand(
+            right,
+            n,
+            this.generateTyped(right, expected ?? this.valueType(left)),
+          );
       case BinaryOperator.InstanceOf:
         return `${l()} is ${this.generateExpression(right)}`;
       case BinaryOperator.In:
@@ -1844,10 +1847,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     switch (n.func) {
       case "__string_template":
         return this.generateTemplate(args);
-      case "__elvis":
-        return `${this.generateExpression(args[0])} ?: ${
-          this.generateTyped(args[1], this.valueType(args[0]))
-        }`;
       case "__not_null":
         return `${this.parenthesize(this.generateExpression(args[0]))}!!`;
       case "__compare":
