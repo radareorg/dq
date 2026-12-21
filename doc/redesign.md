@@ -4566,3 +4566,14 @@ Match both exits, the indexed load, the widened multiply and high-bit
 test against the linked ARM64 signature. Preserve the distinction between
 Some(0) and None. Recompiled the recovered function and checked six cases.
 A changed mask, branch, payload or intervening store rejects the rewrite.
+
+### Shared literal rendering · Name exact integer limits
+
+IntegerLimits matches signed minima, signed maxima and unsigned maxima
+without changing AST values. Each backend can ask after selecting a
+source type. Keep addresses, explicit integer formats, packed literals,
+rounded numbers and ordinary unsigned zero out of the matcher. Reuse
+C's existing distinction between radare2 and standard headers. Swift,
+Rust, Go, C#, Java, Kotlin and Vala use their native spellings. Go imports
+math on demand. Leave other literals numeric when the target has no
+appropriate fixed-width constant.

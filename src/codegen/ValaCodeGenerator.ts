@@ -181,12 +181,15 @@ export class ValaCodeGenerator extends CCodeGenerator {
     }
     return super.renderStatement(node, indent);
   }
+  protected override integerLimitName(
+    bits: number,
+    unsigned: boolean,
+    limit: "MAX" | "MIN",
+  ) {
+    return (unsigned ? "uint" : "int") + bits + "." + limit;
+  }
+
   override generateExpression(node: AstNode, indent = 0): string {
-    if (
-      node instanceof ConstExpr && node.value === 0xffffffff &&
-      !node.integerFormat &&
-      !/^(?:float|double)$/.test(node.typeInfo?.name ?? "")
-    ) return "uint32.MAX";
     if (node instanceof MemberAccessExpr) {
       return `${
         renderCallCallee(node.object, (value) =>

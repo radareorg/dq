@@ -1,3 +1,4 @@
+import { integerLimit } from "./IntegerLimits.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 // src/codegen/CCodeGenerator.ts
 // -----------------------------------------------------------------------------
@@ -162,8 +163,19 @@ export class CCodeGenerator implements CodeGenerator {
     }
   }
 
+  protected integerLimitName(
+    bits: number,
+    unsigned: boolean,
+    limit: "MAX" | "MIN",
+  ): string {
+    const prefix = this.standardHeaders
+      ? (unsigned ? "UINT" : "INT")
+      : (unsigned ? "UT" : "ST");
+    return prefix + bits + "_" + limit;
+  }
+
   protected unsignedMax(bits: number): string {
-    return this.standardHeaders ? `UINT${bits}_MAX` : `UT${bits}_MAX`;
+    return this.integerLimitName(bits, true, "MAX");
   }
 
   generatePreamble(): string {
@@ -616,12 +628,11 @@ ${pad}}`;
             if (literal !== undefined) return literal;
           }
           if (bitwise) value = integerPredicate(value) ?? value;
-          return bitwise && value instanceof ConstExpr &&
-              !(original instanceof ConstExpr && original.integerFormat) &&
-              typeof value.value !== "string" &&
-              exactInteger(value.value) === 0xffffffffn
-            ? this.unsignedMax(32)
-            : this.generateExpression(value, indentLevel);
+          if (bitwise && original instanceof ConstExpr) {
+            if (integerLimit(original, 32, true)) return this.unsignedMax(32);
+            if (integerLimit(original, 64, true)) return this.unsignedMax(64);
+          }
+          return this.generateExpression(value, indentLevel);
         };
         const original = node as BinaryExpr;
         return `(${operand(n.left, original.left)} ${n.op} ${
@@ -887,13 +898,23 @@ ${pad}}`;
       return undefined;
     }
     const bits = shape?.scalar?.bits ?? Number(type?.size);
+    const hinted = formatHintedInteger(node.value, node.integerFormat);
+    if (hinted) return hinted;
     if (
-      !type?.isPointer && !shape?.pointerDepth &&
-      shape?.scalar?.category === "integer" && [8, 16, 32, 64].includes(bits) &&
-      integer === 0xffffffffn && bits <= 32 && expected !== undefined
-    ) return shape.scalar.unsigned ? this.unsignedMax(bits) : "-1";
-    return formatHintedInteger(node.value, node.integerFormat) ??
-      formatMemoryMappedInteger(node.value) ??
+      shape?.scalar?.category === "integer" && !shape.pointerDepth &&
+      !shape.arraySuffix && !type?.isPointer
+    ) {
+      const unsigned = !!shape.scalar.unsigned;
+      const limit = integerLimit(node, bits, unsigned);
+      if (limit) return this.integerLimitName(bits, unsigned, limit);
+      if (expected && integer === 0xffffffffn && bits <= 32) {
+        return unsigned ? this.unsignedMax(bits) : "-1";
+      }
+    }
+    if (
+      !shape?.pointerDepth && !type?.isPointer && integerLimit(node, 64, true)
+    ) return this.unsignedMax(64);
+    return formatMemoryMappedInteger(node.value) ??
       (this.recompile && integer > 0x7fffffffffffffffn &&
           integer <= 0xffffffffffffffffn
         ? `${integer}ULL`

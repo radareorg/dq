@@ -1,3 +1,4 @@
+import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import type { CodeGenerator } from "./codegen.ts";
@@ -420,6 +421,15 @@ export class GoCodeGenerator implements CodeGenerator {
           n.value === 0 &&
             (this.type(n)?.startsWith("[]") || this.type(n)?.startsWith("*"))
         ) return "nil";
+        if (
+          n.typeInfo && !this.types.has("math") && this.packageName !== "math"
+        ) {
+          const limit = namedIntegerLimit(n, this.sourceType(n.typeInfo), "go");
+          if (limit) {
+            this.imports.add("math");
+            return limit;
+          }
+        }
         return typeof n.value === "string"
           ? goStringLiteral(n.value)
           : n.typeInfo?.name === "bool"

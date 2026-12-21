@@ -1,3 +1,4 @@
+import { namedIntegerLimit } from "./IntegerLimits.ts";
 // C# backend for CLR/CIL and IL2CPP decompilation.
 
 import type { CodeGenerator } from "./codegen.ts";
@@ -659,6 +660,9 @@ export class CSharpCodeGenerator implements CodeGenerator {
     if (type === "bool" && (constant.value === 0 || constant.value === 1)) {
       return constant.value === 1 ? "true" : "false";
     }
+    const limit = !this.dartSnapshot &&
+      namedIntegerLimit(constant, type, "csharp");
+    if (limit) return limit;
     if (Number.isNaN(constant.value)) return "double.NaN";
     if (constant.value === Infinity) return "double.PositiveInfinity";
     if (constant.value === -Infinity) return "double.NegativeInfinity";

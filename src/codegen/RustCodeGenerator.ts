@@ -1,3 +1,4 @@
+import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { CodeGenerator } from "./codegen.ts";
 import { renderCallCallee } from "./codegen.ts";
 import { functionAttributeNotes } from "./FunctionAttributes.ts";
@@ -327,7 +328,8 @@ export class RustCodeGenerator implements CodeGenerator {
         if (n.typeInfo?.name === "bool" && [0, 1].includes(n.value as number)) {
           return String(n.value === 1);
         }
-        return String(n.value);
+        return namedIntegerLimit(n, rustSourceType(n.typeInfo), "rust") ??
+          String(n.value);
       }
       case AstKind.VarRef:
         return this.symbol((node as VarRefExpr).name);

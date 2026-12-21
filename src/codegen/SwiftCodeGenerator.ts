@@ -1,3 +1,4 @@
+import { namedIntegerLimit } from "./IntegerLimits.ts";
 import { unsignedHighProduct } from "../ast/Integer.ts";
 // src/codegen/SwiftCodeGenerator.ts
 // Swift backend: renders the high-level AST as Swift-flavored pseudocode.
@@ -614,7 +615,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
         if (typeof flt === "string") {
           return `${n.value} /* ${flt} */`;
         }
-        return `${n.value}`;
+        return namedIntegerLimit(n, swiftSourceType(n.typeInfo), "swift") ??
+          `${n.value}`;
       }
       case AstKind.EnumConst:
         return node.toString();

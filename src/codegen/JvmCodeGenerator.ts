@@ -1,3 +1,4 @@
+import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { TypeInput } from "../types/CTypeParser.ts";
 // Shared JVM rendering and register-local bookkeeping for Java and Kotlin.
 // Language-specific syntax and idiom recovery stay in the concrete generators.
@@ -514,6 +515,8 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     if (type === this.sourceType("C") && Number.isInteger(n.value)) {
       return this.charLiteral(Number(n.value));
     }
+    const limit = namedIntegerLimit(n, type, "jvm");
+    if (limit) return limit;
     if (type === this.sourceType("J") && Number.isInteger(n.value)) {
       return `${n.value}L`;
     }

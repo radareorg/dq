@@ -140,7 +140,7 @@ if (
   literal(0x400c000000000000n) !== "3.5" ||
   literal(0xc028800000000000n) !== "-12.25" ||
   literal(0x8000000000000000n) !== "-0.0" ||
-  literal(-1n, "UInt") !== "18446744073709551615" ||
+  literal(-1n, "UInt") !== "UInt.max" ||
   literal(0xffffffffffffffffn, "Int64") !== "-1" ||
   literal(0x7ff0000000000000n) || literal(0x7ff8000000000001n) ||
   literal(2 ** 60)

@@ -1,3 +1,4 @@
+import { GoCodeGenerator } from "../src/codegen/GoCodeGenerator.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { formatHintedInteger } from "../src/ir/IntegerFormat.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
@@ -150,4 +151,63 @@ for (const generator of [new CCodeGenerator(), new PythonCodeGenerator()]) {
   ) {
     throw Error("automatic hex formatting truncated a wide literal");
   }
+}
+
+import { TypeInfo } from "../src/ir/IR.ts";
+import { SwiftCodeGenerator } from "../src/codegen/SwiftCodeGenerator.ts";
+import { RustCodeGenerator } from "../src/codegen/RustCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { CSharpCodeGenerator } from "../src/codegen/CSharpCodeGenerator.ts";
+import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
+import { ValaCodeGenerator } from "../src/codegen/ValaCodeGenerator.ts";
+
+const max64 = new ConstExpr(
+  [0, 4],
+  0xffffffffffffffffn,
+  TypeInfo.integer(64, false),
+);
+const min32 = new ConstExpr([0, 4], -2147483648, TypeInfo.integer(32));
+for (
+  const [renderer, max, min] of [
+    [new CCodeGenerator(), "UT64_MAX", "ST32_MIN"],
+    [new CPlusPlusCodeGenerator(), "UT64_MAX", "ST32_MIN"],
+    [new ValaCodeGenerator(), "uint64.MAX", "int32.MIN"],
+    [new SwiftCodeGenerator(), "UInt64.max", "Int32.min"],
+    [new RustCodeGenerator(), "u64::MAX", "i32::MIN"],
+    [new CSharpCodeGenerator(), "ulong.MaxValue", "int.MinValue"],
+    [new JavaCodeGenerator(), undefined, "Integer.MIN_VALUE"],
+    [new KotlinCodeGenerator(), undefined, "Int.MIN_VALUE"],
+  ] as const
+) {
+  const high = renderer.generateExpression(max64, 0),
+    low = renderer.generateExpression(min32, 0);
+  if (max && high !== max || low !== min) {
+    throw Error(renderer.constructor.name + " " + high + " " + low);
+  }
+}
+const goLimits = new GoCodeGenerator();
+if (
+  goLimits.generateExpression(max64) !== "math.MaxUint64" ||
+  !goLimits.imports.has("math")
+) throw Error("missing Go limit import");
+const swiftLimits = new SwiftCodeGenerator();
+for (
+  const value of [
+    -1,
+    0,
+    0xffffffff,
+    0xffffffffffffffffn - 1n,
+    Number(0xffffffffffffffffn),
+  ]
+) {
+  const n = new ConstExpr([0, 4], value, max64.typeInfo);
+  if (swiftLimits.generateExpression(n) !== String(value)) {
+    throw Error("not a UInt64 bound: " + value);
+  }
+}
+const cLimits = new CCodeGenerator();
+max64.integerFormat = { bits: 64, base: 16 };
+if (cLimits.generateExpression(max64, 0) !== "0xffffffffffffffff") {
+  throw Error("lost explicit format");
 }
