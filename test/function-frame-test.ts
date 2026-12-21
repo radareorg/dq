@@ -1,5 +1,5 @@
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { markRestoredTailBranch } from "../src/semantics/Arm64Frame.ts";
+import { markArm64TailBranch } from "../src/semantics/Arm64Frame.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { ReturnNode } from "../src/ast/HighLevelAST.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
@@ -172,17 +172,63 @@ assert(
     "br",
   );
   block.instructions.push(restore, release, jump);
-  markRestoredTailBranch(block, arch);
+  markArm64TailBranch(block, arch);
   assert("restored frame roles identify a tail transfer", !!jump.tailCall);
   jump.tailCall = false;
   release.operands[0] = { toString: () => "top" };
-  markRestoredTailBranch(block, arch);
+  markArm64TailBranch(block, arch);
   assert("a displayed operand cannot prove a frame release", !jump.tailCall);
   release.operands[0] = new IRRegister("top", 32);
-  markRestoredTailBranch(block, arch);
+  markArm64TailBranch(block, arch);
   assert("a narrow stack write cannot prove a frame release", !jump.tailCall);
   release.operands[0] = top;
   jump.operands[0] = link;
-  markRestoredTailBranch(block, arch);
+  markArm64TailBranch(block, arch);
   assert("a restored link is not a tail target", !jump.tailCall);
+}
+
+{
+  const block = new IRFunction("shuffle", 4).createBlock(4);
+  const dst = new IRRegister("x0", 64);
+  const move = new IRInstruction(
+    4,
+    8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new RegisterExpression(dst),
+      new RegisterExpression(new IRRegister("x1", 64)),
+    ),
+    undefined,
+    "mov",
+  );
+  const jump = new IRInstruction(
+    8,
+    12,
+    IROpcode.Jmp,
+    [],
+    undefined,
+    undefined,
+    "b",
+  );
+  const check = () =>
+    markArm64TailBranch(
+      block,
+      ArchModel.fromRegisterProfile(),
+      (addr) => ({ addr, name: "callee" }),
+    );
+  block.instructions.push(move, jump);
+  jump.jump = 4;
+  check();
+  assert("local transfer stays a jump", !jump.tailCall);
+  jump.jump = 16;
+  move.unlifted = ["unknown"];
+  check();
+  assert("partial shuffle cannot prove forwarding", !jump.tailCall);
+  move.unlifted = undefined;
+  check();
+  assert(
+    "resolved external shuffle becomes a tail call",
+    !!jump.tailCall && jump.callTargetAddr === 16,
+  );
 }

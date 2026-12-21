@@ -9,7 +9,7 @@ import {
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
-import { markRestoredTailBranch } from "../semantics/Arm64Frame.ts";
+import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
@@ -1165,30 +1165,13 @@ export class IRBuilder {
         const { instructions } = block;
         if (arm64) {
           recoverArm64Remainders(instructions);
-          markRestoredTailBranch(block, this.arch);
-          // A stripped comparator adapter can permute arguments in registers
-          // and transfer to a separate entry without touching the stack.
-          const last = instructions.at(-1);
-          if (
-            fn.basicBlocks.size === 1 && instructions.length > 1 &&
-            last?.opcode === IROpcode.Jmp && last.mnemonic === "b" &&
-            !last.tailCall && last.jump !== undefined &&
-            !instructions.some((i) => i.addr === last.jump) &&
-            instructions.slice(0, -1).every((i) =>
-              i.mnemonic === "mov" && i.expr instanceof AssignExpression &&
-              i.expr.dst instanceof RegisterExpression &&
-              i.expr.src instanceof RegisterExpression &&
-              /^x(?:[0-9]|1[0-7])$/.test(i.expr.dst.register.name) &&
-              /^x(?:[0-9]|1[0-7])$/.test(i.expr.src.register.name)
-            )
-          ) {
-            const target = this.r2.getFunctionAt?.(last.jump);
-            if (target?.addr === last.jump && target.name) {
-              last.tailCall = true;
-              last.callTarget = target.name;
-              last.callTargetAddr = target.addr;
-            }
-          }
+          markArm64TailBranch(
+            block,
+            this.arch,
+            fn.basicBlocks.size === 1
+              ? (addr) => this.r2.getFunctionAt?.(addr)
+              : undefined,
+          );
         }
         if (x86) recoverX86Remainders(instructions, this.arch);
       }

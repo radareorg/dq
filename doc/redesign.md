@@ -4055,3 +4055,11 @@ a speedup or runtime equivalence.
 Production TypeScript shrank by 117 lines (356 added, 473 removed).
 Regression tests grew by 160 lines. Anonymous data without exact
 metadata retains its generated name.
+
+### P0 · Centralize AArch64 tail transfers
+
+Arm64Frame owns the common exit checks for restored-frame branches
+and direct register shuffles. Require a separate exact callee entry,
+full-width copies and no extra effects in each move. Local edges and
+incomplete moves stay jumps. On the synthetic wrapper, radius2 proved
+the swap into target 0x14 and refuted a duplicated second argument.
