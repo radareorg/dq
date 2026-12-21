@@ -5106,3 +5106,10 @@ Smi recovery. A weak ARM64 parameter becomes int? when both paths prove
 the payload type. A null test by itself supports Object?. Use shared AST
 reads and writes in the boxing pass. AOT testing checks null, small
 integers and values outside the Smi range.
+
+### Export · Avoid promoting our own signatures
+
+Record typed exports in the active binary context. Mark matching host
+names, signatures and local types as inferred after cache refresh. Preserve
+independent source prototypes. A changed value no longer matches. No
+durable lock or origin is assumed across sessions.

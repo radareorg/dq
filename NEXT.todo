@@ -19,19 +19,19 @@ radare2 facts -> checked CFG -> machine IR -> indexed facts/effects/types
       cross-block use. Keep the current exact block-local pass as the baseline
       for any experiment (see doc/astrfc.md and doc/value-trial.md).
 
-### P0.3 Make r2 export opt-in
+### P0.3 Preserve export provenance across sessions
 
-- [ ] Track the source, confidence, and lock state of every exported name,
-      signature, and type so inferred data cannot later look authoritative.
+- [ ] Persist inferred metadata provenance across project reloads when the host
+      exposes a durable origin and lock state. Same-session typed exports
+      already track matching writes.
 
 ### P0.4 Model calls and memory writes as real effects
 
 - [ ] Extend the calling-convention description with argument and result
       storage, preserved and clobbered ranges, stack change, and memory behavior
       (`none`, `read`, `write`, or `unknown`).
-- [ ] Apply conservative call clobbers to reaching definitions now; do not let
-      caller-saved registers or outgoing stack arguments survive a call without
-      proof.
+- [ ] Recover private spills across unknown calls only with a non-escape
+      proof. Current reaching definitions invalidate all such memory.
 - [ ] Treat calls, stores, volatile accesses, and unknown instructions as
       ordered effects that participate in dataflow and alias invalidation.
 - [ ] Attach recovered inputs and results to each call operation, including

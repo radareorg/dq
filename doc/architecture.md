@@ -209,5 +209,5 @@ for `objc`, `kt` for `kotlin`, `js` for `javascript` and `cs` for `csharp`.
 
 For example, `pdqe.lang=json` followed by `pdqj main` puts the AST document
 inside the envelope's `code` string. Use `pdq main` to read that document
-directly. Metadata export is independent of printing. It defaults to enabled for
+directly. Metadata export is independent of printing. It defaults to disabled for
 ordinary commands. Scripts opt in with `pdq.exportMetadata = true`.

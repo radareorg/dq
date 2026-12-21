@@ -350,6 +350,22 @@ function sameCType(left: unknown, right: string): boolean {
   return typeof left === "string" && normalize(left) === normalize(right);
 }
 
+function matchesExport(
+  current: AnalyzedSignature | null | undefined,
+  signature: ExportedFunctionSignature,
+) {
+  return current?.name === signature.name &&
+    sameCType(current.ret, signature.ret) &&
+    Array.isArray(current.args) &&
+    current.args.length === signature.args.length &&
+    current.args.every((arg, index: number) =>
+      arg?.name === signature.args[index].name &&
+      (isVariadicParameter(arg) &&
+          isVariadicParameter(signature.args[index]) ||
+        sameCType(arg?.type, signature.args[index].type))
+    );
+}
+
 // JNI and IL2CPP scalar signatures share AAPCS64's independent banks.
 // The caller must stop assigning slots at an unknown aggregate.
 function managedRegisters(regs: string[], jni = false) {
@@ -479,8 +495,17 @@ export class Radare2Client implements Radare2Interface {
     return list.map((f) => this.functionInfo(f));
   }
 
+  private receipt(addr: number) {
+    const records = this.cache.binary.exported;
+    if (!records.has(addr)) records.set(addr, {});
+    return records.get(addr)!;
+  }
+
   private functionInfo(f: AnalyzedFunctionInfo): FunctionInfo {
     return {
+      ...(this.cache.binary.exported.get(f.addr)?.name === f.name
+        ? { reflowInferredName: true }
+        : {}),
       name: f.name,
       addr: f.addr,
       size: f.size,
@@ -793,6 +818,7 @@ export class Radare2Client implements Radare2Interface {
     const changed = current?.addr === addr && /^[A-Za-z_]\w*$/.test(name)
       ? [current.name, name]
       : undefined;
+    this.receipt(addr).name = name;
     this.updateMetadata(`afn ${name} 0x${addr.toString(16)}`, changed);
     if (changed) this.notePrototypeOwner(addr, this.getFunctionAt(addr));
     return name;
@@ -803,18 +829,7 @@ export class Radare2Client implements Radare2Interface {
     signature: ExportedFunctionSignature,
   ): void {
     const current = this.rawFunctionSignature(addr);
-    if (
-      current?.name === signature.name &&
-      sameCType(current.ret, signature.ret) &&
-      Array.isArray(current.args) &&
-      current.args.length === signature.args.length &&
-      current.args.every((arg: any, index: number) =>
-        arg?.name === signature.args[index].name &&
-        (isVariadicParameter(arg) &&
-            isVariadicParameter(signature.args[index]) ||
-          sameCType(arg?.type, signature.args[index].type))
-      )
-    ) return;
+    if (matchesExport(current, signature)) return;
     const original = this.getFunctionAt(addr);
     // Exported signatures use simple C types. More general declarations can
     // contain additional definitions, so they require a fresh index.
@@ -832,6 +847,10 @@ export class Radare2Client implements Radare2Interface {
     ).join(
       ", ",
     );
+    this.receipt(addr).signature = {
+      ...signature,
+      args: signature.args.map((a) => ({ ...a })),
+    };
     this.updateMetadata(
       `afs ${signature.ret} ${signature.name}(${args}) @ 0x${
         addr.toString(16)
@@ -877,6 +896,7 @@ export class Radare2Client implements Radare2Interface {
         /^[\w *]+$/.test(type)
       ? [owner.name]
       : undefined;
+    (this.receipt(addr).locals ??= new Map()).set(name, type);
     this.updateMetadata(
       `afvt ${name} ${type} @ 0x${addr.toString(16)}`,
       changed,
@@ -1884,6 +1904,14 @@ export class Radare2Client implements Radare2Interface {
       addr,
     );
     if (!source) {
+      const written = this.cache.binary.exported.get(addr)?.signature;
+      if (written && signature && matchesExport(signature, written)) {
+        return {
+          ...signature,
+          reflowExactSignature: false,
+          reflowInferredSignature: true,
+        };
+      }
       // afsj leaves ret null for analysis guesses. A stored typed prototype
       // supplies its full arity; flat ESIL input scans must not extend it.
       return typeof signature?.ret === "string" &&
@@ -3593,8 +3621,17 @@ export class Radare2Client implements Radare2Interface {
       : [v?.reg, v?.sp, v?.bp].flatMap((items) =>
         Array.isArray(items) ? items : []
       );
-    cache.set(addr, vars);
-    return vars;
+    const locals = this.cache.binary.exported.get(addr)?.locals;
+    const result = locals
+      ? vars.map((v: FunctionVariableInfo) => {
+        const type = locals.get(v?.name);
+        return type && sameCType(v?.type, type)
+          ? { ...v, reflowInferredType: true }
+          : v;
+      })
+      : vars;
+    cache.set(addr, result);
+    return result;
   }
 
   /** Parsed type sizes shared by all consumers of this freshness interval. */

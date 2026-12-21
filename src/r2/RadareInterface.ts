@@ -22,6 +22,7 @@ export interface ObjectiveCMethod {
  * Information about a function as returned by `aflj`.
  */
 export interface FunctionInfo {
+  reflowInferredName?: boolean;
   /** Function name (e.g. "sym.main") */
   name: string;
   /** Function start address */
@@ -250,6 +251,7 @@ export interface VariableAccess {
 }
 
 export interface FunctionVariableInfo {
+  reflowInferredType?: boolean;
   name: string;
   type?: string;
   kind?: string;

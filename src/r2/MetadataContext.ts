@@ -16,6 +16,7 @@ import type {
   AnalyzedSignature,
   EsilFunctionAccess,
   ExceptionHandlerInfo,
+  ExportedFunctionSignature,
   FlagInfo,
   FunctionVariableInfo,
   GlobalVariableInfo,
@@ -33,6 +34,15 @@ import type { ArchModel } from "../arch/ArchUtils.ts";
 
 /** Loader/profile tables unaffected by typed name, prototype, variable or comment edits. */
 class BinaryMetadataCache {
+  // Compare against a fresh host read before using these write receipts.
+  exported = new Map<
+    number,
+    {
+      name?: string;
+      signature?: ExportedFunctionSignature;
+      locals?: Map<string, string>;
+    }
+  >();
   json = new Map<string, any>();
   dartMetadataAvailable?: boolean;
   registerRows?: RegisterRows | null;
@@ -72,6 +82,7 @@ function loaderTables(from: BinaryMetadataCache): BinaryMetadataCache {
   for (const cmd of LOADER_JSON) {
     if (from.json.has(cmd)) kept.json.set(cmd, from.json.get(cmd));
   }
+  kept.exported = from.exported;
   kept.mangledMap = from.mangledMap;
   kept.symbolNames = from.symbolNames;
   kept.symbols = from.symbols;

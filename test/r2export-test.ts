@@ -285,6 +285,13 @@ assert(
     peer.getMangledName(0x1000) === "_$sOriginal" &&
     hostCommands.filter((command) => command === "isj").length === 1,
 );
+assert(
+  "host echo keeps export provenance",
+  peer.getFunctionSignature(0x1000)?.reflowInferredSignature === true &&
+    !peer.getFunctionSignature(0x1000)?.reflowExactSignature &&
+    peer.getFunctionAt(0x1000)?.reflowInferredName === true &&
+    peer.getFunctionVars(0x1000)[0].reflowInferredType === true,
+);
 const written = writes().length;
 new R2Exporter(peer).exportFunction(exported);
 assert(
@@ -363,5 +370,20 @@ peer.setComment(0x1000, "next line");
 assert(
   "unchanged comments and existing substrings follow CCu no-op semantics",
   writes().length === commentWrites,
+);
+context.beginInvocation();
+assert(
+  "same binary retains write receipts",
+  peer.getFunctionSignature(0x1000)?.reflowInferredSignature === true,
+);
+state.name = "user_name";
+state.variableType = "char *";
+state.signature.ret = "double";
+context.beginInvocation();
+assert(
+  "user edits supersede inferred facts",
+  !peer.getFunctionAt(0x1000)?.reflowInferredName &&
+    !peer.getFunctionSignature(0x1000)?.reflowInferredSignature &&
+    !peer.getFunctionVars(0x1000)[0].reflowInferredType,
 );
 console.log("r2export: all assertions passed");

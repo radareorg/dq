@@ -56,6 +56,12 @@ Only `force` (legacy `true`) requests these metadata replacements.
 `export.analysis=true` adds gap filling to forced export.
 Scripts opt into metadata export separately.
 
+While the same binary remains loaded, the typed client remembers the names,
+signatures and local types it wrote. A fresh matching host value is marked
+as inferred. A matching exported prototype alone cannot establish exact
+arity. Independent source metadata still takes precedence. These records
+are local to the metadata context and do not persist across restarts.
+
 | Input | Commands | Evidence for live export |
 | --- | --- | --- |
 | Globals and type links | `avg`, `tl` | An anonymous typed object or consistent fixed-width access to writable data. Use a matching symbol or a generated name such as `global_1000`. |
