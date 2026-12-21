@@ -68,7 +68,7 @@ import {
   formatCall,
   FormatSlot,
 } from "../semantics/Printf.ts";
-import { isComparisonOperator } from "../ast/Condition.ts";
+import { integerPredicate, isComparisonOperator } from "../ast/Condition.ts";
 import type { StructLayouts } from "../types/StructLayout.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
@@ -615,6 +615,7 @@ ${pad}}`;
             const literal = value.doubleLiteral;
             if (literal !== undefined) return literal;
           }
+          if (bitwise) value = integerPredicate(value) ?? value;
           return bitwise && value instanceof ConstExpr &&
               !(original instanceof ConstExpr && original.integerFormat) &&
               typeof value.value !== "string" &&
@@ -753,19 +754,14 @@ ${pad}}`;
     type: TypeInfo | undefined,
     indent: number,
   ): string {
-    if (
-      node instanceof ConditionalExpr && node.condition instanceof BinaryExpr &&
-      (isComparisonOperator(node.condition.op) || node.condition.op === "&&" ||
-        node.condition.op === "||") &&
-      node.whenTrue instanceof ConstExpr && node.whenTrue.value === 1 &&
-      node.whenFalse instanceof ConstExpr && node.whenFalse.value === 0
-    ) {
+    const predicate = integerPredicate(node);
+    if (predicate) {
       const target = typeShape(type);
       if (
         target?.pointerDepth === 0 &&
         (target.scalar?.category === "integer" ||
           target.scalar?.category === "boolean")
-      ) node = node.condition;
+      ) node = predicate;
     }
     return this.generateValue(node, type, indent);
   }

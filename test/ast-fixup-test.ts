@@ -1299,7 +1299,7 @@ assert(
     ),
   );
   const stmts: any[] = [decl, update];
-  new AstFixup().foldConstantSelfUpdates(stmts);
+  new AstFixup().foldClosedRegisterUses(stmts);
   assert("self-update collapses to one decl", stmts.length === 1);
   const init = (stmts[0] as VariableDeclNode).initializer as BinaryExpr;
   assert(
@@ -1320,7 +1320,7 @@ assert(
     new VarRefExpr(r, "argc"),
   );
   const stmts2: any[] = [decl2, plain];
-  new AstFixup().foldConstantSelfUpdates(stmts2);
+  new AstFixup().foldClosedRegisterUses(stmts2);
   assert("non-self-update is not folded", stmts2.length === 2);
 }
 
@@ -1563,11 +1563,58 @@ assert(
       store,
       new AssignmentNode(r, t(), new ConstExpr(r, 2)),
     ];
-    new AstFixup().foldConstantSelfUpdates(list, arch);
+    new AstFixup().foldClosedRegisterUses(list, arch);
     assert(
       "a closed constant lifetime respects labels " + join,
       list.length === (join ? 4 : 2) &&
         store.value.toString() === (join ? "t0" : "1"),
     );
+  }
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: ["t0", "t1"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+  });
+  const r: [number, number] = [4, 8];
+  const t = () => new VarRefExpr(r, "t0");
+  const address = new UnaryExpr(
+    r,
+    UnaryOperator.AddressOf,
+    new VarRefExpr(r, "compare"),
+  );
+  address.address = { bits: 64, unit: "bytes", absolute: 4096 };
+  const predicate = new ConditionalExpr(
+    r,
+    new BinaryExpr(r, BinaryOperator.Ne, t(), new ConstExpr(r, 0)),
+    new ConstExpr(r, 1),
+    new ConstExpr(r, 0),
+  );
+  for (const value of [address, predicate]) {
+    for (const closed of [false, true]) {
+      const use = new AssignmentNode(
+        r,
+        new VarRefExpr(r, "t1"),
+        value === address
+          ? t()
+          : new BinaryExpr(r, BinaryOperator.Or, t(), new VarRefExpr(r, "t1")),
+      );
+      const list = [
+        new AssignmentNode(r, t(), value),
+        use,
+        ...closed ? [new AssignmentNode(r, t(), new ConstExpr(r, 2))] : [],
+      ];
+      new AstFixup().foldClosedRegisterUses(list, arch);
+      assert(
+        "only forward a closed temporary " + value.toString() + closed,
+        (list[0] === use) === closed,
+      );
+    }
   }
 }

@@ -4213,3 +4213,11 @@ Replace the short comparison and cset windows with the shared local
 traversal. Require intervening instructions to preserve flags. Stop
 replaying a materialized comparison across writes. A 12-NOP gap
 preserves the comparison and a call cuts it off.
+
+### P2 · Forward single-use comparator addresses and predicates
+
+Reuse the closed register lifetime walk to forward an adjacent
+same-width address copy or pure Boolean mask input. Keep labels,
+aliases, open lifetimes and immutable declarations as barriers. C
+and C++ use the same zero-or-one check for bitwise operands and
+integer stores. Four comparator copies disappear from ls.

@@ -1,4 +1,11 @@
-import { AstNode, BinaryExpr, ExprNode, UnaryExpr } from "./HighLevelAST.ts";
+import {
+  AstNode,
+  BinaryExpr,
+  ConditionalExpr,
+  ConstExpr,
+  ExprNode,
+  UnaryExpr,
+} from "./HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 const INVERSE: Partial<Record<BinaryOperator, BinaryOperator>> = {
@@ -27,6 +34,19 @@ export function invertComparisonOperator(
 /** `==`, `!=`, `<`, `<=`, `>`, `>=` and the strict JavaScript equalities. */
 export function isComparisonOperator(operator: BinaryOperator): boolean {
   return INVERSE[operator] !== undefined;
+}
+
+/** Integer materialization of a truth-valued comparison. */
+export function integerPredicate(
+  value: AstNode | undefined,
+): BinaryExpr | undefined {
+  if (
+    value instanceof ConditionalExpr && value.condition instanceof BinaryExpr &&
+    (isComparisonOperator(value.condition.op) || value.condition.op === "&&" ||
+      value.condition.op === "||") &&
+    value.whenTrue instanceof ConstExpr && value.whenTrue.value === 1 &&
+    value.whenFalse instanceof ConstExpr && value.whenFalse.value === 0
+  ) return value.condition;
 }
 
 /** Comparisons plus `&&`, `||` and `instanceof`: every truth-valued operator. */

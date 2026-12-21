@@ -1,3 +1,4 @@
+import { integerPredicate } from "../ast/Condition.ts";
 import {
   constantByteAddress,
   interiorAddress,
@@ -49,6 +50,7 @@ import {
   storeAddressExpression,
   variableNames,
   variableReadNames,
+  variableReads,
   variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
@@ -935,9 +937,9 @@ export class AstFixup {
     }, "post");
   }
 
-  /** Fold a literal only when the next write closes its live range.
+  /** Fold a register value only when the next write closes its live range.
    * Keep declarations at their original scope and never cross a label. */
-  foldConstantSelfUpdates(stmts: AstNode[], arch?: ArchModel): void {
+  foldClosedRegisterUses(stmts: AstNode[], arch?: ArchModel): void {
     forEachStatementList(stmts, (list) => {
       const uses = new Map<string, AssignmentNode[]>();
       const invalidateAliases = (name: string) => {
@@ -949,9 +951,44 @@ export class AstFixup {
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         const write = variableWrite(stmt);
+        const readers = write && uses.get(write.name);
+        if (
+          arch && write && readers?.length === 1 &&
+          readers[0] === list[i + 1] && arch.isRegister(write.name)
+        ) {
+          const { name, value } = write;
+          const use = readers[0];
+          const target = variableWrite(use)?.name;
+          // Keep the address width and the conditional's integer result.
+          const address = value instanceof UnaryExpr && value.op === "&" &&
+            value.operand instanceof VarRefExpr &&
+            value.address?.absolute !== undefined &&
+            value.address.bits === arch.registerBitWidth(name) && target &&
+            arch.isRegister(target) &&
+            arch.registerBitWidth(target) === value.address.bits &&
+            use.value instanceof VarRefExpr;
+          const predicate = value instanceof ConditionalExpr &&
+            integerPredicate(value) &&
+            use.value instanceof BinaryExpr &&
+            ["|", "&", "^"].includes(use.value.op) &&
+            [use.value.left, use.value.right].some((v) =>
+              v instanceof VarRefExpr && v.name === name
+            ) &&
+            !containsObservableEffect(value, () => false, true);
+          if (
+            (address || predicate) && target &&
+            variableReads(use.value, name).length === 1 &&
+            !(stmt instanceof VariableDeclNode && stmt.immutable)
+          ) {
+            replaceVariableReads(use, name, () => value);
+            if (stmt instanceof VariableDeclNode) stmt.initializer = undefined;
+            else list.splice(i, 1);
+            uses.clear();
+            continue;
+          }
+        }
         if (write && write.value instanceof ConstExpr) {
           const { name, value } = write;
-          const readers = uses.get(name);
           const decl = stmt instanceof VariableDeclNode;
           if (
             readers?.length &&
@@ -1387,7 +1424,7 @@ export class AstFixup {
     }
     this.ensureRegisterDeclarations(stmts, declared, arch);
     this.mergeDeclarationsWithFirstAssignment(stmts);
-    this.foldConstantSelfUpdates(
+    this.foldClosedRegisterUses(
       stmts,
       options.observableRegisters || fn.hasCustomFrame ? undefined : arch,
     );
