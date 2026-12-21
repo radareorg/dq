@@ -17,6 +17,7 @@ interface Frame {
 export interface CallChecks {
   visits: Map<number, Snapshot[]>;
   badLinks: string[];
+  tail?: { target: number; mismatches: string[] };
 }
 interface State {
   frames: Frame[];
@@ -124,6 +125,9 @@ export function execute(
           seen = new Set(frame.seen);
           continue;
         }
+        if (calls?.tail) {
+          throw Error("expected a direct tail branch, found RET" + where);
+        }
         exits.push(state);
         return;
       }
@@ -158,7 +162,18 @@ export function execute(
         continue;
       }
       if (matches(0xfc000000, 0x14000000)) { // B imm26
-        pc += ((word << 6) >> 6) * 4;
+        const destination = pc + ((word << 6) >> 6) * 4;
+        if (calls?.tail && !code.has(destination)) {
+          if (!isAddress(destination)) {
+            throw Error("invalid tail destination" + where);
+          }
+          if (destination !== calls.tail.target) {
+            calls.tail.mismatches.push(state.guard);
+          }
+          exits.push(state);
+          return;
+        }
+        pc = destination;
         continue;
       }
       if (matches(0x7e000000, 0x34000000) || matches(0xff000010, 0x54000000)) {

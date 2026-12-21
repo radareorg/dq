@@ -53,8 +53,8 @@ pdqvs examples/contracts/wrap.smt2
 | --- | --- |
 | `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
 | `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
-| `pdqvi` | Infer and verify a reusable return contract for an arithmetic leaf. |
-| `pdqvd` | Compare the decompiled AArch64 integer return expression against the instruction bytes. |
+| `pdqvi` | Infer and verify an arithmetic return or AArch64 tail transfer. |
+| `pdqvd` | Check a decompiled AArch64 integer return or direct tail call against the bytes. |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
 The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
@@ -73,6 +73,51 @@ Run `make test-contract-plugins` to exercise the JavaScript plugin.
 After `make cfabric`, include the full CFabric plugin on macOS with
 `make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
 Use the corresponding `.so` path on Linux.
+
+## Verify comparator wrappers in /bin/ls
+
+Does a reverse comparator swap its inputs and still call the intended
+comparator? On the tested macOS arm64 build, run this from the repository
+root with the plugin installed. Addresses vary by build. On another build,
+use `afl` and `pdf` to find a short wrapper ending in a direct `b` to
+another analyzed function and adjust the target in the example contract.
+
+```sh
+r2 -q -c 'aaa;s 0x1000008dc;pdq;pdqvi;pdqvd' /bin/ls
+```
+
+The wrapper saves X0 in X8, swaps X0 and X1, then branches without a RET.
+`pdq` shows `return func_100000878(arg2, arg1);`. The next two commands
+infer a reusable contract and check the decompiler's expression respectively.
+
+```text
+{"arch":"aarch64","bits":64,"tail":{"target":"0x100000878","args":["x1","x0"]}}
+PROVED decompiled 64-bit AST tail 0x100000878 (x0 = in.x1, x1 = in.x0, SP and LR unchanged)
+```
+
+Replay [the saved contract](../examples/contracts/ls-swap.json) against two
+wrappers in the same session. The first proves it. The second refutes it
+because it swaps the arguments but jumps to `0x100000804`. Even two zero
+inputs demonstrate the wrong destination.
+
+```sh
+r2 -q -c 'aaa;pdqv examples/contracts/ls-swap.json @ 0x1000008dc;pdqv examples/contracts/ls-swap.json @ 0x100000868' /bin/ls
+```
+
+For a pair with the same destination, compare the pointers passed to
+`strcoll`. Both wrappers add 104 bytes to each pointer. Only the second
+reverses the order.
+
+```sh
+r2 -q -c 'aaa;pdqvd @ 0x100000700;pdqvd @ 0x10000070c' /bin/ls
+```
+
+A 64-bit AArch64 `tail` contract checks the target of a direct B leaving
+the modeled instruction map, unchanged SP and LR, and one to eight outgoing
+registers starting at X0. Each `args` expression uses entry values. Inference
+lists consecutive written argument registers starting at X0. The proof
+stops at the branch and makes no claim about the callee's result or other
+arguments. Omit `returns`, `calls` and `independent` for this check.
 
 ## Addresses, @ and at
 
@@ -262,8 +307,9 @@ The checker reads `agfj` instruction bytes, validates them with r2dq's address
 and integer helpers and derives successor addresses from the encodings.
 It assumes radare2 supplied the intended bytes and mapping. It uses a dedicated
 instruction model so heuristic decompiler rewrites cannot remove a path.
-Each feasible path must reach a modeled return. The observation point is
-immediately before RET. Faults, interrupts, mapped-address validity and
+Each feasible path must reach a modeled return or, for a `tail` contract,
+a direct branch out of the function. The checker observes registers at
+that exit. Faults, interrupts, mapped-address validity and
 runtime code changes are outside the model.
 
 Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,

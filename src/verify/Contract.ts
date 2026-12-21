@@ -7,6 +7,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  tail?: { target: string | number; args: string[] };
   calls?: {
     address: string | number;
     requires?: string[];
@@ -68,6 +69,7 @@ export function queries(
         "abi",
         "loops",
         "calls",
+        "tail",
       ].includes(k)
     )
   ) throw Error("invalid contract");
@@ -85,6 +87,21 @@ export function queries(
   ) => parseExpression(target, text, bits, initial, current);
   const program = new Map(code);
   const callChecks: CallChecks = { visits: new Map(), badLinks: [] };
+  if (c.tail !== undefined) {
+    const { target: address, args } = c.tail;
+    if (
+      target.arch !== "aarch64" || bits !== 64 || calls.length ||
+      independent.length || c.returns !== undefined ||
+      Object.keys(c.tail).length !== 2 ||
+      !(typeof address === "number" ||
+        (typeof address === "string" &&
+          /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(address))) ||
+      !Number.isSafeInteger(Number(address)) || Number(address) < 0 ||
+      Number(address) % 4 ||
+      !Array.isArray(args) || !args.length || args.length > 8
+    ) throw Error("invalid tail transfer contract");
+    callChecks.tail = { target: Number(address), mismatches: [] };
+  }
   if (calls.length && (independent.length || calls.length > 16)) {
     throw Error("expected at most 16 callees in a single-run check");
   }
@@ -127,7 +144,7 @@ export function queries(
   }
   if (
     !expects.length && c.returns === undefined && !independent.length &&
-    !at.length && !calls.length && c.abi === undefined
+    !at.length && !calls.length && c.abi === undefined && !c.tail
   ) {
     throw Error("no obligations");
   }
@@ -305,6 +322,21 @@ export function queries(
   }
   function obligation(label: string, predicate: string) {
     result.push(query(label, [...defs, `(assert (not ${predicate}))`]));
+  }
+  if (c.tail && callChecks.tail) {
+    const { target: destination, mismatches } = callChecks.tail;
+    const checks = c.tail.args.map((arg, i) =>
+      `(= ${output[i]} ${expression(arg, 64, inputs)})`
+    );
+    checks.push(`(= ${output[30]} x30)`, `(= ${output[31]} sp)`);
+    if (mismatches.length) checks.push(`(not ${disjoin(mismatches)})`);
+    const args = c.tail.args.map((arg, i) =>
+      `x${i} = ${arg.replace(/(?:in\.)?\b(x\d+|sp|m\d+)\b/g, "in.$1")}`
+    ).join(", ");
+    obligation(
+      `tail 0x${destination.toString(16)} (${args}, SP and LR unchanged)`,
+      checks.reduce((a, b) => `(and ${a} ${b})`),
+    );
   }
   if (c.abi) {
     const preserved = inputs.slice(19, 32).map((name, i) =>

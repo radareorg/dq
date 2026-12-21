@@ -5,7 +5,12 @@ const inc = "examples/contracts/increment.json";
 for (
   const host of [["-i", bundle], ...(library ? [["-c", "L " + library]] : [])]
 ) {
-  const run = (command: string, bytes = "00040011c0035fd6", arch = "arm") => {
+  const run = (
+    command: string,
+    bytes = "00040011c0035fd6",
+    arch = "arm",
+    analysis = "af",
+  ) => {
     const result = new Deno.Command(r2, {
       args: [
         "-NN",
@@ -16,7 +21,7 @@ for (
         "64",
         ...host,
         "-c",
-        "af",
+        analysis,
         "-c",
         command,
         "hex://" + bytes,
@@ -37,6 +42,28 @@ for (
   const changed = run("ahe 2,w0,+,w0,=,w0,x0,=;pdqvd");
   if (!changed.includes("REFUTED decompiled 32-bit AST returns (w0 + 2)")) {
     throw Error(changed);
+  }
+  // Analyze the separate destination first so af keeps the wrapper boundary.
+  const adapter = (command: string) =>
+    run(
+      command,
+      "e80300aae00301aae10308aa020000141f2003d50000018bc0035fd6",
+      "arm",
+      "af sym.func.14 @ 20;af",
+    );
+  const swap = JSON.parse(adapter("pdqvi"));
+  if (swap.tail?.target !== "0x14" || swap.tail.args.join(",") !== "x1,x0") {
+    throw Error("wrong inferred argument permutation");
+  }
+  const transfer = adapter("pdqvd");
+  if (
+    !transfer.includes(
+      "PROVED decompiled 64-bit AST tail 0x14 (x0 = in.x1, x1 = in.x0",
+    )
+  ) throw Error(transfer);
+  const duplicate = adapter("ahe x0,x1,= @ 8;pdqvd");
+  if (!duplicate.includes("REFUTED decompiled 64-bit AST tail")) {
+    throw Error(duplicate);
   }
   const frame = run(
     "af @ 0x14;pdqv examples/contracts/frame.json",

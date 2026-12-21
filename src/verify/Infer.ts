@@ -18,6 +18,10 @@ export function renderInteger(
     expr instanceof BinaryOpExpression && operations.has(expr.op) &&
     !expr.floating
   ) {
+    if (
+      expr.op === "|" && expr.left instanceof ConstantExpression &&
+      expr.left.constant.value === 0
+    ) return renderInteger(expr.right, resolve);
     const text = `(${renderInteger(expr.left, resolve)} ${expr.op} ${
       renderInteger(expr.right, resolve)
     })`;
@@ -46,6 +50,26 @@ export function infer(
       );
       if (!returns || !bits) throw Error("no explicit integer return value");
       return { arch: target.arch, bits, returns };
+    }
+    if (target.arch === "aarch64" && bits === 64 && (word >>> 26) === 5) {
+      const destination = pc + ((word << 6) >> 6) * 4;
+      if (!code.has(destination)) {
+        // Describe the outgoing argument registers written by this wrapper.
+        // Do not guess the callee's return value or total parameter count.
+        const args: string[] = [];
+        for (let n = 0; n < 8; n++) {
+          const value = values.get("x" + n);
+          if (!value) break;
+          args.push(value);
+        }
+        if (args.length) {
+          return {
+            arch: target.arch,
+            bits,
+            tail: { target: "0x" + destination.toString(16), args },
+          };
+        }
+      }
     }
     if (word === target.nop) continue;
     const write = target.arithmetic(word);

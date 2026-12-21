@@ -11,8 +11,8 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
-  "pdqvd                Check the decompiled AArch64 integer return AST",
-  "pdqvi                Infer and check an integer return contract",
+  "pdqvd                Check the decompiled AArch64 return or tail arguments",
+  "pdqvi                Infer and check a return or tail transfer contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
 

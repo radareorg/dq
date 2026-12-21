@@ -491,3 +491,42 @@ await check(
   2,
   "unsupported architecture",
 );
+const swap = "hex://e80300aae00301aae10308aa02000014";
+const tail = { target: "0x14", args: ["x1", "x0"] };
+await check("tail inference", swap, "--infer aarch64", 0, '"args":["x1","x0"]');
+await check("tail replay", swap, { bits: 64, tail }, 0, "PROVED tail 0x14");
+await check(
+  "tail wrong destination",
+  swap,
+  { bits: 64, tail: { ...tail, target: 24 } },
+  1,
+  "REFUTED tail",
+);
+await check(
+  "tail wrong order",
+  swap,
+  { bits: 64, tail: { ...tail, args: ["x0", "x1"] } },
+  1,
+  "REFUTED tail",
+);
+await check(
+  "tail cannot claim result",
+  swap,
+  { bits: 64, tail, returns: "x1" },
+  2,
+  "invalid tail",
+);
+await check(
+  "tail rejects ordinary return",
+  ret,
+  { bits: 64, tail },
+  2,
+  "expected a direct tail branch",
+);
+await check(
+  "tail changed link",
+  "hex://fe0300aa04000014",
+  { bits: 64, tail: { ...tail, args: ["x0"] } },
+  1,
+  "REFUTED tail",
+);

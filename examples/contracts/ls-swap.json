@@ -1,0 +1,5 @@
+{
+  "arch": "aarch64",
+  "bits": 64,
+  "tail": { "target": "0x100000878", "args": ["x1", "x0"] }
+}

@@ -1,6 +1,7 @@
 import {
   type AstNode,
   BinaryExpr,
+  CallExpr,
   CastExpr,
   ConstExpr,
   type FunctionNode,
@@ -15,19 +16,26 @@ import { operations } from "./IntegerIR.ts";
 // A right shift, division or narrowing below the observed width does not.
 export function returnContract(ast: FunctionNode): Contract {
   const { signature, body } = ast;
-  const bits = signature.returnType.size;
-  if (
-    (bits !== 32 && bits !== 64) || signature.returnType.isPointer ||
-    !/^u?int(32|64)_t$/.test(signature.returnType.name) ||
-    signature.indirectResultStorage ||
-    signature.returnTypes?.length ||
-    (signature.returnRegisterWriteWidth !== undefined &&
-      signature.returnRegisterWriteWidth !== bits)
-  ) throw Error("expected a direct integer return of known width");
   const [ret] = body.statements;
   if (
     body.statements.length !== 1 || !(ret instanceof ReturnNode) || !ret.expr
   ) throw Error("expected a single return expression");
+  const tail = ret.expr instanceof CallExpr && ret.expr.callKind === "b" &&
+      !ret.expr.callee
+    ? ret.expr
+    : undefined;
+  const bits = tail ? 64 : signature.returnType.size;
+  if (bits !== 32 && bits !== 64) throw Error("unknown return width");
+  if (
+    !tail && (
+      signature.returnType.isPointer ||
+      !/^u?int(32|64)_t$/.test(signature.returnType.name) ||
+      signature.indirectResultStorage ||
+      signature.returnTypes?.length ||
+      (signature.returnRegisterWriteWidth !== undefined &&
+        signature.returnRegisterWriteWidth !== bits)
+    )
+  ) throw Error("expected a direct integer return of known width");
   const width = bits;
   function lower(node: AstNode): string {
     if (
@@ -38,9 +46,13 @@ export function returnContract(ast: FunctionNode): Contract {
       return String(BigInt.asUintN(width, BigInt(node.value)));
     }
     const type = node.typeInfo;
+    const bytePointer = tail && type?.isPointer && type.size === 64 &&
+      type.underlyingType?.size === 8;
     if (
-      !type || type.isPointer || type.isArray ||
-      !/^u?int(32|64)_t$/.test(type.name) || !type.size || type.size < width
+      !bytePointer && (
+        !type || type.isPointer || type.isArray ||
+        !/^u?int(32|64)_t$/.test(type.name) || !type.size || type.size < width
+      )
     ) throw Error("unsupported AST operand type");
     if (node instanceof CastExpr && !node.safeCast) return lower(node.expr);
     if (node instanceof VarRefExpr) {
@@ -63,6 +75,24 @@ export function returnContract(ast: FunctionNode): Contract {
       return `(${lower(node.left)} ${node.op} ${lower(node.right)})`;
     }
     throw Error("unsupported return expression");
+  }
+  if (tail) {
+    if (
+      tail.targetAddr === undefined || !tail.args.length ||
+      tail.args.length > 8 ||
+      tail.argumentStorage?.some((reg, i) => reg !== "x" + i)
+    ) {
+      throw Error(
+        "expected a direct tail call with integer register arguments",
+      );
+    }
+    return {
+      bits: 64,
+      tail: {
+        target: "0x" + tail.targetAddr.toString(16),
+        args: tail.args.map(lower),
+      },
+    };
   }
   return { bits, returns: lower(ret.expr) };
 }
