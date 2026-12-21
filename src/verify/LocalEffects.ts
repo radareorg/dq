@@ -95,6 +95,37 @@ function comparison(
   return { kind: "flags", equal: `(= ${expected} ${operand(right)})` };
 }
 
+// Exact 64-bit stack pair templates. With SP as base neither transfer
+// can overwrite the address register. The second event is always at +8.
+function stackPair(word: number, tokens: string[]): Effect {
+  const mode = (word >>> 23) & 3, load = !!(word & 0x400000);
+  const first = word & 31, second = (word >>> 10) & 31;
+  requireForm(first !== 31 && second !== 31 && (!load || first !== second));
+  const a = registers[first], b = registers[second];
+  const offset = ((word << 10) >> 25) * 8;
+  const amount = mode === 1
+    ? tokens[tokens.length - 3]
+    : tokens[mode === 2 && !load ? 1 : 0];
+  requireForm(/^[0-9]{1,4}$/.test(amount));
+  const op = offset < 0 ? "-" : "+";
+  const base = `${amount},sp,${op}`;
+  let template;
+  if (mode === 2) {
+    template = load
+      ? `${base},[8],8,${base},+,[8],${b},=,${a},=`
+      : `${a},${base},=[8],${b},${base},8,+,=[8]`;
+  } else if (mode === 3 && !load) {
+    template = `${base}=,${a},sp,=[8],${b},sp,8,+,=[8]`;
+  } else if (mode === 1 && load) {
+    template = `sp,[8],${a},=,sp,8,+,[8],${b},=,${base}=`;
+  }
+  requireForm(template === tokens.join(","));
+  return {
+    kind: load ? "load" : "store",
+    equal: `(= ${bv(Math.abs(offset), 64)} ${operand(amount)})`,
+  };
+}
+
 export interface Effect {
   kind: "flags" | "register" | "load" | "store" | "branch" | "call" | "return";
   equal: string;
@@ -147,11 +178,15 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       ),
     };
   }
+  if (((word & 0xfe0003e0) >>> 0) === 0xa80003e0) {
+    return stackPair(word, tokens);
+  }
   // Compare a single memory event. tmp is ESIL scratch, not architectural state.
-  if ((word & 0x3f800000) === 0x39000000) {
+  const unscaled = (word & 0x3fa00c00) === 0x38000000;
+  if (unscaled || (word & 0x3f800000) === 0x39000000) {
     const size = 1 << (word >>> 30), load = !!(word & 0x400000);
     const address = `(bvadd ${registers[rn]} ${
-      bv(((word >>> 10) & 4095) * size, 64)
+      bv(unscaled ? (word << 11) >> 23 : ((word >>> 10) & 4095) * size, 64)
     })`;
     if (load) {
       requireForm(rd !== 31);

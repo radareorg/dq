@@ -50,6 +50,11 @@ for (
     const checked = JSON.parse(run("pdqvj", bytes));
     if (checked.status !== "PROVED") throw Error(JSON.stringify(checked));
   }
+  const stack = "fd7bbfa9fd7b01a9fd7b41a9fd7bc1a8bfc319b8a0235a78c0035fd6";
+  const pairs = JSON.parse(run("pdqvj", stack));
+  if (pairs.proved !== 7) throw Error(JSON.stringify(pairs));
+  const badOffset = run("ahe 32,sp,-=,fp,sp,=[8],lr,sp,8,+,=[8];pdqvb", stack);
+  if (!badOffset.includes("REFUTED 0x0")) throw Error(badOffset);
   const wrongSelect = run(
     "ahe zf,?{,x9,}{,x16,},x16,=;pdqvb",
     "1001909ac0035fd6",
