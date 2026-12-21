@@ -3697,3 +3697,10 @@ Combine adjacent guards in order when both jump to the same target.
 Reject another entry into the second condition or its setup. On /bin/ls
 the two chains of option comparisons retain all six calls in order and
 the function drops from 65 gotos to 60.
+
+### P2 · Resolve producer and sharing together
+
+Call recovery now finds a result producer and checks its intervening uses
+in one lookup. Shared IR register reads and writes replace private walkers,
+so a conditional overwrite also blocks unconditional nesting. Covered by
+the guarded overwrite case in `callsite-analyzer-test.ts`.

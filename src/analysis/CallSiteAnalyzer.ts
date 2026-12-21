@@ -32,9 +32,10 @@ import {
   MemoryExpression,
   memoryReference,
   RegisterExpression,
+  someRegisterRead,
+  someRegisterWrite,
   storeFromOperands,
   storeReference,
-  walkIRExpression,
 } from "../ir/IR.ts";
 import { arcOperandRegister } from "../semantics/RuntimeSymbol.ts";
 import { recoverSwiftCallable } from "../semantics/SwiftCallable.ts";
@@ -2383,9 +2384,9 @@ export class CallSiteAnalyzer {
       // call, e.g. dropping `snprintf(...)` before a `puts(buf)`.
       if (!this.ctx.callArgRecovery.archModel().isRegister(arg.name)) continue;
       const prevCall = this.findPreviousCallResult(callIdx, arg.name);
-      if (!prevCall) continue;
-      args[index] = this.callResult(prevCall);
-      consumedAddrs?.add(prevCall.addr);
+      if (!prevCall || prevCall.shared) continue;
+      args[index] = this.callResult(prevCall.producer);
+      consumedAddrs?.add(prevCall.producer.addr);
     }
   }
 
@@ -2430,9 +2431,10 @@ export class CallSiteAnalyzer {
       argRegNames.find((reg) => this.ctx.callArgRecovery.isReturnRegister(reg));
     if (!retReg) return;
 
-    const prevCall = this.findPreviousCallResult(callIdx, retReg, true);
-    if (!prevCall) return;
-    if (!this.findPreviousCallResult(callIdx, retReg)) {
+    const result = this.findPreviousCallResult(callIdx, retReg);
+    if (!result) return;
+    const prevCall = result.producer;
+    if (result.shared) {
       // Other readers share the result: it stays a statement of its own and
       // this call reads the register it defined, never an older value.
       found.set(
@@ -2523,21 +2525,8 @@ export class CallSiteAnalyzer {
         !this.readsBetween([copy.dst.register.name], index + 1, end)
       ) continue;
       if (this.isArgumentPush(this.ctx.currentInsts[index], matches)) continue;
-      let read = false;
-      const visit = (expr: IRExpression) => {
-        if (expr instanceof RegisterExpression) {
-          read ||= matches(expr.register);
-        } else if (expr instanceof MemoryExpression) {
-          read ||= matches(expr.memref.base) || matches(expr.memref.index);
-        }
-      };
       for (const effect of instructionExprs(this.ctx.currentInsts[index])) {
-        if (effect instanceof AssignExpression) {
-          // A register destination is a write; a memory one reads its address.
-          if (effect.dst instanceof MemoryExpression) visit(effect.dst);
-          walkIRExpression(effect.src, { visitExpression: visit });
-        } else walkIRExpression(effect, { visitExpression: visit });
-        if (read) return true;
+        if (someRegisterRead(effect, matches)) return true;
       }
     }
     return false;
@@ -2574,13 +2563,7 @@ export class CallSiteAnalyzer {
         if (arch.isStackPointer(name)) movesStack = true;
         else if (spRelative) temps.add(name);
         else return false;
-        let reads = false;
-        walkIRExpression(src, {
-          visitExpression: (e: IRExpression) => {
-            if (e instanceof RegisterExpression) reads ||= matches(e.register);
-          },
-        });
-        if (reads) return false;
+        if (someRegisterRead(src, matches)) return false;
         continue;
       }
       if (!(dst instanceof MemoryExpression)) return false;
@@ -2600,11 +2583,8 @@ export class CallSiteAnalyzer {
   private findPreviousCallResult(
     callIdx: number,
     retReg: string,
-    shared = false,
-  ): IRInstruction | undefined {
-    const names = new Set([retReg]);
+  ): { producer: IRInstruction; shared: boolean } | undefined {
     const call = this.ctx.currentInsts[callIdx];
-    if (!shared && call.conditionalCall) return;
     const callBlock = this.ctx.instructionBlocks?.get(call.addr);
 
     for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
@@ -2617,33 +2597,21 @@ export class CallSiteAnalyzer {
         return undefined;
       }
       if (inst.opcode === IROpcode.Call || inst.isCall()) {
-        return this.returnsIn(inst, retReg) &&
-            (shared || !this.readsBetween([retReg], j + 1, callIdx))
-          ? inst
-          : undefined;
+        if (!this.returnsIn(inst, retReg)) return;
+        return {
+          producer: inst,
+          shared: !!call.conditionalCall ||
+            this.readsBetween([retReg], j + 1, callIdx),
+        };
       }
       if (
-        inst.opcode === IROpcode.Jmp || inst.opcode === IROpcode.CJmp ||
-        inst.opcode === IROpcode.Ret
-      ) {
-        return undefined;
-      }
-
-      for (const effect of instructionExprs(inst)) {
-        if (!(effect instanceof AssignExpression)) continue;
-        const dst = effect.dst;
-        if (
-          dst instanceof RegisterExpression &&
-          Array.from(names).some((name) =>
-            this.ctx.callArgRecovery.sameRegister(name, dst.register.name)
-          )
-        ) {
-          return undefined;
-        }
-      }
+        inst.isJump() || inst.isReturn() ||
+        someRegisterWrite(
+          inst,
+          (name) => this.ctx.callArgRecovery.sameRegister(name, retReg),
+        )
+      ) return;
     }
-
-    return undefined;
   }
 
   private recoverSecondArgFromLocals(

@@ -1252,6 +1252,20 @@ assert(
     true,
 );
 
+{
+  const guarded = assignReg(0x3124, "x0", numberConst(42));
+  guarded.expr = new ConditionalEffectExpression(numberConst(1), [
+    guarded.expr!,
+  ]);
+  const fact = analyzer([unrelatedProducer, guarded, unrelatedConsumer])
+    .analyze().get(unrelatedConsumer.addr)!;
+  assert(
+    "guarded writes prevent unconditional nesting of the previous result",
+    !(fact.args[0] instanceof CallExpr) &&
+      !fact.consumedAddrs?.includes(unrelatedProducer.addr),
+  );
+}
+
 const crossBlockSource = assignReg(0x3130, "x0", stringConst("source"));
 const crossBlockLength = call(0x3134, "sym.imp.CFStringGetLength");
 const crossBlockEncoding = assignReg(
