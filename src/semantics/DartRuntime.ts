@@ -43,6 +43,7 @@ import {
   forEachStatementList,
   rewriteExpressions,
   someAst,
+  storeAddressExpression,
   variableReadNames,
   variableWrite as write,
 } from "../ast/AstTraversal.ts";
@@ -55,7 +56,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
-import { BinaryOperator } from "../ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
 // On ARM64 the Dart VM keeps null in x22. In the 16-byte aligned
 // layout true and false occupy the next two slots after the null object.
@@ -574,36 +575,24 @@ const POOL_STRING_KINDS = new Set([
   "two_byte_string",
 ]);
 
-/** Absolute address of a `[addr]` load whose address is a bare constant. */
-function absoluteLoad(e: AstNode): number | undefined {
-  const addr = loadAddress(e);
-  const value = constOf(addr);
-  if (value !== undefined) return value;
-  const name = varName(addr);
-  return name && /^0x[0-9a-f]+$/i.test(name) ? parseInt(name, 16) : undefined;
-}
-
-/** Replace ObjectPool string loads with the string literal they hold. */
-function resolvePoolStrings(stmts: AstNode[], lookup: DartPoolLookup): void {
-  const rewrite = (node: AstNode): AstNode => {
-    const addr = absoluteLoad(node);
-    if (addr !== undefined) {
-      const ref = lookup(addr);
-      if (ref && POOL_STRING_KINDS.has(ref.kind)) {
-        return new ConstExpr(node.addrRange, ref.name);
-      }
-    }
-    for (const [key, value] of Object.entries(node)) {
-      if (value instanceof AstNode) (node as any)[key] = rewrite(value);
-      else if (Array.isArray(value)) {
-        (node as any)[key] = value.map((v) =>
-          v instanceof AstNode ? rewrite(v) : v
-        );
-      }
-    }
-    return node;
-  };
-  for (let i = 0; i < stmts.length; i++) stmts[i] = rewrite(stmts[i]);
+/** Resolve only the read itself. Keep stores, address-taking and casts. */
+function resolvePoolStrings(body: BlockNode, lookup: DartPoolLookup): void {
+  rewriteExpressions(body, (node, parent, key) => {
+    const addr = storeAddressExpression(node);
+    if (
+      !addr || parent instanceof AssignmentNode && key === "target" ||
+      parent instanceof UnaryExpr && parent.op === UnaryOperator.AddressOf ||
+      node instanceof MemExpr && node.hardwareRegister
+    ) return node;
+    const name = varName(addr);
+    const value = constOf(addr) ??
+      (name && /^0x[0-9a-f]+$/i.test(name) ? Number(name) : undefined);
+    if (value === undefined || !Number.isSafeInteger(value)) return node;
+    const ref = lookup(value);
+    return ref && POOL_STRING_KINDS.has(ref.kind)
+      ? new ConstExpr(node.addrRange, ref.name)
+      : node;
+  });
 }
 
 /**
@@ -745,7 +734,7 @@ export function recoverDartRuntime(
   poolLookup?: DartPoolLookup,
 ): void {
   const stmts = body.statements;
-  if (poolLookup) resolvePoolStrings(stmts, poolLookup);
+  if (poolLookup) resolvePoolStrings(body, poolLookup);
   removeStackChecks(stmts);
   removeInvertedStackChecks(stmts);
   removeWriteBarriers(stmts);

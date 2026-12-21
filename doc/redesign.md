@@ -5249,3 +5249,9 @@ An application can read a thread field at the same displacement and
 branch to its own call. Keep both branch polarities unless the call is a
 known overflow stub with trivial arguments. Check out-of-line label users
 and the return edge before removing either end.
+
+### Dart · Resolve pool reads without rewriting stores
+
+Use the common expression walker and dereference helper for absolute
+pool slots. Preserve write destinations, address-taking, casts and device
+accesses. A load and store at the same address require just one lookup.

@@ -390,3 +390,19 @@ for (const op of [BinaryOperator.Gt, BinaryOperator.Le]) {
     text.includes("recordLimit(") && text.includes("if ("),
   );
 }
+
+{
+  const dst = mem(c(4096));
+  const store = new AssignmentNode(r, dst, mem(c(4096)));
+  const body = new BlockNode(r, [store]);
+  let reads = 0;
+  recoverDartRuntime(body, () => {
+    reads++;
+    return { kind: "string", name: "hello" };
+  });
+  assert(
+    "resolve pool reads without rewriting store destinations",
+    reads === 1 && store.target === dst && store.value instanceof ConstExpr &&
+      store.value.value === "hello",
+  );
+}
