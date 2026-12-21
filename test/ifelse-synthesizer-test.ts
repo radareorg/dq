@@ -644,3 +644,52 @@ for (const effect of [false, true]) {
       ),
   );
 }
+
+for (const indirect of [true, false]) {
+  const jump = new CallExpr([0, 4], "dispatch", []);
+  jump.branchTargets = [12];
+  const inner = [
+    skipIf(8, 16, "a", "b"),
+    printfStmt(12, "inside"),
+    printfStmt(16, "exit"),
+  ];
+  const outer = new IfNode(
+    [4, 20],
+    new VarRefExpr([4, 8], "flag"),
+    new BlockNode([8, 20], inner),
+  );
+  const root = [
+    indirect ? new ExprStmtNode([0, 4], jump) : new GotoNode([0, 4], 12),
+    outer,
+  ];
+  new IfElseSynthesizer().synthesizeForwardBranches(root);
+  assert(
+    "an external entry from a parent list preserves the skipped region " +
+      indirect,
+    inner.length === 3,
+  );
+}
+
+{
+  const arm = new BlockNode([4, 12], [
+    skipIf(4, 32, "a", "b"),
+    printfStmt(8, "work"),
+  ]);
+  const root = [
+    new IfNode(
+      [0, 24],
+      new VarRefExpr([0, 4], "flag"),
+      arm,
+      new BlockNode([12, 24], [
+        new GotoNode([12, 16], 20),
+        printfStmt(20, "other"),
+      ]),
+    ),
+    printfStmt(32, "exit"),
+  ];
+  new IfElseSynthesizer().synthesizeEscapingArmBranches(root);
+  assert(
+    "a sibling landing before the shared exit is outside the moved arm",
+    arm.statements.length === 1 && arm.statements[0] instanceof IfNode,
+  );
+}

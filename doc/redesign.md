@@ -4409,3 +4409,15 @@ the same single-entry check and AST rewrite. Invert only a bare jump.
 Keep work in the taken arm and move skipped statements into its else.
 An empty skip retains observable evaluation. Exclude Swift pattern
 bindings from condition inversion.
+
+### Check incoming edges across enclosing lists
+
+Count direct and indirect destinations across the root of each
+structuring pass. Discount internal edges in the proposed region.
+Use the address range of the moved statements so a sibling landing
+before a distant continuation does not veto an independent guard.
+
+Focused regressions cover parent-list entries and sibling landings.
+The isolated /bin/ls comparison fell from 611 to 607 lines and
+34 to 32 gotos. Numbered register references stayed at 328 and
+call spelling counts were unchanged.

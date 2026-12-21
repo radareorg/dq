@@ -42,18 +42,26 @@ export function gotoSites(stmts: AstNode[], binding?: "break" | "continue") {
 }
 
 /** Include indirect destinations, optionally ignoring one edge being moved. */
+export function forEachBranchTarget(
+  stmts: AstNode[],
+  visit: (target: number) => void,
+  except?: GotoNode,
+) {
+  walkAst(stmts, (n) => {
+    if (n === except) except = undefined;
+    else if (n instanceof GotoNode) visit(n.target);
+    if (n instanceof CallExpr && n.branchTargets) {
+      for (const target of n.branchTargets) visit(target);
+    }
+  });
+}
+
 export function collectBranchTargets(
   stmts: AstNode[],
   except?: GotoNode,
 ): Set<number> {
   const targets = new Set<number>();
-  walkAst(stmts, (n) => {
-    if (n === except) except = undefined;
-    else if (n instanceof GotoNode) targets.add(n.target);
-    if (n instanceof CallExpr && n.branchTargets) {
-      for (const target of n.branchTargets) targets.add(target);
-    }
-  });
+  forEachBranchTarget(stmts, (target) => targets.add(target), except);
   return targets;
 }
 

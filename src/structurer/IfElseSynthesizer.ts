@@ -34,6 +34,7 @@ import {
   collectBranchTargets,
   containsObservableEffect,
   dropRedundantGuard,
+  forEachBranchTarget,
   gotoSites,
   someAst,
 } from "../ast/AstTraversal.ts";
@@ -52,6 +53,30 @@ interface IndexedLanding {
   depth: number;
   ambiguous: boolean;
   statements: AstNode[];
+}
+
+// A jump into a skipped region can originate outside its enclosing
+// statement list. Index only on the first candidate in this pass.
+function entryCheck(root: AstNode[]) {
+  let targets: number[] | undefined;
+  return (body: AstNode[], [start, end]: AddrRange, exit: number) => {
+    if (!targets) {
+      const all: number[] = [];
+      forEachBranchTarget(root, (target) => all.push(target));
+      targets = all;
+    }
+    const inside = (target: number) =>
+      target !== exit && target >= start && target < end;
+    let incoming = 0;
+    for (const target of targets) if (inside(target)) incoming++;
+    // Count edges, including repeated uses of the same AST object.
+    if (incoming) {
+      forEachBranchTarget(body, (target) => {
+        if (inside(target)) incoming--;
+      });
+    }
+    return incoming > 0;
+  };
 }
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
@@ -781,6 +806,7 @@ export class IfElseSynthesizer {
   synthesizeForwardBranchesInLoops(
     stmts: AstNode[],
     allowBooleanConditions = false,
+    entered = entryCheck(stmts),
   ): boolean {
     let changed = false;
     for (const stmt of stmts) {
@@ -789,6 +815,7 @@ export class IfElseSynthesizer {
           (stmt as LoopNode).body.statements,
           allowBooleanConditions,
           true,
+          entered,
         ) || changed;
         continue;
       }
@@ -796,6 +823,7 @@ export class IfElseSynthesizer {
         changed = this.synthesizeForwardBranchesInLoops(
           child,
           allowBooleanConditions,
+          entered,
         ) || changed;
       }
     }
@@ -816,6 +844,7 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     allowBooleanConditions = false,
     requireExactTarget = false,
+    entered = entryCheck(stmts),
   ): boolean {
     let changed = false;
 
@@ -825,6 +854,7 @@ export class IfElseSynthesizer {
           child,
           allowBooleanConditions,
           requireExactTarget || stmt.kind === AstKind.Loop,
+          entered,
         ) || changed;
       }
     }
@@ -857,13 +887,16 @@ export class IfElseSynthesizer {
             s.addrRange[0] < target && target < s.addrRange[1]
           ))
       ) continue;
-      if (!this.foldExit(stmts, i, end, jump, allowBooleanConditions)) continue;
+      if (
+        !this.foldExit(stmts, i, end, jump, allowBooleanConditions, entered)
+      ) continue;
       changed = true;
       for (const child of childStatementLists(stmts[i])) {
         this.synthesizeForwardBranches(
           child,
           allowBooleanConditions,
           requireExactTarget,
+          entered,
         );
       }
     }
@@ -882,7 +915,11 @@ export class IfElseSynthesizer {
    * this shape. For native code require a resolved continuation label
    * and no entry into the arm.
    */
-  synthesizeEscapingArmBranches(stmts: AstNode[], labeled = false): boolean {
+  synthesizeEscapingArmBranches(
+    stmts: AstNode[],
+    labeled = false,
+    entered = entryCheck(stmts),
+  ): boolean {
     let changed = false;
     for (let index = 0; index < stmts.length; index++) {
       const stmt = stmts[index];
@@ -911,7 +948,8 @@ export class IfElseSynthesizer {
         changed = true;
       }
       for (const child of childStatementLists(stmt)) {
-        changed = this.synthesizeEscapingArmBranches(child, labeled) || changed;
+        changed = this.synthesizeEscapingArmBranches(child, labeled, entered) ||
+          changed;
         const next = stmts[index + 1];
         if (
           labeled && (!(next instanceof LabelNode) ||
@@ -923,6 +961,7 @@ export class IfElseSynthesizer {
           changed = this.synthesizeEscapingArmBranchesTo(
             child,
             continuation,
+            entered,
           ) || changed;
         }
       }
@@ -938,13 +977,14 @@ export class IfElseSynthesizer {
   private synthesizeEscapingArmBranchesTo(
     stmts: AstNode[],
     continuation: number,
+    entered: ReturnType<typeof entryCheck>,
   ): boolean {
     let changed = false;
     for (let index = stmts.length - 1; index >= 0; index--) {
       const jump = this.exitJump(stmts[index]);
       if (
         jump?.target === continuation &&
-        this.foldExit(stmts, index, stmts.length, jump, true)
+        this.foldExit(stmts, index, stmts.length, jump, true, entered)
       ) changed = true;
     }
     return changed;
@@ -966,6 +1006,7 @@ export class IfElseSynthesizer {
     end: number,
     jump: GotoNode,
     allowBoolean: boolean,
+    entered: ReturnType<typeof entryCheck>,
   ): boolean {
     const guard = stmts[index] as IfNode;
     const taken = guard.thenBlock.statements;
@@ -975,22 +1016,16 @@ export class IfElseSynthesizer {
       else taken.pop();
       return true;
     }
-    if (
-      this.hasExternalEntry(
-        stmts,
-        start,
-        end,
-        stmts[start].addrRange[0],
-        jump.target,
-      )
-    ) return false;
+    // An enclosing continuation can lie beyond unrelated sibling blocks.
+    const skipped = stmts.slice(start, end);
+    const range = this.rangeForStatements(skipped);
+    if (entered(skipped, range, jump.target)) return false;
     const single = taken.length === 1;
     const condition = single
       ? invertCondition(guard.condition, allowBoolean)
       : guard.condition;
     if (!condition) return false;
-    const skipped = stmts.splice(start, end - start);
-    const range = this.rangeForStatements(skipped);
+    stmts.splice(start, end - start);
     const block = new BlockNode(range, skipped);
     if (single) {
       guard.condition = condition;
@@ -1127,46 +1162,6 @@ export class IfElseSynthesizer {
     return stmt instanceof IfNode && stmt.thenBlock.statements.length === 1
       ? this.exitJump(stmt)
       : undefined;
-  }
-
-  /** Reject regions targeted by another jump, which are not single-entry. */
-  private hasExternalEntry(
-    stmts: AstNode[],
-    bodyStartIdx: number,
-    bodyEndIdx: number,
-    bodyStartAddr: number,
-    bodyEndAddr: number,
-  ): boolean {
-    for (let i = 0; i < stmts.length; i++) {
-      if (i >= bodyStartIdx && i < bodyEndIdx) continue;
-      if (this.containsGotoInto(stmts[i], bodyStartAddr, bodyEndAddr)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private containsGotoInto(
-    node: AstNode,
-    startAddr: number,
-    endAddr: number,
-  ): boolean {
-    // A goto can only occur in a statement list. Avoid rescanning every
-    // expression in the function for each candidate forward branch.
-    const pending = childStatementLists(node);
-    if (node instanceof GotoNode) {
-      return node.target >= startAddr && node.target < endAddr;
-    }
-    while (pending.length) {
-      for (const child of pending.pop()!) {
-        if (child instanceof GotoNode) {
-          if (child.target >= startAddr && child.target < endAddr) return true;
-        } else {
-          for (const list of childStatementLists(child)) pending.push(list);
-        }
-      }
-    }
-    return false;
   }
 
   private findNearestCommonJoin(
