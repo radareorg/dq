@@ -1,8 +1,8 @@
 import {
+  inputsChanged,
   localProducers,
   reachingCallIndex,
   registerWriteIndex,
-  writesMemory,
 } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
@@ -1025,24 +1025,16 @@ export class InstructionMapper {
           node instanceof MemberAccessExpr ||
           node instanceof VarRefExpr && !arch.isRegister(node.name),
       );
-    if (
-      memory &&
-      insts.slice(from + 1, until).some((inst) =>
-        writesMemory(inst) ||
-        call && instructionExprs(inst).some((effect) =>
-            effect instanceof ConditionalEffectExpression
-          )
-      )
-    ) return true;
-    if (reads.length === 0) return false;
-    const overlaps = (written: string) =>
-      reads.some((name) => arch.overlappingRegisters(name).has(written));
-    for (let k = from; k < until; k++) {
-      if (
-        someRegisterWrite(insts[k], overlaps, k === from ? effectIdx + 1 : 0)
-      ) return true;
-    }
-    return false;
+    return inputsChanged(
+      insts,
+      arch,
+      from,
+      until,
+      reads,
+      memory,
+      call,
+      effectIdx,
+    );
   }
 
   /**

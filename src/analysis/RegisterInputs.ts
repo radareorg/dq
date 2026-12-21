@@ -194,17 +194,50 @@ export function readsStaleRegister(
       : producer;
     if (first === undefined) return false;
     if (first < 0 || first > call) return true;
-    const views = arch.overlappingRegisters(reg.name);
-    for (let i = first; i < call; i++) {
-      const inst = insts[i];
-      if (
-        inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-        inst.isCall() && !arch.isPreservedByCall(inst, reg.name) ||
-        someRegisterWrite(inst, (name) => views.has(name))
-      ) return true;
-    }
-    return false;
+    return inputsChanged(insts, arch, first, call, [reg.name]);
   });
+}
+
+// The first instruction may already have produced the expression. In
+// that case check only later effects in its packet, never the call itself.
+export function inputsChanged(
+  insts: readonly IRInstruction[],
+  arch: ArchModel,
+  from: number,
+  until: number,
+  reads: readonly string[],
+  memory = false,
+  call = false,
+  after?: number,
+) {
+  if (!reads.length && !memory) return false;
+  const views = new Set<string>();
+  for (const name of reads) {
+    for (const view of arch.overlappingRegisters(name)) {
+      views.add(view);
+    }
+  }
+  const overlaps = (name: string) => views.has(name);
+  for (let i = from; i < until; i++) {
+    const inst = insts[i];
+    const producer = i === from && after !== undefined;
+    if (
+      !producer && (inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+        inst.isCall() &&
+          (memory || reads.some((reg) => !arch.isPreservedByCall(inst, reg))))
+    ) return true;
+    const start = producer ? after + 1 : 0;
+    if (
+      memory &&
+      (writesMemory(inst, start) ||
+        call &&
+          instructionExprs(inst).some((effect, k) =>
+            k >= start && effect instanceof ConditionalEffectExpression
+          ))
+    ) return true;
+    if (views.size && someRegisterWrite(inst, overlaps, start)) return true;
+  }
+  return false;
 }
 
 interface RegisterQuery {
@@ -417,9 +450,10 @@ export function reachingCallIndex(
   return -1;
 }
 
-export function writesMemory(inst: IRInstruction): boolean {
-  return !!storeFromOperands(inst) ||
-    instructionExprs(inst).some((effect) =>
+export function writesMemory(inst: IRInstruction, start = 0): boolean {
+  return !start && !!storeFromOperands(inst) ||
+    instructionExprs(inst).some((effect, i) =>
+      i >= start &&
       someIRExpression(
         effect,
         (node) =>

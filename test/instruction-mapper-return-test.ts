@@ -288,6 +288,39 @@ function mapperFor(
     result.expr instanceof ConstExpr && result.expr.value === 7,
   );
 }
+{
+  const result = (memory: boolean, preserved: string[]) => {
+    const set = assign(0x1080, "x0", 0);
+    const source = new IRRegister("x8", 64);
+    set.expr = new AssignExpression(
+      new RegisterExpression(new IRRegister("x0", 64)),
+      memory
+        ? new MemoryExpression(new IRMemoryRef(source, 0, undefined, 1, 64))
+        : new RegisterExpression(source),
+    );
+    const call = new IRInstruction(0x1084, 0x1088, IROpcode.Call);
+    call.callStorage = { argumentRegisters: [], preservedRegisters: preserved };
+    const ret = new IRInstruction(0x1088, 0x108c, IROpcode.Ret);
+    const block = blockWith(set, call, ret);
+    return (mapperFor(block.instructions).mapInstruction(
+      ret,
+      block,
+      2,
+    ) as ReturnNode).expr?.toString();
+  };
+  assert(
+    "preserving the result does not preserve a copied input",
+    result(false, ["x0"]) === "x0",
+  );
+  assert(
+    "preserving the address does not preserve its contents",
+    result(true, ["x0", "x8"]) === "x0",
+  );
+  assert(
+    "a preserved input remains available",
+    result(false, ["x0", "x8"]) === "x8",
+  );
+}
 // Three-operand subtraction is a zero idiom only when both sources match.
 {
   const sub = new IRInstruction(

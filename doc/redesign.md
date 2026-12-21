@@ -4270,3 +4270,11 @@ samples were slower and one was faster. Repeated measurements would
 be needed to separate a regression from noise. Radius2 proved both
 mixed-width directions in the final bundle. The fixture comparisons
 measure output shape and do not prove whole-function equivalence.
+
+### P0 · Validate the inputs of a preserved result
+
+Reproduced x0 = x8 followed by a call preserving only x0 and a return
+that incorrectly read x8. Check the original inputs at every intervening
+call, and keep loads at their original site even when the address register
+survives. Snapshot and return recovery share the interval check. A
+preserved scalar input remains eligible for forwarding.
