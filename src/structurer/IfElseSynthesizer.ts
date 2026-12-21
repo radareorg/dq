@@ -120,6 +120,15 @@ export function mergeExitGuards(
 
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
+  private readonly blockIndexes = new WeakMap<
+    IRFunction,
+    {
+      blocks: IRBasicBlock[];
+      owners: Map<number, number | undefined>;
+      joins: Map<IRBasicBlock, IRBasicBlock | undefined>;
+    }
+  >();
+
   private log = new Logger("IfElseSynthesizer");
   /**
    * Replace gotos into a short straight-line region that ends in a return or
@@ -389,12 +398,16 @@ export class IfElseSynthesizer {
     let changed = false;
     // An inlined copy keeps the addresses of its region. Find every landing
     // first, or a later jump would land on the copy.
+    if (!sites.length) return false;
+    const lookup = this.indexLandings(body);
     const landings = new Map(
       sites.map((site) => {
-        const found = this.findLandingStatement(body, site.jump.target);
+        const found = lookup(site.jump.target);
         return [
           site,
-          found && { list: found.list, stmt: found.list[found.index] },
+          found && !found.ambiguous
+            ? { list: found.deepest.list, stmt: found.deepest.statement }
+            : undefined,
         ];
       }),
     );
@@ -1081,15 +1094,16 @@ export class IfElseSynthesizer {
     mapOperandFn: (op: IROperand) => ExprNode,
     recoverBranchCondition?: (branch: IRInstruction) => any,
   ): boolean {
-    const blocks = Array.from(irf.basicBlocks.values()).sort((a, b) =>
-      a.addr - b.addr
-    );
+    const { blocks, owners, joins } = this.blockIndex(irf);
 
     for (const bb of blocks) {
       const succs = Array.from(bb.successors).sort((a, b) => a.addr - b.addr);
       if (succs.length !== 2 || !this.hasConditionalJump(bb)) continue;
 
-      const join = this.findNearestCommonJoin(succs[0], succs[1], bb);
+      if (!joins.has(bb)) {
+        joins.set(bb, this.findNearestCommonJoin(succs[0], succs[1], bb));
+      }
+      const join = joins.get(bb);
       if (!join || join === succs[0] || join === succs[1]) {
         this.log.debug(
           `diamond @0x${bb.addr.toString(16)} has no distinct common join`,
@@ -1116,6 +1130,7 @@ export class IfElseSynthesizer {
       const region = this.findStatementRegion(
         stmts,
         blocks,
+        owners,
         thenBlocks,
         elseBlocks,
       );
@@ -1294,6 +1309,7 @@ export class IfElseSynthesizer {
   private findStatementRegion(
     stmts: AstNode[],
     blocks: IRBasicBlock[],
+    owners: Map<number, number | undefined>,
     thenBlocks: Set<number>,
     elseBlocks: Set<number>,
   ):
@@ -1310,7 +1326,11 @@ export class IfElseSynthesizer {
     const elseIdx: number[] = [];
 
     for (let i = 0; i < stmts.length; i++) {
-      const blockAddr = this.findContainingBlockAddr(blocks, stmts[i]);
+      const addr = stmts[i].addrRange[0];
+      if (!owners.has(addr)) {
+        owners.set(addr, this.findContainingBlockAddr(blocks, stmts[i]));
+      }
+      const blockAddr = owners.get(addr);
       if (blockAddr === undefined) continue;
       if (thenBlocks.has(blockAddr)) thenIdx.push(i);
       else if (elseBlocks.has(blockAddr)) elseIdx.push(i);
@@ -1340,6 +1360,20 @@ export class IfElseSynthesizer {
       thenRange: this.rangeForStatements(thenStmts),
       elseRange: this.rangeForStatements(elseStmts),
     };
+  }
+
+  /** Every diamond of every statement list asks for statement owners. */
+  private blockIndex(irf: IRFunction) {
+    let index = this.blockIndexes.get(irf);
+    if (!index || index.blocks.length !== irf.basicBlocks.size) {
+      index = {
+        blocks: [...irf.basicBlocks.values()].sort((a, b) => a.addr - b.addr),
+        owners: new Map(),
+        joins: new Map(),
+      };
+      this.blockIndexes.set(irf, index);
+    }
+    return index;
   }
 
   private findContainingBlockAddr(
