@@ -426,3 +426,24 @@ function push(store: string) {
 if (push("strb w3, [x0, x4]") !== "append" || push("strb w3, [x0, x1]")) {
   throw new Error("append index");
 }
+
+const spare = [
+  "str x1, [sp, 0x40]",
+  allocation[0],
+  "mov x2, x1",
+  "mov x1, x0",
+  ...allocation.slice(-2),
+];
+const capacity = "ldr x2, [sp, 0x40]";
+if (
+  detect("runtime.makeslice", [int, int], [slice], spare, [
+      capacity,
+      reload[0],
+    ]) !== "make" ||
+  detect("runtime.makeslice", [int, int], [slice], spare, reload) ||
+  detect("runtime.makeslice", [int, int], [slice], spare, [
+    capacity,
+    reload[0],
+    "mov x0, x1",
+  ])
+) throw Error("preserve all three result words across allocation");

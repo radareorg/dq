@@ -4849,3 +4849,10 @@ Use the same word projection for Go headers and Swift optional getters.
 Go can recover a prefix slice wherever aggregate assembly sees the original
 data and capacity together. Mixed sources retain explicit construction even
 when both inputs have the same printed name.
+
+### ABI · Track private stack words across calls
+
+Go allocations and C++ exception paths share aligned, bounded spill and
+reload semantics. Partial stores invalidate wider views. Check Go length and
+capacity before the runtime call, discard volatile registers and prove all
+three return words independently. Spill and reload order can now vary.

@@ -1,3 +1,4 @@
+import { transferStackWord } from "./StackWord.ts";
 // Itanium landing pads can follow the normal RET and branch back to a
 // common epilogue. Follow the selector for each LSDA action separately.
 // Only replace a scalar wrapper if the protected call, every return value
@@ -131,20 +132,11 @@ function transfer(
     : m.base.name === "sp"
     ? m.offset
     : -1;
-  if (offset < 0 || offset % size || offset + size > locals) return false;
-  const slot = "slot" + offset + "/" + size;
-  const value = state.get(load ? slot : key);
+  const value = state.get(key);
   if (
-    value === undefined ||
-    (size === 4 && typeof value === "string" && value !== "selector")
+    !load && size === 4 && typeof value === "string" && value !== "selector"
   ) return false;
-  if (!load) {
-    state.delete("slot" + (offset & ~7) + "/8");
-    state.delete("slot" + offset + "/4");
-    if (size === 8) state.delete("slot" + (offset + 4) + "/4");
-  }
-  state.set(load ? key : slot, value);
-  return true;
+  return transferStackWord(state, key, load, offset, size, locals);
 }
 
 function runtimeCall(op?: IRInstruction) {

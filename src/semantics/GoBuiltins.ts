@@ -1,3 +1,4 @@
+import { transferStackWord } from "./StackWord.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
@@ -268,6 +269,51 @@ function stringMapRange(
   }
 }
 
+// Follow the arguments into makeslice and independently reconstruct the
+// returned header after the call clobbers the argument registers.
+function sliceAllocation(
+  ops: InstructionInfo[],
+  frameSize: number,
+  arity: number,
+  element: GoType,
+  at: Lookup,
+) {
+  const call = ops.findIndex((i) => code(i).startsWith("bl "));
+  if (
+    call < 2 || runtimeTarget(ops[call], at) !== "runtime.makeslice" ||
+    !typeDescriptor(ops.slice(call - 2, call), true, element)
+  ) return false;
+  const state = new Map([["x0", 0]]);
+  if (arity === 2) state.set("x1", 1);
+  const transfer = (op: InstructionInfo) => {
+    const text = code(op);
+    const move = /^mov (x[012]), (x[012])$/.exec(text);
+    if (move) {
+      const value = state.get(move[2]);
+      if (value === undefined) return false;
+      state.set(move[1], value);
+      return true;
+    }
+    const mem = /^(str|ldr) (x[012]), \[sp, (0x[\da-f]+|\d+)\]$/.exec(text);
+    return !!mem &&
+      transferStackWord(
+        state,
+        mem[2],
+        mem[1] === "ldr",
+        Number(mem[3]) - frameSize - 8,
+        8,
+        arity * 8,
+      );
+  };
+  const header = () => state.get("x1") === 0 && state.get("x2") === arity - 1;
+  if (!ops.slice(0, call - 2).every(transfer) || !header()) return false;
+  state.set("x0", -1);
+  state.delete("x1");
+  state.delete("x2");
+  return ops.slice(call + 1).every(transfer) && state.get("x0") === -1 &&
+    header();
+}
+
 /** Only replace complete CFGs with proven helper calls and no other effects. */
 export function identifyGoBuiltin(
   cfg: FunctionCFG,
@@ -301,28 +347,11 @@ export function identifyGoBuiltin(
       t.kind === GoKind.Int && t.size === 8 && t.name === "int";
     const pair = params.length === 2;
     if (
-      count === 1 && !body.succs.length && size === 48 &&
-      (pair || params.length === 1) && params.every((p) => integer(p.type))
-    ) {
-      const call = pair ? 9 : 8;
-      if (
-        runtimeTarget(ops[call], at) === "runtime.makeslice" &&
-        typeDescriptor(ops.slice(call - 2, call), true, slice.element) &&
-        exact(
-          text.slice(3, call - 2),
-          "str x0, [sp, 0x38]",
-          ...(pair
-            ? ["str x1, [sp, 0x40]", "mov x2, x1", "mov x1, x0"]
-            : ["mov x1, x0", "mov x2, x1"]),
-        ) &&
-        exact(
-          text.slice(call + 1),
-          "ldr x1, [sp, 0x38]",
-          pair ? "ldr x2, [sp, 0x40]" : "mov x2, x1",
-          ...restore,
-        )
-      ) return "make";
-    }
+      count === 1 && !body.succs.length && size >= 48 && size % 16 === 0 &&
+      params.length <= 2 && params.every((p) => integer(p.type)) &&
+      exact(text.slice(-3), ...restore) &&
+      sliceAllocation(ops.slice(3, -3), size, params.length, slice.element, at)
+    ) return "make";
     if (
       count !== 3 || !pair || !sameType(container, slice) ||
       body.succs.length !== 2

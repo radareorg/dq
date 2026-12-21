@@ -1,3 +1,4 @@
+import { transferStackWord } from "../src/semantics/StackWord.ts";
 // C++ facts must survive the r2 instruction -> IR -> callsite boundary.
 
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
@@ -223,4 +224,15 @@ for (const reg of ["x2", "x1"]) {
       ? call.callTargetAddr === 80 && call.explicitCallArgs?.length === 3
       : call.callTargetAddr === 32 && !call.explicitCallArgs,
   );
+}
+
+{
+  const state = new Map([["x0", 1], ["x1", 2]]);
+  if (
+    !transferStackWord(state, "x0", false, 0, 8, 8) ||
+    !transferStackWord(state, "x1", false, 4, 4, 8) ||
+    transferStackWord(state, "x2", true, 0, 8, 8) ||
+    !transferStackWord(state, "x0", false, 0, 8, 8) ||
+    transferStackWord(state, "x2", true, 4, 4, 8)
+  ) throw Error("overlapping frame words");
 }
