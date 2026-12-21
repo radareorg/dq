@@ -4603,3 +4603,10 @@ Decode the MI consumer from N and reject inversions that would change
 the result for unordered inputs. Use the consumer's FP width to decode
 propagated register bits. The optimized Swift guard now reads arg1 > 0
 and arg1 < 3600 instead of referring to an unbound negative flag.
+
+### Liveness · Keep terminal traps without retaining unrelated writes
+
+The unread register sweep can account for a terminal control trap with
+an explicit operand list and no clobbers. Its arguments remain live.
+Keep the existing barrier for resuming effects and unknown clobbers.
+The Swift conversion sample loses the out-of-range scratch initializer.

@@ -59,6 +59,23 @@ function assert(name: string, ok: boolean): void {
   store.indirectStore = true;
   const indirect = [address, store];
   const fixup = new AstFixup();
+  for (const kind of ["trap", "input", "opaque", "resumes"]) {
+    const call = new CallExpr(
+      range,
+      "__reflow_control_trap",
+      kind === "input" ? [register()] : [new ConstExpr(range, 1)],
+    );
+    call.callKind = "system-effect";
+    call.doesNotReturn = kind !== "resumes";
+    call.machineClobbers = kind === "opaque" ? "all" : [];
+    const end = new ExprStmtNode(range, call);
+    const list = [address, end];
+    fixup.removeUnreadRegisterAssignments(list, arch);
+    assert(
+      "only terminal control traps release unrelated registers " + kind,
+      list.at(-1) === end && list.length === (kind === "trap" ? 1 : 2),
+    );
+  }
   const throughText = [
     address,
     new ExprStmtNode(range, new CallExpr(range, "(*r6)", [])),

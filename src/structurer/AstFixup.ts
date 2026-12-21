@@ -45,8 +45,8 @@ import {
   astChildren,
   childStatementLists,
   containsObservableEffect,
-  containsStateBarrier,
   forEachStatementList,
+  isStateBarrier,
   machineReads,
   replaceVariableReads,
   rewriteExpressions,
@@ -938,7 +938,18 @@ export class AstFixup {
   }
 
   removeUnreadRegisterAssignments(stmts: AstNode[], arch: ArchModel): void {
-    if (containsStateBarrier(stmts)) return;
+    // A terminal control trap consumes only its explicit code. It stays
+    // observable, but does not make every preceding register value live.
+    if (
+      someAst(
+        stmts,
+        (node) =>
+          isStateBarrier(node) && !(node instanceof CallExpr &&
+            node.callKind === "system-effect" &&
+            node.func === "__reflow_control_trap" &&
+            node.doesNotReturn && node.machineClobbers?.length === 0),
+      )
+    ) return;
     // A sibling branch or a shared tail can consume the write. Subtract
     // this statement's own inputs before testing all overlapping views.
     const { counts, adjust } = countMachineReads(stmts, arch);
