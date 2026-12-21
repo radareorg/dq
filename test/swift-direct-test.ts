@@ -57,8 +57,10 @@ pair.fields[1].offset = 4;
 if (swiftDirectValue("Pair?", "Shapes", [pair])) throw Error("packed layout");
 
 import {
+  assembleSwiftValue,
   recoverSwiftDirectResult,
   swiftDirectScalar,
+  transferSwiftRegisters,
 } from "../src/semantics/SwiftDirectResults.ts";
 import { swiftSymbolInfo } from "../src/semantics/SwiftDemangler.ts";
 import {
@@ -200,3 +202,66 @@ if (
   consume("p2") !== read || consume("p2", true, true) !== read ||
   consume("p1") || consume("p2", false)
 ) throw Error("unguarded field");
+
+for (
+  const [type, code, ok] of [
+    ["UInt", "hi", true],
+    ["UInt64", "lo", true],
+    ["Int", "hi", false],
+    ["UInt", "gt", false],
+    ["Int", "mi", false],
+  ] as const
+) {
+  const range: [number, number] = [0, 4];
+  const values = new Map([[
+    "x0",
+    new VarRefExpr(range, "count", new TypeInfo(type, 64)),
+  ]]);
+  const cmp = new IRInstruction(
+    0,
+    4,
+    IROpcode.Assign,
+    [reg("x0"), imm(41)],
+    undefined,
+    undefined,
+    "cmp",
+  );
+  const select = new IRInstruction(
+    4,
+    8,
+    IROpcode.Cmov,
+    [reg("w2")],
+    undefined,
+    undefined,
+    "cset",
+  );
+  select.condCode = code;
+  if (transferSwiftRegisters(values, [cmp, select]) !== ok) {
+    throw Error(type + " " + code);
+  }
+}
+{
+  const range: [number, number] = [0, 4];
+  const flag = new VarRefExpr(range, "flag", TypeInfo.boolean());
+  const choose = (a: number, b: number) =>
+    new ConditionalExpr(
+      range,
+      flag,
+      new ConstExpr(range, BigInt(a)),
+      new ConstExpr(range, BigInt(b)),
+    );
+  const value = assembleSwiftValue(
+    swiftDirectValue("(Int, Int)?")!,
+    new Map([
+      ["x0", choose(5, 0)],
+      ["x1", choose(7, 0)],
+      ["x2", choose(0, 1)],
+    ]),
+    range,
+  );
+  if (
+    !value ||
+    new SwiftCodeGenerator().generateExpression(value) !==
+      "(flag ? (5, 7) : nil)"
+  ) throw Error(String(value));
+}

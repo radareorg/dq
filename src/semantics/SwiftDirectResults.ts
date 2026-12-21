@@ -1,4 +1,5 @@
-import { conditionCodeToOperator } from "../arch/Instructions.ts";
+import { booleanSelection, booleanValue } from "../ast/Condition.ts";
+import { conditionCodeFact } from "../arch/Instructions.ts";
 import {
   type AddrRange,
   BinaryExpr,
@@ -141,14 +142,19 @@ export function transferSwiftRegisters(
       if (mnemonic === "csel" && !dest.name.startsWith("x")) return false;
       if (mnemonic === "fcsel" && !dest.name.startsWith("d")) return false;
       const code = inst.condCode ?? "";
-      const op = conditionCodeToOperator(code);
-      if (!compare || !op || !/^(eq|ne|lt|gt|le|ge)$/.test(code)) return false;
+      const fact = conditionCodeFact(code);
+      if (!compare || !fact || fact.kind === "sign") return false;
+      const { left, right } = compare;
+      const type = left.typeInfo?.name ?? "";
       if (
-        code !== "eq" && code !== "ne" &&
-        !/^Int(64)?$/.test(compare.left.typeInfo?.name ?? "")
+        fact.kind === "signed" && !/^Int(64)?$/.test(type) ||
+        fact.kind === "unsigned" && !/^UInt(64)?$/.test(type) ||
+        right.typeInfo && right.typeInfo.name !== type ||
+        fact.kind === "unsigned" && right instanceof ConstExpr &&
+          Number(right.value) < 0
       ) return false;
       const test = tests.get(code) ??
-        new BinaryExpr(compare.range, op, compare.left, compare.right);
+        new BinaryExpr(compare.range, fact.op, left, right);
       tests.set(code, test);
       const yes = mnemonic === "cset" ? new ConstExpr(range, 1) : read(a);
       const no = mnemonic === "cset" ? new ConstExpr(range, 0) : read(b);
@@ -203,18 +209,18 @@ export function assembleSwiftValue(
   const nil = new VarRefExpr(range, "nil");
   const tag = layout.tag ? values.get(layout.tag) : new ConstExpr(range, 0);
   if (!tag || tag.typeInfo?.name === "double") return;
-  if (tag instanceof ConstExpr && Number(tag.value) === 1) return nil;
-  const test = tag instanceof ConditionalExpr &&
-      tag.whenTrue instanceof ConstExpr && tag.whenTrue.value === 1 &&
-      tag.whenFalse instanceof ConstExpr && tag.whenFalse.value === 0
-    ? tag.condition
-    : undefined;
-  if (!test && !(tag instanceof ConstExpr && Number(tag.value) === 0)) return;
+  const absent = booleanValue(tag);
+  if (absent) return nil;
+  const selection = booleanSelection(tag);
+  if (!selection && absent !== false) return;
   const fields: CompositeExpr["fields"] = [];
   for (const field of layout.fields) {
     let value = values.get(field.register);
-    if (value instanceof ConditionalExpr && value.condition === test) {
-      value = value.whenFalse;
+    if (
+      selection && value instanceof ConditionalExpr &&
+      value.condition === selection.condition
+    ) {
+      value = selection.negated ? value.whenTrue : value.whenFalse;
     }
     if (value instanceof ConditionalExpr) {
       const yes = swiftDirectScalar(value.whenTrue, field.type);
@@ -230,7 +236,10 @@ export function assembleSwiftValue(
     new TypeInfo(layout.payload, fields.length * 64),
     fields,
   );
-  return test ? new ConditionalExpr(range, test, nil, payload) : payload;
+  if (!selection) return payload;
+  return selection.negated
+    ? new ConditionalExpr(range, selection.condition, payload, nil)
+    : new ConditionalExpr(range, selection.condition, nil, payload);
 }
 
 // Only replace a complete, side-effect-free construction. Do not mix a

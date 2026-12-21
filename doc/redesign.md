@@ -4750,3 +4750,12 @@ landing pad sees the same saved state. Adjacent ranges must agree on every
 handler and selector. Retain unused call results as statements. Recompiled
 an optimized standalone pair of wrappers and compared all 12 executions
 including throws from either call. Destructor-bearing paths remain explicit.
+
+### Swift · Keep unsigned optional aggregates intact
+
+Reuse the architecture condition facts to distinguish signed and
+unsigned guards. Reuse boolean selection polarity when assembling a
+direct optional result, including reversed tags. A standalone optimized
+UInt comparison previously dropped the second tuple field and optional
+tag. Recompiled the recovered pair and tested seven inputs including the
+boundary, the high bit and UInt.max. Unproved shared thunks stay explicit.
