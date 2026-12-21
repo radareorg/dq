@@ -993,6 +993,10 @@ ${pad}}`;
       const body = esilMathHelpers.get(n.func);
       if (body) this.integerC.helpers.set(n.func, body);
     }
+    if (this.recompile && n.func === "__overflow") {
+      const overflow = this.integerC.overflow(n.args[0]);
+      if (overflow) return overflow;
+    }
     const family = !n.callee && !this.storageTypes.has(n.func)
       ? formatCall(n.func)
       : undefined;

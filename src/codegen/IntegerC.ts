@@ -319,4 +319,30 @@ export class IntegerC {
     );
     return `${name}(${left}, ${right})`;
   }
+
+  /** The V flag of an addition or subtraction at its operands' width. */
+  overflow(value: ExprNode | undefined): string | undefined {
+    if (
+      !(value instanceof BinaryExpr) || value.floating ||
+      value.op !== "+" && value.op !== "-"
+    ) return;
+    const bits = Math.max(
+      ...[value.left, value.right].map((side) =>
+        side instanceof ConstExpr
+          ? 0
+          : side.integer?.bits ?? typeShape(side.typeInfo)?.scalar?.bits ?? 64
+      ),
+    );
+    if (![8, 16, 32, 64].includes(bits)) return;
+    const operation = value.op === "+" ? "add" : "sub";
+    const name = `reflow_${operation}_overflows${bits}`;
+    const type = this.type(bits, true);
+    this.helpers.set(
+      name,
+      `static inline bool ${name}(${type} a, ${type} b) {\n    ${type} result;\n    return __builtin_${operation}_overflow(a, b, &result);\n}`,
+    );
+    return `${name}(${this.unsigned(value.left, bits)}, ${
+      this.unsigned(value.right, bits)
+    })`;
+  }
 }
