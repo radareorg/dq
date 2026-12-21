@@ -1,3 +1,5 @@
+import { ReturnNode } from "../ast/HighLevelAST.ts";
+import { statementContract } from "./Statements.ts";
 import { prologue } from "./Prologue.ts";
 import { targetFor, targetForR2 } from "./Targets.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -44,7 +46,10 @@ function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
     Logger.setLevel("WARN");
     const ast = new Decompiler(undefined, "C").decompileAt(entry).ast;
     try {
-      return returnContract(ast);
+      return ast.body.statements.length === 1 &&
+          ast.body.statements[0] instanceof ReturnNode
+        ? returnContract(ast)
+        : statementContract(ast);
     } catch (error) {
       const partial = prologue(code, entry, ast);
       if (partial) return partial;

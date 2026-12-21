@@ -62,6 +62,21 @@ for (
     const verdict = run("pdqvd", bytes);
     if (!verdict.includes(expected)) throw Error(bytes + " " + verdict);
   }
+  const incrementIfNonzero = run("pdqvd", "4000003400040011c0035fd6");
+  if (
+    !incrementIfNonzero.includes(
+      "PROVED decompiled 32-bit AST returns ((w0 != 0) ? (w0 + 1) : w0)",
+    )
+  ) throw Error(incrementIfNonzero);
+  const twoReturns = run(
+    "pdqvd",
+    "1f0000716d00005400040011c0035fd600040051c0035fd6",
+  );
+  if (
+    !twoReturns.includes(
+      "PROVED decompiled 32-bit AST returns ((w0 s> 0) ? (w0 + 1) : (w0 - 1))",
+    )
+  ) throw Error(twoReturns);
   // Change only the decompiler's ESIL input. Machine bytes still add one.
   const changed = run("ahe 2,w0,+,w0,=,w0,x0,=;pdqvd");
   if (!changed.includes("REFUTED decompiled 32-bit AST returns (w0 + 2)")) {
