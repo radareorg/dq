@@ -77,22 +77,17 @@ export class ConstPropPass implements OptimizationPass {
             constMap.clear();
             continue;
           }
-          // 1) Fold nested constant expressions
-          const folded = this.foldExpression(inst.expr);
+          // Substitute before folding. A nested substitution can mutate an
+          // operand without changing the enclosing expression's identity.
+          const folded = this.foldExpression(
+            this.propagateConstants(inst.expr, constMap),
+          );
           if (folded !== inst.expr) {
             inst.expr = folded;
             changed = true;
           }
 
-          // 2) Propagate constants in this instruction’s expression before
-          // its own writes take effect.
-          const propagated = this.propagateConstants(inst.expr, constMap);
-          if (propagated !== inst.expr) {
-            inst.expr = propagated;
-            changed = true;
-          }
-
-          // 3) A call may rewrite every caller-saved register; a pre-call
+          // A call may rewrite every caller-saved register; a pre-call
           // constant must not survive into post-call uses (P0.4).
           if (inst.opcode === IROpcode.Call) {
             for (const reg of constMap.keys()) {
@@ -104,18 +99,23 @@ export class ConstPropPass implements OptimizationPass {
             continue;
           }
 
-          // 4) Record constant register assignments; any other write to a
+          // Record constant register assignments; any other write to a
           // register kills its known constant.
           for (const reg of this.writtenRegisters(inst)) {
-            constMap.delete(reg);
+            for (const alias of this.arch.overlappingRegisters(reg)) {
+              constMap.delete(alias);
+            }
           }
           if (
             inst.opcode === IROpcode.Assign &&
             inst.operands.length === 1 &&
-            inst.expr instanceof ConstantExpression
+            inst.expr instanceof ConstantExpression && inst.expr.integer
           ) {
             const dstOp = inst.operands[0];
-            if (dstOp instanceof IRRegister) {
+            if (
+              dstOp instanceof IRRegister &&
+              dstOp.size === inst.expr.constant.size
+            ) {
               // Recording is not progress by itself: every sweep rebuilds the
               // map, so only expression rewrites drive another iteration.
               constMap.set(dstOp.name, inst.expr.constant.value);

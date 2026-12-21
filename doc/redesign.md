@@ -4970,3 +4970,10 @@ Ordinary commands require explicit consent to write metadata. Preview uses
 the existing pdq** path. Safe uses the gap-filling analysis writer. Force
 retains legacy true behavior. Script consent remains independent.
 Persistent provenance for forced replacements remains open.
+
+### Constants · Overlapping writes
+
+Keep the existing exact block-local pass enabled. Invalidate overlapping
+registers on ordinary writes and exclude floating and mismatched-width
+assignments. Substitute before folding so nested uses do not depend on
+unrelated rewrites. A modular reference checks 1,800 boundary cases.

@@ -1,3 +1,4 @@
+import { foldIntegerBinary } from "../src/ir/ConstantFolding.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
@@ -436,6 +437,80 @@ test("floating negation keeps the sign of a zero operand", () => {
   const negation = new UnaryOpExpression("-", zero, undefined, 32);
   if (builderFold(negation) !== negation || fold(negation) !== negation) {
     throw new Error("integer folding lost the sign of floating-point zero");
+  }
+});
+
+test("partial writes invalidate a wider constant", () => {
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "word", size: 32, offset: 0 },
+      { name: "low", size: 8, offset: 0, parent: "word" },
+    ],
+  });
+  const fn = new IRFunction("partial", 0);
+  const word = new IRRegister("word", 32), low = new IRRegister("low", 8);
+  for (const [i, dst] of [word, low].entries()) {
+    fn.addInstruction(
+      new IRInstruction(
+        i,
+        i + 1,
+        IROpcode.Assign,
+        [dst],
+        constant(i + 1, dst.size),
+      ),
+      0,
+    );
+  }
+  const use = new IRInstruction(
+    2,
+    3,
+    IROpcode.Add,
+    [],
+    new RegisterExpression(word),
+  );
+  fn.addInstruction(use, 0);
+  new ConstPropPass(arch).apply(fn);
+  if (!(use.expr instanceof RegisterExpression)) {
+    throw Error("wider constant survived");
+  }
+});
+
+test("machine operations agree with fixed-width reference arithmetic", () => {
+  for (const bits of [8, 16, 32, 64, 128]) {
+    for (const signed of [true, false]) {
+      const mod = 1n << BigInt(bits);
+      const wrap = (v: bigint) => {
+        const u = (v % mod + mod) % mod;
+        return signed && u >= mod / 2n ? u - mod : u;
+      };
+      const inputs = [0n, 1n, -1n, mod / 2n, mod / 2n - 1n, mod - 3n];
+      for (const a of inputs) {
+        for (const b of inputs) {
+          const x = wrap(a), y = wrap(b);
+          for (
+            const [op, expected] of [
+              [BinaryOperator.Add, x + y],
+              [BinaryOperator.Mul, x * y],
+              [BinaryOperator.Div, y ? x / y : undefined],
+              [BinaryOperator.Mod, y ? x % y : undefined],
+              [BinaryOperator.Lt, x < y ? 1n : 0n],
+            ] as const
+          ) {
+            const result = foldIntegerBinary(
+              op,
+              new IRConstant(a, bits),
+              new IRConstant(b, bits),
+              { bits, signed, overflow: "wrap" },
+            );
+            if (
+              expected === undefined
+                ? result !== undefined
+                : !result || BigInt(result.value) !== wrap(expected)
+            ) throw Error([bits, signed, x, op, y].join(" "));
+          }
+        }
+      }
+    }
   }
 });
 

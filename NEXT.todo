@@ -7,23 +7,17 @@ produce a wrong decompilation.
 Target pipeline:
 
 ```text
-radare2 facts -> checked CFG -> machine IR -> SSA/effects/types
+radare2 facts -> checked CFG -> machine IR -> indexed facts/effects/types
                -> derived regions -> AST -> printer -> optional r2 export
 ```
 
 ## P0 — Stop producing false results
 
-### P0.2 Replace unsafe constant propagation
+### P0.2 Cross-block propagation
 
-- [ ] Remove `ConstProp` from the default `passes` setting immediately.
-- [ ] Replace JavaScript `number` and 32-bit bitwise evaluation with exact-width
-      `bigint` evaluation. Mask results to their operation width and distinguish
-      signed and unsigned comparisons, division, remainder, and shifts.
-- [ ] Fold only pure operations whose inputs, width, and interpretation are all
-      known. Division by zero and unsupported operations must remain explicit.
-- [ ] After SSA exists, propagate constants through definition/use links instead
-      of sharing one value map across blocks.
-- [ ] Add property tests against a small exact-width reference evaluator.
+- [ ] Require agreement across all reaching definitions before replacing a
+      cross-block use. Keep the current exact block-local pass as the baseline
+      for any experiment (see doc/astrfc.md and doc/value-trial.md).
 
 ### P0.3 Make r2 export opt-in
 
