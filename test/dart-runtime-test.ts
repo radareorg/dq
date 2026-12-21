@@ -13,6 +13,7 @@ import {
   dartCompressedValue,
   recoverDartBooleanSelections,
   recoverDartCall,
+  recoverDartGetter,
   recoverDartRuntime,
   recoverDartStackGuard,
 } from "../src/semantics/DartRuntime.ts";
@@ -450,4 +451,59 @@ for (
       (dartCompressedValue(sum) === input) === valid,
     );
   }
+}
+
+for (
+  const mode of [
+    "stack",
+    "register",
+    "wrong offset",
+    "wrong width",
+    "wrong receiver",
+    "wrong shift",
+    "ambiguous",
+  ]
+) {
+  const compressed = mode !== "register";
+  const base = compressed
+    ? mem(v(mode === "wrong receiver" ? "x14" : "x15"))
+    : v("arg1");
+  const load = mem(
+    bin(BinaryOperator.Add, base, c(mode === "wrong offset" ? 15 : 23)),
+    compressed && mode !== "wrong width" ? 32 : 64,
+  );
+  const value = compressed
+    ? bin(
+      BinaryOperator.Add,
+      load,
+      bin(BinaryOperator.Shl, v("x28"), c(mode === "wrong shift" ? 31 : 32)),
+    )
+    : load;
+  const ret = new ReturnNode(r, value);
+  const fn = new FunctionNode(r, "entry", {
+    name: "entry",
+    returnType: TypeInfo.integer(64),
+    parameters: compressed
+      ? []
+      : [{ name: "arg1", type: TypeInfo.integer(64), storage: "x1" }],
+  }, new BlockNode(r, [ret]));
+  recoverDartGetter(fn, 42, {
+    getDartFunction: () => ({
+      name: "method.Point.get:y",
+      signature: "dynamic(Point)",
+    }),
+    getDartMethod: () =>
+      mode === "ambiguous" ? undefined : {
+        owner: "Point",
+        name: "get:y",
+        kind: "ImplicitGetter",
+        field: { name: "y", bytes: compressed ? 4 : 8, offset: 24 },
+      },
+  });
+  assert(
+    "Dart getter " + mode,
+    mode === "stack" || mode === "register"
+      ? ret.expr?.toString() === "receiver.y"
+      : ret.expr === value,
+  );
 }

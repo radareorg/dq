@@ -5285,3 +5285,11 @@ Use one semantic check for array folding and expression rendering.
 Require a full x28 shifted by exactly 32, allow either addend order and
 retain other shifts as arithmetic. Previously array folding ignored the
 shift amount and could silently delete a calculation.
+
+### Dart · Validate tagged field loads against class layouts
+
+For a single-return implicit getter check the full owner and field identity,
+receiver location, tagged displacement, access width and decompression.
+Android first (8-byte slots) recovered ExternalBuffer.end. Android w0rdle
+(4-byte slots) recovered TextSpan.onExit and PointerEvent.obscured. Keep
+the original load for shared entry points and layout mismatches.

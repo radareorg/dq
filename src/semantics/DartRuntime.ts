@@ -32,6 +32,7 @@ import {
   LabelNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   UnaryExpr,
@@ -867,4 +868,58 @@ export function recoverDartCall(
   const literal = new IRConstant(offset, 64, new TypeInfo("String", 64));
   literal.resolvedString = slot.name;
   call.explicitCallArgs = [new ConstantExpression(literal)];
+}
+
+// The heap tag biases an instance field displacement by one byte. Older
+// snapshots pass the receiver on the Dart stack, newer ones use R1.
+export function recoverDartGetter(
+  fn: FunctionNode,
+  addr: number,
+  client: Pick<Radare2Interface, "getDartFunction" | "getDartMethod">,
+) {
+  const [ret, other] = fn.body.statements;
+  if (other || !(ret instanceof ReturnNode) || !ret.expr) return;
+  const compressed = dartCompressedValue(ret.expr);
+  const load = compressed ?? ret.expr;
+  const address = loadAddress(load);
+  if (
+    !(address instanceof BinaryExpr) || address.op !== BinaryOperator.Add ||
+    !(load instanceof MemExpr || load instanceof UnaryExpr) ||
+    load instanceof MemExpr && load.hardwareRegister
+  ) return;
+  const target = client.getDartFunction?.(addr);
+  if (!target?.name?.includes(".get:")) return;
+  const method = client.getDartMethod?.(addr);
+  const field = method?.field;
+  if (
+    !method || !field ||
+    !target.signature?.endsWith("(" + method.owner + ")") ||
+    target.name !==
+      "method." + method.owner.replace(/@/g, "_") + "." +
+        method.name.replace(/@/g, "_") ||
+    (load.integer?.bits ?? load.typeInfo?.size) !== field.bytes * 8 ||
+    !!compressed !== (field.bytes === 4) ||
+    !(address.right instanceof ConstExpr) ||
+    address.right.value !== field.offset - 1
+  ) return;
+  const receiver = address.left;
+  const [arg, ...rest] = fn.signature.parameters;
+  const stack = loadAddress(receiver);
+  if (stack instanceof VarRefExpr && stack.name === "x15") {
+    if ((receiver.integer?.bits ?? receiver.typeInfo?.size) !== 64) return;
+  } else if (
+    !arg || rest.length || arg.storage !== "x1" ||
+    !(receiver instanceof VarRefExpr) || receiver.name !== arg.name
+  ) return;
+  const owner = method.owner.replace(/@\d+$/, "");
+  const name = field.name.replace(/@\d+$/, "");
+  if (![owner, name].every((n) => /^[a-zA-Z_$][\w$]*$/.test(n))) return;
+  const type = new TypeInfo(owner, 64);
+  fn.signature.parameters = [{ name: "receiver", type }];
+  fn.name = fn.signature.name = owner + "_get_" + name;
+  ret.expr = new MemberAccessExpr(
+    ret.addrRange,
+    new VarRefExpr(ret.addrRange, "receiver", type),
+    name,
+  );
 }
