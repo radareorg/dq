@@ -4903,3 +4903,9 @@ ROUNDTRIP_METRICS=1 records per-program build and behavioral outcomes,
 r2 elapsed time and review indicators alongside tracked production line
 counts. Include failures before stopping. Compare matched hosts and inputs.
 Five Go programs passed ten rebuilt runs on Darwin ARM64.
+
+### Go · Differential slice coverage
+
+GO_ROUNDTRIP=slices limits the Go roundtrip to checked windows, explicit
+capacity and append on Darwin ARM64. Compare panic behavior, nil identity
+and writes through the backing array across optimized and debug rebuilds.

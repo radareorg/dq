@@ -1078,6 +1078,8 @@ if (languages.includes("swift")) {
 }
 if (languages.includes("go")) {
   const fixtures = `${sources}/go`;
+  const selected = Deno.env.get("GO_ROUNDTRIP");
+  let found = false;
   for (
     const program of [
       {
@@ -1099,6 +1101,14 @@ if (languages.includes("go")) {
           "main.Send main.Receive main.Poll main.Finish main.Pending main.Room main.Offer main.Lookup main.Read main.Remove main.Wipe main.Named main.Erase main.Member main.TryRead main.DrainOne main.Bump main.Set",
         driver: "channels-main.go",
       },
+      ...host === "darwin-arm64"
+        ? [{
+          name: "slices",
+          file: `${fixtures}/slices.go`,
+          targets: "main.window main.limit main.reserve main.push",
+          driver: "slices-main.go",
+        }]
+        : [],
       {
         name: "aggregate",
         file: `${fixtures}/aggregate.go`,
@@ -1107,6 +1117,8 @@ if (languages.includes("go")) {
       },
     ]
   ) {
+    if (selected && selected !== program.name) continue;
+    found = true;
     const name = "go-" + program.name;
     // Named Go files in a build must share a directory. Keep the driver
     // separate from the redirected source, as for the other languages.
@@ -1129,6 +1141,7 @@ if (languages.includes("go")) {
       driver: program.driver ? [driver] : undefined,
     });
   }
+  if (!found) throw Error(`No Go roundtrip ${selected} for ${host}`);
 }
 console.log(
   `PASS ${programs} roundtrips, ${executions} rebuilt program runs`,

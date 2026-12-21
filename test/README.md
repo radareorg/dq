@@ -306,3 +306,8 @@ Time covers the r2 process, analysis and decompilation. Compare identical
 fixtures, hosts and plugin builds. Counts of unresolved markers, helper names,
 temporary names and casts are textual indicators for review. A cast can be
 necessary. A missing row means the program did not reach recompilation.
+
+Use `make -C test roundtrip ROUNDTRIP=go GO_ROUNDTRIP=slices` to run only
+the Darwin ARM64 slice fixture. It checks bounds, nil slices, capacity,
+aliasing and append. It compares observable writes after append and leaves
+the compiler free to choose a growth capacity.

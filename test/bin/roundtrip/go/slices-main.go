@@ -1,0 +1,40 @@
+package main
+
+func probe(i, j, k int, full bool) {
+	defer func() {
+		if recover() != nil {
+			println("panic")
+		}
+	}()
+	a := reserve(2, 4)
+	var b []byte
+	if full {
+		b = limit(a, i, j, k)
+	} else {
+		b = window(a, i, j)
+	}
+	if len(b) > 0 {
+		b[0] = 42
+	}
+	println(len(b), cap(b), a[:4][0], a[:4][1], a[:4][2], a[:4][3])
+}
+
+func main() {
+	for i := -1; i < 6; i++ {
+		for j := -1; j < 6; j++ {
+			probe(i, j, 0, false)
+			for k := -1; k < 6; k++ {
+				probe(i, j, k, true)
+			}
+		}
+	}
+	println(window(nil, 0, 0) == nil, limit(nil, 0, 0, 0) == nil, reserve(0, 0) == nil)
+	for _, a := range [][]int{nil, make([]int, 0, 1), {42}} {
+		b := push(a, -9)
+		println(len(b), b[len(b)-1])
+		if a != nil {
+			b[0] = 7
+			println(a[:1][0])
+		}
+	}
+}
