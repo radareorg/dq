@@ -16,6 +16,8 @@ import {
   GotoNode,
   IfNode,
   LabelNode,
+  LoopNode,
+  LoopType,
   ReturnNode,
   ThrowNode,
   UnaryExpr,
@@ -743,5 +745,51 @@ for (
         nested.thenBlock.statements[0] === right &&
         nested.elseBlock?.statements[0] === left
       : !outer.elseBlock && arm.statements.includes(shared),
+  );
+}
+
+for (const duplicate of [false, true]) {
+  const r: [number, number] = [4, 8];
+  const dest = printfStmt(16, "landing");
+  const body = new BlockNode(r, [
+    new AssignmentNode(r, new VarRefExpr(r, "arg"), new ConstExpr(r, 1)),
+    new GotoNode(r, 16),
+  ]);
+  const select = new IfNode(r, new VarRefExpr(r, "cond"), body);
+  const synth = new IfElseSynthesizer();
+  synth.dropSelectArmFallthroughGotos([
+    select,
+    dest,
+    ...duplicate ? [printfStmt(16, "other")] : [],
+  ], (name) => name === "arg");
+  assert(
+    "select fallthrough needs a unique landing " + duplicate,
+    body.statements.length === (duplicate ? 2 : 1),
+  );
+  const loop = new LoopNode(
+    r,
+    LoopType.DoWhile,
+    undefined,
+    new ConstExpr(r, 1),
+    undefined,
+    new BlockNode(r, [dest]),
+  );
+  const list = [
+    new GotoNode(r, 16),
+    loop,
+    ...duplicate
+      ? [
+        new IfNode(
+          r,
+          new VarRefExpr(r, "c"),
+          new BlockNode(r, [printfStmt(16, "other")]),
+        ),
+      ]
+      : [],
+  ];
+  synth.dropFallthroughGotos(list);
+  assert(
+    "rotated loop fallthrough needs a unique landing " + duplicate,
+    (list[0] === loop) === !duplicate,
   );
 }

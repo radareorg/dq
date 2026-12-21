@@ -431,47 +431,16 @@ export class IfElseSynthesizer {
     stmts: AstNode[],
     isSelectTarget: (register: string) => boolean,
   ): boolean {
-    let changed = false;
-    const root = stmts;
-    const visit = (list: AstNode[]): void => {
-      for (let i = 0; i < list.length; i++) {
-        const stmt = list[i];
-        if (stmt.kind === AstKind.If) {
-          const nextAddr = list[i + 1]?.addrRange?.[0];
-          const node = stmt as IfNode;
-          for (const arm of [node.thenBlock, node.elseBlock]) {
-            const body = arm?.statements;
-            if (!body || body.length !== 2) continue;
-            const [assignment, last] = body;
-            if (
-              assignment.kind !== AstKind.Assignment ||
-              !((assignment as AssignmentNode).target instanceof VarRefExpr) ||
-              !isSelectTarget(
-                ((assignment as AssignmentNode).target as VarRefExpr).name,
-              ) ||
-              last.kind !== AstKind.Goto ||
-              typeof nextAddr !== "number" ||
-              this.nearestStatementAddr(root, (last as GotoNode).target) !==
-                nextAddr
-            ) {
-              continue;
-            }
-            body.pop();
-            changed = true;
-          }
-        }
-        for (const child of childStatementLists(stmt)) visit(child);
-      }
-    };
-    visit(stmts);
-    return changed;
+    return this.dropFallthroughGotos(stmts, stmts, isSelectTarget);
   }
 
-  /**
-   * A goto at the tail of an if-arm that targets the statement directly
-   * following the if is plain fallthrough: drop it.
-   */
-  dropFallthroughGotos(stmts: AstNode[], root: AstNode[] = stmts): boolean {
+  /** Early select recovery only admits a single register assignment.
+   * Both stages require the same unambiguous destination. */
+  dropFallthroughGotos(
+    stmts: AstNode[],
+    root: AstNode[] = stmts,
+    isSelectTarget?: (name: string) => boolean,
+  ): boolean {
     let lookup: ReturnType<IfElseSynthesizer["indexLandings"]> | undefined;
     const removed = new WeakSet<AstNode>();
     const landsAt = (
@@ -491,57 +460,47 @@ export class IfElseSynthesizer {
       return landing !== undefined && landing.list === list &&
         landing.index === index;
     };
-    return this.dropFallthroughInList(stmts, root, landsAt, removed);
-  }
-
-  private dropFallthroughInList(
-    stmts: AstNode[],
-    root: AstNode[],
-    landsAt: (target: number, list: AstNode[], index: number) => boolean,
-    removed: WeakSet<AstNode>,
-  ): boolean {
     let changed = false;
-    for (let i = 0; i < stmts.length; i++) {
-      const stmt = stmts[i];
-      // gcc enters a rotated loop by jumping to its condition, which the
-      // loop synthesizer made the first statement of a do-while body: a
-      // goto onto that statement from right before the loop is fallthrough.
-      const next = stmts[i + 1];
-      if (
-        stmt.kind === AstKind.Goto && next instanceof LoopNode &&
-        next.loopType === LoopType.DoWhile &&
-        this.nearestStatementAddr(root, (stmt as GotoNode).target) ===
-          next.body.statements[0]?.addrRange?.[0]
-      ) {
-        removed.add(stmt);
-        stmts.splice(i, 1);
-        i--;
-        changed = true;
-        continue;
-      }
-      if (stmt.kind === AstKind.If) {
-        const next = stmts[i + 1];
-        const node = stmt as IfNode;
-        for (const arm of [node.thenBlock, node.elseBlock]) {
-          const list = arm?.statements;
-          const last = list?.[list.length - 1];
-          // The target may sit in a gap (its leading instructions were
-          // prologue or spill noise): it is fallthrough when the statement
-          // the goto lands on IS the one following the if, not one nested
-          // inside it (an else-body that happens to start the if's range).
-          if (last?.kind !== AstKind.Goto || !next) continue;
-          if (landsAt((last as GotoNode).target, stmts, i + 1)) {
+    const visit = (list: AstNode[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i], next = list[i + 1];
+        // A rotated loop can start at its body only if the jump
+        // does not bypass an initializer.
+        if (
+          !isSelectTarget && stmt instanceof GotoNode &&
+          next instanceof LoopNode &&
+          next.loopType === LoopType.DoWhile && !next.init &&
+          landsAt(stmt.target, next.body.statements, 0)
+        ) {
+          removed.add(stmt);
+          list.splice(i--, 1);
+          changed = true;
+          continue;
+        }
+        if (stmt instanceof IfNode && next) {
+          for (const arm of [stmt.thenBlock, stmt.elseBlock]) {
+            if (!arm) continue;
+            const body = arm.statements, last = body.at(-1);
+            if (!(last instanceof GotoNode)) continue;
+            if (isSelectTarget) {
+              const set = body[0];
+              if (
+                body.length !== 2 || !(set instanceof AssignmentNode) ||
+                set.indirectStore ||
+                !(set.target instanceof VarRefExpr) ||
+                !isSelectTarget(set.target.name)
+              ) continue;
+            }
+            if (!landsAt(last.target, list, i + 1)) continue;
             removed.add(last);
-            list!.pop();
+            body.pop();
             changed = true;
           }
         }
+        for (const child of childStatementLists(stmt)) visit(child);
       }
-      for (const child of childStatementLists(stmt)) {
-        changed = this.dropFallthroughInList(child, root, landsAt, removed) ||
-          changed;
-      }
-    }
+    };
+    visit(stmts);
     return changed;
   }
 
@@ -736,28 +695,6 @@ export class IfElseSynthesizer {
     return best && !ambiguous
       ? { list: best.list, index: best.index }
       : undefined;
-  }
-
-  /** Smallest statement start address >= target across ALL nesting. */
-  private nearestStatementAddr(
-    stmts: AstNode[],
-    target: number,
-  ): number | undefined {
-    let best: number | undefined;
-    const walk = (list: AstNode[]): void => {
-      for (const stmt of list) {
-        const addr = stmt.addrRange?.[0];
-        if (
-          typeof addr === "number" && addr >= target &&
-          (best === undefined || addr < best)
-        ) {
-          best = addr;
-        }
-        for (const child of childStatementLists(stmt)) walk(child);
-      }
-    };
-    walk(stmts);
-    return best;
   }
 
   /**

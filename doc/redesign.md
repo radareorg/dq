@@ -4443,3 +4443,11 @@ Reject outside entries, missing transfers, declarations and exception
 regions. A regression checks both direct and indirect entries and
 verifies that the original calls remain in their respective arms
 with one shared continuation.
+
+### Require exact fallthrough ownership
+
+Select setup and rotated loops used to compare just the nearest
+address. Two statements at that address could make a real transfer
+look redundant. Both now share ordinary fallthrough's indexed
+statement and list identity check. Preserve ambiguous targets and
+loop jumps that bypass initialization.
