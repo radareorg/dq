@@ -163,6 +163,11 @@ The map descriptor, key registers and runtime helper must agree. The tests
 exercise 32-bit and 64-bit integer keys and string keys, including embedded
 NUL bytes. These rewrites require a complete match for the wrapper.
 
+On ARM64, a range over a string slice can increment a map entry per item
+and optionally return a lookup with its presence bit. Recovery requires the
+empty path, both string words, the 16-byte stride, the remaining length,
+the saved map and any final key to agree across the loop.
+
 ## Current limits
 
 This is native-code recovery, not a reconstruction of all Go source constructs.

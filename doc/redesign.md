@@ -4618,3 +4618,12 @@ of the integer view of a floating parameter. Keep numeric conversions
 distinct. Spell large integral Double constants as floating literals.
 Recompiled the recovered Double overload with the Int overload and
 checked 12 cases including NaN, infinities, signed zero and both bounds.
+
+### Go · Recover map increments over string slices
+
+Reuse the descriptor, ABI target, element store and comma-ok recovery.
+Prove a complete ARM64 range loop with both exits, exact stack homes,
+the string stride and restored map. Recompiled both optimized examples.
+Checked empty input, repeated keys, embedded NUL, missing versus stored
+zero and the nil-map panic. Reject extra stores or mismatched calls,
+edges, stride, key homes or descriptors. Other loop shapes stay explicit.

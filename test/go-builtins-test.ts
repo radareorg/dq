@@ -211,3 +211,110 @@ for (const set of [true, false]) {
   );
   if (op !== (set ? "mapSet" : "mapIncrement")) throw Error("amd64 map update");
 }
+
+// ARM64 string range. The entry jumps directly to the test for an empty slice.
+function countWords(change = "", lookup = true) {
+  const descriptor = ["adrp x0, 0x1000", "add x0, x0, 0x234"];
+  function block(addr: number, texts: string[], jump?: number, fail?: number) {
+    const ops = texts.map((opcode, i) => ({
+      addr: addr + 4 * i,
+      opcode,
+      jump: opcode.startsWith("bl ")
+        ? Number(opcode.slice(3))
+        : opcode.startsWith("b")
+        ? jump
+        : undefined,
+    }));
+    return {
+      addr,
+      ops,
+      jump,
+      fail,
+      succs: [jump, fail].filter((x): x is number => x !== undefined),
+    };
+  }
+  const start = block(16, [
+    "str x30, [sp, -0x40]!",
+    "stur x29, [sp, -8]",
+    "sub x29, sp, 8",
+    "str x1, [sp, 0x50]",
+    "str x0, [sp, 0x48]",
+    ...lookup ? ["str x5, [sp, 0x70]", "str x4, [sp, 0x68]"] : [],
+    "b 0xa0",
+  ], 160);
+  const loop = block(64, [
+    "str x2, [sp, 0x28]",
+    "str x1, [sp, 0x30]",
+    "ldp x2, x3, [x1]",
+    "mov x1, x0",
+    ...descriptor,
+    "bl 0x2000",
+    ...update,
+    "ldr x4, [sp, 0x30]",
+    "add x1, x4, 0x10",
+    "ldr x4, [sp, 0x28]",
+    "sub x2, x4, 1",
+    "ldr x0, [sp, 0x48]",
+    ...lookup ? ["ldr x4, [sp, 0x68]", "ldr x5, [sp, 0x70]"] : [],
+  ], 160);
+  const test = block(160, ["cmp x2, 0", "b.gt 0x40"], 64, 168);
+  const end = block(168, [
+    ...lookup
+      ? [
+        "mov x1, x0",
+        "mov x2, x4",
+        "mov x3, x5",
+        ...descriptor,
+        "bl 0x3000",
+        "ldr x0, [x0]",
+      ]
+      : [],
+    "ldur x29, [sp, -8]",
+    "ldr x30, [sp], 0x40",
+    "ret",
+  ]);
+  if (change === "side effect") {
+    loop.ops.splice(7, 0, { addr: 0, opcode: "str x0, [x1]", jump: undefined });
+  }
+  if (change === "stride") loop.ops[11].opcode = "add x1, x4, 8";
+  if (change === "descriptor") end.ops[4].opcode = "add x0, x0, 0x238";
+  if (change === "spill") loop.ops[15].opcode = "ldr x4, [sp, 0x70]";
+  if (change === "edge") test.fail = 64;
+  if (change === "call") loop.ops[6].jump = 0x3000;
+  const slice = {
+    name: "[]string",
+    kind: GoKind.Slice,
+    size: 24,
+    element: key,
+  };
+  const types = lookup ? [named, slice, key] : [named, slice];
+  return identifyGoBuiltin(
+    { blocks: [start, loop, test, end] },
+    16,
+    {
+      name: "main.other",
+      parameters: types.map((type, i) => ({ name: "p" + i, type })),
+      results: lookup ? [int, bool] : [],
+    },
+    (addr) => ({
+      addr,
+      name: addr === 0x2000
+        ? "runtime.mapassign_faststr"
+        : "runtime.mapaccess2_faststr",
+    }),
+  );
+}
+if (
+  countWords() !== "mapRangeIncrement" ||
+  countWords("", false) !== "mapRangeIncrement"
+) throw Error("missing map range");
+for (
+  const change of [
+    "side effect",
+    "stride",
+    "descriptor",
+    "spill",
+    "edge",
+    "call",
+  ]
+) if (countWords(change)) throw Error("unsafe range " + change);

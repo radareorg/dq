@@ -9,13 +9,19 @@ import {
   ExprStmtNode,
   FunctionNode,
   IfNode,
+  LoopNode,
+  LoopType,
   ReturnNode,
   TupleAssignmentNode,
   TupleExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
+import type {
+  BasicBlockInfo,
+  FunctionCFG,
+  InstructionInfo,
+} from "../r2/RadareInterface.ts";
 import type { GoFunctionFact } from "./Go.ts";
 import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
 import { goIdentifier } from "./GoTypes.ts";
@@ -33,6 +39,7 @@ export type GoBuiltin =
   | "lookup"
   | "mapSet"
   | "mapIncrement"
+  | "mapRangeIncrement"
   | "delete"
   | "clear";
 
@@ -110,7 +117,6 @@ function mapSetup(
   map: GoType,
   variant: ReturnType<typeof mapVariant>,
 ) {
-  if (!map.runtimeAddress) return false;
   const setup = [arm ? "mov x1, x0" : "mov rbx, rax"];
   if (variant) {
     setup.unshift(
@@ -130,7 +136,11 @@ function mapSetup(
     );
   }
   if (!exact(ops.slice(0, setup.length).map(code), ...setup)) return false;
-  const addr = ops.slice(setup.length);
+  return mapDescriptor(ops.slice(setup.length), arm, map);
+}
+
+function mapDescriptor(addr: InstructionInfo[], arm: boolean, map: GoType) {
+  if (!map.runtimeAddress) return false;
   if (!arm) {
     return addr.length === 1 &&
       /^lea rax, \[rip [+-] (?:0x[\da-f]+|\d+)\]$/.test(code(addr[0])) &&
@@ -143,12 +153,119 @@ function mapSetup(
     Number(page[1]) + Number(offset[1]) === map.runtimeAddress;
 }
 
-/** Require one verified runtime operation and account for every other instruction. */
+type Lookup = (addr: number) => GoFunctionFact | undefined;
+function runtimeTarget(op: InstructionInfo | undefined, at: Lookup) {
+  if (op?.jump === undefined || !/^(?:bl|call) /.test(code(op))) return;
+  const target = at(op.jump);
+  if (target && target.addr === op.jump && target.abi !== "abi0") {
+    return target.name;
+  }
+}
+
+function armMapStore(tail: string[], slot?: string) {
+  const reg = /^ldr (x(?:[1-9]|1[0-7])), /.exec(tail[0])?.[1];
+  if (!reg) return;
+  const store = `str ${reg}, [x0]`;
+  if (slot) {
+    return exact(tail, `ldr ${reg}, ${slot}`, store) ? "mapSet" : undefined;
+  }
+  if (exact(tail, `ldr ${reg}, [x0]`, `add ${reg}, ${reg}, 1`, store)) {
+    return "mapIncrement";
+  }
+}
+
+/** Prove the zero-trip edge, both loop-carried words and the map returned
+ * to the next iteration. All stores, including the key spills, must match. */
+function stringMapRange(
+  blocks: BasicBlockInfo[],
+  entry: BasicBlockInfo,
+  sig: GoSignature,
+  stack: NonNullable<ReturnType<typeof frame>>,
+  at: Lookup,
+): GoBuiltin | undefined {
+  const [map, items, key] = sig.parameters.map((p) => p.type);
+  const lookup = sig.results.length === 2;
+  if (
+    !stack.arm || stack.size < 64 || map.kind !== GoKind.Map ||
+    map.key?.kind !== GoKind.String ||
+    map.key.size !== 16 || map.key.name !== "string" || !word(map.element) ||
+    map.name !== `map[string]${map.element?.name}` ||
+    items?.kind !== GoKind.Slice || items.size !== 24 ||
+    items.name !== "[]string" || !sameType(items.element, map.key) ||
+    (lookup
+      ? !sameType(key, map.key) || !sameType(sig.results[0], map.element) ||
+        !boolean(sig.results[1])
+      : !!key || sig.results.length !== 0)
+  ) return;
+  const block = (addr?: number) => blocks.find((b) => b.addr === addr);
+  const test = block(entry.jump),
+    body = block(test?.jump),
+    end = block(test?.fail);
+  if (
+    !test || !body || !end || new Set([entry, test, body, end]).size !== 4 ||
+    entry.succs.length !== 1 || entry.succs[0] !== test.addr ||
+    body.succs.length !== 1 || body.succs[0] !== test.addr ||
+    test.succs.length !== 2 || !test.succs.includes(body.addr) ||
+    !test.succs.includes(end.addr) || end.succs.length
+  ) return;
+  const pre = entry.ops.filter(meaningful), guard = test.ops.filter(meaningful);
+  const slot = (offset: number) =>
+    "[sp, 0x" + (stack.size + offset).toString(16) + "]";
+  const home = (i: number) => `x${i}, ${slot(8 * (i + 1))}`;
+  if (
+    !exact(
+      pre.slice(3, -1).map(code),
+      ...(lookup ? [1, 0, 5, 4] : [1, 0]).map((i) => "str " + home(i)),
+    ) ||
+    !pre.at(-1)?.opcode?.startsWith("b ") || pre.at(-1)?.jump !== test.addr ||
+    guard.length !== 2 || code(guard[0]) !== "cmp x2, 0" ||
+    !code(guard[1]).startsWith("b.gt ") || guard[1].jump !== body.addr
+  ) return;
+  const ops = body.ops.filter(meaningful), loop = ops.map(code);
+  if (
+    !exact(
+      loop.slice(0, 4),
+      `str x2, ${slot(-24)}`,
+      `str x1, ${slot(-16)}`,
+      "ldp x2, x3, [x1]",
+      "mov x1, x0",
+    ) ||
+    !mapDescriptor(ops.slice(4, 6), true, map) ||
+    runtimeTarget(ops[6], at) !== "runtime.mapassign_faststr" ||
+    !armMapStore(loop.slice(7, 10)) ||
+    !exact(
+      loop.slice(10),
+      `ldr x4, ${slot(-16)}`,
+      "add x1, x4, 0x10",
+      `ldr x4, ${slot(-24)}`,
+      "sub x2, x4, 1",
+      ...(lookup ? [0, 4, 5] : [0]).map((i) => "ldr " + home(i)),
+    )
+  ) return;
+  const exit = end.ops.filter(meaningful);
+  if (
+    lookup &&
+    (!exact(
+      exit.slice(0, 3).map(code),
+      "mov x1, x0",
+      "mov x2, x4",
+      "mov x3, x5",
+    ) ||
+      !mapDescriptor(exit.slice(3, 5), true, map) ||
+      runtimeTarget(exit[5], at) !== "runtime.mapaccess2_faststr" ||
+      exit[6]?.opcode !== "ldr x0, [x0]")
+  ) return;
+  if (exact(exit.slice(lookup ? 7 : 0).map(code), ...stack.restore)) {
+    return "mapRangeIncrement";
+  }
+}
+
+/** Only replace complete CFGs with proven helper calls and no other effects. */
 export function identifyGoBuiltin(
   cfg: FunctionCFG,
   entry: number,
   sig: GoSignature,
-  at: (addr: number) => GoFunctionFact | undefined,
+  at: Lookup,
 ): GoBuiltin | undefined {
   const params = sig.parameters, results = sig.results;
   const container = params[0]?.type;
@@ -156,7 +273,7 @@ export function identifyGoBuiltin(
     !container || ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
     container.size !== 8 ||
     params.length > (container.kind === GoKind.Map ? 3 : 2) ||
-    results.length > 3 || cfg.blocks.length > 4 ||
+    results.length > 3 || cfg.blocks.length > 5 ||
     cfg.exceptionHandlers?.length
   ) return;
   const head = cfg.blocks.find((b) => b.addr === entry);
@@ -167,15 +284,14 @@ export function identifyGoBuiltin(
   const ops = body.ops.filter(meaningful), text = ops.map(code);
   const stack = frame(text);
   if (!stack) return;
+  if (cfg.blocks.length === Number(split) + 4) {
+    return stringMapRange(cfg.blocks, body, sig, stack, at);
+  }
   const { arm, restore } = stack;
   const index = text.findIndex((op) => op.startsWith(arm ? "bl " : "call "));
-  const dest = ops[index]?.jump;
-  if (index < 3 || dest === undefined) return;
-  const target = at(dest);
-  if (!target || target.abi === "abi0" || target.addr !== dest) {
-    return;
-  }
-  const name = target.name, before = ops.slice(3, index);
+  const name = runtimeTarget(ops[index], at);
+  if (index < 3 || !name) return;
+  const before = ops.slice(3, index);
   const after = text.slice(index + 1);
   const select = name === "runtime.selectnbsend" ||
     name === "runtime.selectnbrecv";
@@ -225,15 +341,7 @@ export function identifyGoBuiltin(
         }
         return exact(tail, "inc qword [rax]") ? "mapIncrement" : undefined;
       }
-      const reg = /^ldr (x(?:[1-9]|1[0-7])), /.exec(tail[0])?.[1];
-      if (!reg) return;
-      const store = `str ${reg}, [x0]`;
-      if (saved) {
-        return exact(tail, `ldr ${reg}, ${slot}`, store) ? "mapSet" : undefined;
-      }
-      return exact(tail, `ldr ${reg}, [x0]`, `add ${reg}, ${reg}, 1`, store)
-        ? "mapIncrement"
-        : undefined;
+      return armMapStore(tail, saved ? slot : undefined);
     }
     if (
       name === `runtime.mapdelete_${variant}` && !results.length && !tail.length
@@ -362,10 +470,18 @@ export function applyGoBuiltin(
     new TypeInfo(t.name, t.size * 8)
   );
   if (sig.results.length) fn.signature.returnType = fn.signature.returnTypes[0];
-  if (op === "mapSet" || op === "mapIncrement") {
+  const rangeUpdate = op === "mapRangeIncrement";
+  const fresh = (base: string) => {
+    while (shadows.has(base)) base += "_";
+    return base;
+  };
+  if (op === "mapSet" || op === "mapIncrement" || rangeUpdate) {
     const element = sig.parameters[0].type.element!;
     const type = new TypeInfo(element.name, element.size * 8);
-    const slot = new ArrayAccessExpr(range, args[0], args[1], type);
+    const key = rangeUpdate
+      ? new VarRefExpr(range, fresh("item"), new TypeInfo("string", 128))
+      : args[1];
+    const slot = new ArrayAccessExpr(range, args[0], key, type);
     const value = op === "mapSet" ? args[2] : new BinaryExpr(
       range,
       BinaryOperator.Add,
@@ -373,8 +489,20 @@ export function applyGoBuiltin(
       new ConstExpr(range, 1),
       type,
     );
-    fn.body.statements = [new AssignmentNode(range, slot, value)];
-    return;
+    const update = new AssignmentNode(range, slot, value);
+    if (!rangeUpdate) {
+      fn.body.statements = [update];
+      return;
+    }
+    const loop = new LoopNode(range, LoopType.ForIn);
+    loop.iterationVariable = key;
+    loop.iterable = args[1];
+    loop.body.statements = [update];
+    fn.body.statements = [
+      new VariableDeclNode(range, key.name, key.typeInfo!),
+      loop,
+    ];
+    if (!sig.results.length) return;
   }
   const call = new CallExpr(range, op, args, fn.signature.returnType);
   if (op === "send") call.callKind = "go-send";
@@ -387,18 +515,23 @@ export function applyGoBuiltin(
     fn.body.statements = [new IfNode(range, call, branch(1), branch(0))];
     return;
   }
-  const expr = op === "lookup"
-    ? new ArrayAccessExpr(range, args[0], args[1], fn.signature.returnType)
+  const expr = op === "lookup" || rangeUpdate
+    ? new ArrayAccessExpr(
+      range,
+      args[0],
+      args.at(-1)!,
+      fn.signature.returnType,
+    )
     : call;
   if (sig.results.length >= 2) {
     const vars = fn.signature.returnTypes.slice(0, 2).map((t, i) => {
-      let name = i ? "ok" : "value";
-      while (shadows.has(name)) name += "_";
+      const name = fresh(i ? "ok" : "value");
       return new VarRefExpr(range, name, t);
     });
     const assign = new TupleAssignmentNode(range, vars, expr);
-    fn.body.statements = vars.map((v) =>
-      new VariableDeclNode(range, v.name, v.typeInfo!)
+    if (!rangeUpdate) fn.body.statements = [];
+    fn.body.statements.push(
+      ...vars.map((v) => new VariableDeclNode(range, v.name, v.typeInfo!)),
     );
     if (op === "tryReceive") {
       const branch = (values: ExprNode[]) =>

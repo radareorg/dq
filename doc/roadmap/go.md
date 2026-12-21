@@ -1,10 +1,9 @@
 # Go recompilation roadmap
 
-**Next milestone — recover a map update inside a loop.** Start with a function
-that counts words using `counts[s]++`, then looks one up and returns its value
-and presence bit. This combines a write, a read, a loop-carried map and a
-two-word key. Check repeated keys, the empty string, embedded NULs, a missing
-key, and a write to a nil map. Preserve the panic on the last case.
+The ARM64 matcher now recovers a string-counting range loop with an
+optional lookup returning the value and presence bit. The next step is
+matching those operations inside larger functions while retaining other
+effects. The current proof covers the complete control-flow graph.
 
 A successful round trip means the emitted package builds and behaves like the
 input for the tested cases. Source spelling, comments and optimized-away
@@ -51,7 +50,9 @@ Varying optimization of the **input** remains a separate test.
       slots.
 - [x] Follow the returned `mapassign` pointer through a complete integer
       assignment or increment wrapper on ARM64 and amd64.
-- [ ] Extend map writes to loops, struct fields and pointer-bearing values. Recover
+- [x] Recover an ARM64 range over a string slice with an integer map
+      increment and an optional final comma-ok lookup.
+- [ ] Extend map writes to other loops, struct fields and pointer-bearing values. Recover
       `make`, hints, `len`, lookup, delete, clear and iteration for generic and
       specialized helpers. Cover arrays, structs, interfaces and NaN keys.
 - [ ] Recover two- and three-index slicing, append with and without allocation,
