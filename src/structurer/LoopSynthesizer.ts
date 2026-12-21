@@ -1141,15 +1141,52 @@ export class LoopSynthesizer {
         ...stmts.slice(end + 1),
       ]);
       if (
-        someAst(tail, (n) =>
-          n instanceof LabelNode && outside.has(n.addrRange[0]))
+        someAst(
+          tail,
+          (n) =>
+            n instanceof LabelNode && outside.has(n.addrRange[0]),
+        )
       ) {
         continue;
       }
       this.normalizeLoopContinues(tail, new Set([header.addrRange[0]]));
+      this.moveCaseTails(dispatch, body, tail);
       tail.pop(); // The final back edge is implicit.
       body.push(...tail);
       stmts.splice(i + 1, end - i);
+    }
+  }
+
+  /** A closed dispatch cannot fall through. Move a detached linear tail
+   * to its sole case jump without copying it or moving shared entries. */
+  private moveCaseTails(
+    dispatch: SwitchNode,
+    body: AstNode[],
+    tail: AstNode[],
+  ): void {
+    if (
+      someAst(
+        dispatch,
+        (n) => n.kind === AstKind.Try || n.kind === AstKind.VariableDecl,
+      )
+    ) return;
+    const terminal = (n: AstNode) =>
+      n instanceof GotoNode || n instanceof ContinueNode;
+    const sites = gotoSites([dispatch], "continue");
+    for (const { jump, list, idx } of sites.reverse()) {
+      const start = tail.findIndex((n) =>
+        n instanceof LabelNode && n.name === jump.label &&
+        n.addrRange[0] === jump.target
+      );
+      if (start < 0 || start > 0 && !terminal(tail[start - 1])) continue;
+      let end = start + 1;
+      while (tail[end] instanceof AssignmentNode) end++;
+      if (end >= tail.length - 1 || !terminal(tail[end])) continue;
+      if (collectBranchTargets([...body, ...tail], jump).has(jump.target)) {
+        continue;
+      }
+      const moved = tail.splice(start, end - start + 1);
+      list.splice(idx, 1, ...moved.slice(1));
     }
   }
 

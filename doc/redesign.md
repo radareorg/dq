@@ -4005,3 +4005,11 @@ When an address has only a covering flag, consult the relocation
 and exact symbol at that address. Preserve the byte displacement
 if the lookup repeats the covering name. Address and storage tests
 exercise both outcomes.
+
+### P2 · Move single-entry case tails without duplication
+
+After closing a dispatch loop, a detached sequence of assignments
+ending in a jump or continue can move to its sole case entry. Require
+a resolved label and no fallthrough or other incoming targets. Keep
+the implicit final back edge. The local /bin/ls loses two gotos and
+two labels while retaining the shared destination.
