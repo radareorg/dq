@@ -1,6 +1,6 @@
 import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
-import { unsignedHighProduct } from "../ast/Integer.ts";
+import { unsignedHighProduct, wrappingArithmetic } from "../ast/Integer.ts";
 // src/codegen/SwiftCodeGenerator.ts
 // Swift backend: renders the high-level AST as Swift-flavored pseudocode.
 // Local transfers use loops, switches and labeled do blocks. Residual
@@ -687,12 +687,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
           : n.floatCompareBits === 32
           ? "float"
           : undefined;
-        const op = !n.floating &&
-            (n.wrapsInteger ||
-              this.recompile && n.integer?.overflow === "wrap") &&
-            ["+", "-", "*"].includes(n.op)
-          ? "&" + n.op
-          : n.op;
+        const op = wrappingArithmetic(n, this.recompile) ? "&" + n.op : n.op;
         return `(${this.loadedValue(n.left, type)} ${op} ${
           this.loadedValue(n.right, type)
         })`;

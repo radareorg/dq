@@ -1,3 +1,4 @@
+import { wrappingArithmetic } from "../ast/Integer.ts";
 import { renderBoolean } from "./BooleanLiterals.ts";
 import { namedIntegerLimit } from "./IntegerLimits.ts";
 import type { CodeGenerator } from "./codegen.ts";
@@ -55,7 +56,7 @@ export class RustCodeGenerator implements CodeGenerator {
   private breakLabel?: string;
   private returnType = "()";
   private variableTypes = new Map<string, string>();
-  constructor(private humanizeSymbols = true) {}
+  constructor(private humanizeSymbols = true, readonly recompile = false) {}
 
   private symbol(raw: string): string {
     let name = this.humanizeSymbols ? rustSymbolName(raw) : raw;
@@ -294,7 +295,14 @@ export class RustCodeGenerator implements CodeGenerator {
     return declared ?? (node.typeInfo && rustSourceType(node.typeInfo));
   }
 
-  private coerce(node: ExprNode, expected?: string): string {
+  private cast(node: CastExpr, operand: boolean) {
+    const type = rustSourceType(node.toType);
+    const value = this.generateExpression(node.expr);
+    if (this.expressionType(node.expr) === type) return value;
+    return operand ? `(${value} as ${type})` : `${value} as ${type}`;
+  }
+
+  private coerce(node: ExprNode, expected?: string, operand = false): string {
     if (expected?.startsWith("*") && nullPointer(node)) {
       return expected.startsWith("*mut ")
         ? "core::ptr::null_mut()"
@@ -313,7 +321,9 @@ export class RustCodeGenerator implements CodeGenerator {
       );
       return `${literal}.as_ptr() as ${expected}`;
     }
-    const text = this.generateExpression(node);
+    const text = node instanceof CastExpr
+      ? this.cast(node, operand)
+      : this.generateExpression(node);
     const actual = this.expressionType(node);
     if (
       !expected || !actual || expected === actual ||
@@ -323,9 +333,9 @@ export class RustCodeGenerator implements CodeGenerator {
       /^(?:[iu](?:8|16|32|64|128|size)|f(?:32|64)|\*(?:const|mut) .+)$/.test(
         type,
       );
-    return scalar(expected) && scalar(actual)
-      ? `(${text} as ${expected})`
-      : text;
+    if (!scalar(expected) || !scalar(actual)) return text;
+    const cast = `${text} as ${expected}`;
+    return operand ? `(${cast})` : cast;
   }
 
   generateExpression(node: ExprNode): string {
@@ -368,8 +378,8 @@ export class RustCodeGenerator implements CodeGenerator {
           (a, b) => !a || Number(b.slice(1)) > Number(a.slice(1)) ? b : a,
           undefined,
         );
-        const left = this.coerce(n.left, common),
-          right = this.coerce(n.right, common);
+        const left = this.coerce(n.left, common, true),
+          right = this.coerce(n.right, common, true);
         const width = n.left.typeInfo?.size || n.typeInfo?.size || 64;
         if (n.op === "rol" || n.op === "ror") {
           return `(${left}).${
@@ -389,13 +399,19 @@ export class RustCodeGenerator implements CodeGenerator {
             n.op === "~/" ? "/" : "%"
           } (${right} as i${width}))`;
         }
-        if (n.wrapsInteger && ["+", "-", "*"].includes(n.op)) {
-          const method = ({
+        const wrap = wrappingArithmetic(n, this.recompile);
+        if (wrap && (common || n.wrapsInteger)) {
+          const method = {
             "+": "wrapping_add",
             "-": "wrapping_sub",
             "*": "wrapping_mul",
-          } as Record<string, string>)[n.op];
-          return `(${left}).${method}(${right})`;
+          }[wrap];
+          const receiver = n.left instanceof ConstExpr && common
+            ? `(${left} as ${common})`
+            : n.left instanceof VarRefExpr || n.left instanceof CallExpr
+            ? left
+            : `(${left})`;
+          return `${receiver}.${method}(${right})`;
         }
         const op = n.op === "===" ? "==" : n.op === "!==" ? "!=" : n.op;
         return `(${left} ${op} ${right})`;
@@ -440,13 +456,8 @@ export class RustCodeGenerator implements CodeGenerator {
           ? `unsafe { ${call} }`
           : call;
       }
-      case AstKind.Cast: {
-        const n = node as CastExpr;
-        const type = rustSourceType(n.toType);
-        return this.expressionType(n.expr) === type
-          ? this.generateExpression(n.expr)
-          : `(${this.generateExpression(n.expr)} as ${type})`;
-      }
+      case AstKind.Cast:
+        return this.cast(node as CastExpr, true);
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
         return `(if ${this.condition(n.condition)} { ${

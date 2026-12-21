@@ -157,3 +157,25 @@ assert(
   match.includes("break 'switch_exit;") &&
     (match.match(/work\(\)/g) ?? []).length === 2 && match.includes("_ => {}"),
 );
+
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+const word = TypeInfo.integer(32, false);
+const addWord = new BinaryExpr(
+  r,
+  BinaryOperator.Add,
+  new VarRefExpr(r, "word", word),
+  new ConstExpr(r, 5),
+  word,
+);
+addWord.integer = integerSemantics(32);
+const rebuild = new RustCodeGenerator(true, true);
+assert(
+  "checked builds preserve wrapping at an integer operation",
+  rebuild.generateExpression(addWord) === "word.wrapping_add(5)" &&
+    generator.generateExpression(addWord) === "(word + 5)",
+);
+addWord.floating = true;
+assert(
+  "float arithmetic never uses integer methods",
+  !rebuild.generateExpression(addWord).includes("wrapping_"),
+);

@@ -4784,3 +4784,12 @@ In the non-leaf value walk, remove a linker underscore only when the
 call target's own source signature confirms the exact remaining name.
 An optimized sample now compiles with its original audit symbol. The
 None path skipped the call and Some(&0) executed it exactly once.
+
+### Rust and Swift · Preserve modular arithmetic on recompilation
+
+Use the same decision for explicit wrapping and machine overflow facts.
+Rust now respects recompile mode for wrapping_add, wrapping_sub and
+wrapping_mul. Keep casts grouped where precedence requires it. A guarded
+Rust call previously panicked on signed overflow. Recompiled its recovered
+body with warnings denied and overflow checks enabled. The boundary cases,
+None and the exact callback count passed.

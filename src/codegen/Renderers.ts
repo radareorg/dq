@@ -135,7 +135,8 @@ const RENDERERS: Record<
     ),
   go: (humanize, _client, options) =>
     new GoCodeGenerator(humanize, options.recompile),
-  rust: (humanize) => new RustCodeGenerator(humanize),
+  rust: (humanize, _client, options) =>
+    new RustCodeGenerator(humanize, options.recompile),
   dart: (humanize, client, options) =>
     new DartCodeGenerator(
       humanize,

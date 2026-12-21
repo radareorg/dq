@@ -76,3 +76,14 @@ export function convertIntegerLiteral<T extends AstNode | undefined>(
   result.integerFormat = expr.integerFormat;
   return result;
 }
+
+/** Source-proven wrapping is always visible. Recompilation must also
+ * preserve modular machine arithmetic under checked build settings. */
+export function wrappingArithmetic(expr: BinaryExpr, recompile: boolean) {
+  if (
+    expr.floating || expr.address ||
+    !(expr.wrapsInteger || recompile && expr.integer?.overflow === "wrap")
+  ) return;
+  const op = expr.op;
+  if (op === "+" || op === "-" || op === "*") return op;
+}
