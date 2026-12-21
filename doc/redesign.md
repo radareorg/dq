@@ -5021,3 +5021,10 @@ Follow the branch and final select of two Int-to-Bool guards on one
 saved payload. Require a balanced frame, unambiguous calls and one common
 return. Rebuild pick and compare values and predicate logs for nil,
 integer extremes, first success, second success and both failures.
+
+### JVM · Liveness through exceptional exits
+
+Share first-access scanning between iterator recovery and Kotlin boolean
+folding. A local return or overwriting call cannot prove a value dead
+inside an enclosing protected region. Treat unresolved gotos conservatively.
+Java and Kotlin checks cover a finally reader on both exits.

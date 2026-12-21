@@ -1,3 +1,4 @@
+import { deadAfter } from "../src/semantics/JvmLiveness.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import {
   dalvikArguments,
@@ -24,6 +25,7 @@ import {
   LoopType,
   MemberAccessExpr,
   ReturnNode,
+  TryNode,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -315,5 +317,31 @@ for (const owner of ["java/util/List", "example/Lookalike"]) {
     } else if (!text.includes("hasNext")) {
       throw Error("lookalike collection: " + text);
     }
+  }
+}
+
+for (
+  const exit of [
+    new ReturnNode(range, literal(0)),
+    new AssignmentNode(range, ref("v0"), new CallExpr(range, "mayThrow", [])),
+  ]
+) {
+  const inner = new BlockNode(range, [
+    new AssignmentNode(range, ref("v0"), literal(7)),
+    exit,
+  ]);
+  const cleanup = new BlockNode(range, [
+    new ExprStmtNode(range, new CallExpr(range, "observe", [ref("v0")])),
+  ]);
+  const body = new BlockNode(range, [
+    new TryNode(range, inner, undefined, undefined, cleanup),
+  ]);
+  const fn = new FunctionNode(range, "test", {
+    name: "test",
+    parameters: [],
+    returnType: new TypeInfo("int", 32),
+  }, body);
+  if (deadAfter(fn, inner.statements, 0, "v0")) {
+    throw Error("finally observes the incoming value");
   }
 }

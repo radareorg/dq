@@ -44,24 +44,22 @@ export function deadAfter(
   index: number,
   name: string,
 ): boolean {
-  let parents: ReturnType<typeof buildParents> | undefined;
+  const parents = list === fn.body.statements ? undefined : buildParents(fn);
   let current = list;
   let at = index;
+  let killed = false;
   for (let depth = 0; depth < 64; depth++) {
-    for (let i = at + 1; i < current.length; i++) {
-      const stmt = current[i];
-      const access = firstAccess(stmt, name);
+    if (!killed) {
+      const access = sequenceAccess(current, at + 1, name);
       if (access === "read") return false;
-      if (access === "write") return true;
-      if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
-        return true;
-      }
-      if (stmt.kind === AstKind.Continue || stmt.kind === AstKind.Break) break;
+      killed = access === "write";
     }
     if (current === fn.body.statements) return true;
-    const parent = (parents ??= buildParents(fn)).get(current);
+    const parent = parents?.get(current);
+    // Even a return executes finally, and a throwing RHS can enter a
+    // handler before its destination is overwritten.
     if (!parent || parent.node.kind === AstKind.Try) return false;
-    if (parent.node.kind === AstKind.Loop) {
+    if (!killed && parent.node.kind === AstKind.Loop) {
       const loop = parent.node as LoopNode;
       for (const part of [loop.iter, loop.condition, loop.body]) {
         const access = firstAccess(part, name);
@@ -75,20 +73,24 @@ export function deadAfter(
   return false;
 }
 
-/** True when every path writes `name` before reading its incoming value. */
+/** No path in this sequence reads the incoming value before replacing it. */
 export function writtenBeforeRead(
   statements: AstNode[],
   name: string,
 ): boolean {
-  for (const stmt of statements) {
+  return sequenceAccess(statements, 0, name) !== "read";
+}
+
+function sequenceAccess(list: AstNode[], start: number, name: string): Access {
+  for (let i = start; i < list.length; i++) {
+    const stmt = list[i];
     const access = firstAccess(stmt, name);
-    if (access === "read") return false;
-    if (access === "write") return true;
+    if (access) return access;
     if (stmt.kind === AstKind.Return || stmt.kind === AstKind.Throw) {
-      return true;
+      return "write";
     }
+    if (stmt.kind === AstKind.Continue || stmt.kind === AstKind.Break) break;
   }
-  return true;
 }
 
 type Access = "read" | "write" | undefined;
@@ -96,6 +98,7 @@ type Access = "read" | "write" | undefined;
 /** First access to `name` in evaluation order of one statement tree. */
 function firstAccess(node: AstNode | undefined, name: string): Access {
   if (!node) return undefined;
+  if (node.kind === AstKind.Goto) return "read";
   if (node instanceof VarRefExpr) {
     return node.name === name ? "read" : undefined;
   }
