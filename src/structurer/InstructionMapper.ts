@@ -1391,11 +1391,7 @@ export class InstructionMapper {
           },
           (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
         );
-        if (
-          !condition ||
-          stale(condition)
-        ) return undefined;
-        return condition;
+        return condition && !stale(condition) ? condition : undefined;
       }
       // MI/PL test the sign bit of the wrapped result, not the signed
       // ordering of the operands (which also depends on overflow).
@@ -1405,27 +1401,15 @@ export class InstructionMapper {
       if (result) {
         const range: AddrRange = [prev.addr, inst.endAddr];
         const value = this.storedResult(result, range, true);
-        if (
-          stale(value)
-        ) {
-          return undefined;
-        }
-        if (sign) {
-          const test = new BinaryExpr(
-            range,
-            code === "mi" ? BinaryOperator.Lt : BinaryOperator.Ge,
-            value,
-            new ConstExpr(range, 0),
-          );
-          test.integer = integerSemantics(result.size, true);
-          return test;
-        }
-        return new BinaryExpr(
+        if (stale(value)) return;
+        const test = new BinaryExpr(
           range,
-          code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne,
+          conditionCodeToOperator(code)!,
           value,
           new ConstExpr(range, 0),
         );
+        if (sign) test.integer = integerSemantics(result.size, true);
+        return test;
       }
       const cmp = selectComparison(prev, code);
       if (!cmp) {
@@ -1434,35 +1418,23 @@ export class InstructionMapper {
         ) return undefined;
         continue;
       }
-      let left: ExprNode;
-      let right: ExprNode;
+      const mapper = this.ctx.exprMapper;
+      const operand = (op: IROperand) =>
+        cmp.kind === ComparisonKind.Subtract
+          ? this.preSubtractionOperand(op, prev)
+          : this.cmpOperandExpr(op, prev);
       const rightValue = cmp.kind === ComparisonKind.Floating
         ? undefined
         : operandLiteral(cmp.right);
-      this.ctx.exprMapper.updateContext({ currentInstruction: prev });
-      try {
-        left = cmp.kind === ComparisonKind.Subtract
-          ? this.preSubtractionOperand(cmp.left, prev)
-          : this.cmpOperandExpr(cmp.left, prev);
-        right = cmp.right instanceof IRConstant && cmp.right.enumHint
-          ? this.ctx.exprMapper.mapExpr(new ConstantExpression(cmp.right))
+      const [left, right] = mapper.atInstruction(prev, () => [
+        operand(cmp.left),
+        cmp.right instanceof IRConstant && cmp.right.enumHint
+          ? mapper.mapExpr(new ConstantExpression(cmp.right))
           : rightValue !== undefined
           ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
-          : cmp.kind === ComparisonKind.Subtract
-          ? this.preSubtractionOperand(cmp.right, prev)
-          : this.cmpOperandExpr(cmp.right, prev);
-      } finally {
-        this.ctx.exprMapper.updateContext({ currentInstruction: inst });
-      }
-      if (
-        this.readsRewrittenBefore(
-          [left, right],
-          insts,
-          i,
-          -1,
-          idx,
-        )
-      ) return undefined;
+          : operand(cmp.right),
+      ]);
+      if (this.readsRewrittenBefore([left, right], insts, i, -1, idx)) return;
       if (cmp.kind === ComparisonKind.Floating) {
         return floatComparison(
           [prev.addr, prev.endAddr],

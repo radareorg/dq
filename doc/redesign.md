@@ -4234,3 +4234,10 @@ removing the jump to 0x100000d74 without duplicating any calls.
 The first ls comparison exposed a second C rendering path for machine
 integer operands. Apply the same predicate simplification there while
 retaining the outer width cast. Both typed and untyped mask tests pass.
+
+### P1 · Remove duplicate arithmetic decoding
+
+Stop at the flag writer and decode the expression there. Reuse
+the condition operator table for stored sign and zero tests and
+map both operands at the producer with scoped cursor restoration.
+Remove the redundant second subtraction decoder.

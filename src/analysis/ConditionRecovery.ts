@@ -511,7 +511,23 @@ export class ConditionRecovery {
       comparison.integer = integerSemantics(threshold.size, true);
       return comparison;
     }
-    const operands = this.compareOperands(cmp);
+    // If a non-subtraction could not be rebuilt, test its stored result.
+    // A subtraction needs both original operands for ordered comparisons.
+    if (
+      cmp.opcode !== IROpcode.Cmp && cmp.setsFlags &&
+      cmp.expr instanceof AssignExpression &&
+      cmp.expr.src instanceof BinaryOpExpression &&
+      cmp.expr.src.op !== BinaryOperator.Sub &&
+      cmp.expr.dst instanceof RegisterExpression
+    ) {
+      return new BinaryExpr(
+        range,
+        op,
+        this.mapOperandFn(cmp.expr.dst.register),
+        new ConstExpr(range, 0),
+      );
+    }
+    const operands = flagComparison(cmp);
     if (!operands) return undefined;
 
     let left = this.mapOperandFn(operands[0]),
@@ -728,41 +744,6 @@ export class ConditionRecovery {
     }
   }
 
-  /**
-   * Operand pair whose subtraction set the flags: explicit cmp operands,
-   * or the subtrahend/minuend of flag-setting arithmetic (arm64 subs).
-   */
-  private compareOperands(
-    cmp: IRInstruction,
-  ): [IROperand, IROperand] | undefined {
-    if (cmp.opcode === IROpcode.Cmp) return flagComparison(cmp);
-    if (!cmp.setsFlags || !(cmp.expr instanceof AssignExpression)) {
-      return undefined;
-    }
-    const src = cmp.expr.src;
-    if (!(src instanceof BinaryOpExpression)) return undefined;
-    if (src.op === BinaryOperator.Sub) {
-      const left = this.exprAsOperand(src.left);
-      const right = this.exprAsOperand(src.right);
-      return left !== undefined && right !== undefined
-        ? [left, right]
-        : undefined;
-    }
-    // Other flag-setting ALU ops (arm64 ands/adds/orrs, x86 and/or/test
-    // via ESIL) compare their RESULT against zero.
-    const dst = cmp.expr.dst;
-    if (dst instanceof RegisterExpression) {
-      return [dst.register, new IRConstant(0, dst.register.size || 64)];
-    }
-    return undefined;
-  }
-
-  private exprAsOperand(expr: unknown): IRRegister | IRConstant | undefined {
-    if (expr instanceof RegisterExpression) return expr.register;
-    if (expr instanceof ConstantExpression) return expr.constant;
-    return undefined;
-  }
-
   nearestCompareBefore(
     beforeIdx: number,
   ): { inst: IRInstruction; idx: number } | undefined {
@@ -772,7 +753,7 @@ export class ConditionRecovery {
       if (
         inst.opcode === IROpcode.Cmp ||
         isConditionalCompare(inst) ||
-        this.compareOperands(inst) !== undefined
+        inst.setsFlags
       ) {
         return { inst, idx: i };
       }
