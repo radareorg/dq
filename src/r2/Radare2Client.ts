@@ -3727,6 +3727,13 @@ export class Radare2Client implements Radare2Interface {
       if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
         return save(null);
       }
+      // A relocation describes the bytes at the slot. Printable low
+      // bytes of its pointer are not an inline string.
+      if (
+        (out?.string || /data|const/i.test(section)) &&
+        (this.getRelocNameAt(addr) ||
+          this.cache.binary.rebaseTargets?.has(addr))
+      ) return save(null);
       // IL2CPP metadata slots hold an encoded token until first use; its
       // bytes are not text even when they happen to be printable.
       if (
@@ -4086,22 +4093,21 @@ export class Radare2Client implements Radare2Interface {
    * names it; the reloc table (`irj`) carries the real name. Cached per file.
    */
   getRelocNameAt(addr: number): string | undefined {
-    if (!Number.isFinite(addr) || addr < 0) return undefined;
+    if (!isAddress(addr)) return undefined;
     let cache = this.cache.binary.relocNames;
     if (!cache) {
       cache = new Map<number, string>();
       const raw = this.cmdJson(`irj`);
       const relocs = Array.isArray(raw) ? raw : [];
       for (const reloc of relocs) {
-        const vaddr = Number((reloc as any)?.vaddr);
-        const name = (reloc as any)?.name;
-        if (
-          Number.isFinite(vaddr) && typeof name === "string" && name.length > 0
-        ) {
+        const vaddr = reloc?.vaddr;
+        const name = reloc?.name;
+        if (!isAddress(vaddr)) continue;
+        if (typeof name === "string" && name.length > 0) {
           if (!cache.has(vaddr)) cache.set(vaddr, `reloc.${name}`);
         } else if (
           reloc?.type === "SET_64" && reloc.ntype === 0 &&
-          isAddress(vaddr) && isAddress(reloc.addend) && !reloc.is_ifunc
+          isAddress(reloc.addend) && !reloc.is_ifunc
         ) {
           (this.cache.binary.rebaseTargets ??= new Map()).set(
             vaddr,

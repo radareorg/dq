@@ -3676,3 +3676,11 @@ including the condition and the fallthrough of a guard. Stop at incoming
 edges, overlapping writes and effects. The second strtonum on /bin/ls now
 uses env_columns2 directly. The first path still needs its register across
 a jump. Use target pointer width when declaring the local.
+
+### P1 · Keep relocation slots distinct from strings
+
+The first pointer of the getopt_long table in /bin/ls starts with two
+printable bytes. psj returned "sJ". Consult the cached relocation and
+rebase indexes before accepting guessed text. The fourth argument now
+retains the table address. Named relocations and unnamed rebases both
+have focused tests.

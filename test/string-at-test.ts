@@ -34,6 +34,13 @@ assert(
 
 // -- getStringAt -------------------------------------------------------------
 
+responses.set(
+  "irj",
+  JSON.stringify([
+    { vaddr: 0x100008010, type: "SET_64", ntype: 0, addend: 0x100004a73 },
+    { vaddr: 0x100008018, name: "table" },
+  ]),
+);
 responses.set("izj", "[]");
 
 // A function address: psj happily decodes the prologue, but the section
@@ -67,6 +74,16 @@ assert(
   new Radare2Client().getStringAt(0x100008000) === null,
 );
 
+for (const offset of [0x100008010, 0x100008018]) {
+  responses.set(
+    "psj @ 0x" + offset.toString(16),
+    JSON.stringify({ string: "sJ", section: "5.__DATA_CONST.__const", offset }),
+  );
+  assert(
+    "printable relocation bytes do not replace a table address",
+    new Radare2Client().getStringAt(offset) === null,
+  );
+}
 // A genuine cstring passes through untouched.
 responses.set(
   "psj @ 0x100004a00",
