@@ -1,3 +1,4 @@
+import type { Snapshot } from "../passes/DefinitionState.ts";
 import type { MultiRegisterReturnSemantics } from "../analysis/Structurer.ts";
 import type { FunctionNode } from "../ast/HighLevelAST.ts";
 import type { IRFunction } from "../ir/IR.ts";
@@ -64,6 +65,7 @@ export function prepareSwiftRecovery(
   arch: ArchModel,
   complete: boolean,
   hooks?: PipelineHooks,
+  snapshots?: ReadonlyMap<number, Snapshot>,
 ) {
   const resultRegister = swiftIndirectResultRegister(arch);
   const swiftArm64 = resultRegister === "x8" && arch.stackSlotSize() === 8 &&
@@ -122,7 +124,11 @@ export function prepareSwiftRecovery(
     recoverSwiftDirectCalls(irFn, swift, r2Client, swiftFacts, layout)
   );
   const optionalResult = !directResult && swift &&
-    recoverSwiftOptionalResult(irFn, swift);
+    recoverSwiftOptionalResult(
+      irFn,
+      swift,
+      swiftArm64 && untouched ? snapshots : undefined,
+    );
   if (resultRegister) {
     for (const block of irFn.basicBlocks.values()) {
       recoverSwiftGetterPairs(

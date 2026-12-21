@@ -104,3 +104,49 @@ for (const same of [true, false]) {
     throw Error("wrong call site");
   }
 }
+
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { ReachingDefsPass } from "../src/passes/ReachingDefsPass.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  RegisterExpression,
+} from "../src/ir/IR.ts";
+const arm = ArchModel.fromRegisterProfile({
+  alias_info: [],
+  reg_info: [
+    { name: "x1", size: 64, offset: 64, type_str: "gpr" },
+    { name: "w1", size: 32, offset: 64, type_str: "gpr" },
+  ],
+});
+for (const mode of ["same", "different", "missing", "call", "local"]) {
+  const joined = new IRFunction("joined", 0);
+  for (const addr of [4, 8]) {
+    joined.addEdge(0, addr);
+    joined.addEdge(addr, 16);
+    if (addr === 8 && mode === "missing") continue;
+    const n = mode === "different" && addr === 8 ? 0 : 1;
+    const op = tag(addr, n);
+    op.expr = new AssignExpression(
+      new RegisterExpression(op.operands[0] as IRRegister),
+      new ConstantExpression(new IRConstant(n, 32)),
+    );
+    joined.addInstruction(op, addr);
+  }
+  if (mode === "call") {
+    joined.addInstruction(new IRInstruction(16, 20, IROpcode.Call), 16);
+  }
+  if (mode === "local") joined.addInstruction(tag(16, 0), 16);
+  const end = ret(20);
+  joined.addInstruction(end, 16);
+  const snapshots = new ReachingDefsPass(arm).analyze(joined);
+  recoverSwiftOptionalResult(joined, info, snapshots);
+  const expected = mode === "same"
+    ? "nil"
+    : mode === "local"
+    ? "x0"
+    : undefined;
+  if (end.sourceReturn?.toString() !== expected) {
+    throw Error("optional join " + mode + " got " + end.sourceReturn);
+  }
+}

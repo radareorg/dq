@@ -219,7 +219,14 @@ function transformFunction(
     multiRegisterReturn: lang === "swift" ? swiftStringReturn : undefined,
   });
   const swift = lang === "swift"
-    ? prepareSwiftRecovery(irFn, r2Client, arch, unlifted.size === 0, hooks)
+    ? prepareSwiftRecovery(
+      irFn,
+      r2Client,
+      arch,
+      unlifted.size === 0,
+      hooks,
+      snapshots,
+    )
     : undefined;
   const astFn = structurer.structure(irFn, snapshots, loops, arch, {
     stackRecovered: true,

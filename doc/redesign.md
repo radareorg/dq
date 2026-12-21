@@ -5327,3 +5327,10 @@ Share validated slot offsets across methods. Restrict ordinary reads to
 Dart 3.4 instance methods with a receiver-only signature and verified R1.
 Android first handleWhenComplete now reads callback. RootZone.run still
 loses its outgoing stack arguments. Shared getter 0x768b8 remains raw.
+
+### Swift · Optional tags at shared exits
+
+Reuse the first operation's reaching definition for the ARM64 x1 tag.
+Local writes still take precedence. An unknown exit cancels the rewrite.
+A diamond with two equal tags now returns nil. Disagreeing or missing
+definitions and a call before return retain the original output.

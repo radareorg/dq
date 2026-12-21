@@ -1,3 +1,4 @@
+import { type Snapshot, snapshotBefore } from "../passes/DefinitionState.ts";
 import {
   AbiProjectionExpr,
   AssignmentNode,
@@ -23,14 +24,13 @@ import {
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import {
-  AssignExpression,
-  instructionExprs,
+  ConstantExpression,
   instructionHasStateBarrier,
   IRConstant,
   IRFunction,
   IRInstruction,
   IRRegister,
-  RegisterExpression,
+  someRegisterWrite,
   TypeInfo,
 } from "../ir/IR.ts";
 import { isSwiftIndirectParameter, swiftParameterParts } from "./SwiftABI.ts";
@@ -40,19 +40,27 @@ import { swiftDirectScalar } from "./SwiftDirectResults.ts";
 
 const paired = /^(?:Int|UInt|Int64|UInt64|Double)\?$/;
 
-// Recover the optional result before liveness discards the tag. A local
-// constant tag must be proved on every exit. The payload is the live x0,
+// Recover the optional result before liveness discards the tag. Use the
+// merged entry fact, then follow local writes. The payload is the live x0,
 // which may have been produced on a predecessor (e.g. a search hit).
 export function recoverSwiftOptionalResult(
   fn: IRFunction,
   info: SwiftSymbolInfo,
+  snapshots?: ReadonlyMap<number, Snapshot>,
 ): boolean {
   if (!paired.test(info.result ?? "") || info.result === "Double?") {
     return false;
   }
   const results = new Map<IRInstruction, ExprNode>();
   for (const block of fn.basicBlocks.values()) {
-    let tag: number | undefined;
+    const first = block.instructions[0];
+    const entry = first && block.addr !== fn.addr && block.predecessors.size
+      ? snapshotBefore(snapshots, first)?.regs.get("x1")
+      : undefined;
+    const initial = entry instanceof ConstantExpression
+      ? Number(entry.constant.value)
+      : undefined;
+    let tag = initial === 0 || initial === 1 ? initial : undefined;
     for (const inst of block.instructions) {
       if (inst.isReturn()) {
         if (tag === undefined || inst.sourceReturn) return false;
@@ -69,13 +77,8 @@ export function recoverSwiftOptionalResult(
         tag = undefined;
         continue;
       }
-      if (
-        instructionExprs(inst).some((e) =>
-          e instanceof AssignExpression &&
-          e.dst instanceof RegisterExpression &&
-          /^[wx]1$/.test(e.dst.register.name)
-        )
-      ) tag = undefined;
+      if (!someRegisterWrite(inst, (name) => /^[wx]1$/.test(name))) continue;
+      tag = undefined;
       const [dst, value] = inst.operands;
       if (dst instanceof IRRegister && /^[wx]1$/.test(dst.name)) {
         const n = inst.mnemonic === "mov" && value instanceof IRConstant
