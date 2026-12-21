@@ -995,6 +995,9 @@ export class Structurer {
       prune: simplifyNative && !hasJumps(reduced) && !containsCall(reduced),
       stackArrays: native && !customFrame,
     });
+    if (simplifyNative && !irf.callsPreserveRegisters) {
+      this.prologueFilter.removeLoopAddressSetup(reduced, this.currentInsts);
+    }
     this.trace("finishDeclarations", reduced);
 
     if (regions) simplifyRegionLoops(reduced);

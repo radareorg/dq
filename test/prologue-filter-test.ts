@@ -31,7 +31,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { walkAst } from "../src/ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
-import { TypeInfo } from "../src/ir/IR.ts";
+import { IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { ArchModel, isFlagReg } from "../src/arch/ArchUtils.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
@@ -2989,6 +2989,48 @@ const flag = (name: string, v: number) =>
     assert(
       "forward a live stack address into calls " + overwrite,
       call.args[0].toString() === (overwrite ? "x8" : "(&buffer)"),
+    );
+  }
+}
+
+{
+  const r: [number, number] = [4, 8];
+  const call = new CallExpr(r, "next", []);
+  const inst = new IRInstruction(4, 8, IROpcode.Call);
+  inst.callTarget = "next";
+  inst.callStorage = { argumentRegisters: ["x0"], preservedRegisters: ["x20"] };
+  for (const name of ["x9", "x20", "x0", "x8"]) {
+    const addr = new UnaryExpr(
+      r,
+      UnaryOperator.AddressOf,
+      new VarRefExpr(r, "page"),
+    );
+    addr.address = { bits: 64, unit: "bytes", absolute: 0x10000 };
+    const setup = new AssignmentNode(r, new VarRefExpr(r, name), addr);
+    const arm = new BlockNode(r, [
+      setup,
+      new AssignmentNode(
+        r,
+        new MemExpr(r, new VarRefExpr(r, "x8")),
+        new ConstExpr(r, 1),
+      ),
+      new ContinueNode(r),
+    ]);
+    const loop = new LoopNode(
+      r,
+      LoopType.While,
+      undefined,
+      new ConstExpr(r, 1),
+      undefined,
+      new BlockNode(r, [
+        new AssignmentNode(r, new VarRefExpr(r, "x0"), call),
+        new SwitchNode(r, new VarRefExpr(r, "x0"), [new SwitchCase(r, 1, arm)]),
+      ]),
+    );
+    resultFilter.removeLoopAddressSetup([loop], [inst]);
+    assert(
+      "only a dead scratch base can disappear at continue: " + name,
+      arm.statements.includes(setup) === (name !== "x9"),
     );
   }
 }

@@ -17,6 +17,7 @@ import {
   IfNode,
   LabelNode,
   LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   SwitchNode,
@@ -44,7 +45,7 @@ import {
   variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import { TypeInfo } from "../ir/IR.ts";
+import { type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
@@ -1851,6 +1852,65 @@ export class PrologueEpilogueFilter {
       stmts.splice(i, 1);
       i--;
     }
+  }
+
+  /** A direct call at the head of an unconditional loop kills scratch
+   * addresses on each continue. Only inspect the linear tail of a case. */
+  removeLoopAddressSetup(
+    stmts: AstNode[],
+    insts: readonly IRInstruction[],
+  ): void {
+    walkAst(stmts, (loop) => {
+      if (
+        !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
+        loop.iter || !(loop.condition instanceof ConstExpr) ||
+        loop.condition.value !== 1
+      ) return;
+      const body = loop.body.statements;
+      const call = variableWrite(body[0])?.value;
+      const dispatch = body.at(-1);
+      if (
+        !(call instanceof CallExpr) || !(dispatch instanceof SwitchNode) ||
+        call.callee ||
+        call.syscall || containsStateBarrier(call)
+      ) return;
+      const inst = insts.find((i) => i.addr === call.addrRange[0]);
+      if (
+        !inst?.isCall() || inst.conditionalCall || !inst.callTarget ||
+        inst.sampledCallee ||
+        this.arch.isRegister(inst.callTarget)
+      ) return;
+      const abi = inst.callStorage;
+      const inputs = new Set([
+        ...machineReads(call, this.arch),
+        ...abi?.argumentRegisters ?? this.arch.getArgumentRegisters(),
+      ]);
+      if (abi?.receiverRegister) inputs.add(abi.receiverRegister);
+      if (abi?.errorRegister) inputs.add(abi.errorRegister);
+      for (const arm of dispatch.cases) {
+        const list = arm.body.statements;
+        if (list.at(-1)?.kind !== AstKind.Continue) continue;
+        const live = new Set(inputs);
+        for (let i = list.length - 2; i >= 0; i--) {
+          const stmt = list[i];
+          if (
+            !(stmt instanceof AssignmentNode) || containsObservableEffect(stmt)
+          ) break;
+          const name = this.assignmentTargetName(stmt);
+          if (
+            name && stmt.value instanceof UnaryExpr && stmt.value.op === "&" &&
+            stmt.value.address?.absolute !== undefined &&
+            stmt.value.operand instanceof VarRefExpr &&
+            this.arch.isRegister(name) &&
+            !this.arch.isPrologueOrSpecialRegister(name) &&
+            !this.arch.isPreservedByCall(inst, name) &&
+            !this.arch.isRead(name, live)
+          ) {
+            list.splice(i, 1);
+          } else this.recordAssignmentLiveness(stmt, live);
+        }
+      }
+    });
   }
 
   private buildStatementPaths(stmts: AstNode[]): StatementPaths {

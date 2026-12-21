@@ -3846,3 +3846,11 @@ boundaries. On /bin/ls the two NE guards and zero fallbacks give
 Include uses in the statement that ends a straight-line scan. In /bin/ls
 tgetstr("op", ...) now defines x0 once, the store reads x0 and the branch
 tests the same value. Other tgetstr calls still fold into single stores.
+
+### P1 · Drop dead address bases on switch back edges
+
+An unconditional while loop whose first operation calls a direct callee
+has a known register boundary at continue. Walk only the linear suffix
+of a continuing case. Protect explicit reads, ABI arguments, receiver,
+error storage and preserved registers. /bin/ls loses 27 x9 and 9 x8 page
+loads. The diff contains only those removals.
