@@ -10,6 +10,7 @@ import {
   ExprStmtNode,
   FunctionNode,
   GotoNode,
+  LabelNode,
   MemExpr,
   ReturnNode,
   UnaryExpr,
@@ -17,7 +18,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
-import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
+import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { recoverStandardStreams } from "../src/semantics/StandardStreams.ts";
 import {
@@ -185,4 +186,42 @@ for (const mode of ["known", "conflict", "inferred", "collision", "named"]) {
     decl.name !== (mode === "known" ? "local_count" : slot) ||
     ref.name !== decl.name
   ) throw Error(mode);
+}
+
+for (const mode of ["saved", "clobbered", "join", "collision", "cpp"]) {
+  const save = set(
+    "x19",
+    new VarRefExpr(r, "stream", new TypeInfo("FILE *", 64, true)),
+  );
+  const use = () => new CallExpr(r, "inspect", [v("x19")]);
+  const a = use(), b = use(), after = use();
+  const body = new BlockNode(r, [
+    set("x0", v(mode === "collision" ? "saved_stream" : "argc")),
+    save,
+    new ExprStmtNode(r, a),
+    ...mode === "join" ? [new LabelNode(r, "entry")] : [],
+    new ExprStmtNode(r, b),
+    set("x19", c(3)),
+    new ExprStmtNode(r, after),
+  ]);
+  const fn = new FunctionNode(r, "test", {
+    name: "test",
+    parameters: [],
+    returnType: TypeInfo.integer(32),
+  }, body);
+  const call = new IRInstruction(4, 8, IROpcode.Call);
+  call.callStorage = {
+    argumentRegisters: ["x0"],
+    preservedRegisters: mode === "clobbered" ? [] : ["x19"],
+  };
+  nameNativeLocals(fn, undefined, undefined, {
+    arch,
+    calls: new Map([[4, call]]),
+    cpp: mode === "cpp",
+  });
+  const expected = mode === "saved" || mode === "cpp" ? "saved_stream" : "x19";
+  if (
+    a.args[0].toString() !== expected || b.args[0].toString() !== expected ||
+    after.args[0].toString() !== "x19"
+  ) throw Error("snapshot " + mode);
 }

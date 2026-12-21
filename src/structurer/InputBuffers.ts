@@ -9,6 +9,7 @@ import {
   CallExpr,
   ConstExpr,
   type FunctionNode,
+  LabelNode,
   LoopNode,
   MemExpr,
   UnaryExpr,
@@ -16,10 +17,13 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  containsStateBarrier,
   forEachStatementList,
+  replaceVariableReads,
   rewriteExpressions,
   someAst,
   variableReads,
+  variableWrite,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
@@ -169,18 +173,50 @@ export function nameNativeLocals(
   fn: FunctionNode,
   buffers: ReadonlyMap<string, string> = new Map(),
   r2?: Pick<Radare2Interface, "getFunctionType">,
+  native?: {
+    arch: ArchModel;
+    calls: ReadonlyMap<number, IRInstruction>;
+    cpp?: boolean;
+  },
 ) {
   const names = new Map(buffers);
   const declared = new Set<string>();
   const taken = new Set(fn.signature.parameters.map((p) => p.name));
   const parameters = new Set(taken);
+  const escaped = new Set<string>();
+  const pointers = new Map<
+    AstNode,
+    { source: VarRefExpr; reg: string; type: TypeInfo }
+  >();
   walkAst(fn.body, (n) => {
+    if (
+      native && n instanceof UnaryExpr && n.op === "&" &&
+      n.operand instanceof VarRefExpr
+    ) {
+      for (const view of native.arch.registerViews(n.operand.name)) {
+        escaped.add(view);
+      }
+    }
     if (n instanceof VariableDeclNode || n instanceof VarRefExpr) {
       taken.add(n.name);
     }
     if (n instanceof VariableDeclNode) {
       if (parameters.has(n.name) || declared.has(n.name)) names.set(n.name, "");
       declared.add(n.name);
+    }
+    if (
+      native && n instanceof AssignmentNode && !n.indirectStore &&
+      n.target instanceof VarRefExpr &&
+      n.value instanceof VarRefExpr && n.value.typeInfo?.isPointer &&
+      /^[a-zA-Z]\w*$/.test(n.value.name) &&
+      native.arch.isCalleeSavedRegister(n.target.name) &&
+      native.arch.registerBitWidth(n.target.name) === n.value.typeInfo.size
+    ) {
+      pointers.set(n, {
+        source: n.value,
+        reg: n.target.name,
+        type: n.value.typeInfo,
+      });
     }
     if (!(n instanceof CallExpr)) return;
     taken.add(n.func.replace(/^.*\./, ""));
@@ -209,6 +245,72 @@ export function nameNativeLocals(
   for (const label of names.values()) {
     if (used.has(label)) taken.add(label);
     used.add(label);
+  }
+  if (native && pointers.size) {
+    const { arch, calls } = native;
+    const hoisted: VariableDeclNode[] = [];
+    forEachStatementList(fn.body, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i], pointer = pointers.get(stmt);
+        if (!pointer || !(stmt instanceof AssignmentNode)) continue;
+        const { source, reg, type } = pointer;
+        const local = "saved_" + source.name;
+        if (
+          escaped.has(reg) || taken.has(local) || used.has(local) ||
+          declared.has(source.name) ||
+          parameters.has(source.name) || arch.isRegister(source.name)
+        ) continue;
+        const views = arch.registerViews(reg);
+        const stops = (node: AstNode) => {
+          if (node instanceof CallExpr) {
+            const call = calls.get(node.addrRange[0]);
+            return !call || !arch.isPreservedByCall(call, reg) ||
+              !!node.machineClobbers || !!node.branchTargets ||
+              !!node.returnStorage && views.has(node.returnStorage);
+          }
+          const write = variableWrite(node);
+          return node.kind === AstKind.Label || node.kind === AstKind.Loop ||
+            node.kind === AstKind.Switch || node.kind === AstKind.Try ||
+            node.kind === AstKind.TupleAssignment ||
+            !!write && views.has(write.name);
+        };
+        let end = i + 1, count = 0;
+        for (; end < list.length; end++) {
+          const next = list[end];
+          if (
+            next.kind === AstKind.Goto || containsStateBarrier(next) ||
+            someAst(next, stops)
+          ) break;
+          count += variableReads(next, reg).length;
+        }
+        if (count < 2) continue;
+        // A nonlocal exit can still consume the machine register. Keep
+        // its assignment and give repeated dominated reads a typed local.
+        const ref = (read: AstNode) =>
+          new VarRefExpr(read.addrRange, local, type);
+        for (let j = i + 1; j < end; j++) {
+          replaceVariableReads(list[j], reg, ref);
+        }
+        taken.add(local);
+        stmt.value = ref(stmt);
+        // A case or jump must not bypass a C++ initializer.
+        if (native.cpp || i === 0 || list[i - 1] instanceof LabelNode) {
+          hoisted.push(new VariableDeclNode(stmt.addrRange, local, type));
+          list.splice(
+            i,
+            0,
+            new AssignmentNode(stmt.addrRange, ref(stmt), source),
+          );
+        } else {
+          list.splice(
+            i,
+            0,
+            new VariableDeclNode(stmt.addrRange, local, type, source),
+          );
+        }
+      }
+    });
+    fn.body.statements.unshift(...hoisted);
   }
   if (!names.size) return;
   walkAst(fn.body, (n) => {

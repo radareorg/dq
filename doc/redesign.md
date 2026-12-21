@@ -4501,3 +4501,12 @@ write. Record statement edges and jump targets during the same
 backwards traversal. Resolve gaps lazily, preserving the first
 statement at duplicate addresses. Statement reduction now reads
 each retained assignment once for both liveness sets.
+
+### P2 · Name repeated native pointer reads within one register lifetime
+
+Name full-width copies of typed global pointers in callee-saved registers
+only for repeated reads in the same statement list. Stop at alternate
+entries, overlapping writes and calls without preservation evidence.
+Keep the machine assignment for exits to shared tails. Hoist bare
+declarations for C++ and label boundaries while evaluating the pointer
+on the original path. In ls this separates optarg from later optind uses.

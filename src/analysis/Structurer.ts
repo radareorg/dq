@@ -1029,7 +1029,13 @@ export class Structurer {
     if (!customFrame && this.settings.elideArc) {
       removeRuntimeNoiseCalls(reduced);
     }
-    if (simplifyNative) nameNativeLocals(fnNode, bufferNames, this.r2);
+    if (simplifyNative) {
+      nameNativeLocals(fnNode, bufferNames, this.r2, {
+        arch,
+        calls,
+        cpp: outputLanguage !== "c",
+      });
+    }
     if (native) bindPairedSelect(fnNode, irf);
 
     return fnNode;
