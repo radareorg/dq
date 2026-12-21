@@ -10,6 +10,7 @@ import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
+  BinaryExpr,
   BlockNode,
   CallExpr,
   cloneAst,
@@ -18,12 +19,15 @@ import {
   ExprNode,
   ExprStmtNode,
   FunctionNode,
+  IfNode,
+  LoopNode,
+  LoopType,
   MemberAccessExpr,
   ReturnNode,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { UnaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 
 function equal(name: string, actual: string, expected: string): void {
   if (actual !== expected) {
@@ -252,5 +256,64 @@ for (
       generator.generateExpression(stack).split("(").at(-1)!,
       "wide, number, count)",
     );
+  }
+}
+
+for (const owner of ["java/util/List", "example/Lookalike"]) {
+  const invoke = (method: string, name: string) => {
+    const c = new CallExpr(range, "L" + method, [ref(name)]);
+    c.callKind = "invoke-interface";
+    return c;
+  };
+  const next = invoke(
+    "java/util/Iterator.method.next()Ljava/lang/Object;",
+    "v2",
+  );
+  const fn = new FunctionNode(
+    range,
+    "method.public.static.LGather.LGather.method.count_Ljava_util_List__I",
+    {
+      name: "count",
+      parameters: [{ name: "v2", type: new TypeInfo("java.util.List", 64) }],
+      returnType: new TypeInfo("int", 32),
+    },
+    new BlockNode(range, [
+      new AssignmentNode(
+        range,
+        ref("v2"),
+        invoke(owner + ".method.iterator()Ljava/util/Iterator;", "v2"),
+      ),
+      new AssignmentNode(range, ref("v0"), literal(0)),
+      new LoopNode(
+        range,
+        LoopType.While,
+        undefined,
+        invoke("java/util/Iterator.method.hasNext()Z", "v2"),
+        undefined,
+        new BlockNode(range, [
+          new IfNode(
+            range,
+            new BinaryExpr(range, BinaryOperator.Ne, next, literal(0)),
+            new BlockNode(range, [
+              new AssignmentNode(range, ref("v0"), literal(1)),
+            ]),
+          ),
+        ]),
+      ),
+      new ReturnNode(range, ref("v0")),
+    ]),
+  );
+  for (const gen of [new JavaCodeGenerator(), new KotlinCodeGenerator()]) {
+    const copy = cloneAst(fn);
+    gen.prepareFunction(copy);
+    const text = gen.generateFunction(copy);
+    if (owner === "java/util/List") {
+      if (
+        !text.includes("for (") || !text.includes("item != null") ||
+        text.includes("iterator()")
+      ) throw Error(text);
+    } else if (!text.includes("hasNext")) {
+      throw Error("lookalike collection: " + text);
+    }
   }
 }

@@ -4937,3 +4937,10 @@ A complete initializer and update do not prove a counted loop. Keep the
 update in the body if an edge bypasses it and evaluate a computed header
 before the test. A DEX iterator that counts non-null entries now handles
 empty lists, nulls and numeric zero in recompiled Java.
+
+### Java and Kotlin · Share collection iteration
+
+Resolve standard iterator signatures and preserve eager evaluation order.
+Allow a separate counter initializer. Keep casts inside the loop and carry
+the element reference type into null checks. Fresh DEX output compiled and
+ran in both languages with nulls, numeric zero and an empty collection.

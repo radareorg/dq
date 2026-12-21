@@ -1010,7 +1010,8 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       }
       case LoopType.ForIn: {
         const target = n.iterationVariable!;
-        const source = this.generateExpression(n.iterable!);
+        const source = this.generateExpression(n.iterable!) +
+          (this.valueType(n.iterable!)?.endsWith("?") ? "!!" : "");
         let name: string;
         if (target instanceof VarRefExpr) {
           const info = this.familyFor(
@@ -1739,7 +1740,9 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     if (right.kind !== AstKind.Const || (right as ConstExpr).value !== 0) {
       return false;
     }
-    if (leftType?.endsWith("?")) return true;
+    if (left.javaType === "java.lang.Object" || leftType?.endsWith("?")) {
+      return true;
+    }
     if (leftType) return !this.isScalarType(leftType) && leftType !== "Any";
     const info = left.typeInfo;
     return !!(info?.isPointer || info?.isArray);

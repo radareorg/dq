@@ -38,6 +38,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { storeAddressExpression } from "../ast/AstTraversal.ts";
+import { recoverJvmLoops } from "../semantics/JvmLoops.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import {
@@ -57,6 +58,10 @@ export type JavaMethodResolver = JvmMethodResolver;
 
 export class JavaCodeGenerator extends JvmCodeGenerator {
   private returnType = "void";
+
+  prepareFunction(fn: FunctionNode) {
+    recoverJvmLoops(fn, fn.signature.parameters.map((p) => p.name), "java");
+  }
 
   generatePreamble(fn: FunctionNode): string {
     return this.jvmPreamble(fn, ";");

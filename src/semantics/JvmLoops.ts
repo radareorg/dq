@@ -10,6 +10,7 @@ import {
   ExprNode,
   ExprStmtNode,
   FunctionNode,
+  IfNode,
   LoopNode,
   LoopType,
   MemberAccessExpr,
@@ -37,23 +38,48 @@ function receiver(
   node: AstNode | undefined,
   name: string,
 ): ExprNode | undefined {
-  if (!(node instanceof CallExpr) || node.args.length !== 1) return;
+  if (
+    !(node instanceof CallExpr) || node.args.length !== 1 || node.safeCall ||
+    !["invoke-interface", "invoke-virtual"].includes(node.callKind ?? "")
+  ) return;
   const method = parseJavaMethodDescriptor(node.func);
-  if (method?.name === name && !method.parameterDescriptors.length) {
-    return node.args[0];
+  if (!method || method.name !== name || method.parameterDescriptors.length) {
+    return;
   }
+  if (name === "iterator") {
+    if (
+      !/^(?:java\.lang\.Iterable|java\.util\.(?:List|Set|Collection|ArrayList|LinkedList|HashSet))$/
+        .test(method.owner) ||
+      method.returnDescriptor !== "Ljava/util/Iterator;"
+    ) return;
+  } else if (
+    method.owner !== "java.util.Iterator" ||
+    method.returnDescriptor !==
+      (name === "hasNext" ? "Z" : "Ljava/lang/Object;")
+  ) return;
+  return node.args[0];
 }
 
 // Follow ordinary call arguments and casts only. A conditional or safe
 // call can skip next(), so lifting it into the loop header would be wrong.
 function eagerNext(expr: ExprNode, iterator: string): CallExpr | undefined {
   const call = withoutCasts(expr);
-  if (!(call instanceof CallExpr) || call.safeCall) return;
+  if (
+    call instanceof BinaryExpr &&
+    [
+      BinaryOperator.Eq,
+      BinaryOperator.Ne,
+      BinaryOperator.StrictEq,
+      BinaryOperator.StrictNe,
+    ].includes(call.op)
+  ) return eagerNext(call.left, iterator);
+  if (!(call instanceof CallExpr) || call.safeCall || call.callee) return;
   const target = receiver(call, "next");
   if (target instanceof VarRefExpr && target.name === iterator) return call;
   for (const arg of call.args) {
     const next = eagerNext(arg, iterator);
     if (next) return next;
+    if (!(arg instanceof VarRefExpr || arg instanceof ConstExpr)) return;
   }
 }
 
@@ -127,11 +153,13 @@ function liftElement(
   value: ExprNode,
   names: Set<string>,
   dead: (name: string) => boolean,
+  fresh = false,
 ) {
   const first = loop.body.statements[0];
   let element: VarRefExpr;
   if (
-    first instanceof AssignmentNode && first.target instanceof VarRefExpr &&
+    !fresh && first instanceof AssignmentNode &&
+    first.target instanceof VarRefExpr &&
     withoutCasts(first.value as ExprNode) === value
   ) {
     const name = first.target.name;
@@ -156,10 +184,12 @@ function liftElement(
     element.javaType = value.javaType;
     rewriteExpressions(
       loop.body,
-      (expr) =>
-        expr === value
-          ? new VarRefExpr(expr.addrRange, name, expr.typeInfo)
-          : expr,
+      (expr) => {
+        if (expr !== value) return expr;
+        const read = new VarRefExpr(expr.addrRange, name, expr.typeInfo);
+        read.javaType = element.javaType;
+        return read;
+      },
     );
   }
   loop.loopType = LoopType.ForIn;
@@ -251,6 +281,7 @@ export function jvmRanges(fn: FunctionNode) {
 export function recoverJvmLoops(
   fn: FunctionNode,
   reserved: Iterable<string> = [],
+  mode: "java" | "kotlin" = "kotlin",
 ) {
   const names = new Set(reserved);
   walkAst(fn, (node) => {
@@ -265,15 +296,26 @@ export function recoverJvmLoops(
       const dead = (name: string) => deadAfter(fn, list, i, name);
       if (loop.loopType === LoopType.For) {
         const range = countedLoop(loop);
-        if (range) recoverArrayLoop(loop, range, list, i, names, dead);
+        if (range && mode === "kotlin") {
+          recoverArrayLoop(loop, range, list, i, names, dead);
+        }
         continue;
       }
       if (i === 0 || loop.loopType !== LoopType.While) {
         continue;
       }
-      const setup = variableWrite(list[i - 1]);
+      // A constant counter initializer between iterator() and the loop
+      // is independent unless it overwrites the source or iterator.
+      const prior = variableWrite(list[i - 1]);
+      const init = prior?.value instanceof ConstExpr ? prior : undefined;
+      const start = i - (init ? 2 : 1);
+      if (start < 0) continue;
+      const setup = init ? variableWrite(list[start]) : prior;
       const source = receiver(setup?.value, "iterator");
-      if (!setup || !source) continue;
+      if (
+        !setup || !source || init && (!(source instanceof VarRefExpr) ||
+            init.name === source.name || init.name === setup.name)
+      ) continue;
       let condition = loop.condition;
       if (
         condition instanceof BinaryExpr && condition.op === BinaryOperator.Ne &&
@@ -293,14 +335,28 @@ export function recoverJvmLoops(
             (node) => node instanceof VarRefExpr && node.name === setup.name,
           ) !== 1
       ) continue;
-      const next = first instanceof AssignmentNode
+      const next = first instanceof AssignmentNode &&
+          first.target instanceof VarRefExpr
         ? eagerNext(first.value as ExprNode, setup.name)
         : first instanceof ExprStmtNode
         ? eagerNext(first.expr as ExprNode, setup.name)
+        : first instanceof IfNode
+        ? eagerNext(first.condition as ExprNode, setup.name)
         : undefined;
       if (!next) continue;
-      if (!liftElement(loop, withoutCasts(source), next, names, dead)) continue;
-      list.splice(i - 1, 1);
+      next.javaType ??= "java.lang.Object";
+      if (
+        !liftElement(
+          loop,
+          source,
+          next,
+          names,
+          dead,
+          mode === "java" ||
+            first instanceof AssignmentNode && first.value instanceof CastExpr,
+        )
+      ) continue;
+      list.splice(start, 1);
       i--;
     }
   }
