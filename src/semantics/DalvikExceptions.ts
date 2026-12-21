@@ -1,3 +1,8 @@
+import {
+  replaceVariableReads,
+  someAst,
+  variableWrite,
+} from "../ast/AstTraversal.ts";
 import { sameAstValue } from "../ast/ValueEquality.ts";
 // Dalvik try/catch/finally structuring.
 //
@@ -300,8 +305,29 @@ function structureRange(
   for (const clause of range.clauses) {
     for (const index of bodies.get(clause)!.indexes) consumed.add(index);
   }
-  const catchVariable = clauses[0]?.variable ??
-    bodies.get(finallyClause!)?.variable;
+  // move-exception defines a scoped value, not a new name for every
+  // subsequent use of its register. A write consumes the old value first.
+  let catchVariable = "caught";
+  while (
+    someAst(
+      statements,
+      (n) =>
+        n instanceof VarRefExpr && n.name === catchVariable ||
+        n instanceof TryNode && n.catchVariable === catchVariable,
+    )
+  ) catchVariable += "_";
+  for (const { body, variable } of clauses) {
+    if (!variable) continue;
+    for (let i = 0; i < body.length; i++) {
+      const stmt = body[i];
+      body[i] = replaceVariableReads(
+        cloneAst(stmt),
+        variable,
+        (read) => Object.assign(cloneAst(read), { name: catchVariable }),
+      );
+      if (variableWrite(stmt)?.name === variable) break;
+    }
+  }
   const end = Math.max(range.to, ...clauses.map((c) => c.clause.handler));
   const node = new TryNode(
     [range.from, end],
