@@ -482,7 +482,23 @@ export class CallArgRecovery {
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
     const found = new Map<string, ExprNode>();
-    const selectedByMove: string[] = [];
+    const selectedByMove = new Set<string>();
+    const pending = (slot: string) =>
+      !selectedByMove.has(slot) && !this.getFoundRegister(found, slot);
+    // A partial or guarded write leaves a composite value in the ABI slot.
+    // Do not recover its source or look through it to a stale full write.
+    const protect = (inst: IRInstruction, written: string, guarded = false) => {
+      const views = this.arch.overlappingRegisters(written);
+      for (const slot of argRegNames) {
+        if (
+          views.has(slot) &&
+          (guarded || !this.arch.registerWriteDefines(written, slot)) &&
+          pending(slot)
+        ) {
+          found.set(slot, new VarRefExpr([inst.addr, inst.endAddr], slot));
+        }
+      }
+    };
     // A non-char pointer parameter (`void *`, `int *`, …) wants the pointer,
     // not the decoded string, so a folded string address renders as `str.foo`.
     const suppressStringFor = (rname: string): boolean =>
@@ -502,11 +518,10 @@ export class CallArgRecovery {
         // older plain definition behind it is only one arm. Leave the slot
         // to the conditional-move recovery.
         const target = operandName(prev.operands[0]);
-        if (
-          target && argumentIndex(target) >= 0 &&
-          this.getFoundRegister(found, target) === undefined
-        ) {
-          selectedByMove.push(target);
+        if (target) {
+          protect(prev, target);
+          const slot = argRegNames[argumentIndex(target)];
+          if (slot && pending(slot)) selectedByMove.add(slot);
         }
         continue;
       }
@@ -517,18 +532,7 @@ export class CallArgRecovery {
         if (effect instanceof ConditionalEffectExpression) {
           // Neither arm alone supplies the argument at the join.
           someExpressionRegisterWrite(effect, (written) => {
-            for (const name of argRegNames) {
-              if (
-                this.arch.overlappingRegisters(name).has(written) &&
-                !this.getFoundRegister(found, name) &&
-                !selectedByMove.includes(name)
-              ) {
-                found.set(
-                  name,
-                  new VarRefExpr([prev.addr, prev.endAddr], name),
-                );
-              }
-            }
+            protect(prev, written, true);
             return false;
           });
           continue;
@@ -538,18 +542,15 @@ export class CallArgRecovery {
         const src = effect.src;
         if (dst instanceof RegisterExpression) {
           const rname = dst.register.name;
-          if (
-            argumentIndex(rname) >= 0 &&
-            this.getFoundRegister(found, rname) === undefined &&
-            !selectedByMove.some((moved) => this.sameRegister(moved, rname))
-          ) {
+          protect(prev, rname);
+          const slot = argRegNames[argumentIndex(rname)];
+          if (slot && pending(slot)) {
             const suppressString = suppressStringFor(rname);
             if (this.defHasMergeBeforeCall(insts, j, callIdx)) {
               // Another path joins between this definition and the call
               // (compiler merged the call of several branch arms), so the
               // value is path-dependent: keep the register reference and
               // let the per-path assignments carry the values.
-              const slot = argRegNames[argumentIndex(rname)];
               const bits = this.arch.registerBitWidth(slot);
               found.set(
                 slot,
@@ -601,10 +602,10 @@ export class CallArgRecovery {
         prev.operands.length >= 2
       ) {
         const name = operandName(prev.operands[0]);
-        if (
-          name && argumentIndex(name) >= 0 &&
-          this.getFoundRegister(found, name) === undefined
-        ) {
+        if (!name) continue;
+        protect(prev, name);
+        const slot = argRegNames[argumentIndex(name)];
+        if (slot && pending(slot)) {
           found.set(
             name,
             scan.mapOperand(prev.operands[1], suppressStringFor(name)),

@@ -228,6 +228,40 @@ function analyzer(
 }
 
 {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "wide", size: 64, offset: 0 },
+      { name: "low", size: 8, offset: 0, parent: "wide" },
+      { name: "high", size: 8, offset: 8, parent: "wide" },
+    ],
+  });
+  const args = new CallArgRecovery(undefined, arch);
+  for (const name of ["low", "high"]) {
+    const patch = new IRInstruction(
+      4,
+      8,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister(name, 8)),
+        numberConst(1),
+      ),
+    );
+    const values = args.recoverRegisterArgs({
+      insts: [assignReg(0, "wide", numberConst(17)), patch, call(8, "f")],
+      callIdx: 2,
+      mapExpr: () => new ConstExpr([0, 0], 99),
+      mapOperand: (op) => new VarRefExpr([0, 0], op.toString()),
+    }, { candidateRegisters: ["wide"] });
+    assert(
+      "partial " + name + " leaves the assembled argument live",
+      values.get("wide")?.toString() === "wide",
+    );
+  }
+}
+
+{
   const producer = call(0x3000, "calculate");
   const save = new IRInstruction(
     0x3004,

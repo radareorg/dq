@@ -4286,3 +4286,10 @@ input. Use the architecture profile and shared write lookup for both
 branches and selects. Treat overlapping views as kills, and require a
 complete definition before using a materialized Boolean. The shifted
 byte regression and condition suites passed.
+
+### P0 · Keep partially assembled arguments live
+
+Low-byte and shifted-byte patches both require the complete argument
+register at the call. Protect the ABI slot before resolving ordinary,
+operand-only, conditional and selected writes. Count overlapping reads
+when checking whether another consumer shares the result.

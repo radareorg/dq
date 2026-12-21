@@ -2436,9 +2436,11 @@ export class CallSiteAnalyzer {
     end: number,
   ): boolean {
     const recovery = this.ctx.callArgRecovery;
+    const views = registers.map((name) =>
+      recovery.archModel().overlappingRegisters(name)
+    );
     const matches = (register?: IRRegister) =>
-      !!register &&
-      registers.some((name) => recovery.sameRegister(name, register.name));
+      !!register && views.some((view) => view.has(register.name));
     for (let index = start; index < end; index++) {
       const copy = this.ctx.currentInsts[index].expr;
       if (
