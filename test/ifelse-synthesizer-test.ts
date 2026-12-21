@@ -560,3 +560,29 @@ assert(
     limitedTail[0].kind === AstKind.ExprStmt &&
     limitedTail[1].kind === AstKind.Return,
 );
+
+{
+  const guard = (addr: number) =>
+    new IfNode(
+      [addr, addr + 4],
+      new CallExpr([addr, addr + 4], "check" + addr, []),
+      new BlockNode([addr, addr + 4], [new GotoNode([addr, addr + 4], 100)]),
+    );
+  const synth = new IfElseSynthesizer();
+  const chain = [guard(4), guard(12), guard(20)];
+  synth.synthesizeShortCircuits(chain);
+  assert(
+    "shared exits test each call lazily and in order",
+    chain.length === 1 &&
+      chain[0].condition.toString() ===
+        "((check4() || check12()) || check20())",
+  );
+  for (const addr of [8, 12]) {
+    const joined = [guard(4), guard(12), new GotoNode([16, 20], addr)];
+    synth.synthesizeShortCircuits(joined);
+    assert(
+      "an external entry protects the second condition",
+      joined.length === 3,
+    );
+  }
+}

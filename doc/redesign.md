@@ -3690,3 +3690,10 @@ have focused tests.
 When an access fits inside an object but does not match an entire member,
 keep the object and its byte displacement. Share the typed byte offset
 calculation with stack subfields. A crossing access stays unresolved.
+
+### P1 · Short-circuit consecutive guards with the same exit
+
+Combine adjacent guards in order when both jump to the same target.
+Reject another entry into the second condition or its setup. On /bin/ls
+the two chains of option comparisons retain all six calls in order and
+the function drops from 65 gotos to 60.

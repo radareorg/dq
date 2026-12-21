@@ -242,11 +242,15 @@ export class IfElseSynthesizer {
    * condition: `if (!A && B) {T} else {E}`. Landing on the then-arm
    * instead reads `if (A || B) {T} else {E}`.
    */
-  synthesizeShortCircuits(stmts: AstNode[], root: AstNode[] = stmts): boolean {
+  synthesizeShortCircuits(
+    stmts: AstNode[],
+    root: AstNode[] = stmts,
+    targets = [...collectBranchTargets(root)],
+  ): boolean {
     let changed = false;
     for (let i = 0; i < stmts.length; i++) {
       for (const child of childStatementLists(stmts[i])) {
-        changed = this.synthesizeShortCircuits(child, root) || changed;
+        changed = this.synthesizeShortCircuits(child, root, targets) || changed;
       }
       const guard = stmts[i];
       const test = stmts[i + 1];
@@ -255,8 +259,33 @@ export class IfElseSynthesizer {
       }
       const jump = this.singleGotoBranch(guard);
       if (!jump) continue;
-      const landing = this.findLandingStatement(root, jump.target);
       const arms = test as IfNode;
+      // An edge into the second test bypasses the first condition. Include
+      // addresses of setup instructions already folded into the test.
+      const range: AddrRange = [guard.addrRange[0], test.addrRange[1]];
+      if (
+        test.addrRange[0] <= range[0] ||
+        targets.some((t) => t > range[0] && t <= test.addrRange[0])
+      ) continue;
+      const a = (guard as IfNode).condition;
+      const second = this.singleGotoBranch(test);
+      if (
+        second && second.target === jump.target && second.label === jump.label
+      ) {
+        stmts.splice(
+          i,
+          2,
+          new IfNode(
+            range,
+            new BinaryExpr(range, BinaryOperator.LogOr, a, arms.condition),
+            (guard as IfNode).thenBlock,
+          ),
+        );
+        changed = true;
+        i--;
+        continue;
+      }
+      const landing = this.findLandingStatement(root, jump.target);
       if (!landing || landing.index !== 0) continue;
       const armList = landing.list;
       const lands = armList === arms.thenBlock.statements
@@ -271,8 +300,6 @@ export class IfElseSynthesizer {
         (site.list[site.idx] as GotoNode).target === jump.target
       );
       if (others.length !== 1) continue;
-      const range: AddrRange = [guard.addrRange[0], test.addrRange[1]];
-      const a = (guard as IfNode).condition;
       let condition: ExprNode | undefined;
       if (lands === "else") {
         const notA = invertCondition(a, true);
