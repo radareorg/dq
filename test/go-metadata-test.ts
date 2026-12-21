@@ -19,6 +19,7 @@ import {
   AbiProjectionExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   CompositeExpr,
   ConstExpr,
   FunctionNode,
@@ -336,3 +337,30 @@ assert(
   goSlots({ name: "string", kind: GoKind.String, size: 8 }) === undefined &&
     goSlots({ name: "[]byte", kind: GoKind.Slice, size: 16 }) === undefined,
 );
+
+for (const name of ["[]uint8", "[]uint32"]) {
+  const type = { name, kind: GoKind.Slice, size: 24 };
+  const b = new VarRefExpr(r, "b", goTypeInfo(type));
+  const [data, len, cap] = goValueWords(b, type);
+  const other = goValueWords(new VarRefExpr(r, "b", b.typeInfo), type);
+  for (const size of [len, cap, other[1]]) {
+    const span = new CallExpr(r, "unsafe.Slice", [
+      new CastExpr(r, TypeInfo.pointer(new TypeInfo("byte", 8)), data),
+      size,
+    ]);
+    for (const op of ["clear", "copy", "escape"]) {
+      const call = new CallExpr(r, op, op === "copy" ? [span, b] : [span]);
+      const fn = new FunctionNode(r, "f", {
+        name: "f",
+        parameters: [],
+        returnType: new TypeInfo("void", 0),
+      }, new BlockNode(r, [new ReturnNode(r, call)]));
+      finishGoValues(fn, new IRFunction("f", 1));
+      assert(
+        op + " recovers only corresponding byte slice lengths",
+        call.args[0] ===
+          (name === "[]uint8" && size === len && op !== "escape" ? b : span),
+      );
+    }
+  }
+}

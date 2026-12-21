@@ -560,22 +560,37 @@ export function finishGoValues(
     fn.signature.returnType = fn.signature.returnTypes[0] ??
       new TypeInfo("void", 0);
   }
-  rewriteExpressions(fn.body, (expr) => {
-    const unwrap = (value: ExprNode): ExprNode =>
-      value instanceof CastExpr ? unwrap(value.expr) : value;
+  // clear and copy observe length only. An escaping unsafe.Slice also
+  // exposes its capacity, so replacing it by its backing slice is unsound.
+  const span = (call: CallExpr, shape: "string" | "slice") => {
     if (
-      expr instanceof CallExpr && expr.func === "unsafe.String" &&
-      expr.args.length === 2
-    ) {
-      const data = unwrap(expr.args[0]), length = unwrap(expr.args[1]);
-      if (
-        data instanceof AbiProjectionExpr &&
-        length instanceof AbiProjectionExpr &&
-        data.representation === "string" &&
-        length.representation === "string" && data.word === 0 &&
-        length.word === 1 && data.sourceType === length.sourceType &&
-        data.value === length.value
-      ) return data.value;
+      call.callee || call.args.length !== 2 ||
+      call.func !== (shape === "string" ? "unsafe.String" : "unsafe.Slice")
+    ) return;
+    const [ptr, size] = call.args;
+    const length = shape === "string" && size instanceof CastExpr
+      ? size.expr
+      : size;
+    const data = ptr instanceof CastExpr ? ptr.expr : ptr;
+    if (
+      data instanceof AbiProjectionExpr &&
+      length instanceof AbiProjectionExpr &&
+      data.representation === shape && length.representation === shape &&
+      data.word === 0 && length.word === 1 &&
+      data.sourceType === length.sourceType &&
+      data.value === length.value && (shape === "string" ||
+        (data.sourceType === "[]uint8" || data.sourceType === "[]byte") &&
+          ptr instanceof CastExpr && ptr.toType.name === "byte*")
+    ) return data.value;
+  };
+  rewriteExpressions(fn.body, (expr) => {
+    if (expr instanceof CallExpr && !expr.callee) {
+      if (expr.func === "unsafe.String") return span(expr, "string") ?? expr;
+      if (expr.func === "clear" || expr.func === "copy") {
+        expr.args = expr.args.map((arg) =>
+          arg instanceof CallExpr ? span(arg, "slice") ?? arg : arg
+        );
+      }
     }
     if (
       expr instanceof BinaryExpr &&

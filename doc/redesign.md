@@ -4725,3 +4725,11 @@ cleanup call per invocation. Both division paths passed on the JDK.
 The opt-in kotlin-runtime target runs the emitted Point.equals against
 identical, equal, unequal, null and unrelated values. Also execute safeDiv
 on both paths. The combined jvm-runtime target passed for both languages.
+
+### Go · Reuse byte slices inside clear and copy
+
+Restore a byte slice from its own data and length projections inside
+clear and copy. Keep unsafe.Slice when capacity is observable or the
+source, element width or word order differs. Recovered wipe now uses
+clear(b). Running the aggregate driver against fresh output matched the
+existing native binary including spare capacity and nil input.

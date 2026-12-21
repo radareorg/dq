@@ -1024,7 +1024,6 @@ if (languages.includes("go")) {
       {
         name: "aggregate",
         file: `${fixtures}/aggregate.go`,
-        // Only wipe needs unsafe. Its import must precede pairOf.
         targets: "main.pairOf main.delta main.payload main.echo main.wipe",
         driver: "aggregate-main.go",
       },
