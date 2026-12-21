@@ -30,6 +30,7 @@ import {
   astChildren,
   childStatementLists,
   collectBranchTargets,
+  containsCall,
   containsObservableEffect,
   containsStateBarrier,
   forEachStatementList,
@@ -1771,19 +1772,10 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  /** Drop a materialized address only when a known call kills the
-   * register before another read. Stop at unknown edges and effects. */
-  removeDeadAddressSetup(
-    stmts: AstNode[],
-    insts: readonly IRInstruction[],
-  ): void {
-    if (
-      this.preserveMachineState ||
-      !someAst(
-        stmts,
-        (n) => n instanceof UnaryExpr && n.address?.absolute !== undefined,
-      )
-    ) return;
+  /** Simplify scratch definitions killed by a known call. Stop at
+   * unknown edges, overlapping reads and observable effects. */
+  simplifyCallSetup(stmts: AstNode[], insts: readonly IRInstruction[]): void {
+    if (this.preserveMachineState || !containsCall(stmts)) return;
     type Boundary = { inst: IRInstruction; live: Set<string> };
     const calls = new Map<number, IRInstruction>();
     for (const inst of insts) if (inst.isCall()) calls.set(inst.addr, inst);
@@ -1825,6 +1817,7 @@ export class PrologueEpilogueFilter {
     const labels = new Map<number, Boundary>();
     const prune = (list: AstNode[], next?: Boundary, header?: Boundary) => {
       let state = copy(next);
+      let store: AssignmentNode | undefined;
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (stmt instanceof LabelNode) {
@@ -1866,18 +1859,48 @@ export class PrologueEpilogueFilter {
           state && stmt instanceof AssignmentNode &&
           !containsObservableEffect(stmt)
         ) {
+          const { value, target } = stmt;
           const name = variableWrite(stmt)?.name;
+          // A dead address may have separated the store from its literal.
           if (
-            name && stmt.value instanceof UnaryExpr && stmt.value.op === "&" &&
-            stmt.value.address?.absolute !== undefined &&
-            stmt.value.operand instanceof VarRefExpr &&
-            this.arch.isRegister(name) &&
-            !this.arch.isPrologueOrSpecialRegister(name) &&
-            !this.arch.isPreservedByCall(state.inst, name) &&
-            !this.arch.isRead(name, state.live)
+            store && store === list[i + 1] &&
+            store.value instanceof VarRefExpr &&
+            name === store.value.name && value instanceof ConstExpr &&
+            typeof value.value === "number" &&
+            Number.isSafeInteger(value.value) &&
+            value.value >= 0 &&
+            value.value < 2 ** (this.arch.registerBitWidth(name) - 1)
           ) {
+            store.value = value;
             list.splice(i, 1);
-          } else this.recordLiveness(stmt, state.live);
+            this.killWrite(name, state.live);
+            continue;
+          }
+          const source =
+            value instanceof VarRefExpr && target instanceof MemExpr
+              ? value.name
+              : undefined;
+          const reg = source ?? name;
+          if (
+            reg && this.arch.isGeneralPurposeRegister(reg) &&
+            !this.arch.isFloatRegister(reg) &&
+            !this.arch.isReturnRegister(reg) &&
+            !this.arch.isPreservedByCall(state.inst, reg) &&
+            !this.arch.isRead(reg, state.live)
+          ) {
+            if (
+              value instanceof UnaryExpr && value.op === "&" &&
+              value.address?.absolute !== undefined &&
+              value.operand instanceof VarRefExpr
+            ) {
+              list.splice(i, 1);
+              continue;
+            }
+            if (
+              source && !this.arch.isRead(source, variableReadNames(target))
+            ) store = stmt;
+          }
+          this.recordLiveness(stmt, state.live);
           continue;
         }
         state = boundary(

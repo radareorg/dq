@@ -4020,3 +4020,11 @@ Retire the two later scans that removed return-register literals
 based on proximity or a matching first argument. The existing call
 slot pass already removes consumed setup and protects later reads.
 A focused regression uses the register again in argument two.
+
+### P2 · Forward a dead scratch literal into its store
+
+Reuse the live inputs at a call boundary to fold an adjacent integer
+definition and store, including when removing a page address exposes
+the pair. Require the exact register, a value that fits both signed
+and unsigned views, no address dependency and no later live read.
+Keep preserved registers, arguments and floating-point registers.

@@ -3013,6 +3013,29 @@ const flag = (name: string, v: number) =>
       offset: 64 * i,
     })),
   }));
+  for (const name of ["x9", "x20", "x0", "x8"]) {
+    const value = new ConstExpr(r, 1);
+    const setup = new AssignmentNode(r, new VarRefExpr(r, name), value);
+    const store = new AssignmentNode(
+      r,
+      new MemExpr(r, new VarRefExpr(r, "x8")),
+      new VarRefExpr(r, name),
+    );
+    const base = new UnaryExpr(
+      r,
+      UnaryOperator.AddressOf,
+      new VarRefExpr(r, "page"),
+    );
+    base.address = { bits: 64, unit: "bytes", absolute: 0x10000 };
+    const page = new AssignmentNode(r, new VarRefExpr(r, "x21"), base);
+    const list = [setup, page, store, new ExprStmtNode(r, call)];
+    resultFilter.simplifyCallSetup(list, [inst]);
+    assert(
+      "only a dead scratch store can use the literal directly " + name,
+      !list.includes(page) && list.includes(setup) === (name !== "x9") &&
+        (store.value === value) === (name === "x9"),
+    );
+  }
   for (const edge of ["direct", "missing", "shared"]) {
     for (const name of ["x9", "x20", "x0", "x8"]) {
       const addr = new UnaryExpr(
@@ -3054,7 +3077,7 @@ const flag = (name: string, v: number) =>
       if (edge === "direct") {
         const kept = () => {
           const list = [setup, new ExprStmtNode(r, call)];
-          arm64.removeDeadAddressSetup(list, [inst]);
+          arm64.simplifyCallSetup(list, [inst]);
           return list.includes(setup);
         };
         if (name === "x8") {
@@ -3075,7 +3098,7 @@ const flag = (name: string, v: number) =>
         }
       }
       const branch = new BlockNode(r, [setup]);
-      resultFilter.removeDeadAddressSetup([
+      resultFilter.simplifyCallSetup([
         new IfNode(r, new VarRefExpr(r, "flag"), branch),
         new ExprStmtNode(r, call),
       ], [inst]);
@@ -3084,7 +3107,7 @@ const flag = (name: string, v: number) =>
           name,
         branch.statements.includes(setup) === (name === "x20" || name === "x0"),
       );
-      resultFilter.removeDeadAddressSetup([loop], [inst]);
+      resultFilter.simplifyCallSetup([loop], [inst]);
       assert(
         "scratch base at " + edge + " edge " + name,
         arm.statements.includes(setup) ===
