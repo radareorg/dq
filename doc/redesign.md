@@ -3886,3 +3886,11 @@ signedness of ordered comparisons. Reject discontinuous instructions,
 invalid flags and stale operands, including in the two-comparison case.
 The diamond fixture now models adjacent instructions on its clean path.
 Four focused condition suites pass.
+
+### P1 · Follow resolved switch continuations
+
+After tail recovery the same liveness check can follow jumps to
+known labels. Snapshot the live registers at each resolved tail and
+stop at unknown edges or effects. The focused test covers direct,
+shared and missing destinations. This removes six more x8 and six
+more x9 address assignments from /bin/ls.

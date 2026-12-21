@@ -1855,11 +1855,12 @@ export class PrologueEpilogueFilter {
   }
 
   /** A direct call at the head of an unconditional loop kills scratch
-   * addresses on each continue. Only inspect the linear tail of a case. */
+   * addresses on each continue. Propagate reads back through shared tails. */
   removeLoopAddressSetup(
     stmts: AstNode[],
     insts: readonly IRInstruction[],
   ): void {
+    if (this.preserveMachineState) return;
     walkAst(stmts, (loop) => {
       if (
         !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
@@ -1887,29 +1888,43 @@ export class PrologueEpilogueFilter {
       ]);
       if (abi?.receiverRegister) inputs.add(abi.receiverRegister);
       if (abi?.errorRegister) inputs.add(abi.errorRegister);
-      for (const arm of dispatch.cases) {
-        const list = arm.body.statements;
-        if (list.at(-1)?.kind !== AstKind.Continue) continue;
-        const live = new Set(inputs);
-        for (let i = list.length - 2; i >= 0; i--) {
+      // Only a resolved successor supplies a live set. Unknown edges,
+      // nested control flow and effects stop the proof.
+      const labels = new Map<number, Set<string>>();
+      const prune = (list: AstNode[], start: number, fallsBack: boolean) => {
+        let live = fallsBack ? new Set(inputs) : undefined;
+        for (let i = list.length - 1; i >= start; i--) {
           const stmt = list[i];
-          if (
+          if (stmt.kind === AstKind.Continue) {
+            live = new Set(inputs);
+          } else if (stmt instanceof GotoNode) {
+            const target = labels.get(stmt.target);
+            live = target && new Set(target);
+          } else if (stmt instanceof LabelNode) {
+            if (live) labels.set(stmt.addrRange[0], new Set(live));
+          } else if (
             !(stmt instanceof AssignmentNode) || containsObservableEffect(stmt)
-          ) break;
-          const name = this.assignmentTargetName(stmt);
-          if (
-            name && stmt.value instanceof UnaryExpr && stmt.value.op === "&" &&
-            stmt.value.address?.absolute !== undefined &&
-            stmt.value.operand instanceof VarRefExpr &&
-            this.arch.isRegister(name) &&
-            !this.arch.isPrologueOrSpecialRegister(name) &&
-            !this.arch.isPreservedByCall(inst, name) &&
-            !this.arch.isRead(name, live)
           ) {
-            list.splice(i, 1);
-          } else this.recordAssignmentLiveness(stmt, live);
+            live = undefined;
+          } else if (live) {
+            const name = this.assignmentTargetName(stmt);
+            if (
+              name && stmt.value instanceof UnaryExpr &&
+              stmt.value.op === "&" &&
+              stmt.value.address?.absolute !== undefined &&
+              stmt.value.operand instanceof VarRefExpr &&
+              this.arch.isRegister(name) &&
+              !this.arch.isPrologueOrSpecialRegister(name) &&
+              !this.arch.isPreservedByCall(inst, name) &&
+              !this.arch.isRead(name, live)
+            ) {
+              list.splice(i, 1);
+            } else this.recordAssignmentLiveness(stmt, live);
+          }
         }
-      }
+      };
+      prune(body, body.indexOf(dispatch) + 1, true);
+      for (const arm of dispatch.cases) prune(arm.body.statements, 0, false);
     });
   }
 

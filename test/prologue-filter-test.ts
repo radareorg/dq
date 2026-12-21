@@ -2999,38 +2999,50 @@ const flag = (name: string, v: number) =>
   const inst = new IRInstruction(4, 8, IROpcode.Call);
   inst.callTarget = "next";
   inst.callStorage = { argumentRegisters: ["x0"], preservedRegisters: ["x20"] };
-  for (const name of ["x9", "x20", "x0", "x8"]) {
-    const addr = new UnaryExpr(
-      r,
-      UnaryOperator.AddressOf,
-      new VarRefExpr(r, "page"),
-    );
-    addr.address = { bits: 64, unit: "bytes", absolute: 0x10000 };
-    const setup = new AssignmentNode(r, new VarRefExpr(r, name), addr);
-    const arm = new BlockNode(r, [
-      setup,
-      new AssignmentNode(
+  for (const edge of ["direct", "missing", "shared"]) {
+    for (const name of ["x9", "x20", "x0", "x8"]) {
+      const addr = new UnaryExpr(
         r,
-        new MemExpr(r, new VarRefExpr(r, "x8")),
+        UnaryOperator.AddressOf,
+        new VarRefExpr(r, "page"),
+      );
+      addr.address = { bits: 64, unit: "bytes", absolute: 0x10000 };
+      const setup = new AssignmentNode(r, new VarRefExpr(r, name), addr);
+      const arm = new BlockNode(r, [
+        setup,
+        new AssignmentNode(
+          r,
+          new MemExpr(r, new VarRefExpr(r, "x8")),
+          new ConstExpr(r, 1),
+        ),
+        new ContinueNode(r),
+      ]);
+      const loop = new LoopNode(
+        r,
+        LoopType.While,
+        undefined,
         new ConstExpr(r, 1),
-      ),
-      new ContinueNode(r),
-    ]);
-    const loop = new LoopNode(
-      r,
-      LoopType.While,
-      undefined,
-      new ConstExpr(r, 1),
-      undefined,
-      new BlockNode(r, [
-        new AssignmentNode(r, new VarRefExpr(r, "x0"), call),
-        new SwitchNode(r, new VarRefExpr(r, "x0"), [new SwitchCase(r, 1, arm)]),
-      ]),
-    );
-    resultFilter.removeLoopAddressSetup([loop], [inst]);
-    assert(
-      "only a dead scratch base can disappear at continue: " + name,
-      arm.statements.includes(setup) === (name !== "x9"),
-    );
+        undefined,
+        new BlockNode(r, [
+          new AssignmentNode(r, new VarRefExpr(r, "x0"), call),
+          new SwitchNode(r, new VarRefExpr(r, "x0"), [
+            new SwitchCase(r, 1, arm),
+          ]),
+        ]),
+      );
+      if (edge !== "direct") {
+        const tail = arm.statements.splice(1);
+        arm.statements.push(new GotoNode(r, 16));
+        if (edge === "shared") {
+          loop.body.statements.push(new LabelNode([16, 20], "tail"), ...tail);
+        }
+      }
+      resultFilter.removeLoopAddressSetup([loop], [inst]);
+      assert(
+        "scratch base at " + edge + " edge " + name,
+        arm.statements.includes(setup) ===
+          (name !== "x9" || edge === "missing"),
+      );
+    }
   }
 }
