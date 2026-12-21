@@ -113,6 +113,16 @@ for (
   if (!duplicate.includes("REFUTED decompiled 64-bit AST tail")) {
     throw Error(duplicate);
   }
+  // A preserved frame can leave assignments separate from declarations.
+  const explicitFrame = run(
+    "pdqvd",
+    "7f2303d5fc6fbaa9fa6701a9f85f02a9f65703a9f44f04a9fd7b05a9fd430191ff0319d1f40301aaf30300aab5c301d1bf0a00f91f0000714c00005400000094c0035fd6",
+  );
+  if (
+    !explicitFrame.includes(
+      "PROVED decompiled AST prologue only before 0x2c: x20 = in.x1",
+    ) || !explicitFrame.includes("x19 = in.x0")
+  ) throw Error(explicitFrame);
   const saved = JSON.parse(
     run("pdqvi", "7f2303d5fd7bbfa9fd030091f40301aaf30300aac0035fd6"),
   );

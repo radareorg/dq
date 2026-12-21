@@ -1,4 +1,5 @@
 import {
+  AssignmentNode,
   type FunctionNode,
   VariableDeclNode,
   VarRefExpr,
@@ -51,20 +52,30 @@ export function prologue(
     const copies: Record<string, string> = {};
     const bindings = new Map<string, string[]>();
     for (const stmt of ast.body.statements) {
-      if (!(stmt instanceof VariableDeclNode)) break;
-      if (!(stmt.initializer instanceof VarRefExpr)) continue;
-      const name = stmt.initializer.name;
       if (
-        stmt.addrRange[0] === 0 && stmt.addrRange[1] === 0 &&
-        /^x[0-7]$/.test(stmt.name)
+        !(stmt instanceof VariableDeclNode || stmt instanceof AssignmentNode)
+      ) break;
+      const decl = stmt instanceof VariableDeclNode;
+      const dst = decl
+        ? stmt.name
+        : stmt.target instanceof VarRefExpr && !stmt.indirectStore
+        ? stmt.target.name
+        : undefined;
+      const value = decl ? stmt.initializer : stmt.value;
+      if (!dst) continue;
+      if (
+        decl && stmt.addrRange[0] === 0 && stmt.addrRange[1] === 0 &&
+        /^x[0-7]$/.test(dst) && value instanceof VarRefExpr
       ) {
-        bindings.set(name, [...(bindings.get(name) ?? []), stmt.name]);
+        bindings.set(value.name, [...(bindings.get(value.name) ?? []), dst]);
         continue;
       }
-      if (
-        !Object.keys(saves).includes(stmt.name) || stmt.addrRange[0] < entry ||
-        stmt.addrRange[0] >= pc
-      ) continue;
+      if (stmt.addrRange[0] < entry || stmt.addrRange[0] >= pc) continue;
+      if (ast.signature.parameters.some((p) => p.name === dst)) return;
+      if (!Object.keys(saves).includes(dst)) continue;
+      delete copies[dst];
+      if (!(value instanceof VarRefExpr)) continue;
+      const name = value.name;
       const params = ast.signature.parameters.filter((p) => p.name === name);
       if (params.length !== 1) continue;
       const param = params[0];
@@ -73,8 +84,8 @@ export function prologue(
       const reg = param.storage ??
         (aliases?.length === 1 ? aliases[0] : undefined);
       if (typeof reg === "string" && /^[wx][0-7]$/.test(reg)) {
-        copies[stmt.name] =
-          (param.type.size === 32 || reg[0] === "w" ? "w" : "x") + reg.slice(1);
+        copies[dst] = (param.type.size === 32 || reg[0] === "w" ? "w" : "x") +
+          reg.slice(1);
       }
     }
     if (!Object.keys(copies).length) return;
