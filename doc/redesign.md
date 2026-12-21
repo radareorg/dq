@@ -4877,3 +4877,9 @@ Use one propagation expression for both method results and bare inputs.
 Recognize same-width Result operations only when the error path selects
 the arithmetic identity and preserves the discriminant. Recompiled probes
 checked signed addition and unsigned multiplication at both extremes.
+
+### JavaScript · Execute recovered Hermes bytecode
+
+Run make -C test hermes-runtime with Node and both Hermes plugins.
+Use fresh pdql output and the original source. Check one evaluation, strict
+receiver identity and argument values including NaN and signed zero.

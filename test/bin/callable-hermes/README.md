@@ -21,7 +21,7 @@ running the contracts. Local base radare2 installations skip those contracts
 explicitly when the optional plugins are absent.
 
 The real-bytecode contracts cover plain, method, explicitly bound, constructor,
-and capture-environment calls. The first three generated functions were also
-executed with strict callbacks to verify receiver identity and argument values.
+and capture-environment calls. Run `make -C test hermes-runtime` with Node and both plugins installed. The first three generated functions are
+executed alongside the original source with strict callbacks to verify receiver identity and argument values.
 Capture construction and VM object selection remain explicit helper operations;
 the tests do not invent a source capture layout.

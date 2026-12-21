@@ -153,3 +153,7 @@ managed-runtime: csharp-runtime dart-runtime javascript-runtime
 
 csharp-runtime dart-runtime javascript-runtime:
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-managed.ts $(@:-runtime=)
+
+.PHONY: hermes-runtime
+hermes-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-env --allow-run scripts/check-hermes.ts
