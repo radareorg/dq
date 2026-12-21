@@ -1004,7 +1004,7 @@ export class CallSiteAnalyzer {
               aliases.has(name))
           )
           ? undefined
-          : this.snapshotRegisterValue(snapshot.regs, reg);
+          : this.arch.registerValue(snapshot.regs, reg);
         const chased = expr && this.chaseSnapshotValue(snapshot, expr);
         if (
           chased &&
@@ -1367,7 +1367,7 @@ export class CallSiteAnalyzer {
         !(arg instanceof VarRefExpr) ||
         !this.arch.sameRegister(arg.name, register)
       ) continue;
-      const value = this.snapshotRegisterValue(snapshot.regs, register);
+      const value = this.arch.registerValue(snapshot.regs, register);
       if (!(value instanceof RegisterExpression) || !value.register.entry) {
         continue;
       }
@@ -1637,7 +1637,7 @@ export class CallSiteAnalyzer {
         args.push(local);
         continue;
       }
-      const expr = this.snapshotRegisterValue(snapshot.regs, reg);
+      const expr = this.arch.registerValue(snapshot.regs, reg);
       if (!expr) break;
       // A copy of a still-live load is the argument, not another memory access.
       if (expr instanceof MemoryExpression) {
@@ -1646,7 +1646,7 @@ export class CallSiteAnalyzer {
           copy instanceof RegisterExpression && !copy.register.entry &&
           copy.register.size ===
             this.arch.registerBitWidth(reg) &&
-          this.snapshotRegisterValue(snapshot.regs, copy.register.name) === expr
+          this.arch.registerValue(snapshot.regs, copy.register.name) === expr
         ) {
           args.push(this.ctx.exprMapper.mapOperand(copy.register));
           continue;
@@ -1702,19 +1702,12 @@ export class CallSiteAnalyzer {
       if (visited.has(name)) break;
       visited.add(name);
 
-      const next = this.snapshotRegisterValue(snapshot.regs, name);
+      const next = this.arch.registerValue(snapshot.regs, name);
       if (!next) break;
       current = next;
     }
 
     return current instanceof ConstantExpression ? current : expr;
-  }
-
-  private snapshotRegisterValue(
-    regs: Map<string, IRExpression | null>,
-    wanted: string,
-  ): IRExpression | undefined {
-    return this.arch.registerValue(regs, wanted);
   }
 
   private recoverSnapshotStackArgs(
@@ -2184,13 +2177,8 @@ export class CallSiteAnalyzer {
   }
 
   private safeAddress(value: number | bigint): number | undefined {
-    if (typeof value === "bigint") {
-      if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER)) {
-        return undefined;
-      }
-      return Number(value);
-    }
-    return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    const address = Number(value);
+    return Number.isSafeInteger(address) && address >= 0 ? address : undefined;
   }
 
   private looksLikeFunctionName(name: string | undefined): boolean {
@@ -2604,7 +2592,7 @@ export class CallSiteAnalyzer {
     const snapshot = this.ctx.argSnapshots?.get(store.addr);
     if (!snapshot) return undefined;
 
-    const value = this.snapshotRegisterValue(
+    const value = this.arch.registerValue(
       snapshot.regs,
       src.register.name,
     );
@@ -2623,7 +2611,7 @@ export class CallSiteAnalyzer {
   ): boolean {
     const snapshot = this.ctx.argSnapshots?.get(store.addr);
     if (!snapshot) return false;
-    const value = this.snapshotRegisterValue(
+    const value = this.arch.registerValue(
       snapshot.regs,
       src.register.name,
     );

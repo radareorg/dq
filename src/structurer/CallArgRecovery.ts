@@ -68,29 +68,26 @@ export class CallArgRecovery {
   recompile?: CRecompilePass;
   private log = new Logger("CallArgRecovery");
   private cachedArgRegs: string[] | null = null;
-  private r2?: Radare2Interface;
-  private arch: ArchModel;
-  private loggedArchDiagnostics = false;
   /** Stack writes and adjustments still observed after argument or constant recovery. */
   readonly retainedStackEffects = new Set<number>();
 
-  constructor(r2?: Radare2Interface, arch = ArchModel.fromRadare2(r2)) {
-    this.r2 = r2;
-    this.arch = arch;
-  }
+  constructor(
+    private r2?: Radare2Interface,
+    private arch = ArchModel.fromRadare2(r2),
+  ) {}
 
   /** The register-profile backed architecture model shared with helpers. */
   archModel(): ArchModel {
     return this.arch;
   }
 
-  /**
-   * Get the argument registers for the current architecture
-   */
   getArgRegisters(): string[] {
-    if (this.cachedArgRegs) return this.cachedArgRegs;
-    this.cachedArgRegs = this.arch.getArgumentRegisters();
-    this.logArchDiagnostics();
+    if (!this.cachedArgRegs) {
+      this.cachedArgRegs = this.arch.getArgumentRegisters();
+      for (const diagnostic of this.arch.getDiagnostics()) {
+        this.log.warn(diagnostic);
+      }
+    }
     return this.cachedArgRegs;
   }
 
@@ -99,23 +96,6 @@ export class CallArgRecovery {
     // Additional variadic spills are recovered independently.
     return !call?.callStorage?.argumentRegisters.length &&
       this.arch.usesStackArguments();
-  }
-
-  /**
-   * Check if we have found at least N arguments in order
-   */
-  haveAtLeastNArgs(
-    found: Map<string, ExprNode>,
-    order: string[],
-    n: number,
-  ): boolean {
-    let count = 0;
-    for (const r of order) {
-      if (this.getFoundRegister(found, r) !== undefined) count++;
-      else break;
-      if (count >= n) return true;
-    }
-    return false;
   }
 
   /**
@@ -424,9 +404,7 @@ export class CallArgRecovery {
     options: RegisterArgRecoveryOptions = {},
   ): Map<string, ExprNode> {
     const { insts, callIdx, paramTypes } = scan;
-    const argRegNames = [
-      ...(options.candidateRegisters ?? this.getArgRegisters()),
-    ];
+    const argRegNames = options.candidateRegisters ?? this.getArgRegisters();
     const argumentIndex = (name: string): number =>
       argRegNames.findIndex((candidate) =>
         this.arch.sameRegister(candidate, name)
@@ -435,6 +413,10 @@ export class CallArgRecovery {
     const minimumArgs = Math.max(1, options.minimumArgs ?? 2);
     const limit = 500;
     const found = new Map<string, ExprNode>();
+    const required = recoveryOrder.slice(0, minimumArgs);
+    const complete = () =>
+      required.length === minimumArgs &&
+      required.every((slot) => this.getFoundRegister(found, slot));
     const selectedByMove = new Set<string>();
     const pending = (slot: string) =>
       !selectedByMove.has(slot) && !this.getFoundRegister(found, slot);
@@ -541,7 +523,7 @@ export class CallArgRecovery {
             } else {
               found.set(rname, scan.mapExpr(src, suppressString, prev));
             }
-            if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) {
+            if (complete()) {
               break scan;
             }
           }
@@ -563,7 +545,7 @@ export class CallArgRecovery {
             name,
             scan.mapOperand(prev.operands[1], suppressStringFor(name)),
           );
-          if (this.haveAtLeastNArgs(found, recoveryOrder, minimumArgs)) break;
+          if (complete()) break;
         }
       }
     }
@@ -591,18 +573,5 @@ export class CallArgRecovery {
 
   getFoundRegister(found: Map<string, ExprNode>, name: string) {
     return found.get(name) ?? this.arch.registerValue(found, name);
-  }
-
-  private isArgumentRegister(regName: string): boolean {
-    return this.arch.argumentIndex(regName) >= 0;
-  }
-
-  private logArchDiagnostics(): void {
-    if (this.loggedArchDiagnostics) return;
-    this.loggedArchDiagnostics = true;
-
-    for (const diagnostic of this.arch.getDiagnostics()) {
-      this.log.warn(diagnostic);
-    }
   }
 }

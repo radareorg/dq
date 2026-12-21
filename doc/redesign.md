@@ -4341,3 +4341,9 @@ Apply names after declarations, alongside input-buffer naming. An
 auto-named local passed by address can take a pointer parameter's
 role when the available direct calls agree. Preserve explicit names,
 ambiguous roles, shadowed locals and collisions. Leave types intact.
+
+### P1 · Simplify argument completion and snapshot reads
+
+Check the required ABI prefix directly, including the case where
+the caller requests more registers than exist. Read snapshot aliases
+through ArchModel and report diagnostics when populating the cache.
