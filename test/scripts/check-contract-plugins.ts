@@ -39,7 +39,26 @@ for (
   if (!mismatch.includes("REFUTED 0x0") || !mismatch.includes("PROVED 0x4")) {
     throw Error(mismatch);
   }
-  const partial = run("pdqvf;pdqvx;pdqva", "1f00016b4c000054e003012ac0035fd6");
+  for (
+    const bytes of [
+      "1f00016b4c000054e003012ac0035fd6",
+      "4800003600040011c0035fd6",
+      "e8079f1ac0035fd6",
+      "1001909ac0035fd6",
+    ]
+  ) {
+    const checked = JSON.parse(run("pdqvj", bytes));
+    if (checked.status !== "PROVED") throw Error(JSON.stringify(checked));
+  }
+  const wrongSelect = run(
+    "ahe zf,?{,x9,}{,x16,},x16,=;pdqvb",
+    "1001909ac0035fd6",
+  );
+  if (!wrongSelect.includes("REFUTED 0x0")) throw Error(wrongSelect);
+  const partial = run(
+    "ahe w1,w0,==,$z,zf,:=;pdqvf;pdqvx;pdqva",
+    "1f00016b4c000054e003012ac0035fd6",
+  );
   if (
     !partial.includes("PARTIAL block 0x0") ||
     !partial.includes("INCONCLUSIVE 0x0 cmp") ||

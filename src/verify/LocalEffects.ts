@@ -44,8 +44,59 @@ function destination(tokens: string[], rd: number, bits: number) {
   requireForm(tokens.splice(-2).join(",") === dst + ",=");
 }
 
+// Match the exact Boolean form on arbitrary incoming NZCV bits.
+const conditions = [
+  "zf",
+  "zf,!",
+  "cf",
+  "cf,!",
+  "nf",
+  "nf,!",
+  "vf",
+  "vf,!",
+  "cf,zf,!,&",
+  "cf,!,zf,|",
+  "nf,vf,^,!",
+  "nf,vf,^",
+  "zf,!,nf,vf,^,!,&",
+  "zf,nf,vf,^,|",
+];
+
+// The ESIL comparison template sets Z from equality, N from the sign of
+// the difference, C from inverted borrow and V from (a^b)&(a^(a-b)).
+// Matching all uses of both operands keeps the four flag updates coupled.
+function comparison(
+  word: number,
+  tokens: string[],
+  bits: number,
+  immediate: boolean,
+): Effect {
+  const [right, left] = tokens;
+  const sign = bits - 1;
+  const rn = (word >>> 5) & 31, rm = (word >>> 16) & 31;
+  const name = (i: number) => (bits === 64 ? "x" : "w") + (i === 31 ? "zr" : i);
+  requireForm(
+    left === (immediate && rn === 31 ? "sp" : name(rn)) &&
+      (rn !== 31 || !immediate || bits === 64),
+  );
+  requireForm(
+    tokens.join(",") ===
+      `${right},${left},==,$z,zf,:=,${sign},$s,nf,:=,${bits},$b,!,cf,:=,${sign},${right},${left},^,${right},${left},-,${left},^,&,>>,1,&,vf,:=`,
+  );
+  if (immediate) {
+    requireForm(
+      /^(0x[0-9a-f]+|[0-9]+)$/i.test(right) &&
+        BigInt(right) < (1n << BigInt(bits)),
+    );
+  } else requireForm(right === name(rm));
+  const expected = immediate
+    ? bv(((word >>> 10) & 4095) * (word & 0x400000 ? 4096 : 1), 64)
+    : operand(name(rm));
+  return { kind: "flags", equal: `(= ${expected} ${operand(right)})` };
+}
+
 export interface Effect {
-  kind: "register" | "load" | "store" | "branch" | "call" | "return";
+  kind: "flags" | "register" | "load" | "store" | "branch" | "call" | "return";
   equal: string;
   jump?: number;
   fail?: number;
@@ -57,6 +108,33 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
   const rd = word & 31, rn = (word >>> 5) & 31;
   const bits = word >>> 31 ? 64 : 32;
   const equal = (a: string, b: string) => `(= ${a} ${b})`;
+  const cmpImmediate = (word & 0x7f80001f) === 0x7100001f;
+  if (cmpImmediate || (word & 0x7fe0fc1f) === 0x6b00001f) {
+    return comparison(word, tokens, bits, cmpImmediate);
+  }
+
+  const set = (word & 0x7fff0fe0) === 0x1a9f07e0;
+  if (rd !== 31 && (set || (word & 0x7fe00c00) === 0x1a800000)) {
+    destination(tokens, rd, bits);
+    const cond = ((word >>> 12) & 15) ^ (set ? 1 : 0);
+    const tail = tokens.splice(-5);
+    requireForm(
+      tokens.join(",") === conditions[cond] && tail[0] === "?{" &&
+        tail[2] === "}{" && tail[4] === "}",
+    );
+    // Both arms are reachable for every supported incoming condition.
+    const arm = (i: number) =>
+      i === 31 ? bv(0, bits) : view(registers[i], bits);
+    const yes = equal(
+      set ? bv(1, bits) : arm(rn),
+      view(operand(tail[1]), bits),
+    );
+    const no = equal(
+      set ? bv(0, bits) : arm((word >>> 16) & 31),
+      view(operand(tail[3]), bits),
+    );
+    return { kind: "register", equal: `(and ${yes} ${no})` };
+  }
   const write = armArithmetic(word);
   if (write || word >>> 31 && (word & 0x1f000000) === 0x10000000 && rd !== 31) {
     if (write?.destination === null) throw Error("discarded register write");
@@ -108,6 +186,28 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
       equal: equal(bv(jump, 64), operand(tokens[0])),
     };
   }
+  if ((word & 0x7e000000) === 0x36000000) {
+    const bit = ((word >>> 31) * 32) + ((word >>> 19) & 31);
+    const jump = pc + (((word << 13) >> 18) * 4);
+    const suffix = tokens.splice(-5);
+    if (!(word & 0x1000000)) requireForm(tokens.pop() === "!");
+    requireForm(
+      tokens.length === 5 && tokens[0] === String(bit) && tokens[1] === "1" &&
+        tokens[2] === "<<" && tokens[4] === "&" && suffix[0] === "?{" &&
+        suffix.slice(2).join(",") === "pc,:=,}",
+    );
+    const select = (v: string) => `(bvand ${v} ${bv(1n << BigInt(bit), 64)})`;
+    const predicate = equal(
+      select(rd === 31 ? bv(0, 64) : registers[rd]),
+      select(operand(tokens[3])),
+    );
+    return {
+      kind: "branch",
+      jump,
+      fail: pc + 4,
+      equal: `(and ${predicate} ${equal(bv(jump, 64), operand(suffix[1]))})`,
+    };
+  }
   if ((word & 0x7e000000) === 0x34000000) {
     const jump = pc + (((word << 8) >> 13) * 4);
     const nonzero = !!(word & 0x1000000);
@@ -130,23 +230,6 @@ export function localEffect(word: number, pc: number, esil: string): Effect {
     };
   }
   if ((word & 0xff000010) >>> 0 === 0x54000000) {
-    // Match the exact Boolean form on arbitrary incoming NZCV bits.
-    const conditions = [
-      "zf",
-      "zf,!",
-      "cf",
-      "cf,!",
-      "nf",
-      "nf,!",
-      "vf",
-      "vf,!",
-      "cf,zf,!,&",
-      "cf,!,zf,|",
-      "nf,vf,^,!",
-      "nf,vf,^",
-      "zf,!,nf,vf,^,!,&",
-      "zf,nf,vf,^,|",
-    ];
     const jump = pc + (((word << 8) >> 13) * 4);
     const suffix = tokens.splice(-5);
     requireForm(
