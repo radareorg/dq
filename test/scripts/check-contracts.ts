@@ -851,3 +851,47 @@ for (
     "REFUTED",
   );
 }
+const byteWrapper =
+  "hex://7f2303d5ff8300d1fd7b01a9fd430091a0f31f38a10700d120008052220080520500009400008052fd7b41a9ff830091ff0f5fd6000000f9c0035fd6";
+const writeByte: Contract = {
+  bits: 32,
+  wrapper: { target: "0x34", args: ["1", "&byte(x0)", "1"], w0: 0 },
+};
+await check(
+  "byte wrapper infer",
+  byteWrapper,
+  "--infer aarch64",
+  0,
+  "&byte(x0)",
+);
+await check("byte wrapper replay", byteWrapper, writeByte, 0, "PROVED wrapper");
+for (
+  const [name, from, to] of [
+    ["source", "a0f31f38", "a1f31f38"],
+    ["pointer", "a10700d1", "a10b00d1"],
+    ["value", "22008052", "42008052"],
+    ["slot", "a0f31f38", "a0e31f38"],
+  ]
+) {
+  await check(
+    "byte wrapper wrong " + name,
+    byteWrapper.replace(from, to),
+    writeByte,
+    1,
+    "REFUTED",
+  );
+}
+await check(
+  "byte wrapper saved slot",
+  byteWrapper.replace("a0f31f38", "a0030038"),
+  writeByte,
+  2,
+  "unsupported wrapper",
+);
+await check(
+  "byte wrapper unbalanced SP",
+  byteWrapper.replace("ff830091", "ff430091"),
+  writeByte,
+  2,
+  "unsupported wrapper",
+);

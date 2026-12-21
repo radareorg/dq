@@ -144,8 +144,10 @@ export function projectRegisters(
   entry: number,
   end: number,
   variables: string[],
+  frameBase?: string,
 ) {
   const regs = variables.slice(0, 29);
+  if (frameBase) regs.push(frameBase);
   const defs = [
     "(set-logic QF_BV)",
     ...variables.map((v) => `(declare-const ${v} (_ BitVec 64))`),

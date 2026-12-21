@@ -18,6 +18,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] [Ordered reads and all comparator exits](contracts.md#check-every-exit-of-an-ls-comparator)
 - [x] [Conditional transfers to multiple external destinations](contracts.md#verify-conditional-dispatch)
 - [x] [Constant wrapper results across a returning call](contracts.md#verify-a-wrapper-across-a-returning-call)
+- [x] [One frame-local byte passed by address](contracts.md#a-pointer-to-a-local-byte)
 - [x] [Per-function coverage report for both plugin commands](contracts.md#measure-verification-coverage)
 - [x] [Constant register arguments and direct call destinations](contracts.md#check-constant-arguments-at-a-call)
 - [x] [AArch64 prologue argument saves](contracts.md#check-saved-arguments-in-main) with an explicit instruction boundary

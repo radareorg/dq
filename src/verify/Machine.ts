@@ -25,7 +25,7 @@ export function instructions(cfg: FunctionCFG): Map<number, number> {
 export const bv = (n: number | bigint, bits: number) =>
   "(_ bv" + BigInt.asUintN(bits, BigInt(n)) + " " + bits + ")";
 export const view = (v: string, bits: number) =>
-  bits === 64 ? v : "((_ extract 31 0) " + v + ")";
+  bits === 64 ? v : "((_ extract " + (bits - 1) + " 0) " + v + ")";
 export const inputs = Array.from({ length: 31 }, (_, i) => "x" + i);
 
 export interface Snapshot {

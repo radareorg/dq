@@ -220,10 +220,10 @@ An example contract for the first wrapper is
 {"arch":"aarch64","bits":32,"wrapper":{"target":"0x100004658","args":["w0"],"w0":1}}
 ```
 
-The checker verifies a single direct BL within a balanced 16-byte FP/LR
-frame. Each `args` entry names an input register to compare against the
-corresponding outgoing argument position. A W name compares 32 bits and
-an X name compares 64. Inference records all eight register positions.
+The checker verifies a single direct BL within a balanced frame with a
+16-byte FP/LR save. Each `args` entry can name an input register to compare
+against the corresponding outgoing argument position. A W name compares
+32 bits and an X name compares 64. Inference records all eight register positions.
 The AST check uses the arguments and widths recovered by the decompiler.
 
 The return check treats X0 through X18 after BL as arbitrary values
@@ -233,6 +233,31 @@ leaves the caller's saved frame intact. Matching signing and authentication
 instructions, including RETAA and RETAB, must pair correctly. Authentication
 success and normal stack access are assumptions. Callee side effects and
 termination are outside the proof.
+
+### A pointer to a local byte
+
+The wrapper at `0x1000038b0` on this build stores the low byte of X0 in
+a local, calls `write(1, &ptr, 1)` and returns zero. Try
+`pdqvd @ 0x1000038b0` after `aaa`. Its three-argument contract is
+
+```json
+{
+  "arch": "aarch64",
+  "bits": 32,
+  "wrapper": {
+    "target": "0x100004848",
+    "args": ["1", "&byte(x0)", "1"],
+    "w0": 0
+  }
+}
+```
+
+Decimal strings specify constant register values. `&byte(x0)` checks that
+the pointer passed in X1 equals the address of the byte stored from X0.
+The model accepts one frame-relative STURB into allocated local space
+below the FP/LR save, and requires a matching stack restore. This proves
+what the wrapper passes to `write` and what it returns if `write` returns
+normally. It makes no claim that a byte reaches the output stream.
 
 ## Check constant arguments at a call
 

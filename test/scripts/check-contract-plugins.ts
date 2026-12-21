@@ -111,6 +111,17 @@ for (
       "PROVED decompiled AST all exits, 3 ordered reads, branch 0x1970 (destination only), branch 0x16d0 (destination only), branch 0x1574 (destination only)",
     )
   ) throw Error(dispatch);
+  const writeByte = run(
+    "pdqvd",
+    "7f2303d5ff8300d1fd7b01a9fd430091a0f31f38a10700d120008052220080520500009400008052fd7b41a9ff830091ff0f5fd6000000f9c0035fd6",
+    "arm",
+    "af sym.imp.write @ 52;af",
+  );
+  if (
+    !writeByte.includes(
+      "PROVED decompiled 32-bit AST wrapper BL 0x34 (1, &byte(x0), 1), w0 = 0",
+    )
+  ) throw Error(writeByte);
   const compareBytes =
     "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a10191020000141f2003d50000018bc0035fd6";
   const compare = run(
