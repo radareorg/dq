@@ -1,9 +1,8 @@
+import { rustMethod as method } from "./Rust.ts";
 import {
   CallExpr,
   ConstExpr,
-  ExprNode,
   FunctionNode,
-  MemberAccessExpr,
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -122,11 +121,6 @@ export function recoverRustLeaf(
     type: new TypeInfo(a.type, 0),
   }));
   const values = parameters.map((a) => new VarRefExpr(range, a.name, a.type));
-  const method = (base: ExprNode, name: string, params: ExprNode[] = []) => {
-    const call = new CallExpr(range, name, params);
-    call.callee = new MemberAccessExpr(range, base, name);
-    return call;
-  };
   const [x, y] = values;
   const type = args[0].type;
   const slice = /^&\[([iu](?:8|16|32|64|size))\]$/.exec(type);

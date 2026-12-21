@@ -4,10 +4,12 @@ import {
   BinaryExpr,
   CallExpr,
   ConstExpr,
+  ExprNode,
   FunctionNode,
   IfNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -15,10 +17,67 @@ import {
 import {
   containsStateBarrier,
   forEachStatementList,
+  localFacts,
   replaceVariableReads,
+  rewriteExpressions,
   someAst,
 } from "../ast/AstTraversal.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
+
+import { rustNonZeroOption } from "./RustTypes.ts";
+import { booleanValue } from "../ast/Condition.ts";
+import type { NativeSourcePrototype } from "../r2/NativePrototype.ts";
+import { TypeInfo } from "../ir/Operands.ts";
+
+export function rustMethod(
+  base: ExprNode,
+  name: string,
+  params: ExprNode[] = [],
+) {
+  const call = new CallExpr(base.addrRange, name, params);
+  call.callee = new MemberAccessExpr(base.addrRange, base, name);
+  return call;
+}
+
+// Only thin references and NonZero integers have a proven zero niche here.
+// A normal Option<T> may store a separate discriminant and payload.
+export function recoverRustOptionTests(
+  fn: FunctionNode,
+  source: NativeSourcePrototype,
+) {
+  const options = new Map(
+    source.args.filter((a) =>
+      (/^Option<&[iu](?:32|64)>$/.test(a.type) || rustNonZeroOption(a.type)) &&
+      fn.signature.parameters.some((p) =>
+        p.name === a.name && p.type.name === a.type
+      )
+    ).map((a) => [a.name, a.type]),
+  );
+  if (!options.size) return;
+  const { assigned, addressTaken, declarations } = localFacts(fn.body);
+  rewriteExpressions(fn.body, (expr) => {
+    if (
+      !(expr instanceof BinaryExpr) || expr.floating || expr.floatCompareBits ||
+      (expr.op !== "==" && expr.op !== "!=")
+    ) return expr;
+    const value = booleanValue(expr.right) === false
+      ? expr.left
+      : booleanValue(expr.left) === false
+      ? expr.right
+      : undefined;
+    if (
+      !(value instanceof VarRefExpr) || !value.typeInfo ||
+      options.get(value.name) !== value.typeInfo.name ||
+      assigned.has(value.name) ||
+      addressTaken.has(value.name) || declarations.has(value.name)
+    ) return expr;
+    const test = rustMethod(value, expr.op === "==" ? "is_none" : "is_some");
+    test.addrRange = expr.addrRange;
+    test.typeInfo = TypeInfo.boolean();
+    test.callKind = "pure-intrinsic";
+    return test;
+  });
+}
 
 /** Coalesce a register value and its synchronized formatting spill in a loop. */
 export function recoverRustLoopCopies(fn: FunctionNode, arch: ArchModel): void {

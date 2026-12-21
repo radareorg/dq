@@ -180,3 +180,50 @@ for (
       ),
   );
 }
+
+import { recoverRustOptionTests } from "../src/semantics/Rust.ts";
+for (
+  const [type, op, expected] of [
+    ["Option<&i64>", BinaryOperator.Ne, "n.is_some()"],
+    [
+      "Option<core::num::nonzero::NonZero<u32>>",
+      BinaryOperator.Eq,
+      "n.is_none()",
+    ],
+    ["Option<u32>", BinaryOperator.Eq, undefined],
+    ["Option<&[u8]>", BinaryOperator.Ne, undefined],
+  ] as const
+) {
+  const range: [number, number] = [0, 4], t = new TypeInfo(type, 0);
+  const test = new BinaryExpr(
+    range,
+    op,
+    new VarRefExpr(range, "n", t),
+    new ConstExpr(range, 0n),
+  );
+  const effect = new ExprStmtNode(range, new CallExpr(range, "audit", []));
+  const branch = new IfNode(range, test, new BlockNode(range, [effect]));
+  const fn = new FunctionNode(range, "guard", {
+    name: "guard",
+    parameters: [{ name: "n", type: t }],
+    returnType: new TypeInfo("void", 0),
+  }, new BlockNode(range, [branch]));
+  const source = { name: "guard", ret: "()", args: [{ name: "n", type }] };
+  recoverRustOptionTests(fn, source);
+  if (
+    (expected
+      ? new RustCodeGenerator().generateExpression(branch.condition) !==
+        expected
+      : branch.condition !== test) || branch.thenBlock.statements[0] !== effect
+  ) throw Error(type);
+  branch.condition = test;
+  fn.body.statements.unshift(
+    new AssignmentNode(
+      range,
+      new VarRefExpr(range, "n"),
+      new ConstExpr(range, 1),
+    ),
+  );
+  recoverRustOptionTests(fn, source);
+  if (branch.condition !== test) throw Error("overwritten option");
+}

@@ -34,7 +34,10 @@ import { isJNIType, jniPrototype, jniTypeInfo } from "../semantics/JNI.ts";
 import { recoverValaSemantics } from "../semantics/Vala.ts";
 import { applyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { recoverRustLeaf } from "../semantics/RustLeaf.ts";
-import { recoverRustLoopCopies } from "../semantics/Rust.ts";
+import {
+  recoverRustLoopCopies,
+  recoverRustOptionTests,
+} from "../semantics/Rust.ts";
 import {
   safeValaGirPath,
   safeValaVapiPath,
@@ -314,7 +317,9 @@ function transformFunction(
       arch.isRegister("x0") && arch.registerBitWidth("x0") === 64 &&
       pointerBits === 64 && r2Client.getByteOrder?.() !== "big"
     ) {
-      recoverRustLeaf(astFn, irFn, source.signature);
+      if (!recoverRustLeaf(astFn, irFn, source.signature)) {
+        recoverRustOptionTests(astFn, source.signature);
+      }
     }
     recoverRustLoopCopies(astFn, arch);
     if (arch.isBpf()) {

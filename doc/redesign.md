@@ -4769,3 +4769,11 @@ the normal path destroys all of them in reverse order and each unwind
 path destroys exactly the objects already constructed. Keep arbitrary
 cleanup explicit. Rebuilt the new two-guard fixture at -O0 and -O2.
 Both event traces matched, including failure of either constructor.
+
+### Rust · Recover Option guards within larger functions
+
+Use linked parameter types and stable local bindings to turn a zero
+test of a thin optional integer reference or NonZero integer into
+is_none or is_some. This runs independently of whole-function recognition
+and leaves the guarded statements in place. Keep ordinary Option payloads,
+wide references, shadowed or overwritten slots and unknown types explicit.
