@@ -451,6 +451,21 @@ for (
       new Map([[saved.addr, 1], [subs.addr, 2]]),
     ),
   );
+  const nops = Array.from(
+    { length: 12 },
+    (_, i) => new IRInstruction(i, i + 1, IROpcode.Nop),
+  );
+  assert(
+    "preserved flags survive a long block",
+    new ConditionRecovery([subs, ...nops, cset], mapOperand)
+      .conditionForConsumer(13) !== undefined,
+  );
+  assert(
+    "calls end flag recovery",
+    !new ConditionRecovery([subs, call, cset], mapOperand).conditionForConsumer(
+      2,
+    ),
+  );
   const conditionOf = (branch: IRInstruction) =>
     new ConditionRecovery(
       [

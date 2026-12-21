@@ -4206,3 +4206,10 @@ Branches and selects now share the pre-write load and literal lookup.
 Check the entire local prefix up to a barrier, including alias and
 address writes. Use the same arithmetic reconstruction for subtraction
 and other flag producers. Six focused condition and return suites passed.
+
+### P1 · Follow flag producers to real boundaries
+
+Replace the short comparison and cset windows with the shared local
+traversal. Require intervening instructions to preserve flags. Stop
+replaying a materialized comparison across writes. A 12-NOP gap
+preserves the comparison and a call cuts it off.

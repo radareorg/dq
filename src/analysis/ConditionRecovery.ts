@@ -376,12 +376,11 @@ export class ConditionRecovery {
 
   conditionForConsumer(
     consumerIdx: number,
-    compareScanLimit = 8,
   ): BinaryExpr | undefined {
     const consumer = this.insts[consumerIdx];
     if (!consumer) return undefined;
 
-    const cmp = this.nearestCompareBefore(consumerIdx, compareScanLimit);
+    const cmp = this.nearestCompareBefore(consumerIdx);
     if (!cmp) return undefined;
 
     return this.conditionFromConsumer(consumer, cmp.inst);
@@ -766,11 +765,10 @@ export class ConditionRecovery {
 
   nearestCompareBefore(
     beforeIdx: number,
-    scanLimit = 8,
   ): { inst: IRInstruction; idx: number } | undefined {
-    for (let i = beforeIdx - 1; i >= Math.max(0, beforeIdx - scanLimit); i--) {
+    for (const i of localProducers(this.insts, beforeIdx, this.blocks)) {
       const inst = this.insts[i];
-      if (!inst) continue;
+      if (inst.isCall()) break;
       if (
         inst.opcode === IROpcode.Cmp ||
         isConditionalCompare(inst) ||
@@ -778,8 +776,11 @@ export class ConditionRecovery {
       ) {
         return { inst, idx: i };
       }
+      if (
+        !(this.preservesFlags?.(inst) ??
+          preservesConditionFlags(inst, fallbackArch))
+      ) break;
     }
-    return undefined;
   }
 
   indexAtAddress(addr: number): number | undefined {
@@ -942,15 +943,19 @@ export class ConditionRecovery {
     const name = operandName(reg);
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
-    for (let i = branchIdx - 1; i >= Math.max(0, branchIdx - 4); i--) {
+    for (const i of localProducers(this.insts, branchIdx, this.blocks)) {
       const inst = this.insts[i];
-      if (
-        !(inst?.expr instanceof AssignExpression) ||
-        !(inst.expr.dst instanceof RegisterExpression) ||
-        !this.sameRegister(inst.expr.dst.register.name, name)
-      ) {
+      if (inst.isCall()) break;
+      if (!someRegisterWrite(inst, (reg) => this.sameRegister(reg, name))) {
+        // Re-evaluating the original comparison also needs its inputs.
+        if (writesMemory(inst) || someRegisterWrite(inst, () => true)) break;
         continue;
       }
+      if (
+        !(inst.expr instanceof AssignExpression) ||
+        !(inst.expr.dst instanceof RegisterExpression) ||
+        !this.sameRegister(inst.expr.dst.register.name, name)
+      ) break;
       const value = inst.expr.src;
       if (
         inst.opcode !== IROpcode.Cmov ||

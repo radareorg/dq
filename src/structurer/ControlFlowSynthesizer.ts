@@ -31,7 +31,7 @@ export function recoverSelect(
       mapOperandFn,
       (a, b) => arch.sameRegister(a, b),
     )
-      .conditionForConsumer(idx, 6);
+      .conditionForConsumer(idx);
   if (!condition) return;
 
   // Expand chained selects at their definitions. Stop at an overlap even
