@@ -441,11 +441,11 @@ await check(
   "(x10 + 1)",
 );
 await check(
-  "infer rejects branch",
+  "infer zero branch",
   conditional,
   "--infer aarch64",
-  2,
-  "cannot infer",
+  0,
+  "((w0 == 0) ? w0 : (w0 + 1))",
 );
 const frame = "hex://fd7bbfa9fd03009103000094fd7bc1a8c0035fd600040091c0035fd6";
 const saved: Contract = {
@@ -561,4 +561,26 @@ await check(
   { bits: 64, prologue, returns: "x0" },
   2,
   "standalone",
+);
+
+await check(
+  "infer signed select",
+  "hex://1f00016b00c0811ac0035fd6",
+  "--infer aarch64",
+  0,
+  "((w0 s> w1) ? w0 : w1)",
+);
+await check(
+  "infer signed branch",
+  "hex://1f00016b4c000054e003012ac0035fd6",
+  "--infer aarch64",
+  0,
+  "((w0 s> w1) ? w0 : w1)",
+);
+await check(
+  "infer loop fails",
+  "hex://00000035c0035fd6",
+  "--infer aarch64",
+  2,
+  "cannot infer",
 );

@@ -1,3 +1,4 @@
+import { branchReturn } from "./BranchInference.ts";
 import { prologue } from "./Prologue.ts";
 import {
   BinaryOpExpression,
@@ -42,7 +43,8 @@ export function infer(
   try {
     return inferReturn(code, entry, arch);
   } catch (error) {
-    const partial = arch === "aarch64" && prologue(code, entry);
+    const partial = arch === "aarch64" &&
+      (branchReturn(code, entry, renderInteger) ?? prologue(code, entry));
     if (partial) return partial;
     throw error;
   }
