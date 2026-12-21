@@ -5171,3 +5171,15 @@ stack arguments and out-of-frame references have negative tests.
 Memory lifting, spill protection and reaching definitions share the same
 base-relative storage check. Even absolute address zero is distinct from
 a stack argument at displacement zero.
+
+### IL2CPP · Native instance fields from explicit layouts
+
+For a r2unity instance signature such as System.String.get_Length(this;):int,
+provide an exact layout named `il2cpp_System_String` in the current binary's
+r2 type database. Check offsets and sizes in `tsj`, including object headers.
+Only simple alphanumeric name components are supported. The shared typed
+memory pass checks the receiver, displacement, access width and uniqueness.
+An explicit test layout at byte 16 changed Mini Metro's getter from
+`Load((this + 16))` to `this._stringLength`. The test supplied that name.
+The plugin does not supply offsets, so bare metadata cannot justify it.
+Two layout variants and six rejection cases exercise the C# path.

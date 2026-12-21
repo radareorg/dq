@@ -21,6 +21,7 @@ import {
   ConstExpr,
   ExprNode,
   ExprStmtNode,
+  type FunctionNode,
   IfNode,
   MemExpr,
   UnaryExpr,
@@ -29,6 +30,7 @@ import {
 import {
   containsObservableEffect,
   forEachStatementList,
+  localFacts,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -282,4 +284,27 @@ export function recoverIl2CppRuntime(
   if (!mentionsIl2Cpp(body)) return;
   foldMetadataGuards(body);
   foldStringLiterals(body, resolveLiteral);
+}
+
+// r2 type names cannot contain dots. Accept an explicit current-binary
+// layout only when replacing namespace separators is unambiguous.
+export function il2cppReceiver(
+  fn: FunctionNode,
+  signature: string | undefined,
+  layouts: import("../types/StructLayout.ts").StructLayouts,
+) {
+  const match = /^([a-zA-Z][a-zA-Z0-9.]*)\.[\w]+\(this;/.exec(signature ?? "");
+  const param = fn.signature.parameters[0];
+  if (!match || !param) return;
+  const owner = "il2cpp_" + match[1].replace(/\./g, "_");
+  if (!layouts.has(owner)) return;
+  const { assigned, declarations, addressTaken } = localFacts(fn.body);
+  const names = new Map<string, string>();
+  for (const name of [param.name, param.storage]) {
+    if (
+      typeof name === "string" && !assigned.has(name) &&
+      !declarations.has(name) && !addressTaken.has(name)
+    ) names.set(name, owner);
+  }
+  return names;
 }

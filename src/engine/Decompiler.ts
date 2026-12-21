@@ -47,7 +47,10 @@ import {
   recoverDartNullable,
   recoverDartRuntime,
 } from "../semantics/DartRuntime.ts";
-import { recoverIl2CppRuntime } from "../semantics/Il2CppRuntime.ts";
+import {
+  il2cppReceiver,
+  recoverIl2CppRuntime,
+} from "../semantics/Il2CppRuntime.ts";
 import {
   recoverHermesConstructors,
   recoverHermesForIn,
@@ -306,12 +309,17 @@ function transformFunction(
     );
     new StridedMemoryLoopPass(pointerBits).apply(astFn);
   }
+  const layouts = r2Client.getStructLayouts?.() ??
+    structLayoutsFrom(r2Client.getStructsJson?.());
   rewriteTypedMemoryAccess(
     astFn.body,
-    r2Client.getStructLayouts?.() ??
-      structLayoutsFrom(r2Client.getStructsJson?.()),
+    layouts,
     r2Client.getBaseTypeSizes?.(),
     arch,
+    lang === "csharp" &&
+      !/^(?:cil|msil|dotnet|csharp)$/i.test(r2Client.getBinLang())
+      ? il2cppReceiver(astFn, r2Client.getCSharpMethodAt?.(irFn.addr), layouts)
+      : undefined,
   );
   if (irFn.javascriptVm === "hermes") {
     recoverHermesForIn(astFn.body);

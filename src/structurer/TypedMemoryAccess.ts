@@ -262,6 +262,7 @@ function convertDeref(
   layouts: StructLayouts,
   sizes: ReadonlyMap<string, number> | undefined,
   defs: Definitions,
+  receivers?: ReadonlyMap<string, string>,
 ): ExprNode | undefined {
   const terms: ExprNode[] = [];
   addTerms(mem.expr, terms);
@@ -281,7 +282,7 @@ function convertDeref(
       continue;
     }
     if (!base && term instanceof VarRefExpr) {
-      pointee = pointeeName(term.typeInfo);
+      pointee = receivers?.get(term.name) ?? pointeeName(term.typeInfo);
       if (pointee) {
         base = term;
         continue;
@@ -317,6 +318,20 @@ function convertDeref(
   if (!base || !pointee || offset < 0 || rest.length > 1) return undefined;
 
   const record = layouts.has(pointee);
+  if (receivers?.has(base.name)) {
+    if (
+      rest.length || !accessBytes || !Number.isSafeInteger(offset) ||
+      mem.hardwareRegister || mem.symbol
+    ) return;
+    const members = layouts.get(pointee)?.filter((f) =>
+      f.offset < offset + accessBytes && f.offset + f.size > offset
+    );
+    if (
+      members?.length !== 1 || members[0].union ||
+      members[0].offset !== offset || members[0].size !== accessBytes
+    ) return;
+    return structAccess(base, pointee, offset, layouts, false, accessBytes);
+  }
   if (record && !rest.length) {
     return structAccess(base, pointee, offset, layouts, true, accessBytes);
   }
@@ -366,13 +381,14 @@ export function rewriteTypedMemoryAccess(
   layouts: StructLayouts,
   sizes?: ReadonlyMap<string, number>,
   arch?: ArchModel,
+  receivers?: ReadonlyMap<string, string>,
 ): void {
   forEachStatementList(body, (list) => {
     const defs: Definitions = new Map();
     for (let i = 0; i < list.length; i++) {
       list[i] = rewriteExpressions(list[i], (expr) => {
         if (!(expr instanceof MemExpr)) return expr;
-        const converted = convertDeref(expr, layouts, sizes, defs);
+        const converted = convertDeref(expr, layouts, sizes, defs, receivers);
         if (!converted) return expr;
         converted.integer = expr.integer;
         return converted;

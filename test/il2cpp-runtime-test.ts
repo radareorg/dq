@@ -27,7 +27,12 @@ import {
   il2cppStringLiteralIndex,
   isIl2CppMetadataSlotName,
 } from "../src/semantics/Il2Cpp.ts";
-import { recoverIl2CppRuntime } from "../src/semantics/Il2CppRuntime.ts";
+import { TypeInfo } from "../src/ir/IR.ts";
+import { rewriteTypedMemoryAccess } from "../src/structurer/TypedMemoryAccess.ts";
+import {
+  il2cppReceiver,
+  recoverIl2CppRuntime,
+} from "../src/semantics/Il2CppRuntime.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
@@ -202,5 +207,66 @@ for (const restore of [false, true]) {
   assert(
     "radare2 flag spaces are not C# scopes",
     flag.includes("__MergedGlobals_24") && !flag.includes("obj."),
+  );
+}
+
+for (
+  const mode of [
+    "first",
+    "second",
+    "missing",
+    "wrong owner",
+    "partial",
+    "ambiguous",
+    "reused",
+    "static",
+  ]
+) {
+  const offset = mode === "second" ? 24 : 16;
+  const field = {
+    name: "count",
+    offset,
+    size: mode === "partial" ? 8 : 4,
+    type: "int",
+  };
+  const layouts = new Map([[
+    "il2cpp_Game_Items",
+    mode === "missing"
+      ? []
+      : mode === "ambiguous"
+      ? [field, { ...field, name: "other" }]
+      : [field],
+  ]]);
+  const read = new MemExpr(
+    range,
+    new BinaryExpr(range, BinaryOperator.Add, v("x0"), c(offset)),
+    TypeInfo.integer(32),
+  );
+  const body = new BlockNode(range, [new ReturnNode(range, read)]);
+  if (mode === "reused") {
+    body.statements.unshift(new AssignmentNode(range, v("x0"), v("x1")));
+  }
+  const fn = new FunctionNode(range, "get_Count", {
+    name: "get_Count",
+    returnType: TypeInfo.integer(32),
+    parameters: [{ name: "self", type: TypeInfo.integer(64), storage: "x0" }],
+  }, body);
+  const method = (mode === "wrong owner" ? "Other" : "Game") +
+    ".Items.get_Count(" + (mode === "static" ? "" : "this;") + "):int";
+  rewriteTypedMemoryAccess(
+    body,
+    layouts,
+    undefined,
+    undefined,
+    il2cppReceiver(fn, method, layouts),
+  );
+  const output = new CSharpCodeGenerator(true, () => method).generateFunction(
+    fn,
+  );
+  assert(
+    "IL2CPP receiver field " + mode,
+    mode === "first" || mode === "second"
+      ? output.includes("this.count")
+      : output.includes("Load("),
   );
 }
