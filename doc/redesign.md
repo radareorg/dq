@@ -5183,3 +5183,9 @@ An explicit test layout at byte 16 changed Mini Metro's getter from
 `Load((this + 16))` to `this._stringLength`. The test supplied that name.
 The plugin does not supply offsets, so bare metadata cannot justify it.
 Two layout variants and six rejection cases exercise the C# path.
+
+### Go · Narrow stack retry spills
+
+The ARM64 morestack retry can save a narrow argument and restore it
+with sign extension. Match the width, register number and stack slot
+across the call. Keep the retry visible on mismatches.

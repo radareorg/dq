@@ -157,6 +157,23 @@ assert(
   "ARM64 paired argument spills do not become a source retry loop",
   recoverGoStackSplit(paired, 1, functionAt).blocks.length === 2,
 );
+for (
+  const [save, reload, valid] of [
+    ["strh w3", "ldrh w3", true],
+    ["str w3", "ldrsw x3", true],
+    ["strh w3", "ldrsw x3", false],
+    ["strh w3", "ldrh w4", false],
+  ] as const
+) {
+  const cfg = structuredClone(paired);
+  const retry = cfg.blocks.find((b) => b.addr === 20)!;
+  retry.ops[0].opcode = save + ", [sp, 0x20]";
+  retry.ops[3].opcode = reload + ", [sp, 0x20]";
+  assert(
+    "retry spill " + save + " / " + reload,
+    (recoverGoStackSplit(cfg, 1, functionAt).blocks.length === 2) === valid,
+  );
+}
 const padded = (opcode: string): FunctionCFG => ({
   blocks: [
     {

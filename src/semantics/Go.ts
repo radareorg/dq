@@ -152,13 +152,31 @@ export function recoverGoStackSplit(
     ) {
       continue;
     }
-    if (
-      !slow.ops.every((op) =>
-        /^(?:mov|strb?|ldrb?|stp|ldp|stur|ldur|b|bl|call|jmp|nop)\b/.test(
-          op.opcode ?? "",
-        )
-      )
-    ) continue;
+    const spills = new Set<string>();
+    const allowed = slow.ops.every((op) => {
+      const text = op.opcode ?? "";
+      if (armGuard) {
+        const match =
+          /^(strh?|ldrh|ldrs[bhw]|strb|ldr|ldrb) [wx](\d+), (\[sp, (?:0x[\da-f]+|\d+)\])$/
+            .exec(text);
+        if (match) {
+          const [, mnemonic, reg, address] = match;
+          const width = /[bh]$/.exec(mnemonic)?.[0] ??
+            (text.includes(" w") || mnemonic === "ldrsw" ? "w" : "x");
+          const key = width + reg + address;
+          if (mnemonic.startsWith("st")) {
+            if (op.addr >= call.addr || spills.has(key)) return false;
+            spills.add(key);
+            return true;
+          }
+          return op.addr > call.addr && spills.delete(key);
+        }
+      }
+      return /^(?:mov|strb?|ldrb?|stp|ldp|stur|ldur|b|bl|call|jmp|nop)\b/.test(
+        text,
+      );
+    });
+    if (!allowed || spills.size) continue;
     if (
       slow.ops.some((op) =>
         // Multi-byte x86 NOPs have a memory-shaped operand but never read it.
