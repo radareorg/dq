@@ -998,7 +998,7 @@ export class Structurer {
       stackArrays: native && !customFrame,
     });
     if (simplifyNative && !irf.callsPreserveRegisters) {
-      this.prologueFilter.removeLoopAddressSetup(reduced, this.currentInsts);
+      this.prologueFilter.removeDeadAddressSetup(reduced, this.currentInsts);
     }
     this.trace("finishDeclarations", reduced);
 

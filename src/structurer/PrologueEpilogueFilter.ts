@@ -1854,78 +1854,107 @@ export class PrologueEpilogueFilter {
     }
   }
 
-  /** A direct call at the head of an unconditional loop kills scratch
-   * addresses on each continue. Propagate reads back through shared tails. */
-  removeLoopAddressSetup(
+  /** Drop a materialized address only when a known call kills the
+   * register before another read. Stop at unknown edges and effects. */
+  removeDeadAddressSetup(
     stmts: AstNode[],
     insts: readonly IRInstruction[],
   ): void {
-    if (this.preserveMachineState) return;
-    walkAst(stmts, (loop) => {
+    if (
+      this.preserveMachineState ||
+      !someAst(
+        stmts,
+        (n) => n instanceof UnaryExpr && n.address?.absolute !== undefined,
+      )
+    ) return;
+    type Boundary = { inst: IRInstruction; live: Set<string> };
+    const calls = new Map<number, IRInstruction>();
+    for (const inst of insts) if (inst.isCall()) calls.set(inst.addr, inst);
+    const boundary = (call: AstNode | undefined): Boundary | undefined => {
       if (
-        !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
-        loop.iter || !(loop.condition instanceof ConstExpr) ||
-        loop.condition.value !== 1
+        !(call instanceof CallExpr) || call.callee || call.syscall ||
+        containsStateBarrier(call)
       ) return;
-      const body = loop.body.statements;
-      const call = variableWrite(body[0])?.value;
-      const dispatch = body.find((n) => n instanceof SwitchNode);
+      const inst = calls.get(call.addrRange[0]);
       if (
-        !(call instanceof CallExpr) || !(dispatch instanceof SwitchNode) ||
-        call.callee ||
-        call.syscall || containsStateBarrier(call)
-      ) return;
-      const inst = insts.find((i) => i.addr === call.addrRange[0]);
-      if (
-        !inst?.isCall() || inst.conditionalCall || !inst.callTarget ||
+        !inst || inst.conditionalCall || !inst.callTarget ||
         inst.sampledCallee ||
         this.arch.isRegister(inst.callTarget)
       ) return;
       const abi = inst.callStorage;
-      const inputs = new Set([
+      const live = new Set([
         ...machineReads(call, this.arch),
         ...abi?.argumentRegisters ?? this.arch.getArgumentRegisters(),
       ]);
-      if (abi?.receiverRegister) inputs.add(abi.receiverRegister);
-      if (abi?.errorRegister) inputs.add(abi.errorRegister);
-      // Only a resolved successor supplies a live set. Unknown edges,
-      // nested control flow and effects stop the proof.
-      const labels = new Map<number, Set<string>>();
-      const prune = (list: AstNode[], start: number, fallsBack: boolean) => {
-        let live = fallsBack ? new Set(inputs) : undefined;
-        for (let i = list.length - 1; i >= start; i--) {
-          const stmt = list[i];
-          if (stmt.kind === AstKind.Continue) {
-            live = new Set(inputs);
-          } else if (stmt instanceof GotoNode) {
-            const target = labels.get(stmt.target);
-            live = target && new Set(target);
-          } else if (stmt instanceof LabelNode) {
-            if (live) labels.set(stmt.addrRange[0], new Set(live));
-          } else if (
-            !(stmt instanceof AssignmentNode) || containsObservableEffect(stmt)
-          ) {
-            live = undefined;
-          } else if (live) {
-            const name = this.assignmentTargetName(stmt);
-            if (
-              name && stmt.value instanceof UnaryExpr &&
-              stmt.value.op === "&" &&
-              stmt.value.address?.absolute !== undefined &&
-              stmt.value.operand instanceof VarRefExpr &&
-              this.arch.isRegister(name) &&
-              !this.arch.isPrologueOrSpecialRegister(name) &&
-              !this.arch.isPreservedByCall(inst, name) &&
-              !this.arch.isRead(name, live)
-            ) {
-              list.splice(i, 1);
-            } else this.recordAssignmentLiveness(stmt, live);
-          }
+      if (abi?.receiverRegister) live.add(abi.receiverRegister);
+      if (abi?.errorRegister) live.add(abi.errorRegister);
+      return { inst, live };
+    };
+    const copy = (b?: Boundary) => b && { inst: b.inst, live: new Set(b.live) };
+    const labels = new Map<number, Boundary>();
+    const prune = (list: AstNode[], next?: Boundary, header?: Boundary) => {
+      let state = copy(next);
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        if (stmt instanceof LabelNode) {
+          if (state) labels.set(stmt.addrRange[0], copy(state)!);
+          continue;
         }
-      };
-      prune(body, body.indexOf(dispatch) + 1, true);
-      for (const arm of dispatch.cases) prune(arm.body.statements, 0, false);
-    });
+        if (stmt instanceof GotoNode) {
+          state = copy(labels.get(stmt.target));
+          continue;
+        }
+        if (stmt.kind === AstKind.Continue) {
+          state = copy(header);
+          continue;
+        }
+        if (stmt instanceof IfNode) {
+          prune(stmt.thenBlock.statements, state, header);
+          if (stmt.elseBlock) prune(stmt.elseBlock.statements, state, header);
+        } else if (
+          stmt instanceof LoopNode && stmt.loopType === LoopType.While &&
+          !stmt.iter && stmt.condition instanceof ConstExpr &&
+          stmt.condition.value === 1
+        ) {
+          const body = stmt.body.statements;
+          const start = body.length
+            ? boundary(variableWrite(body[0])?.value)
+            : undefined;
+          prune(body, start, start);
+        } else if (stmt instanceof SwitchNode) {
+          for (const arm of stmt.cases) {
+            prune(arm.body.statements, undefined, header);
+          }
+        } else if (
+          state && stmt instanceof VariableDeclNode &&
+          !containsObservableEffect(stmt)
+        ) {
+          this.collectReadNames(stmt.initializer, state.live);
+          continue;
+        } else if (
+          state && stmt instanceof AssignmentNode &&
+          !containsObservableEffect(stmt)
+        ) {
+          const name = this.assignmentTargetName(stmt);
+          if (
+            name && stmt.value instanceof UnaryExpr && stmt.value.op === "&" &&
+            stmt.value.address?.absolute !== undefined &&
+            stmt.value.operand instanceof VarRefExpr &&
+            this.arch.isRegister(name) &&
+            !this.arch.isPrologueOrSpecialRegister(name) &&
+            !this.arch.isPreservedByCall(state.inst, name) &&
+            !this.arch.isRead(name, state.live)
+          ) {
+            list.splice(i, 1);
+          } else this.recordAssignmentLiveness(stmt, state.live);
+          continue;
+        }
+        state = boundary(
+          stmt instanceof ExprStmtNode ? stmt.expr : variableWrite(stmt)?.value,
+        );
+      }
+    };
+    prune(stmts);
   }
 
   private buildStatementPaths(stmts: AstNode[]): StatementPaths {

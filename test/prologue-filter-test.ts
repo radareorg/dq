@@ -3037,7 +3037,17 @@ const flag = (name: string, v: number) =>
           loop.body.statements.push(new LabelNode([16, 20], "tail"), ...tail);
         }
       }
-      resultFilter.removeLoopAddressSetup([loop], [inst]);
+      const branch = new BlockNode(r, [setup]);
+      resultFilter.removeDeadAddressSetup([
+        new IfNode(r, new VarRefExpr(r, "flag"), branch),
+        new ExprStmtNode(r, call),
+      ], [inst]);
+      assert(
+        "call after a branch protects preserved registers and arguments " +
+          name,
+        branch.statements.includes(setup) === (name === "x20" || name === "x0"),
+      );
+      resultFilter.removeDeadAddressSetup([loop], [inst]);
       assert(
         "scratch base at " + edge + " edge " + name,
         arm.statements.includes(setup) ===

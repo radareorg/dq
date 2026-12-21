@@ -3903,3 +3903,11 @@ the first occurrence of duplicate keys. ExprMapper now shares its
 definition reader across address and Dalvik array queries. A block
 boundary prevents inheriting an unrelated array descriptor. Reset
 the index on context updates.
+
+### P1 · Reuse the call boundary outside dispatch loops
+
+An unconditional direct call can also kill a scratch address on the
+way out of an if arm. Pass its live inputs to both arms, then stop
+before the branch. Track initializer reads and preserve declarations.
+The last four x9 page writes in /bin/ls now have a proven kill at
+getenv or signal. The focused cases cover argument and saved registers.
