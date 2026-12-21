@@ -1,3 +1,4 @@
+import { deadAfter, writtenBeforeRead } from "./JvmLiveness.ts";
 // Kotlin idiom recovery over the language-neutral AST.
 //
 // kotlinc lowers most of what makes Kotlin source readable into ordinary JVM
@@ -53,7 +54,6 @@ import {
 import {
   countNameReferences,
   countReads,
-  deadAfter,
   dropDeadWrites,
   dropRedundantCopies,
   dropSelfUpcasts,
@@ -64,7 +64,6 @@ import {
   reuseCastLocals,
   substituteRegionConstants,
   varName,
-  writtenBeforeRead,
 } from "./KotlinDataFlow.ts";
 import {
   annotateType,
@@ -92,7 +91,7 @@ export function prepareKotlinFunction(fn: FunctionNode, rawMethod = fn.name) {
     parameterRegisters,
     receiverRegister,
   );
-  recoverJvmLoops(fn, deadAfter, [
+  recoverJvmLoops(fn, [
     ...parameterRegisters,
     ...facts.parameterNames.values(),
   ]);

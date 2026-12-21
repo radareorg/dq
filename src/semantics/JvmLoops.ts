@@ -25,6 +25,7 @@ import {
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { deadAfter } from "./JvmLiveness.ts";
 import { parseJavaMethodDescriptor } from "./JavaTypes.ts";
 
 export function withoutCasts(expr: ExprNode): ExprNode {
@@ -93,13 +94,6 @@ function countedLoop(loop: LoopNode) {
 }
 
 type CountedLoop = NonNullable<ReturnType<typeof countedLoop>>;
-
-type DeadAfter = (
-  fn: FunctionNode,
-  list: AstNode[],
-  index: number,
-  name: string,
-) => boolean;
 
 // Only follow a saved length within the same straight-line sequence.
 function arraySource(bound: ExprNode, list: AstNode[], index: number) {
@@ -223,7 +217,7 @@ function recoverArrayLoop(
 
 /** Read final loop bounds after jump cleanup and mutable beforeRender hooks.
  * Never cache a bound across edits to the same loop object. */
-export function jvmRanges(fn: FunctionNode, deadAfter: DeadAfter) {
+export function jvmRanges(fn: FunctionNode) {
   const ranges = new Map<LoopNode, CountedLoop>();
   for (const list of statementLists(fn)) {
     list.forEach((loop, index) => {
@@ -256,7 +250,6 @@ export function jvmRanges(fn: FunctionNode, deadAfter: DeadAfter) {
 /** Recover for-in nodes before local analysis. */
 export function recoverJvmLoops(
   fn: FunctionNode,
-  deadAfter: DeadAfter,
   reserved: Iterable<string> = [],
 ) {
   const names = new Set(reserved);

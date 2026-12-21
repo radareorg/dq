@@ -58,7 +58,7 @@ import {
   returnGuardChain,
 } from "../ast/BranchPatterns.ts";
 import { hasLoopContinue, statementSequence } from "../ast/AstTraversal.ts";
-import { deadAfter, isPureValue } from "../semantics/KotlinDataFlow.ts";
+import { isPureValue } from "../semantics/KotlinDataFlow.ts";
 import {
   hasMethodFlag,
   type JavaMethodDescriptor,
@@ -158,7 +158,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       parameterRegisters,
       facts,
     } = this.prepared!;
-    this.ranges = jvmRanges(fn, deadAfter);
+    this.ranges = jvmRanges(fn);
     this.returnsNull = facts.returnsNull;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
     this.referencedTypes.clear();

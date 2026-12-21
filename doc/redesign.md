@@ -4923,3 +4923,10 @@ For a typed catch that immediately rethrows, require the same outer
 begin-catch instruction as the unmatched path and track the exception
 through end-catch. Rebuild nested regions only after both paths agree.
 Debug and optimized ARM64 probes matched normal, int and double throws.
+
+### JVM · Share loop liveness without renderer callbacks
+
+Move first-access and dead-after checks out of Kotlin into JVM semantics.
+Build parent information only when a query leaves a nested statement list.
+Keep a value live across a try boundary when a handler or finally could read
+it. Both range and iterator recognition now use the same query directly.

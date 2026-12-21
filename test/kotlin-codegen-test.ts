@@ -1,5 +1,4 @@
 import { jvmRanges, recoverJvmLoops } from "../src/semantics/JvmLoops.ts";
-import { deadAfter } from "../src/semantics/KotlinDataFlow.ts";
 import { prepareKotlinFunction } from "../src/semantics/Kotlin.ts";
 // Focused tests for the Kotlin renderer (`pdqe.lang=kotlin`) and the idiom
 // recovery it runs: parameter names from kotlinc intrinsics, extension
@@ -514,8 +513,8 @@ assert(
       loop,
       ...(mode === "live" ? [new ReturnNode(range, ref("i"))] : []),
     ]);
-    recoverJvmLoops(ast, deadAfter);
-    const ranges = jvmRanges(ast, deadAfter);
+    recoverJvmLoops(ast);
+    const ranges = jvmRanges(ast);
     if (mode === "live") {
       assert("live index stays outside a range", !ranges.has(loop));
     }
