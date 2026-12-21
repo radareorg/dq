@@ -15,10 +15,12 @@ import {
   BinaryExpr,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
   MemberAccessExpr,
+  ReturnNode,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -68,8 +70,15 @@ function updatesLocal(value: ExprNode, index: number): boolean {
 
 export class CilStackRecovery {
   // Only previously decoded functions need a cleanup walk on the next run.
-  private static readonly annotated = new WeakSet<IRFunction>();
+  private static readonly annotated = new WeakMap<
+    IRFunction,
+    ReturnNode | null
+  >();
+  static returnDiamond(fn: IRFunction) {
+    return this.annotated.get(fn);
+  }
 
+  private arguments: TypeInfo[] = [];
   constructor(private r2?: Radare2Interface) {}
 
   static clear(fn: IRFunction): void {
@@ -98,7 +107,17 @@ export class CilStackRecovery {
     if (
       !blocks.some((block) => block.instructions.some(isCilSpecificInstruction))
     ) return;
-    CilStackRecovery.annotated.add(fn);
+    CilStackRecovery.annotated.set(fn, null);
+    const method = parseCSharpMethodSignature(
+      this.r2?.getCSharpMethodAt?.(fn.addr) ?? fn.name,
+    );
+    this.arguments = method
+      ? [
+        ...method.isInstance ? [managedTypeInfo(method.owner)] : [],
+        ...method.parameters.map((p) => managedTypeInfo(p.type)),
+      ]
+      : [];
+    const returned = new Map<IRBasicBlock, ExprNode>();
     for (const block of blocks) {
       for (const inst of block.instructions) inst.stackLocalWrite = null;
     }
@@ -116,6 +135,11 @@ export class CilStackRecovery {
       // stabilize loop headers; further differences become named stack temps.
       if (count > 3) continue;
       const output = this.processBlock(block, [...(incoming.get(block) || [])]);
+      if (
+        blocks.length === 4 && output.length === 1 &&
+        block.successors.size === 1
+      ) returned.set(block, output[0]);
+      else returned.delete(block);
       for (const successor of block.successors) {
         const previous = incoming.get(successor);
         const merged = previous
@@ -127,6 +151,55 @@ export class CilStackRecovery {
         }
       }
     }
+    // A bare ret reached from two expression-only arms consumes the
+    // selected stack value. Preserve lazy evaluation of the chosen arm.
+    const head = fn.entryBlock, branch = head.instructions.at(-1);
+    if (
+      blocks.length !== 4 ||
+      blocks.some((b) =>
+        b.instructions.some((i) =>
+          /^(?:pop|dup|volatile\.)$/.test(i.disasm ?? "")
+        )
+      ) || fn.exceptionHandlers.length || head.successors.size !== 2 ||
+      branch?.jump === undefined || branch.fail === undefined ||
+      !branch.sourceCondition ||
+      !head.instructions.slice(0, -1).every((i) => i.sourceStatement === null)
+    ) return;
+    const yes = fn.basicBlocks.get(branch.jump),
+      no = fn.basicBlocks.get(branch.fail);
+    if (
+      !yes || !no || yes === no || !head.successors.has(yes) ||
+      !head.successors.has(no)
+    ) return;
+    const [join] = yes.successors;
+    if (
+      !join || !no.successors.has(join) || join.successors.size ||
+      join.instructions.length !== 1 ||
+      !join.instructions[0].isReturn() || !join.instructions[0].sourceReturn
+    ) return;
+    const arm = (b: IRBasicBlock) => {
+      if (
+        incoming.get(b)?.length !== 0 ||
+        b.instructions.some((i, index) =>
+          i.sourceStatement !== null &&
+          !(index === b.instructions.length - 1 && i.jump === join.addr &&
+            /^br(?:\.s)? /.test(i.disasm ?? ""))
+        )
+      ) return;
+      return returned.get(b);
+    };
+    const left = arm(yes), right = arm(no);
+    if (!left || !right) return;
+    const range: [number, number] = [head.addr, join.endAddr];
+    const expr = new ConditionalExpr(
+      range,
+      branch.sourceCondition,
+      left,
+      right,
+    );
+    if (
+      !someAst(expr, (n) => n instanceof VarRefExpr && n.name === "unknown")
+    ) CilStackRecovery.annotated.set(fn, new ReturnNode(range, expr));
   }
 
   private processBlock(block: IRBasicBlock, stack: ExprNode[]): ExprNode[] {
@@ -153,7 +226,7 @@ export class CilStackRecovery {
       const op = slot[1].toLowerCase();
       const index = Number(slot[2] ?? slot[3]);
       const ref = op.includes("arg")
-        ? new VarRefExpr(range, "a" + index)
+        ? new VarRefExpr(range, "a" + index, this.arguments[index])
         : new LocalRef(range, index, op === "ldloca");
       if (op.startsWith("ld")) {
         stack.push(ref);
@@ -367,8 +440,11 @@ export class CilStackRecovery {
       const op = mnemonic.startsWith("brfalse")
         ? BinaryOperator.Eq
         : BinaryOperator.Ne;
-      const test = (value: ExprNode) =>
-        new BinaryExpr(range, op, value, new ConstExpr(range, 0));
+      const test = (value: ExprNode) => {
+        const zero = new ConstExpr(range, 0);
+        if (value.typeInfo?.isPointer) zero.literalKind = "null";
+        return new BinaryExpr(range, op, value, zero);
+      };
       const predicate = test(store?.value ?? rawValue);
       // Ordinary branches read the local when expanding it would repeat a
       // call. A loop can fold that call if it also removes the assignment.

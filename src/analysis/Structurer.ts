@@ -1038,6 +1038,8 @@ export class Structurer {
     }
     if (native) bindPairedSelect(fnNode, irf);
 
+    const managedReturn = CilStackRecovery.returnDiamond(irf);
+    if (managedReturn) fnNode.body.statements = [managedReturn];
     return fnNode;
   }
 

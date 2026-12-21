@@ -54,10 +54,15 @@ async function recover(binary: string, names: string[]) {
 async function csharp() {
   async function execute(name: string, methods: string) {
     const source = `public class Probe {
+ public int value;
 ${methods}
 public static void Main(){
- foreach(int n in new int[]{int.MinValue,-1,0,1,42,int.MaxValue})
- System.Console.WriteLine("{0} {1} {2}",Twice(n),Positive(n),Diff(n,7));
+ System.Console.WriteLine(Read(null));
+ foreach(int n in new int[]{int.MinValue,-1,0,1,42,int.MaxValue}){
+ var p=new Probe();
+ p.Set(n);
+ System.Console.WriteLine("{0} {1} {2} {3} {4}",Twice(n),Positive(n),Diff(n,7),Read(p),p.Add(1));
+ }
 }}`;
     await Deno.writeTextFile(dir + "/" + name + ".cs", source);
     await run("mcs", "-optimize+", "-warnaserror", name + ".cs");
@@ -66,12 +71,18 @@ public static void Main(){
   const expected = await execute(
     "original",
     `
+ public static int Read(Probe p){return p==null?0:p.value;}
+ public void Set(int n){value=n;}
+ public int Add(int n){return value+n;}
  public static int Twice(int x){return x+x;}
  public static bool Positive(int x){return x>0;}
  public static int Diff(int x,int y){return x-y;}
  `,
   );
   const methods = await recover("original.exe", [
+    "Probe.Set",
+    "Probe.Add",
+    "Probe.Read",
     "Probe.Twice",
     "Probe.Positive",
     "Probe.Diff",

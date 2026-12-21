@@ -5058,3 +5058,12 @@ Reject missing explicit defaults, conflicting entry guards and dispatch
 edges omitted by the proposed switch, even with a common tail. Use the
 terminal instruction and its resolved target for explicit jump edges.
 A matching shared continuation still structures normally.
+
+### CIL · Stack values at a shared return
+
+For a complete four-block expression diamond, select the incoming stack
+value under the original branch predicate. Reject stack underflow, stores,
+prefixes affecting memory and exception regions. Method metadata types
+argument reads so reference guards compare with null. Mono recompilation
+covers instance field writes, arithmetic and a guarded read on null and
+non-null receivers.
