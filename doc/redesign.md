@@ -4135,3 +4135,31 @@ Keep ordering and operator in a single table shared by branches and
 selects. Dotted ARM aliases and negated x86 spellings retain their
 signedness. Sign-only tests cannot stand in for signed ordering.
 Condition recovery, cset and return checks passed.
+
+### P0–P2 · Output and cost check
+
+Compared d7761c1 with the eleven implementation commits through 68a30b4
+in isolated JS bundles, excluding unrelated concurrent verification work.
+Production source changed by +377/−403 lines including the verifier, a
+net reduction of 26. The integrated contract plugin checks also passed.
+
+One serial run per bundle with r2 -NNq, color disabled, af and pdq gave
+these results. Times include process startup and analysis.
+
+| Input | Lines before → after | Wall time in ms before → after |
+| --- | --- | --- |
+| ARM64 cpp-templates O0 | 6 → 6 | 445 → 444 |
+| ARM64 cpp-templates O2 | 5 → 5 | 434 → 435 |
+| ARM64 switch-calls O2 | 42 → 42 | 720 → 717 |
+| ARM64 switch-calls Oz | 39 → 39 | 599 → 594 |
+| x86-64 loop-for | 9 → 9 | 460 → 460 |
+| SPARC32 delay_sparc_call | 15 → 13 | 403 → 403 |
+| ARM64 /bin/ls main | 642 → 624 | 4710 → 4767 |
+
+The first five outputs were byte-identical. SPARC lost two redundant o0
+assignments and retained one delay_sparc_identity(12) call. Its existing
+bare return in an integer function remains unresolved. In ls, gotos fell
+from 42 to 36 and numeric W/X register mentions from 388 to 347. Named
+global references rose from 120 to 146. Call-name counts were unchanged.
+These counts measure output shape. They cannot establish equivalence or
+a speedup. Mixed-width select proofs remain outside the checked subset.
