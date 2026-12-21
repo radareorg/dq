@@ -291,3 +291,6 @@ Regenerate with `make update` and review the diff in git.
 Run `make -C test java-runtime` from the repository root with a built
 plugin and JDK. It compiles the recovered method with a minimal Log stub
 and checks both division paths, including the number of cleanup calls.
+
+`make -C test kotlin-runtime` uses `kotlinc` and `kotlin` to execute
+Point equality and both division paths. Use `make -C test jvm-runtime` for both.

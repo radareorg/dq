@@ -76,10 +76,16 @@ unit: script-build
 integration: check-r2 script-build
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts $(FILTER)
 
-.PHONY: java-runtime
+.PHONY: java-runtime kotlin-runtime jvm-runtime
+jvm-runtime: java-runtime kotlin-runtime
+
+kotlin-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts kotlin-data-class-equals kotlin-try-finally
+	@$(DENO) run --allow-read --allow-write --allow-run scripts/check-jvm.ts kotlin
+
 java-runtime: check-r2
 	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts java-try-finally
-	@$(DENO) run --allow-read --allow-write --allow-run scripts/check-jvm.ts
+	@$(DENO) run --allow-read --allow-write --allow-run scripts/check-jvm.ts java
 
 .PHONY: swift-objc-runtime swift-metadata-runtime swift-errors-runtime
 swift-errors-runtime: check-r2

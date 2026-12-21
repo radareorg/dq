@@ -4719,3 +4719,9 @@ fixtures now log the exception and return a distinct integer result.
 The opt-in java-runtime target consumes fresh integration output and
 checks the return value, caught type, logging count and exactly one
 cleanup call per invocation. Both division paths passed on the JDK.
+
+### Kotlin · Execute recovered equality and cleanup
+
+The opt-in kotlin-runtime target runs the emitted Point.equals against
+identical, equal, unequal, null and unrelated values. Also execute safeDiv
+on both paths. The combined jvm-runtime target passed for both languages.
