@@ -4517,3 +4517,16 @@ When the next assignment rewrites the same register and reads it once
 through an explicit low-bit mask in a condition, forward the bitwise
 result. Truncation cannot change bit zero. Keep the matching-width
 requirement for unmasked bitwise consumers.
+
+### P2 · Count pointer reads while checking statement boundaries
+
+Drop the candidate map and combine the three per-statement scans for
+barriers, writes and reads. Count only complete statements before a stop.
+The isolated /bin/ls main output was byte-identical after this cleanup.
+
+Compared with e9f78a9 on the same binary, output went from 600 to 599
+lines and numeric W/X references from 328 to 309. The call histogram,
+28 gotos and 18 labels matched, with no dangling targets. Single runs
+took 4.74 and 4.80 seconds, insufficient for a speed claim. Production
+code grew by 115 lines overall, mainly for pointer naming. The size
+and output reduction goals remain open.

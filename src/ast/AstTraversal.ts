@@ -368,7 +368,7 @@ export function containsStateBarrier(
   return someAst(root, isStateBarrier);
 }
 
-function isStateBarrier(node: AstNode): boolean {
+export function isStateBarrier(node: AstNode): boolean {
   return node instanceof CallExpr &&
     (node.callKind === "opaque-effect" || node.callKind === "system-effect" ||
       node.machineClobbers === "all");
