@@ -52,6 +52,10 @@ test:
 test-contracts:
 	deno run --check --allow-read --allow-run test/scripts/check-contracts.ts
 
+.PHONY: test-verify-ls
+test-verify-ls: all
+	deno run --check --allow-read --allow-write=build --allow-run test/scripts/verify-ls.ts "$(R2)" "$(BUNDLE)"
+
 .PHONY: test-contract-plugins
 test-contract-plugins: all
 	R2DQ_RADIUS2="$${R2DQ_RADIUS2:-$$(command -v radius2)}" deno run --check --allow-read --allow-write --allow-run test/scripts/check-contract-plugins.ts "$(R2)" "$(BUNDLE)" "$(CONTRACT_PLUGIN)"
