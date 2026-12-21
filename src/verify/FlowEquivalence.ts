@@ -5,6 +5,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   type FunctionNode,
+  GotoNode,
   IfNode,
   MemExpr,
   ReturnNode,
@@ -55,10 +56,30 @@ export function flowContract(ast: FunctionNode): Contract | undefined {
     }
   }
   let reads = 0, returns = 0;
+  let dispatch = false;
   const body = ast.body.statements;
   if (body.length > 80) return;
   for (const [index, node] of body.entries()) {
     if (node instanceof IfNode) {
+      const [jump] = node.thenBlock.statements;
+      if (jump instanceof GotoNode) {
+        const c = node.condition;
+        if (
+          node.elseBlock || node.thenBlock.statements.length !== 1 ||
+          !(c instanceof BinaryExpr) || c.floating || c.floatCompareBits ||
+          !["==", "!="].includes(c.op) || !(c.left instanceof VarRefExpr) ||
+          !/^w([0-9]|[12][0-9]|30)$/.test(c.left.name) ||
+          !(c.right instanceof ConstExpr) || Number(c.right.value) !== 0
+        ) return;
+        const left = lower(c.left);
+        if (!left) return;
+        steps.push({
+          when: "(" + left + " & 0xffffffff) " + c.op + " 0",
+          tail: { target: "0x" + jump.target.toString(16), args: [] },
+        });
+        dispatch = true;
+        continue;
+      }
       const item = astCase(ast, index);
       if (!item) return;
       const { left: a, op, right: b } = item;
@@ -66,6 +87,17 @@ export function flowContract(ast: FunctionNode): Contract | undefined {
       if (!left || !right) return;
       steps.push({ when: left + " " + op + " " + right, w0: item.w0 });
       returns++;
+    } else if (
+      node instanceof GotoNode && node === body.at(-1) && dispatch && reads
+    ) {
+      return {
+        arch: "aarch64",
+        bits: 64,
+        flow: {
+          steps,
+          tail: { target: "0x" + node.target.toString(16), args: [] },
+        },
+      };
     } else if (node instanceof ReturnNode) {
       const call = node.expr;
       if (
@@ -105,6 +137,13 @@ export function flowContract(ast: FunctionNode): Contract | undefined {
         if (!read || reads >= 16) return;
         steps.push({ read, bits });
         values.set(name, "m" + reads++);
+      } else if (
+        value instanceof BinaryExpr && value.op === "|" && !value.floating &&
+        /^w[0-9]+$/.test(name)
+      ) {
+        const a = lower(value.left), b = lower(value.right);
+        if (!a || !b || a.length + b.length > 1024) return;
+        values.set(name, "((" + a + " | " + b + ") & 0xffffffff)");
       } else if (
         node instanceof VariableDeclNode && node.typeInfo.name === "bool" &&
         value instanceof BinaryExpr && value.op === "==" && !value.floating

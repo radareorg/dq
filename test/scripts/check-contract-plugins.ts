@@ -102,6 +102,15 @@ for (
       "REFUTED decompiled 32-bit AST wrapper BL 0x20 (w0), w0 = 2",
     )
   ) throw Error(changedResult);
+  const dispatch = run(
+    "pdqvd",
+    "480000d008210191080140b9490000d029310191290140b90801092a4800003454060014480000d008a10091080140b948000034a70500144f050014",
+  );
+  if (
+    !dispatch.includes(
+      "PROVED decompiled AST all exits, 3 ordered reads, branch 0x1970 (destination only), branch 0x16d0 (destination only), branch 0x1574 (destination only)",
+    )
+  ) throw Error(dispatch);
   const compareBytes =
     "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a10191020000141f2003d50000018bc0035fd6";
   const compare = run(

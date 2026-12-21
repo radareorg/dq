@@ -810,3 +810,44 @@ await check(
   2,
   "standalone",
 );
+const dispatchBytes =
+  "hex://480000d008210191080140b9490000d029310191290140b90801092a4800003454060014480000d008a10091080140b948000034a70500144f050014";
+const dispatch: Contract = {
+  bits: 64,
+  flow: {
+    steps: [
+      { read: "0xa048", bits: 32 },
+      { read: "0xa04c", bits: 32 },
+      { when: "(m0 | m1) != 0", tail: { target: "0x1970", args: ["x0"] } },
+      { read: "0xa028", bits: 32 },
+      { when: "m2 != 0", tail: { target: "0x16d0", args: ["x0"] } },
+    ],
+    tail: { target: "0x1574", args: ["x0"] },
+  },
+};
+await check(
+  "dispatch inference",
+  dispatchBytes,
+  "--infer aarch64",
+  0,
+  '"when":"(m0 | m1) != 0"',
+);
+await check("dispatch replay", dispatchBytes, dispatch, 0, "PROVED all exits");
+for (
+  const [name, from, to] of [
+    ["first destination", "54060014", "55060014"],
+    ["second destination", "a7050014", "a8050014"],
+    ["fallback", "4f050014", "4e050014"],
+    ["flag polarity", "48000034", "48000035"],
+    ["forwarded argument", "0801092a", "0001092a"],
+    ["read offset", "08a10091", "08b10091"],
+  ]
+) {
+  await check(
+    "dispatch refutes " + name,
+    dispatchBytes.replace(from, to),
+    dispatch,
+    1,
+    "REFUTED",
+  );
+}

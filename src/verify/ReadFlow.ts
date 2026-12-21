@@ -8,9 +8,16 @@ import { isAddress } from "../r2/AddressRange.ts";
 
 // Steps are ordered. A matching case exits immediately. Only the remaining
 // paths observe later reads and eventually transfer to the tail destination.
+interface Transfer {
+  target: string;
+  args: string[];
+}
 export interface ReadFlow {
-  steps: ({ read: string; bits: 32 | 64 } | { when: string; w0: number })[];
-  tail: { target: string; args: string[] };
+  steps: ({ read: string; bits: 32 | 64 } | { when: string; w0: number } | {
+    when: string;
+    tail: Transfer;
+  })[];
+  tail: Transfer;
 }
 
 export function checkReadFlow(
@@ -22,11 +29,7 @@ export function checkReadFlow(
   const { steps, tail } = flow;
   if (
     Object.keys(flow).length !== 2 || !Array.isArray(steps) || !steps.length ||
-    steps.length > 32 ||
-    !tail || Object.keys(tail).length !== 2 ||
-    typeof tail.target !== "string" || !/^0x[0-9a-f]+$/i.test(tail.target) ||
-    !isAddress(Number(tail.target)) || Number(tail.target) % 4 ||
-    !Array.isArray(tail.args) || !tail.args.length || tail.args.length > 8
+    steps.length > 32
   ) throw Error("invalid read flow");
   const trace: ReadTrace = { reads: [], tails: [] };
   const defs: string[] = [];
@@ -48,6 +51,28 @@ export function checkReadFlow(
   const guards = (paths: { guard: string }[]) =>
     paths.length ? disjoin(paths.map((p) => p.guard)) : "false";
   let active = "true", reads = 0, returns = 0;
+  const transfers: string[] = [];
+  const labels: string[] = [];
+  function transfer(t: Transfer, path: string) {
+    if (
+      !t || Object.keys(t).length !== 2 || typeof t.target !== "string" ||
+      !/^0x[0-9a-f]+$/i.test(t.target) || !isAddress(Number(t.target)) ||
+      Number(t.target) % 4 || !Array.isArray(t.args) || t.args.length > 8
+    ) throw Error("invalid transfer");
+    transfers.push(path);
+    const matching = trace.tails.filter((e) =>
+      e.destination === Number(t.target)
+    );
+    checks.push(`(or (not ${path}) ${guards(matching)})`);
+    for (const [i, arg] of t.args.entries()) {
+      checks.push(`(or (not ${path}) (= ${out[i]} ${expr(arg)}))`);
+    }
+    labels.push(
+      t.args.length
+        ? `tail ${t.target} (${t.args.join(", ")})`
+        : `branch ${t.target} (destination only)`,
+    );
+  }
   for (const step of steps) {
     if (Object.keys(step).length !== 2) throw Error("invalid read flow step");
     if ("read" in step) {
@@ -69,6 +94,10 @@ export function checkReadFlow(
       if (step.bits === 32) {
         defs.push(`(assert (= ((_ extract 63 32) ${value}) ${bv(0, 32)}))`);
       }
+    } else if ("tail" in step) {
+      const guard = expr(step.when);
+      transfer(step.tail, `(and ${active} ${guard})`);
+      active = `(and ${active} (not ${guard}))`;
     } else {
       if (
         !Number.isInteger(step.w0) || step.w0 < -2147483648 ||
@@ -84,29 +113,25 @@ export function checkReadFlow(
       returns++;
     }
   }
-  if (!reads || !returns || !trace.tails.length) {
-    throw Error("expected reads, returns and a tail transfer");
+  if (!reads || (!returns && !transfers.length) || !trace.tails.length) {
+    throw Error("expected reads, conditional exits and a tail transfer");
   }
   if (trace.reads.some((r) => r.index >= reads)) {
     throw Error("undeclared read in machine code");
   }
+  if (!transfers.length && !tail?.args?.length) {
+    throw Error("missing tail arguments");
+  }
+  transfer(tail, active);
   checks.push(
-    `(= ${active} ${guards(trace.tails)})`,
+    `(= ${disjoin(transfers)} ${guards(trace.tails)})`,
     `(= ${out[30]} x30)`,
     `(= ${out[31]} sp)`,
   );
-  for (const t of trace.tails) {
-    if (t.destination !== Number(tail.target)) {
-      checks.push(`(not ${t.guard})`);
-    }
-  }
-  for (const [i, arg] of tail.args.entries()) {
-    checks.push(`(or (not ${active}) (= ${out[i]} ${expr(arg)}))`);
-  }
-  const label =
-    `all exits, ${reads} ordered reads, ${returns} W0 cases, tail ${tail.target} (${
-      tail.args.join(", ")
-    }), SP and LR unchanged`;
+  const summary = returns ? returns + " W0 cases, " : "";
+  const label = `all exits, ${reads} ordered reads, ${summary}${
+    labels.join(", ")
+  }, SP and LR unchanged`;
   const predicate = checks.reduce((a, b) => `(and ${a} ${b})`);
   const smt = [
     "(set-logic QF_BV)",
