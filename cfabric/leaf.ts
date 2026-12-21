@@ -66,7 +66,7 @@ export class Leaf {
   private read(token: string): Value | undefined {
     const saved = this.registers?.get(token);
     if (saved) return saved;
-    if (/^(0x[0-9a-fA-F]+|[0-9]+)$/.test(token)) {
+    if (/^(0[x][a-fA-F0-9]+|[0-9]+)$/.test(token)) {
       return literal(
         new IRConstant(BigInt.asUintN(this.bits, BigInt(token)), this.bits),
       );

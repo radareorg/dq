@@ -2,7 +2,7 @@ import type { NativeHandle } from "cfabric:native";
 import host from "./NativeR2.js";
 import block from "./NativeBlock.js";
 import { Leaf } from "./leaf.ts";
-import { printInfo } from "./info.ts";
+import { currentAttributes, printInfo } from "./info.ts";
 
 function decompile(session: NativeHandle, name: string): string {
   const count = block.instructionCount(session);
@@ -34,6 +34,11 @@ export function r2dq_command(session: NativeHandle, argument: string): void {
     ? "Unsupported function for native pdq"
     : "No function at the current seek";
   if (argument === "j") {
-    host.log(session, JSON.stringify(code ? { name, code } : { error }));
+    if (!code) {
+      host.log(session, JSON.stringify({ error }));
+      return;
+    }
+    const { origin, module, object } = currentAttributes(session);
+    host.log(session, JSON.stringify({ name, origin, module, object, code }));
   } else host.log(session, code || error);
 }

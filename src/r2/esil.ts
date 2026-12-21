@@ -108,7 +108,7 @@ const VM_CONTROL_TOKENS = new Set([
 function isReg(token: string): boolean {
   // simple register/variable matcher: letters, digits, underscore, not an ESIL op
   return (
-    /^[A-Za-z_][A-Za-z0-9_]*$/.test(token) &&
+    /^[A-Za-z_]\w*$/.test(token) &&
     !(token in ESIL_TO_BINARY) &&
     !(token in ESIL_TO_UNARY) &&
     !FP_CONV_TOKENS.has(token)

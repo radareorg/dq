@@ -109,3 +109,26 @@ check("x86", "4889fb4889f8c3", "Unsupported function for native pdq");
 check("x86", "488b07c3", "Unsupported function for native pdq");
 check("arm", "4000003400040011c0035fd6", "Unsupported function for native pdq");
 console.log("CFabric AOT pdq and pdqj passed without a JavaScript engine");
+
+if (run(r2, ["-NNqc", "afi?", "malloc://8"]).includes("afim")) {
+  const output = run(r2, [
+    "-NNq",
+    "-a",
+    "arm",
+    "-b",
+    "64",
+    "-c",
+    "L " + library,
+    "-c",
+    "wx 00040011c0035fd6;af sample;afim demo;afic Type;afio app;pdqinfo;pdqj",
+    "malloc://8",
+  ]);
+  const [info, code] = output.split("\n").map((line) => JSON.parse(line));
+  for (const row of [info.attributes, code]) {
+    if (
+      row.module !== "demo" || row.object !== "Type" || row.origin !== "app"
+    ) {
+      throw Error(output);
+    }
+  }
+}
