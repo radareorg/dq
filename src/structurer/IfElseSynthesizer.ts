@@ -148,7 +148,10 @@ export class IfElseSynthesizer {
       if (sites.length === 0) break;
       // Resolve every region against the pristine list BEFORE splicing:
       // inlined copies break the address ordering the lookup relies on.
-      const lookup = this.indexLandings(stmts);
+      const continuations = continuePastArm
+        ? new Map<AstNode[], Landing>()
+        : undefined;
+      const lookup = this.indexLandings(stmts, continuations);
       const regions = new Map<number, AstNode[] | undefined>();
       const resolved = sites
         .map((site) => {
@@ -159,10 +162,9 @@ export class IfElseSynthesizer {
               target,
               landing && !landing.ambiguous
                 ? this.returnRegionAt(
-                  stmts,
                   landing.deepest,
                   maxStatements,
-                  continuePastArm,
+                  continuations,
                 )
                 : undefined,
             );
@@ -185,14 +187,6 @@ export class IfElseSynthesizer {
       // Reverse order: splicing extra statements shifts later indices in
       // the same list.
       const incomingTargets = collectBranchTargets(stmts);
-      const ownedAddresses = new Set<number>();
-      const collectOwners = (list: AstNode[]): void => {
-        for (const stmt of list) {
-          if (stmt.kind !== AstKind.Goto) ownedAddresses.add(stmt.addrRange[0]);
-          for (const child of childStatementLists(stmt)) collectOwners(child);
-        }
-      };
-      collectOwners(stmts);
       for (const { site, region } of resolved.reverse()) {
         // Tail duplication must copy: later passes rewrite nodes in place,
         // and one copy's rewrite must not leak into the others.
@@ -200,10 +194,11 @@ export class IfElseSynthesizer {
         const copies = region.map((stmt) => cloneAst(stmt));
         // Other branches can still enter the jump instruction being replaced.
         if (
-          incomingTargets.has(jump.addrRange[0]) &&
-          !ownedAddresses.has(jump.addrRange[0])
+          incomingTargets.delete(jump.addrRange[0]) &&
+          !lookup(jump.addrRange[0])?.statements.some((n) =>
+            !(n instanceof GotoNode)
+          )
         ) {
-          ownedAddresses.add(jump.addrRange[0]);
           copies.unshift(
             new LabelNode(
               [jump.addrRange[0], jump.addrRange[0]],
@@ -513,10 +508,9 @@ export class IfElseSynthesizer {
    * too long to duplicate readably.
    */
   private returnRegionAt(
-    stmts: AstNode[],
     landing: Landing,
     maxStatements: number,
-    continuePastArm = true,
+    continuations?: ReadonlyMap<AstNode[], Landing>,
   ): AstNode[] | undefined {
     const out: AstNode[] = [];
     let cost = 0;
@@ -546,10 +540,10 @@ export class IfElseSynthesizer {
       // Only a plain statement tail continues past its arm: a region with
       // nested conditionals is a shape later idiom recovery may still need
       // (Kotlin `when` range checks).
-      if (!continuePastArm || out.some((s) => s.kind === AstKind.If)) {
+      if (!continuations || out.some((s) => s.kind === AstKind.If)) {
         return undefined;
       }
-      const next = this.continuationAfter(stmts, list);
+      const next = continuations.get(list);
       if (!next) return undefined;
       list = next.list;
       index = next.index;
@@ -561,6 +555,7 @@ export class IfElseSynthesizer {
   /** Shared address lookup over the current statement tree. */
   private indexLandings(
     stmts: AstNode[],
+    continuations?: Map<AstNode[], Landing>,
   ): (target: number) => IndexedLanding | undefined {
     const entries = new Map<number, IndexedLanding>();
     const walk = (list: AstNode[], depth: number): void => {
@@ -585,6 +580,13 @@ export class IfElseSynthesizer {
             });
           }
         }
+        if (continuations && stmt instanceof IfNode) {
+          const next = { list, index: index + 1 };
+          continuations.set(stmt.thenBlock.statements, next);
+          if (stmt.elseBlock) {
+            continuations.set(stmt.elseBlock.statements, next);
+          }
+        }
         for (const child of childStatementLists(stmt)) walk(child, depth + 1);
       }
     };
@@ -601,39 +603,6 @@ export class IfElseSynthesizer {
       }
       return entries.get(addresses[low]);
     };
-  }
-
-  /**
-   * Where control goes after falling off the end of `list`: the statement
-   * following the if that owns it. Loop bodies and switch cases continue
-   * elsewhere and yield nothing.
-   */
-  private continuationAfter(
-    root: AstNode[],
-    list: AstNode[],
-  ): { list: AstNode[]; index: number } | undefined {
-    const find = (
-      parent: AstNode[],
-    ): { list: AstNode[]; index: number } | undefined => {
-      for (let i = 0; i < parent.length; i++) {
-        const stmt = parent[i];
-        if (stmt.kind === AstKind.If) {
-          const node = stmt as IfNode;
-          if (
-            node.thenBlock.statements === list ||
-            node.elseBlock?.statements === list
-          ) {
-            return { list: parent, index: i + 1 };
-          }
-        }
-        for (const child of childStatementLists(stmt)) {
-          const found = find(child);
-          if (found) return found;
-        }
-      }
-      return undefined;
-    };
-    return find(root);
   }
 
   /** Count nested statements so one large structured node cannot evade caps. */

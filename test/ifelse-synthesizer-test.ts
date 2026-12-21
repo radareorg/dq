@@ -793,3 +793,37 @@ for (const duplicate of [false, true]) {
     (list[0] === loop) === !duplicate,
   );
 }
+
+for (const mode of ["nested", "loop", "disabled"]) {
+  const r: [number, number] = [4, 8];
+  const inner = new IfNode(
+    r,
+    new VarRefExpr(r, "inner"),
+    new BlockNode(r, [printfStmt(16, "tail")]),
+  );
+  const body = new BlockNode(r, [inner]);
+  const outer = mode === "loop"
+    ? new LoopNode(
+      r,
+      LoopType.While,
+      undefined,
+      new ConstExpr(r, 1),
+      undefined,
+      body,
+    )
+    : new IfNode(r, new VarRefExpr(r, "outer"), body);
+  const entry = new BlockNode(r, [new GotoNode(r, 16)]);
+  const list = [
+    new IfNode(r, new VarRefExpr(r, "cond"), entry),
+    outer,
+    new ReturnNode([20, 24]),
+  ];
+  new IfElseSynthesizer().inlineReturnRegions(list, 2, mode !== "disabled");
+  assert(
+    "only continue through enclosing if arms " + mode,
+    mode === "nested"
+      ? entry.statements[0] instanceof ExprStmtNode &&
+        entry.statements[1] instanceof ReturnNode
+      : entry.statements[0] instanceof GotoNode,
+  );
+}

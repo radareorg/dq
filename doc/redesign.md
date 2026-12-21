@@ -4451,3 +4451,11 @@ address. Two statements at that address could make a real transfer
 look redundant. Both now share ordinary fallthrough's indexed
 statement and list identity check. Preserve ambiguous targets and
 loop jumps that bypass initialization.
+
+### Resolve return-tail continuations during landing indexing
+
+Record the statement following each if-arm while indexing its
+parent. Return recovery can now walk outward without a tree search
+per enclosing arm. Reuse the same address ownership data to retain
+labels for jumps that are themselves targeted. Stop at loops and
+honor the managed-code option that disables arm continuation.
