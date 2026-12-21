@@ -1303,7 +1303,7 @@ export class TypePropagator {
     return expr.typeInfo ?? TypeInfo.integer(32);
   }
 
-  /** Interpret bits at a known C integer conversion boundary, not at a register write. */
+  /** Interpret bits at a known integer conversion boundary, not at a register write. */
   private convertIntegerLiteral<T extends AstNode | undefined>(
     expr: T,
     type: TypeInfo | undefined,
@@ -1317,14 +1317,17 @@ export class TypePropagator {
     const shape = typeShape(type);
     const scalar = shape?.scalar;
     if (
-      shape?.pointerDepth || shape?.arraySuffix ||
-      !scalar || !["integer", "character"].includes(scalar.category)
+      shape?.pointerDepth || shape?.arraySuffix || expr.address ||
+      (type.signed === undefined &&
+        (!scalar || !["integer", "character"].includes(scalar.category)))
     ) return expr;
-    const bits = scalar.bits;
-    const value = exactInteger(expr.value as number | bigint);
-    if (!value && value !== 0n) return expr;
-    if (!Number.isInteger(bits) || bits < 1 || bits > 64) return expr;
-    const unsigned = scalar.unsigned === true;
+    const bits = type.signed !== undefined ? type.size : scalar?.bits;
+    if (!bits || !Number.isInteger(bits) || bits < 1 || bits > 64) return expr;
+    const value = exactInteger(expr.value);
+    if (value === undefined) return expr;
+    const unsigned = type.signed !== undefined
+      ? !type.signed
+      : scalar?.unsigned;
     const converted = unsigned
       ? BigInt.asUintN(bits, value)
       : BigInt.asIntN(bits, value);
@@ -1798,6 +1801,13 @@ export class TypePropagator {
     const sig = fn.signature;
     const refinable = !sig.returnTypeSource ||
       sig.returnTypeSource === "default";
+    // A single machine body can implement both signed and unsigned entries.
+    // Interpret each literal at the declared return boundary, never by address.
+    if (!refinable && sig.returnType?.signed !== undefined) {
+      for (const ret of candidates) {
+        ret.expr = this.convertIntegerLiteral(ret.expr, sig.returnType);
+      }
+    }
     const writeWidth = sig.returnRegisterWriteWidth;
     // A successful allocation or list lookup can reach a pointer slot
     // through an untyped call or an integer load. If another path returns

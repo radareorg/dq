@@ -25,7 +25,10 @@ export function swiftScalarTypeInfo(type: string): TypeInfo | undefined {
     CGFloat: 64,
   };
   const bits = sizes[type];
-  return typeof bits !== "number" ? undefined : new TypeInfo(type, bits);
+  if (typeof bits !== "number") return;
+  const scalar = new TypeInfo(type, bits);
+  if (/^U?Int/.test(type)) scalar.signed = type.startsWith("Int");
+  return scalar;
 }
 
 /** Canonical analysis type for Swift's 16-byte String value. */

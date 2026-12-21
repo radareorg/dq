@@ -4586,3 +4586,12 @@ wrapper matcher accepts only complete operations. Loop bodies and values
 requiring write barriers remain open. Recompiled four recovered ARM64
 wrappers and checked repeated, empty and embedded-NUL keys, negative
 values and the nil-map panic. Checked amd64 with instruction fixtures.
+
+### Typed integer returns · Resolve shared machine constants per signature
+
+Apply the existing exact integer conversion at a declared result with
+explicit signedness. Swift integer signatures now carry that evidence.
+An optimized sample shared one address between UInt64.max and Int64(-1).
+Keep the input constant unchanged for other signatures. Recompiled and
+executed UInt64.max, Int64.min and Int32.max from recovered Swift.
+Checked standard-header UINT64_MAX and radare2 UT64_MAX at C call sites.
