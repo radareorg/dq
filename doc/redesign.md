@@ -4401,3 +4401,11 @@ guards, declarations and non-numeric patterns out of this rewrite.
 In the isolated /bin/ls comparison, cases 65, 60 and 28 now share a
 fallthrough chain. The same stores remain and the two intermediate
 labels and jumps disappear.
+
+### Share forward and enclosing exit rewrites
+
+Forward branches and branches to an enclosing continuation now use
+the same single-entry check and AST rewrite. Invert only a bare jump.
+Keep work in the taken arm and move skipped statements into its else.
+An empty skip retains observable evaluation. Exclude Swift pattern
+bindings from condition inversion.

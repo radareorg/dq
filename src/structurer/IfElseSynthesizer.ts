@@ -831,124 +831,42 @@ export class IfElseSynthesizer {
 
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
-      if (stmt.kind === AstKind.If) {
-        const conditional = stmt as IfNode;
-        const thenStatements = conditional.thenBlock.statements;
-        const tail = thenStatements.at(-1);
-        if (
-          !conditional.elseBlock && thenStatements.length > 1 &&
-          tail?.kind === AstKind.Goto
-        ) {
-          const target = (tail as GotoNode).target;
-          const exactTargetIdx = stmts.findIndex((candidate, idx) =>
-            idx > i && candidate.addrRange[0] === target
-          );
-          const landing = exactTargetIdx >= 0
-            ? undefined
-            : this.findLandingStatement(stmts, target);
-          const targetIdx = exactTargetIdx >= 0
-            ? exactTargetIdx
-            : landing?.list === stmts
-            ? landing.index
-            : -1;
-          if (targetIdx > i + 1) {
-            const firstElseAddr = stmts[i + 1].addrRange[0];
-            if (
-              !this.hasExternalEntry(
-                stmts,
-                i + 1,
-                targetIdx,
-                firstElseAddr,
-                target,
-              )
-            ) {
-              const elseStatements = stmts.slice(i + 1, targetIdx);
-              const elseRange = this.rangeForStatements(elseStatements);
-              thenStatements.pop();
-              conditional.elseBlock = new BlockNode(
-                elseRange,
-                elseStatements,
-              );
-              conditional.addrRange = [
-                conditional.addrRange[0],
-                elseRange[1],
-              ];
-              stmts.splice(i + 1, targetIdx - i - 1);
-              changed = true;
-              this.synthesizeForwardBranches(
-                thenStatements,
-                allowBooleanConditions,
-                requireExactTarget,
-              );
-              this.synthesizeForwardBranches(
-                elseStatements,
-                allowBooleanConditions,
-                requireExactTarget,
-              );
-            }
-          }
-        }
-      }
-      const branch = this.singleGotoBranch(stmt);
-      if (!branch || branch.target <= stmt.addrRange[0]) continue;
-
-      const targetIdx = stmts.findIndex((candidate, idx) =>
-        idx > i && candidate.addrRange[0] >= branch.target
+      const jump = this.exitJump(stmt);
+      if (!jump) continue;
+      const target = jump.target;
+      const single = stmt instanceof IfNode &&
+        stmt.thenBlock.statements.length === 1;
+      if (single && target <= stmt.addrRange[0]) continue;
+      let end = stmts.findIndex((candidate, idx) =>
+        idx > i &&
+        (single
+          ? candidate.addrRange[0] >= target
+          : candidate.addrRange[0] === target)
       );
-      if (targetIdx <= i + 1) continue;
-      // A loop's physical span can contain shared exits outside its body.
+      if (!single && end < 0) {
+        const landing = this.findLandingStatement(stmts, target);
+        if (landing?.list === stmts) end = landing.index;
+      }
+      if (end <= i + 1) continue;
+      // A physical address inside a loop or another if may enter its
+      // interior, not the continuation of the whole statement.
       if (
-        requireExactTarget && stmts[targetIdx].addrRange[0] !== branch.target
+        single && (requireExactTarget && stmts[end].addrRange[0] !== target ||
+          stmts.slice(i + 1, end).some((s) =>
+            s instanceof IfNode &&
+            s.addrRange[0] < target && target < s.addrRange[1]
+          ))
       ) continue;
-      // A target strictly inside a skipped if/else enters one of its arms
-      // midway; that is no skip of the whole statement. (A switch's default
-      // arm is the natural landing for skipping its dispatch.)
-      if (
-        stmts.slice(i + 1, targetIdx).some((s) =>
-          s.kind === AstKind.If &&
-          s.addrRange[0] < branch.target && branch.target < s.addrRange[1]
-        )
-      ) {
-        continue;
-      }
-
-      const firstBodyAddr = stmts[i + 1].addrRange[0];
-      if (
-        this.hasExternalEntry(
-          stmts,
-          i + 1,
-          targetIdx,
-          firstBodyAddr,
-          branch.target,
-        )
-      ) {
-        continue;
-      }
-
-      const condition = invertCondition(
-        (stmt as IfNode).condition,
-        allowBooleanConditions,
-      );
-      if (!condition) continue;
-
-      const body = stmts.slice(i + 1, targetIdx);
-      const bodyRange = this.rangeForStatements(body);
-      const replacement = new IfNode(
-        [stmt.addrRange[0], bodyRange[1]],
-        condition,
-        new BlockNode(bodyRange, body),
-      );
-      stmts.splice(i, targetIdx - i, replacement);
+      if (!this.foldExit(stmts, i, end, jump, allowBooleanConditions)) continue;
       changed = true;
-      // The body just moved into a fresh block; forward skips nested inside it
-      // (guard clauses that were siblings a moment ago) still need structuring.
-      this.synthesizeForwardBranches(
-        replacement.thenBlock.statements,
-        allowBooleanConditions,
-        requireExactTarget,
-      );
+      for (const child of childStatementLists(stmts[i])) {
+        this.synthesizeForwardBranches(
+          child,
+          allowBooleanConditions,
+          requireExactTarget,
+        );
+      }
     }
-
     return changed;
   }
 
@@ -1023,73 +941,66 @@ export class IfElseSynthesizer {
   ): boolean {
     let changed = false;
     for (let index = stmts.length - 1; index >= 0; index--) {
-      const stmt = stmts[index];
-      if (stmt.kind === AstKind.If) {
-        const conditional = stmt as IfNode;
-        const thenStatements = conditional.thenBlock.statements;
-        const tail = thenStatements.at(-1);
-        if (
-          !conditional.elseBlock && thenStatements.length > 1 &&
-          tail?.kind === AstKind.Goto &&
-          (tail as GotoNode).target === continuation
-        ) {
-          const fallthrough = stmts.slice(index + 1);
-          if (
-            fallthrough.length === 0 ||
-            !this.hasExternalEntry(
-              stmts,
-              index + 1,
-              stmts.length,
-              fallthrough[0].addrRange[0],
-              continuation,
-            )
-          ) {
-            thenStatements.pop();
-            if (fallthrough.length > 0) {
-              const range = this.rangeForStatements(fallthrough);
-              conditional.elseBlock = new BlockNode(range, fallthrough);
-              conditional.addrRange = [conditional.addrRange[0], range[1]];
-              stmts.splice(index + 1, fallthrough.length);
-            }
-            changed = true;
-          }
-        }
-      }
-      const branch = this.singleGotoBranch(stmt);
-      if (!branch || branch.target !== continuation) continue;
-
-      const body = stmts.slice(index + 1);
-      if (body.length === 0) {
-        dropRedundantGuard(stmts, index);
-        changed = true;
-        continue;
-      }
+      const jump = this.exitJump(stmts[index]);
       if (
-        this.hasExternalEntry(
-          stmts,
-          index + 1,
-          stmts.length,
-          body[0].addrRange[0],
-          continuation,
-        )
-      ) {
-        continue;
-      }
-      const condition = invertCondition(
-        (stmt as IfNode).condition,
-        true,
-      );
-      if (!condition) continue;
-      const range = this.rangeForStatements(body);
-      const replacement = new IfNode(
-        [stmt.addrRange[0], range[1]],
-        condition,
-        new BlockNode(range, body),
-      );
-      stmts.splice(index, stmts.length - index, replacement);
-      changed = true;
+        jump?.target === continuation &&
+        this.foldExit(stmts, index, stmts.length, jump, true)
+      ) changed = true;
     }
     return changed;
+  }
+
+  private exitJump(stmt: AstNode) {
+    if (!(stmt instanceof IfNode) || stmt.elseBlock || stmt.swiftPattern) {
+      return;
+    }
+    const tail = stmt.thenBlock.statements.at(-1);
+    if (tail instanceof GotoNode) return tail;
+  }
+
+  /** A bare jump guards the skipped statements. When the taken arm
+   * already does work, keep it and use the skipped region as its else. */
+  private foldExit(
+    stmts: AstNode[],
+    index: number,
+    end: number,
+    jump: GotoNode,
+    allowBoolean: boolean,
+  ): boolean {
+    const guard = stmts[index] as IfNode;
+    const taken = guard.thenBlock.statements;
+    const start = index + 1;
+    if (start === end) {
+      if (taken.length === 1) dropRedundantGuard(stmts, index);
+      else taken.pop();
+      return true;
+    }
+    if (
+      this.hasExternalEntry(
+        stmts,
+        start,
+        end,
+        stmts[start].addrRange[0],
+        jump.target,
+      )
+    ) return false;
+    const single = taken.length === 1;
+    const condition = single
+      ? invertCondition(guard.condition, allowBoolean)
+      : guard.condition;
+    if (!condition) return false;
+    const skipped = stmts.splice(start, end - start);
+    const range = this.rangeForStatements(skipped);
+    const block = new BlockNode(range, skipped);
+    if (single) {
+      guard.condition = condition;
+      guard.thenBlock = block;
+    } else {
+      taken.pop();
+      guard.elseBlock = block;
+    }
+    guard.addrRange = [guard.addrRange[0], range[1]];
+    return true;
   }
 
   /**
@@ -1213,13 +1124,9 @@ export class IfElseSynthesizer {
   }
 
   private singleGotoBranch(stmt: AstNode): GotoNode | undefined {
-    if (stmt.kind !== AstKind.If) return undefined;
-    const node = stmt as IfNode;
-    if (node.elseBlock || node.thenBlock.statements.length !== 1) {
-      return undefined;
-    }
-    const only = node.thenBlock.statements[0];
-    return only.kind === AstKind.Goto ? only as GotoNode : undefined;
+    return stmt instanceof IfNode && stmt.thenBlock.statements.length === 1
+      ? this.exitJump(stmt)
+      : undefined;
   }
 
   /** Reject regions targeted by another jump, which are not single-entry. */
