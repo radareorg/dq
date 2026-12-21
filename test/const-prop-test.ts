@@ -514,4 +514,33 @@ test("machine operations agree with fixed-width reference arithmetic", () => {
   }
 });
 
+test("packet writes and frozen reads never use block-entry substitutions", () => {
+  const fn = new IRFunction("packet", 0);
+  const reg = new IRRegister("word", 64), frozen = new IRRegister("word", 64);
+  frozen.entry = true;
+  const prior = new IRInstruction(0, 1, IROpcode.Assign, [reg], constant(7));
+  const read = new IRInstruction(
+    1,
+    2,
+    IROpcode.Add,
+    [],
+    new RegisterExpression(frozen),
+  );
+  const last = new AssignExpression(
+    new RegisterExpression(new IRRegister("out", 64)),
+    new RegisterExpression(reg),
+  );
+  const packet = new IRInstruction(2, 3, IROpcode.Assign, [], last);
+  packet.exprs = [
+    new AssignExpression(new RegisterExpression(reg), constant(3)),
+    last,
+  ];
+  for (const inst of [prior, read, packet]) fn.addInstruction(inst, 0);
+  new ConstPropPass().apply(fn);
+  if (
+    !(read.expr instanceof RegisterExpression) ||
+    !(last.src instanceof RegisterExpression)
+  ) throw Error("wrong register epoch");
+});
+
 if (failures) throw new Error(`${failures} constant propagation regressions`);

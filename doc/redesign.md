@@ -5037,3 +5037,10 @@ nested loads and outgoing stack values. Verified leaves still require
 stable base and index registers. Explicit result words take precedence
 over a preservation list. This may lose private spills until escape
 analysis can prove them safe.
+
+### Constants · One forward traversal
+
+Combine substitution and folding in one bottom-up walk per expression.
+Use the shared write visitor for invalidation. Do not substitute current
+values into frozen reads or parallel and ordered packet effects. No block
+fixed point is needed because the local environment starts empty.

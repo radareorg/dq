@@ -22,6 +22,7 @@ import {
   IRRegister,
   OpaqueValueExpression,
   RegisterExpression,
+  someRegisterWrite,
   SystemEffectExpression,
   UnaryOpExpression,
 } from "../ir/IR.ts";
@@ -37,119 +38,67 @@ export class ConstPropPass implements OptimizationPass {
 
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
-    // Constants are tracked per basic block. Sharing one map across blocks
-    // silently assumes a particular traversal order at joins, which selects
-    // semantics we have not proved (P0.2).
     for (const block of fn.basicBlocks.values()) {
-      let changed: boolean;
-      do {
-        changed = false;
-        // Each sweep restarts from an empty map: block entry has no known
-        // constants, and a stale end-of-block value must not reach the top.
-        const constMap = new Map<string, number | bigint>();
-        for (const inst of block.instructions) {
-          // radare2 guards an x86 shift with its masked count
-          // (`3,0x3f,&,?{ ... }`): a constant condition selects one arm at
-          // lift time, so the guard is no barrier.
-          if (this.resolveConstantConditionalEffects(inst)) changed = true;
-          if (inst.expr instanceof SystemEffectExpression) {
-            if (inst.expr.clobbers === "all") constMap.clear();
-            for (
-              const name of inst.expr.clobbers === "all"
-                ? []
-                : inst.expr.clobbers
-            ) {
-              for (const alias of this.arch.overlappingRegisters(name)) {
-                constMap.delete(alias);
-              }
-            }
-            continue;
-          }
-          if (
-            instructionHasStateBarrier(inst) ||
-            instructionExprs(inst).some((effect) =>
-              effect instanceof ConditionalEffectExpression
-            )
-          ) {
-            // An opaque or path-dependent effect is a hard propagation
-            // barrier. Retaining earlier constants would select semantics we
-            // have not proved.
-            constMap.clear();
-            continue;
-          }
-          // Substitute before folding. A nested substitution can mutate an
-          // operand without changing the enclosing expression's identity.
-          const folded = this.foldExpression(
-            this.propagateConstants(inst.expr, constMap),
-          );
-          if (folded !== inst.expr) {
-            inst.expr = folded;
-            changed = true;
-          }
-
-          // A call may rewrite every caller-saved register; a pre-call
-          // constant must not survive into post-call uses (P0.4).
-          if (inst.opcode === IROpcode.Call) {
-            for (const reg of constMap.keys()) {
-              if (
-                !fn.callsPreserveRegisters &&
-                !this.arch.isPreservedByCall(inst, reg)
-              ) constMap.delete(reg);
-            }
-            continue;
-          }
-
-          // Record constant register assignments; any other write to a
-          // register kills its known constant.
-          for (const reg of this.writtenRegisters(inst)) {
-            for (const alias of this.arch.overlappingRegisters(reg)) {
-              constMap.delete(alias);
-            }
-          }
-          if (
-            inst.opcode === IROpcode.Assign &&
-            inst.operands.length === 1 &&
-            inst.expr instanceof ConstantExpression && inst.expr.integer
-          ) {
-            const dstOp = inst.operands[0];
-            if (
-              dstOp instanceof IRRegister &&
-              dstOp.size === inst.expr.constant.size
-            ) {
-              // Recording is not progress by itself: every sweep rebuilds the
-              // map, so only expression rewrites drive another iteration.
-              constMap.set(dstOp.name, inst.expr.constant.value);
-            }
+      const known = new Map<string, IRConstant>();
+      const kill = (name: string) => {
+        if (known.size) {
+          for (const alias of this.arch.overlappingRegisters(name)) {
+            known.delete(alias);
           }
         }
-      } while (changed);
-    }
-  }
-
-  /** Every register name this instruction may write. */
-  private writtenRegisters(inst: IRInstruction): string[] {
-    const written: string[] = [];
-    const first = inst.operands?.[0];
-    if (first instanceof IRRegister) written.push(first.name);
-    for (const effect of instructionExprs(inst)) {
-      if (effect instanceof AssignExpression) {
-        const dst = effect.dst;
-        if (dst instanceof RegisterExpression) {
-          written.push(dst.register.name);
-        } else if (dst instanceof IRRegister) {
-          written.push(dst.name);
+        return false;
+      };
+      for (const inst of block.instructions) {
+        this.resolveConstantConditionalEffects(inst);
+        const effects = instructionExprs(inst);
+        if (
+          effects.length === 1 && inst.expr instanceof SystemEffectExpression
+        ) {
+          if (inst.expr.clobbers === "all") known.clear();
+          else inst.expr.clobbers.forEach(kill);
+          continue;
+        }
+        if (
+          inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+          effects.some((e) => e instanceof ConditionalEffectExpression)
+        ) {
+          known.clear();
+          continue;
+        }
+        // Packet effects can see earlier writes in the same instruction.
+        // Never substitute packet-entry values into a later effect.
+        if (effects.length === 1 && !inst.isCall()) {
+          inst.expr = this.foldExpression(effects[0], known)!;
+          if (inst.exprs?.length) inst.exprs[0] = inst.expr;
+        }
+        if (inst.isCall() && !fn.callsPreserveRegisters) {
+          for (const name of known.keys()) {
+            if (!this.arch.isPreservedByCall(inst, name)) known.delete(name);
+          }
+        }
+        if (known.size) someRegisterWrite(inst, kill);
+        const dst = inst.operands[0];
+        if (
+          dst instanceof IRRegister && !inst.isCall() && !inst.isJump() &&
+          !inst.isReturn() && inst.opcode !== IROpcode.Cmp
+        ) kill(dst.name);
+        if (
+          inst.opcode === IROpcode.Assign && inst.operands.length === 1 &&
+          dst instanceof IRRegister && effects.length === 1 &&
+          inst.expr instanceof ConstantExpression && inst.expr.integer &&
+          dst.size === inst.expr.constant.size
+        ) {
+          known.set(dst.name, inst.expr.constant);
         }
       }
     }
-    return written;
   }
 
   /**
    * Replace conditional effects whose condition folds to a constant by the
-   * effects of the arm that constant selects (recursively). Returns true
-   * when the instruction's effect list changed.
+   * effects of the arm that constant selects (recursively).
    */
-  private resolveConstantConditionalEffects(inst: IRInstruction): boolean {
+  private resolveConstantConditionalEffects(inst: IRInstruction): void {
     const expand = (effects: IRExpression[]): IRExpression[] | undefined => {
       let changed = false;
       const out: IRExpression[] = [];
@@ -159,7 +108,7 @@ export class ConstPropPass implements OptimizationPass {
           continue;
         }
         const condition = this.foldExpression(effect.condition);
-        if (!(condition instanceof ConstantExpression)) {
+        if (!(condition instanceof ConstantExpression) || !condition.integer) {
           out.push(effect);
           continue;
         }
@@ -173,17 +122,33 @@ export class ConstPropPass implements OptimizationPass {
     };
     const current = instructionExprs(inst);
     const expanded = expand(current);
-    if (!expanded || expanded.length === 0) return false;
+    if (!expanded || expanded.length === 0) return;
     inst.exprs = expanded.length > 1 ? expanded : undefined;
     inst.expr = expanded[expanded.length - 1];
-    return true;
   }
 
-  private foldExpression(expr?: IRExpression): IRExpression | undefined {
+  private foldExpression(
+    expr?: IRExpression,
+    known?: ReadonlyMap<string, IRConstant>,
+  ): IRExpression | undefined {
     if (!expr) return expr;
+    if (expr instanceof RegisterExpression) {
+      const reg = expr.register;
+      const value = known?.get(reg.name);
+      return value && value.size === reg.size && !reg.entry &&
+          reg.readAt === undefined
+        ? new ConstantExpression(
+          new IRConstant(value.value, value.size, value.typeInfo),
+        )
+        : expr;
+    }
+    if (expr instanceof OpaqueValueExpression) {
+      expr.operands = expr.operands.map((v) => this.foldExpression(v, known)!);
+      return expr;
+    }
     if (expr instanceof BinaryOpExpression) {
-      expr.left = this.foldExpression(expr.left)!;
-      expr.right = this.foldExpression(expr.right)!;
+      expr.left = this.foldExpression(expr.left, known)!;
+      expr.right = this.foldExpression(expr.right, known)!;
       if (expr.floating) return expr;
       const bits = cancelledRegisterBits(expr, this.arch);
       if (bits) return new ConstantExpression(new IRConstant(0, bits));
@@ -202,7 +167,7 @@ export class ConstPropPass implements OptimizationPass {
       return expr;
     }
     if (expr instanceof UnaryOpExpression) {
-      expr.operand = this.foldExpression(expr.operand)!;
+      expr.operand = this.foldExpression(expr.operand, known)!;
       if (!expr.floating && expr.operand instanceof ConstantExpression) {
         const folded = foldIntegerUnary(expr.op, expr.operand.constant);
         return folded ? new ConstantExpression(folded) : expr;
@@ -210,45 +175,7 @@ export class ConstPropPass implements OptimizationPass {
       return expr;
     }
     if (expr instanceof AssignExpression) {
-      expr.src = this.foldExpression(expr.src)!;
-      return expr;
-    }
-    return expr;
-  }
-
-  /** Recursively replace RegisterExpressions with known constants */
-  private propagateConstants(
-    expr?: IRExpression,
-    map = new Map<string, number | bigint>(),
-  ): IRExpression | undefined {
-    if (!expr) return expr;
-    if (expr instanceof RegisterExpression) {
-      const val = map.get(expr.register.name);
-      if (val !== undefined) {
-        return new ConstantExpression(new IRConstant(val, expr.register.size));
-      }
-      return expr;
-    }
-    if (expr instanceof BinaryOpExpression) {
-      expr.left = this.propagateConstants(expr.left, map)!;
-      expr.right = this.propagateConstants(expr.right, map)!;
-      return expr;
-    }
-    if (expr instanceof UnaryOpExpression) {
-      expr.operand = this.propagateConstants(expr.operand, map)!;
-      return expr;
-    }
-    if (expr instanceof OpaqueValueExpression) {
-      // The inputs of an opaque producer are ordinary values; the produced
-      // value itself is never a foldable constant.
-      expr.operands = expr.operands.map((operand) =>
-        this.propagateConstants(operand, map)!
-      );
-      return expr;
-    }
-    if (expr instanceof AssignExpression) {
-      expr.src = this.propagateConstants(expr.src, map)!;
-      // dst could be an expression, but usually a RegisterExpression
+      expr.src = this.foldExpression(expr.src, known)!;
       return expr;
     }
     return expr;
