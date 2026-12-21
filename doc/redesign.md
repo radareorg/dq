@@ -5074,3 +5074,11 @@ When a matching prototype read and result selection surround new and
 the receiver temporary has no other use, emit the constructor once.
 The real HBC runtime check now exercises new.target, primitive and
 object returns, identity, argument values and invocation counts in Node.
+
+### IL2CPP · Native scalar parameter storage
+
+Share independent ARM64 floating and integer bank allocation with JNI.
+Use r2unity Method signatures for float and double return locations.
+Preserve by-ref arguments in the integer bank and stop assigning native
+locations after an unknown value type. A native probe exposed a remaining
+full-width mask on floating conditional selects.

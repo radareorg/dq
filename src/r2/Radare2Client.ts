@@ -350,6 +350,30 @@ function sameCType(left: unknown, right: string): boolean {
   return typeof left === "string" && normalize(left) === normalize(right);
 }
 
+// JNI and IL2CPP scalar signatures share AAPCS64's independent banks.
+// The caller must stop assigning slots at an unknown aggregate.
+function managedRegisters(regs: string[], jni = false) {
+  const arm = regs[0]?.toLowerCase() === "x0";
+  let gp = 0, fp = 0;
+  const bank = (type: string) => {
+    if (!arm) return;
+    const t = type.trim();
+    if (t === (jni ? "jfloat" : "float")) return "s";
+    if (t === (jni ? "jdouble" : "double")) return "d";
+  };
+  return {
+    result(type: string) {
+      const prefix = bank(type);
+      return prefix && prefix + "0";
+    },
+    argument(type: string, scalar = true) {
+      const prefix = bank(type);
+      if (prefix) return fp < 8 ? prefix + fp++ : undefined;
+      return scalar ? regs[gp++] : undefined;
+    },
+  };
+}
+
 export class Radare2Client implements Radare2Interface {
   private log = new Logger("r2");
   private get cache() {
@@ -1974,17 +1998,16 @@ export class Radare2Client implements Radare2Interface {
     const method = parseCSharpMethodSignature(raw);
     if (!method) return signature;
 
-    // CIL addresses arguments by slot. IL2CPP compiles the same method to
-    // native code, so its parameters live in ABI registers; place them while
-    // each one provably takes a single general-purpose register, and keep
-    // the slot spelling (which names no register) once that is uncertain.
     const native = !/^(?:cil|msil|dotnet|csharp)$/i.test(this.getBinLang());
-    const registers = native ? this.getCallConventionRegs(addr)?.args : [];
-    let gpr = 0;
-    let placed = !!registers?.length;
-    const location = (slot: number, oneGpr: boolean): string => {
-      placed &&= oneGpr && gpr < registers!.length;
-      return placed ? registers![gpr++] : `a${slot}`;
+    const abi = managedRegisters(
+      native ? this.getCallConventionRegs(addr)?.args ?? [] : [],
+    );
+    const returnRegister = abi.result(method.returnType);
+    let known = true;
+    const location = (slot: number, type: string, scalar: boolean) => {
+      const reg = known ? abi.argument(type, scalar) : undefined;
+      if (!reg && !scalar && !abi.result(type)) known = false;
+      return reg ?? `a${slot}`;
     };
     let slot = 0;
     const args: SignatureArgument[] = [];
@@ -1992,7 +2015,7 @@ export class Radare2Client implements Radare2Interface {
       args.push({
         name: "this",
         type: method.owner,
-        cc: location(slot++, true),
+        cc: location(slot++, "", true),
       });
     }
     for (let index = 0; index < method.parameters.length; index++) {
@@ -2000,7 +2023,11 @@ export class Radare2Client implements Radare2Interface {
       args.push({
         name: parameter.name || `arg${index}`,
         type: `${parameter.type}${parameter.byRef ? " &" : ""}`,
-        cc: location(slot++, csharpTakesOneGeneralRegister(parameter)),
+        cc: location(
+          slot++,
+          parameter.byRef ? "" : parameter.type,
+          csharpTakesOneGeneralRegister(parameter),
+        ),
       });
     }
     return {
@@ -2011,6 +2038,7 @@ export class Radare2Client implements Radare2Interface {
       args,
       reflowExactSignature: true,
       reflowCSharpSignature: method.raw,
+      ...(returnRegister ? { reflowReturnRegister: returnRegister } : {}),
     };
   }
 
@@ -2166,7 +2194,8 @@ export class Radare2Client implements Radare2Interface {
   ): AnalyzedSignature {
     const regs = this.getCallConventionRegs(addr)?.args || [];
     const oldArgs = Array.isArray(existing?.args) ? existing.args : [];
-    const locations = this.jniArgumentLocations(prototype.args, regs);
+    const abi = managedRegisters(regs, true);
+    const locations = prototype.args.map((arg) => abi.argument(arg.type));
     const hasAuthoritativeAArch64Locations = regs[0]?.toLowerCase() === "x0";
     const args = prototype.args.map((arg, index) => {
       // Once either AArch64 register bank is exhausted the value is stack
@@ -2184,7 +2213,7 @@ export class Radare2Client implements Radare2Interface {
         : arg.name;
       return cc ? { ...arg, name, cc } : { ...arg, name };
     });
-    const returnRegister = this.jniReturnLocation(prototype.ret, regs);
+    const returnRegister = abi.result(prototype.ret);
     return {
       ...(existing || {}),
       name: name || existing?.name || prototype.name,
@@ -2222,44 +2251,6 @@ export class Radare2Client implements Radare2Interface {
 
   private isAutoArgumentName(name: string): boolean {
     return /^(?:arg(?:[0-9]+|_[0-9a-f]+h?)|a[0-9]+)$/i.test(name);
-  }
-
-  private jniReturnLocation(
-    returnType: string,
-    integerRegisters: string[],
-  ): string | undefined {
-    if (integerRegisters[0]?.toLowerCase() !== "x0") return undefined;
-    const type = returnType.replace(/\s/g, "");
-    if (type === "jfloat") return "s0";
-    if (type === "jdouble") return "d0";
-    return undefined;
-  }
-
-  /**
-   * JNI descriptors carry enough type information to place AArch64 scalar
-   * arguments correctly. Integer/reference and SIMD argument registers are
-   * independent banks: a jfloat uses s0 without consuming the next xN slot.
-   */
-  private jniArgumentLocations(
-    args: Array<{ type?: string }>,
-    integerRegisters: string[],
-  ): Array<string | undefined> {
-    if (integerRegisters[0]?.toLowerCase() !== "x0") {
-      return args.map((_arg, index) => integerRegisters[index]);
-    }
-
-    let integerIndex = 0;
-    let floatIndex = 0;
-    return args.map((arg) => {
-      const type = String(arg?.type || "").replace(/\s/g, "");
-      if (type === "jfloat") {
-        return floatIndex < 8 ? `s${floatIndex++}` : undefined;
-      }
-      if (type === "jdouble") {
-        return floatIndex < 8 ? `d${floatIndex++}` : undefined;
-      }
-      return integerRegisters[integerIndex++];
-    });
   }
 
   /**

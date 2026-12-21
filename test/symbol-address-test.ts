@@ -108,3 +108,29 @@ for (
   }
 }
 console.log("symbol-address: all assertions passed");
+
+{
+  const reader = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd(command) {
+        if (command === "ij") {
+          return JSON.stringify({ bin: { lang: "c", arch: "arm", bits: 64 } });
+        }
+        if (command === "CC. @ 0x3000") {
+          return "Method: [Example.dll] public Example.Scale(this;float:a,int:n,double:b,float&:outValue,Point:p,int:last):float";
+        }
+        return "";
+      },
+    }),
+  );
+  reader.getCallConventionRegs = () => ({
+    args: ["x0", "x1", "x2", "x3"],
+    ret: "x0",
+  });
+  const sig = reader.getFunctionSignature(0x3000);
+  if (
+    sig?.args?.map((a) => a.cc).join() !== "x0,s0,x1,d1,x2,a5,a6" ||
+    sig?.reflowReturnRegister !== "s0"
+  ) throw Error("IL2CPP bank placement " + JSON.stringify(sig));
+}
