@@ -5,6 +5,8 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 
 - [x] [AArch64 local byte/ESIL checks](contracts.md#local-aarch64-checks) and
       block composition
+- [x] [Closed block reports](contracts.md#reading-the-closed-block-report)
+      with cycles, direct exits and explicit call and indirect boundaries
 - [x] Function coverage, analyzed-function sweep, diagnostics and JSON in both
       plugin hosts
 - [x] Entry assumptions, returns, exit predicates and instruction assertions

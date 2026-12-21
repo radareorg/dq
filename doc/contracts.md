@@ -646,7 +646,7 @@ pdqva
 On the macOS binary tested here, `pdqvb` checked 18 of 19 instructions in the
 entry block. The stack saves, comparison and conditional branch passed.
 Only the pointer authentication instruction `pacibsp` had no ESIL.
-Across main, `pdqvf` reported 741 of 771 effects proved and 129 of 153 blocks
+Across main, `pdqvf` reported 751 of 771 effects proved and 138 of 153 blocks
 complete. Counts depend on the binary and radare2 analysis. The sweep counts
 each function's blocks separately, including shared code. Unavailable functions
 are excluded from the instruction totals.
@@ -676,6 +676,11 @@ effective address for unsigned offsets or an X register index with scale
 one or four. These local checks assume successful reads. They do not
 establish which addresses the function can access at runtime.
 
+For 64-bit immediate `asr`, the checker matches the source, destination and
+ESIL arithmetic shift operator and compares the shift count. Immediate
+`ccmp` checks the condition, comparison and fallback write to PSTATE.NZCV.
+The model assumes that PSTATE bits 31 through 28 alias the four flags.
+
 For immediate and unshifted register `cmp`, the checker recognizes the
 exact ESIL template for all four NZCV flags, including inverted borrow and
 signed overflow. It assumes the standard ESIL flag primitives. A missing
@@ -693,6 +698,31 @@ check the link and target with PC advanced by four. Continuing after a call
 assumes identical returning callee behavior. Conditional branches use incoming
 flags or register values and check CFG targets. A checked flag consumer says
 nothing about an unchecked producer.
+
+### Reading the closed block report
+
+A complete block has a local proof for every instruction. A **closed**
+block also has checked continuations along every direct CFG path until a
+return or a direct exit from the analyzed function. To find these blocks,
+the checker excludes incomplete blocks, calls, unresolved edges and
+indirect transfers, then propagates exclusions to predecessors. A fully
+checked cycle can remain closed even if execution never terminates.
+
+`pdqvf` marks these blocks and reports whether the entry is closed.
+In `pdqvj`, inspect `entryClosed`, `closedBlocks`, `blocks[].closed` and
+`blocks[].successors`. A call can pass its target and link checks with
+no recorded continuation. An indirect `br` can pass its target register
+check. Both leave the entry open if reachable. Use `pdqvx` or the step's
+`boundary` field to see where composition stops.
+
+On the tested macOS build, run `aaa` then `pdqvx @ 0x1000008dc`.
+All four instructions pass. The last instruction transfers to
+`0x100000878`. The target in the instruction metadata agrees with the
+bytes and ESIL, lies outside the analyzed function, and has no block
+successor. This counts as a direct exit. The step's `directExit` field
+records the target. The proof stops at that transfer and makes no claim
+about what happens at the target. Here `main` has 138 complete
+blocks and zero closed blocks on this build.
 
 Each proved step holds for arbitrary incoming registers. Starting with equal
 states, consecutive proved steps therefore preserve equality along the same
