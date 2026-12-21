@@ -44,10 +44,10 @@ import {
 import { inferDartLiteralType } from "../semantics/DartTypes.ts";
 import {
   recoverDartBooleanSelections,
-  recoverDartFactories,
   recoverDartGetter,
   recoverDartNullable,
   recoverDartRuntime,
+  recoverDartSdkCalls,
 } from "../semantics/DartRuntime.ts";
 import {
   il2cppReceiver,
@@ -299,7 +299,7 @@ function transformFunction(
       : undefined,
   }).propagate(astFn);
   if (lang === "dart" && arch.arm.aarch64 && r2Client.isDartSnapshot()) {
-    recoverDartFactories(astFn.body, r2Client);
+    recoverDartSdkCalls(astFn.body, r2Client);
   }
   if (lang === "c") recoverCheckedCallResults(astFn, irFn, arch);
   if (

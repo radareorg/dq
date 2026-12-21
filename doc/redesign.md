@@ -5314,3 +5314,9 @@ The check does not execute the Android applications.
 Use the class library and constructor identity together with the recovered
 R1/R2 argument pair. Android first now prints Uint8List.fromList(values)
 without the VM null type vector. Preserve application lookalikes.
+
+### Dart · SDK result types
+
+Recover literal String.codeUnits as List<int> and carry SDK result types
+through stable local copies. Android first reuses both factory destinations,
+so those declarations use Object? and do not constrain later writes.

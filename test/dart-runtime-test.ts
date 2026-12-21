@@ -13,9 +13,9 @@ import {
   dartCompressedValue,
   recoverDartBooleanSelections,
   recoverDartCall,
-  recoverDartFactories,
   recoverDartGetter,
   recoverDartRuntime,
+  recoverDartSdkCalls,
   recoverDartStackGuard,
 } from "../src/semantics/DartRuntime.ts";
 import { DartCodeGenerator } from "../src/codegen/DartCodeGenerator.ts";
@@ -35,6 +35,7 @@ import {
   LabelNode,
   MemExpr,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
@@ -516,7 +517,7 @@ for (const library of ["dart:typed_data", "package:app"]) {
   ]);
   factory.targetAddr = 42;
   factory.argumentStorage = ["x1", "x2"];
-  recoverDartFactories(new BlockNode(r, [new ReturnNode(r, factory)]), {
+  recoverDartSdkCalls(new BlockNode(r, [new ReturnNode(r, factory)]), {
     getDartFunction: () => ({ name: "method.Uint8List.Uint8List.fromList" }),
     getDartMethod: () => ({
       library,
@@ -532,5 +533,39 @@ for (const library of ["dart:typed_data", "package:app"]) {
         factory.argumentStorage.join() === "x2" &&
         factory.typeInfo?.name === "Uint8List"
       : factory.args.length === 2,
+  );
+}
+
+{
+  const getter = new CallExpr(r, "codeUnits", [new ConstExpr(r, "abc")]);
+  getter.targetAddr = 10;
+  const local = (name: string, expr: ExprNode) =>
+    new VariableDeclNode(r, name, TypeInfo.integer(64), expr);
+  const units = local("units", getter),
+    copy = local("copy", v("units")),
+    tmp = local("tmp", v("copy"));
+  const read = v("copy");
+  recoverDartSdkCalls(
+    new BlockNode(r, [
+      units,
+      copy,
+      tmp,
+      set("tmp", c(3)),
+      new ReturnNode(r, read),
+    ]),
+    {
+      getDartFunction: () => ({ name: "method._StringBase_42.get:codeUnits" }),
+      getDartMethod: () => ({
+        library: "dart:core",
+        kind: "GetterFunction",
+        name: "get:codeUnits",
+        owner: "_StringBase@42",
+      }),
+    },
+  );
+  assert(
+    "SDK getter and local copies",
+    units.initializer?.toString() === '"abc".codeUnits' &&
+      read.typeInfo?.name === "List<int>" && tmp.typeInfo.name === "Object?",
   );
 }

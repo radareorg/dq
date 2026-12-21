@@ -42,11 +42,13 @@ import {
 import {
   countAst,
   forEachStatementList,
+  localFacts,
   rewriteExpressions,
   someAst,
   storeAddressExpression,
   variableReadNames,
   variableWrite as write,
+  walkAst,
 } from "../ast/AstTraversal.ts";
 
 import { isBooleanShaped, negateExpression } from "../ast/Condition.ts";
@@ -924,30 +926,81 @@ export function recoverDartGetter(
   );
 }
 
-// Non-generic typed list factories receive a hidden null type vector in R1.
-// Only recover calls whose register pair was established by recoverDartCall.
-export function recoverDartFactories(
+export function recoverDartSdkCalls(
   body: BlockNode,
   client: Pick<Radare2Interface, "getDartMethod" | "getDartFunction">,
 ) {
+  const results = new Set<AstNode>();
   rewriteExpressions(body, (call) => {
     if (
       !(call instanceof CallExpr) || call.callee ||
-      call.targetAddr === undefined ||
-      call.args.length !== 2 || varName(call.args[0]) !== "x22" ||
-      call.argumentStorage?.join() !== "x1,x2"
+      call.targetAddr === undefined
     ) return call;
+    const [arg] = call.args;
+    // A literal receiver establishes String even when the VM return type is dynamic.
+    const literal = call.args.length === 1 && arg instanceof ConstExpr &&
+      typeof arg.value === "string" && !arg.literalKind;
+    // Non-generic typed list factories receive a hidden null type vector in R1.
+    const factory = call.args.length === 2 && varName(arg) === "x22" &&
+      call.argumentStorage?.join() === "x1,x2";
+    if (!literal && !factory) return call;
+    const target = client.getDartFunction?.(call.targetAddr);
+    if (!target?.name || literal && !target.name.endsWith(".get:codeUnits")) {
+      return call;
+    }
     const method = client.getDartMethod?.(call.targetAddr);
     if (
-      method?.library !== "dart:typed_data" || method.kind !== "Constructor" ||
-      method.name !== method.owner + ".fromList" ||
-      client.getDartFunction?.(call.targetAddr)?.name !==
-        "method." + method.owner + "." + method.name
+      !method ||
+      target.name !==
+        "method." + (method.owner + "." + method.name).replace(/@/g, "_")
     ) return call;
-    call.func = method.name;
-    call.args = call.args.slice(1);
-    call.argumentStorage = ["x2"];
-    call.typeInfo = new TypeInfo(method.owner, 64);
+    if (
+      literal && method.library === "dart:core" &&
+      method.kind === "GetterFunction" &&
+      /^_StringBase@\d+$/.test(method.owner)
+    ) {
+      const units = new MemberAccessExpr(
+        call.addrRange,
+        arg,
+        "codeUnits",
+        new TypeInfo("List<int>", 64),
+      );
+      results.add(units);
+      return units;
+    }
+    if (
+      factory && method.library === "dart:typed_data" &&
+      method.kind === "Constructor" &&
+      method.name === method.owner + ".fromList"
+    ) {
+      call.func = method.name;
+      call.args = call.args.slice(1);
+      call.argumentStorage = ["x2"];
+      call.typeInfo = new TypeInfo(method.owner, 64);
+      results.add(call);
+    }
     return call;
   });
+  if (!results.size) return;
+  const { assigned, addressTaken } = localFacts(body);
+  const stable = new Map<string, TypeInfo>();
+  walkAst(body, (node) => {
+    if (node instanceof VarRefExpr) {
+      const type = stable.get(node.name);
+      if (type) {
+        node.typeInfo = type;
+        results.add(node);
+      }
+    }
+    if (!(node instanceof VariableDeclNode) || addressTaken.has(node.name)) {
+      return;
+    }
+    const init = node.initializer;
+    if (!init?.typeInfo || !results.has(init)) return;
+    if (assigned.has(node.name)) node.typeInfo = new TypeInfo("Object?", 64);
+    else {
+      node.typeInfo = init.typeInfo;
+      stable.set(node.name, init.typeInfo);
+    }
+  }, "post");
 }
