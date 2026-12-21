@@ -10,3 +10,4 @@ checks:
   - matches: 'x == \w+\.x'
   - matches: 'y == \w+\.y'
   - lacks: "return v"
+  - matches: 'this === \w+ -> true'

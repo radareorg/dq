@@ -153,27 +153,35 @@ export function recoverKotlinIdioms(
         );
     },
   };
-  const typeOf = buildTypeTable(
+  const { typeOf, refs } = buildTypeTable(
     fn,
     method,
     parameterRegisters,
     receiverRegister,
   );
-  if (receiverRegister) {
+  const protectedNames = new Set([
+    ...parameterRegisters,
+    receiverRegister ?? "",
+  ]);
+  // Raw Dalvik if-eq/ne tests identity for references. Do this before
+  // Intrinsics.areEqual introduces structural equality. Reused slots are ambiguous.
+  if (receiverRegister || refs.size) {
     rewriteExpressions(fn.body, (expr) => {
-      if (
-        expr instanceof VarRefExpr && expr.name === receiverRegister
-      ) {
+      if (expr instanceof VarRefExpr && expr.name === receiverRegister) {
         expr.isThis = true;
+      }
+      if (
+        expr instanceof BinaryExpr && !expr.javaType &&
+        expr.left instanceof VarRefExpr && refs.has(expr.left.name) &&
+        expr.right instanceof VarRefExpr && refs.has(expr.right.name)
+      ) {
+        if (expr.op === BinaryOperator.Eq) expr.op = BinaryOperator.StrictEq;
+        if (expr.op === BinaryOperator.Ne) expr.op = BinaryOperator.StrictNe;
       }
       return expr;
     });
   }
 
-  const protectedNames = new Set([
-    ...parameterRegisters,
-    receiverRegister ?? "",
-  ]);
   const trace = kotlinTraceFor(fn);
   const step = <Args extends unknown[]>(
     pass: (...args: Args) => void,
@@ -242,7 +250,7 @@ function buildTypeTable(
   method: JavaMethodDescriptor | undefined,
   parameterRegisters: string[],
   receiverRegister?: string,
-): RegisterTypeTable {
+) {
   const types = new Map<string, string>();
   if (method) {
     method.parameterDescriptors.forEach((descriptor, index) => {
@@ -251,10 +259,13 @@ function buildTypeTable(
     });
     if (receiverRegister) types.set(receiverRegister, `L${method.owner};`);
   }
-  const lists = statementLists(fn.body);
-  for (const list of lists) {
+  const refs = new Set(
+    [...types.keys()].filter((name) => isReferenceDescriptor(types.get(name))),
+  );
+  for (const list of statementLists(fn.body)) {
     for (const stmt of list) {
       const write = variableWrite(stmt);
+      if (write) refs.delete(write.name);
       if (!write?.value) continue;
       const { name: target, value } = write;
       const javaType = value.javaType;
@@ -267,7 +278,7 @@ function buildTypeTable(
       if (known && !types.has(target)) types.set(target, known);
     }
   }
-  return (name) => types.get(name);
+  return { typeOf: (name: string) => types.get(name), refs };
 }
 
 // -----------------------------------------------------------------------------

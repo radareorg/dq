@@ -4699,3 +4699,10 @@ whole test for 0 : 1 so an unordered floating comparison remains correct.
 Do not collapse equal arms, other integers or an inverse selection at an
 integer destination. Vala consumes the same match before rendering its
 boolean AST. The integer predicate helper retains its narrower contract.
+
+### Kotlin · Preserve DEX reference identity
+
+Track unwritten reference parameters during the existing slot scan.
+Recover raw equality and inequality before rewriting Intrinsics.areEqual.
+Point.equals must start with this === other so its guard cannot recursively
+invoke equals. Keep structural equality on the two integer fields.

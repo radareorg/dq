@@ -146,6 +146,18 @@ assert(
     returned?.kind === AstKind.Binary &&
       (returned as BinaryExpr).op === BinaryOperator.Eq,
   );
+  const compare = new BinaryExpr(
+    range,
+    BinaryOperator.Ne,
+    new VarRefExpr(range, "v0"),
+    new VarRefExpr(range, "v1"),
+  );
+  fn.body.statements = [new ReturnNode(range, compare)];
+  recoverKotlinIdioms(fn, method, ["v0", "v1"]);
+  assert(
+    "raw reference inequality tests identity",
+    compare.op === BinaryOperator.StrictNe,
+  );
 }
 
 {
