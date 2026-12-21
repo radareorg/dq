@@ -1,5 +1,7 @@
 import {
   ArrayAccessExpr,
+  AssignmentNode,
+  BinaryExpr,
   BlockNode,
   CallExpr,
   ConstExpr,
@@ -17,6 +19,7 @@ import type { FunctionCFG, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { GoFunctionFact } from "./Go.ts";
 import { GoKind, type GoSignature, type GoType } from "./GoMetadata.ts";
 import { goIdentifier } from "./GoTypes.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TypeInfo } from "../ir/Operands.ts";
 
 export type GoBuiltin =
@@ -28,6 +31,8 @@ export type GoBuiltin =
   | "offer"
   | "tryReceive"
   | "lookup"
+  | "mapSet"
+  | "mapIncrement"
   | "delete"
   | "clear";
 
@@ -150,7 +155,8 @@ export function identifyGoBuiltin(
   if (
     !container || ![GoKind.Map, GoKind.Chan].includes(container.kind) ||
     container.size !== 8 ||
-    params.length > 2 || results.length > 3 || cfg.blocks.length > 4 ||
+    params.length > (container.kind === GoKind.Map ? 3 : 2) ||
+    results.length > 3 || cfg.blocks.length > 4 ||
     cfg.exceptionHandlers?.length
   ) return;
   const head = cfg.blocks.find((b) => b.addr === entry);
@@ -184,16 +190,51 @@ export function identifyGoBuiltin(
   if (container.kind === GoKind.Map) {
     const key = container.key;
     const variant = key && arg ? mapVariant(key) : undefined;
-    if (
-      !key || container.name !== `map[${key.name}]${element.name}` ||
-      !mapSetup(before, stack, container, variant)
-    ) return;
+    if (!key || container.name !== `map[${key.name}]${element.name}`) return;
+    const write = variant && name === "runtime.mapassign_" + variant;
+    const saved = params[2]?.type, stringKey = variant === "faststr";
+    const valueIndex = stringKey ? 3 : 2;
+    const offset = "0x" +
+      (stack.size + 8 * (valueIndex + (arm ? 1 : 2))).toString(16);
+    const slot = arm ? `[sp, ${offset}]` : `qword [rsp + ${offset}]`;
+    if (saved) {
+      // The incoming value must survive the runtime call in its ABI home.
+      const spill = stringKey ? 1 : 0;
+      const save = arm
+        ? `str x${valueIndex}, ${slot}`
+        : `mov ${slot}, ${stringKey ? "rdi" : "rcx"}`;
+      if (
+        !write || !sameType(saved, element) || before[spill]?.opcode !== save
+      ) return;
+      before.splice(spill, 1);
+    }
+    if (!mapSetup(before, stack, container, variant)) return;
     if (!arg) {
       return name === "runtime.mapclear" && !results.length && !tail.length
         ? "clear"
         : undefined;
     }
     if (!variant || !sameType(arg, key)) return;
+    if (write && !results.length && word(element)) {
+      // Follow the returned element pointer through the entire update.
+      if (!arm) {
+        if (saved) {
+          return exact(tail, `mov rdx, ${slot}`, "mov qword [rax], rdx")
+            ? "mapSet"
+            : undefined;
+        }
+        return exact(tail, "inc qword [rax]") ? "mapIncrement" : undefined;
+      }
+      const reg = /^ldr (x(?:[1-9]|1[0-7])), /.exec(tail[0])?.[1];
+      if (!reg) return;
+      const store = `str ${reg}, [x0]`;
+      if (saved) {
+        return exact(tail, `ldr ${reg}, ${slot}`, store) ? "mapSet" : undefined;
+      }
+      return exact(tail, `ldr ${reg}, [x0]`, `add ${reg}, ${reg}, 1`, store)
+        ? "mapIncrement"
+        : undefined;
+    }
     if (
       name === `runtime.mapdelete_${variant}` && !results.length && !tail.length
     ) return "delete";
@@ -321,6 +362,20 @@ export function applyGoBuiltin(
     new TypeInfo(t.name, t.size * 8)
   );
   if (sig.results.length) fn.signature.returnType = fn.signature.returnTypes[0];
+  if (op === "mapSet" || op === "mapIncrement") {
+    const element = sig.parameters[0].type.element!;
+    const type = new TypeInfo(element.name, element.size * 8);
+    const slot = new ArrayAccessExpr(range, args[0], args[1], type);
+    const value = op === "mapSet" ? args[2] : new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      slot,
+      new ConstExpr(range, 1),
+      type,
+    );
+    fn.body.statements = [new AssignmentNode(range, slot, value)];
+    return;
+  }
   const call = new CallExpr(range, op, args, fn.signature.returnType);
   if (op === "send") call.callKind = "go-send";
   if (op === "receive") call.callKind = "go-receive";

@@ -49,8 +49,9 @@ Varying optimization of the **input** remains a separate test.
       within blocks, across joins and after inlining. Preserve unrelated stores,
       calls and panic edges. Reject mismatched keys, descriptors and spill
       slots.
-- [ ] Follow the pointer returned by `mapassign` to its actual writes, including
-      read-modify-write, struct fields and pointer-bearing values. Recover
+- [x] Follow the returned `mapassign` pointer through a complete integer
+      assignment or increment wrapper on ARM64 and amd64.
+- [ ] Extend map writes to loops, struct fields and pointer-bearing values. Recover
       `make`, hints, `len`, lookup, delete, clear and iteration for generic and
       specialized helpers. Cover arrays, structs, interfaces and NaN keys.
 - [ ] Recover two- and three-index slicing, append with and without allocation,

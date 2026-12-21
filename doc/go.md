@@ -155,7 +155,10 @@ returns `0, false, true`. An empty open channel returns `0, false, false`.
 The second result reports whether a value was sent. The third reports
 whether the receive case ran.
 
-Supported map wrappers include one- and two-result lookups, delete and clear.
+Supported map wrappers include one- and two-result lookups, delete, clear,
+assignment and increment. For word-sized integer values, assignment must
+reload the original value from its ABI home slot and write to the pointer
+returned by mapassign. Increment must update that same location.
 The map descriptor, key registers and runtime helper must agree. The tests
 exercise 32-bit and 64-bit integer keys and string keys, including embedded
 NUL bytes. These rewrites require a complete match for the wrapper.
@@ -168,7 +171,7 @@ dictionary ABI parameters; source type parameter names and constraints are not
 invented. Aggregate recovery currently needs source type/signature evidence;
 stripped free functions do not acquire invented signatures. Floating-point
 register banks, aggregates spilled to the stack, ABI0 stack signatures,
-interface dispatch, map writes, multi-case select, goroutines, defer/recover, and
+interface dispatch, map writes inside larger functions, multi-case select, goroutines, defer/recover, and
 garbage-collector write barriers still need further semantic recovery. Their
 machine operations or runtime calls remain explicit. Runtime metadata and
 assembly alone do not establish arbitrary user-defined types. Unknown machine

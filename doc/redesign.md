@@ -4577,3 +4577,12 @@ C's existing distinction between radare2 and standard headers. Swift,
 Rust, Go, C#, Java, Kotlin and Vala use their native spellings. Go imports
 math on demand. Leave other literals numeric when the target has no
 appropriate fixed-width constant.
+
+### Go · Follow mapassign through integer writes
+
+Check the key, map descriptor, saved value slot and final store together.
+An increment must read and write the same returned element. The existing
+wrapper matcher accepts only complete operations. Loop bodies and values
+requiring write barriers remain open. Recompiled four recovered ARM64
+wrappers and checked repeated, empty and embedded-NUL keys, negative
+values and the nil-map panic. Checked amd64 with instruction fixtures.

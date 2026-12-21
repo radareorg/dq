@@ -193,6 +193,15 @@ export class GoCodeGenerator implements CodeGenerator {
       }
       case AstKind.Assignment: {
         const n = node as AssignmentNode;
+        if (
+          n.target instanceof ArrayAccessExpr &&
+          n.target.array instanceof VarRefExpr &&
+          n.target.index instanceof VarRefExpr &&
+          n.value instanceof BinaryExpr &&
+          n.value.left === n.target && n.value.op === "+" &&
+          n.value.right instanceof ConstExpr &&
+          n.value.right.value === 1
+        ) return pad + this.generateExpression(n.target) + "++";
         return `${pad}${this.generateExpression(n.target as ExprNode)} = ${
           this.coerce(n.value as ExprNode, this.type(n.target as ExprNode))
         }`;

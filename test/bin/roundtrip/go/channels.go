@@ -68,3 +68,9 @@ func DrainOne(ch <-chan int) bool {
 		return false
 	}
 }
+
+//go:noinline
+func Bump(m map[string]int, s string) { m[s]++ }
+
+//go:noinline
+func Set(m map[string]int, s string, n int) { m[s] = n }

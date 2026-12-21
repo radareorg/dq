@@ -1018,7 +1018,7 @@ if (languages.includes("go")) {
         name: "channels",
         file: `${fixtures}/channels.go`,
         targets:
-          "main.Send main.Receive main.Poll main.Finish main.Pending main.Room main.Offer main.Lookup main.Read main.Remove main.Wipe main.Named main.Erase main.Member main.TryRead main.DrainOne",
+          "main.Send main.Receive main.Poll main.Finish main.Pending main.Room main.Offer main.Lookup main.Read main.Remove main.Wipe main.Named main.Erase main.Member main.TryRead main.DrainOne main.Bump main.Set",
         driver: "channels-main.go",
       },
       {

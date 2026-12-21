@@ -154,3 +154,60 @@ if (
 console.log(
   "PASS Go channel direction, payload slots, map descriptors and runtime identity",
 );
+
+const update = ["ldr x4, [x0]", "add x4, x4, 1", "str x4, [x0]"];
+const save = [prepare[0], "str x3, [sp, 0x50]", ...prepare.slice(1)];
+const put = ["ldr x4, [sp, 0x50]", "str x4, [x0]"];
+const assign = (tail: string[], ops = save) =>
+  detect("runtime.mapassign_faststr", [named, key, int], [], ops, tail);
+if (
+  assign(put) !== "mapSet" || assign(["ldr x4, [sp, 0x48]", put[1]]) ||
+  assign([put[0], "str x4, [x1]"]) || assign(put, prepare) ||
+  assign([...put, "str x4, [x2]"]) ||
+  detect("runtime.mapassign_faststr", [named, key], [], prepare, update) !==
+    "mapIncrement" ||
+  detect("runtime.mapassign_faststr", [named, key], [], prepare, [
+    update[0],
+    "add x5, x4, 1",
+    update[2],
+  ]) ||
+  detect("runtime.mapassign_faststr", [named, key, bool], [], save, put)
+) throw Error("map update requires the same value slot and returned pointer");
+
+for (const set of [true, false]) {
+  const ops = [
+    "push rbp",
+    "mov rbp, rsp",
+    "sub rsp, 0x18",
+    ...set ? ["mov qword [rsp + 0x38], rcx"] : [],
+    "mov rcx, rbx",
+    "mov rbx, rax",
+    "lea rax, [rip + 0x1234]",
+    "call 0x2000",
+    ...set
+      ? ["mov rdx, qword [rsp + 0x38]", "mov qword [rax], rdx"]
+      : ["inc qword [rax]"],
+    "add rsp, 0x18",
+    "pop rbp",
+    "ret",
+  ].map((opcode, i) => ({
+    addr: 0x1000 + i,
+    opcode,
+    jump: opcode.startsWith("call") ? 0x2000 : undefined,
+    ptr: opcode.startsWith("lea") ? map.runtimeAddress : undefined,
+  }));
+  const op = identifyGoBuiltin(
+    { blocks: [{ addr: 0x1000, succs: [], ops }] },
+    0x1000,
+    {
+      name: "main.set",
+      parameters: (set ? [map, int, int] : [map, int]).map((type, i) => ({
+        name: "v" + i,
+        type,
+      })),
+      results: [],
+    },
+    (addr) => ({ addr, name: "runtime.mapassign_fast64" }),
+  );
+  if (op !== (set ? "mapSet" : "mapIncrement")) throw Error("amd64 map update");
+}

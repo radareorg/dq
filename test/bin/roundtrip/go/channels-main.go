@@ -1,6 +1,22 @@
 package main
 
+func nilWrite() {
+	defer func() {
+		if recover() == nil {
+			panic("missing nil map panic")
+		}
+	}()
+	Set(nil, "", 3)
+}
+
 func main() {
+	nilWrite()
+	counts := make(map[string]int)
+	for _, s := range []string{"", "a\x00b", "a\x00b", ""} {
+		Bump(counts, s)
+	}
+	Set(counts, "", -7)
+	println(counts[""], counts["a\x00b"], len(counts))
 	ch := make(chan int, 2)
 	Send(ch, -8)
 	println(Offer(ch, 0), Offer(ch, 3), Pending(ch), Room(ch), Receive(ch))
