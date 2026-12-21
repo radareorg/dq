@@ -3956,3 +3956,10 @@ the buffer live for unknown or aggregate results, plus explicit AST
 argument storage, floating slots, receiver and error inputs. Skip
 conditional and non-ABI calls. Focused ABI and filter checks pass.
 The local /bin/ls output is unchanged from fd743b3.
+
+### P0 · Validate the first predicate of a conditional compare
+
+A sign test (MI or PL) cannot be interpreted as signed ordering when
+subtraction overflows. Apply the same supported NZCV predicate set to
+the initial and conditional pairs. Reject mixed widths. Regressions
+cover sign-only tests, unsigned carry and floating operands.

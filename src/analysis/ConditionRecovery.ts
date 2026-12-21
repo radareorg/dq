@@ -617,23 +617,34 @@ export class ConditionRecovery {
           right instanceof IRRegister && this.sameRegister(name, right.name)
         )
       ) return;
-      const op = this.conditionOperator(code);
-      const test = op && negate ? invertComparisonOperator(op) : op;
-      if (!test) return;
+      // MI/PL inspect N alone. Signed ordering also needs V, so a
+      // subtraction that overflowed cannot use the generic sign aliases.
+      const nzcv = first
+        ? 0
+        : flags instanceof IRConstant
+        ? Number(flags.value)
+        : NaN;
+      const holds = this.nzcvSatisfies(nzcv, code);
+      if (
+        holds === undefined || !Number.isInteger(nzcv) || nzcv < 0 ||
+        nzcv > 15 ||
+        (left.size !== 32 && left.size !== 64) ||
+        (right instanceof IRRegister && right.size !== left.size)
+      ) return;
+      const op = this.conditionOperator(code)!;
+      const test = negate ? invertComparisonOperator(op)! : op;
       const pair = new BinaryExpr(
         range,
         test,
         this.mapOperandFn(left),
         this.mapOperandFn(right),
       );
-      if (left.size === 32 || left.size === 64) {
-        if (floating) pair.floatCompareBits = left.size;
-        else if (test !== BinaryOperator.Eq && test !== BinaryOperator.Ne) {
-          pair.integer = integerSemantics(
-            left.size,
-            /^(ge|gt|le|lt)$/.test(code),
-          );
-        }
+      if (floating) pair.floatCompareBits = left.size;
+      else if (test !== BinaryOperator.Eq && test !== BinaryOperator.Ne) {
+        pair.integer = integerSemantics(
+          left.size,
+          /^(ge|gt|le|lt)$/.test(code),
+        );
       }
       if (first) {
         let result = pair;
@@ -644,14 +655,7 @@ export class ConditionRecovery {
       }
       const guard = this.conditionCode(inst) ??
         this.trailingConditionCode(inst);
-      if (!guard || !(flags instanceof IRConstant)) return;
-      const nzcv = Number(flags.value);
-      if (
-        !Number.isInteger(nzcv) || nzcv < 0 || nzcv > 15 ||
-        floating && (guard !== "eq" || (nzcv & 4))
-      ) return;
-      const holds = this.nzcvSatisfies(nzcv, code);
-      if (holds === undefined) return;
+      if (!guard || floating && (guard !== "eq" || (nzcv & 4))) return;
       negate = holds !== negate;
       terms.push({
         pair,
@@ -685,14 +689,6 @@ export class ConditionRecovery {
       case "lo":
       case "cc":
         return !c;
-      case "mi":
-        return n;
-      case "pl":
-        return !n;
-      case "vs":
-        return v;
-      case "vc":
-        return !v;
       case "hi":
         return c && !z;
       case "ls":

@@ -93,6 +93,15 @@ function materialize(nzcv: number, cc1: string, cc2: string): string {
   return value instanceof ConditionalExpr ? value.condition.toString() : "";
 }
 
+assert(
+  "unsigned fallback uses carry and zero",
+  materialize(2, "hs", "hi") === "((x0 < x1) || (x0 > x2))",
+);
+assert(
+  "N alone cannot prove signed ordering",
+  !materialize(0, "mi", "lt").includes("x0") &&
+    !materialize(0, "eq", "pl").includes("x0"),
+);
 const and = materialize(0, "ge", "lt");
 assert(
   "cmp; ccmp #0, ge; cset lt is (x0 >= x1) && (x0 < x2)",
@@ -180,6 +189,10 @@ assert(
 assert(
   "out-of-range flags cannot become a comparison",
   !materialize(16, "ge", "lt").includes("x0"),
+);
+assert(
+  "a mixed-width floating pair cannot be replayed",
+  !equality(true, 2, "eq", (ops) => ops[1].operands[1] = reg("w1")),
 );
 const six = equality(false, 6, "eq");
 assert(
