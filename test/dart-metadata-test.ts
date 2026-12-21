@@ -22,6 +22,34 @@ const client = new Radare2Client(
           return '[{"name":"r2flutter"}]';
         case headerCommand:
           return JSON.stringify(header);
+        case "r2flutter -q -j -c":
+          return JSON.stringify(
+            ["Point", "Other"].map((owner, i) => ({
+              name: owner,
+              layout: { instance_size: 32 },
+              fields: [{ name: "y", offset: 24, flags: { static: false } }, {
+                name: "x",
+                offset: 32,
+                flags: { static: false },
+              }],
+              methods: [{
+                entry: 16,
+                owner,
+                name: "get:y",
+                kind: "ImplicitGetter",
+              }, {
+                entry: 24 + i,
+                owner,
+                name: "get:y",
+                kind: "ImplicitGetter",
+              }, {
+                entry: 32 + i,
+                owner,
+                name: "get:x",
+                kind: "ImplicitGetter",
+              }],
+            })),
+          );
         case signatureCommand:
           return JSON.stringify([
             { addr: address, signature: "int()" },
@@ -63,7 +91,7 @@ if (
 }
 
 GlobalConfig.set("lang", "C");
-header = { kind: 3, vm_data: 0, iso_data: 0x2000 };
+header = { cws: 8, kind: 3, vm_data: 0, iso_data: 0x2000 };
 commands.length = 0;
 client.beginInvocation();
 if (
@@ -83,3 +111,9 @@ console.log("PASS Dart metadata reads require a detected snapshot");
 if (client.resolveDartPoolRef(24) || client.resolveDartPoolRef(32)) {
   throw Error("Incomplete or mismatched Dart pool evidence");
 }
+
+if (
+  client.getDartMethod(16) || client.getDartMethod(24)?.field?.offset !== 24 ||
+  client.getDartMethod(32)?.field ||
+  commands.filter((c) => c === "r2flutter -q -j -c").length !== 1
+) throw Error("Dart getter ownership or layout was not verified");

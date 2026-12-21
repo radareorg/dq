@@ -45,6 +45,8 @@ class BinaryMetadataCache {
   >();
   json = new Map<string, any>();
   dartMetadataAvailable?: boolean;
+  dartWordBytes?: number;
+  dartMethods?: Map<number, import("./RadareInterface.ts").DartMethod | null>;
   registerRows?: RegisterRows | null;
   dartRegisterProfile?: RegisterRows;
   registerModel?: { profile: unknown; model: ArchModel };

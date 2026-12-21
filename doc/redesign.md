@@ -5262,3 +5262,11 @@ An implicit return argument and a copy in another ABI slot can both
 read the same result. Keep its producer as an assignment and reference
 the register twice. The Android Dart fixture exposed this independently
 of its incorrect C argument bank.
+
+### Dart · Bound r2flutter field facts to unique methods
+
+Cache the class table lazily per binary. Reject shared entries even
+when the function table reports a single name. Require a matching owner,
+a non-static, non-late field and an aligned in-bounds offset measured in
+the snapshot's compressed word size. The Android first fixture shares
+several getter bodies across unrelated classes.

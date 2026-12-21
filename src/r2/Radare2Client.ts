@@ -125,6 +125,7 @@ import {
   type AnalyzedBlockInfo,
   type AnalyzedFunctionInfo,
   type AnalyzedSignature,
+  type DartMethod,
   type DisassemblyLine,
   type EsilFunctionAccess,
   ExceptionHandlerInfo,
@@ -4803,6 +4804,7 @@ export class Radare2Client implements Radare2Interface {
           // The header probe supports stripped snapshots and reports a miss
           // in JSON. The function dump prints a diagnostic on stderr.
           const header = this.cmdJson("r2flutter -q -j -H");
+          binary.dartWordBytes = header?.cws;
           binary.dartMetadataAvailable = [header?.vm_data, header?.iso_data]
             .some((addr) => isAddress(addr) && addr > 0);
         }
@@ -4887,6 +4889,63 @@ export class Radare2Client implements Radare2Interface {
       }
     }
     return this.cache.dartFunctions.get(addr) ?? undefined;
+  }
+
+  /** Index only on demand. AOT can share one getter across unrelated classes. */
+  getDartMethod(addr: number): DartMethod | undefined {
+    if (!this.canReadDartMetadata()) return;
+    const cache = this.cache.binary;
+    if (!cache.dartMethods) {
+      const index = cache.dartMethods = new Map<number, DartMethod | null>();
+      const classes = this.cmdJson("r2flutter -q -j -c");
+      const bytes = cache.dartWordBytes;
+      if (Array.isArray(classes)) {
+        for (const cls of classes) {
+          if (!Array.isArray(cls?.methods)) continue;
+          for (const m of cls.methods) {
+            const entry = m?.entry;
+            if (!isAddress(entry) || !entry) continue;
+            if (
+              index.has(entry) || typeof m.owner !== "string" ||
+              m.owner !== cls.name || typeof m.name !== "string" ||
+              typeof m.kind !== "string"
+            ) {
+              index.set(entry, null);
+              continue;
+            }
+            const method: DartMethod = {
+              name: m.name,
+              owner: m.owner,
+              kind: m.kind,
+            };
+            index.set(entry, method);
+            if (
+              m.kind !== "ImplicitGetter" || !m.name.startsWith("get:") ||
+              (bytes !== 4 && bytes !== 8) || !Array.isArray(cls.fields)
+            ) continue;
+            const name = m.name.slice(4);
+            const matches = cls.fields.filter((f: { name?: string }) =>
+              f?.name === name
+            );
+            const field = matches[0];
+            const size = cls.layout?.instance_size;
+            const off = field?.offset;
+            if (
+              matches.length === 1 && field.flags?.static === false &&
+              !field.flags?.late &&
+              Number.isSafeInteger(size) && Number.isSafeInteger(off) &&
+              off >= bytes && off % bytes === 0 && off + bytes <= size &&
+              !cls.fields.some((f: typeof field) =>
+                f !== field && f?.flags?.static !== true && f?.offset === off
+              )
+            ) {
+              method.field = { name, offset: off, bytes };
+            }
+          }
+        }
+      }
+    }
+    return cache.dartMethods.get(addr) ?? undefined;
   }
 
   getDartFunctionSignature(addr: number): string | undefined {

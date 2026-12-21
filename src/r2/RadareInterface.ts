@@ -670,6 +670,7 @@ export interface Radare2Interface {
   getStrings(): LoaderString[];
   getStringByName?(sym: string): string | undefined;
   isDartSnapshot?(): boolean;
+  getDartMethod?(addr: number): DartMethod | undefined;
   getDartFunction?(
     addr: number,
   ): { name?: string; signature?: string } | undefined;
@@ -746,4 +747,12 @@ export interface Radare2Interface {
    */
   getEnumsJson(): any;
   getEnumsC(): string;
+}
+
+/** Unambiguous owner of one r2flutter entry, with a checked field layout. */
+export interface DartMethod {
+  owner: string;
+  name: string;
+  kind: string;
+  field?: { name: string; offset: number; bytes: number };
 }
