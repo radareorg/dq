@@ -135,7 +135,7 @@ export function overflowCondition(
     if (!dst) return;
     for (const input of [a, b]) {
       const name = operandName(input);
-      if (name && arch.overlappingRegisters(name).has(dst)) return;
+      if (name && arch.registerViews(name).has(dst)) return;
     }
   }
   const add = mnemonic === "adds" || mnemonic === "cmn";
@@ -913,7 +913,7 @@ export class ConditionRecovery {
     const name = operandName(reg);
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
-    const views = this.arch.overlappingRegisters(name);
+    const views = this.arch.registerViews(name);
     const local = localRegion(this.insts, branchIdx, this.blocks);
     for (let i = branchIdx - 1; i >= 0; i--) {
       const inst = this.insts[i];

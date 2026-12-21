@@ -224,13 +224,8 @@ export function inputsChanged(
   after?: number,
 ) {
   if (!reads.length && !memory) return false;
-  const views = new Set<string>();
-  for (const name of reads) {
-    for (const view of arch.overlappingRegisters(name)) {
-      views.add(view);
-    }
-  }
-  const overlaps = (name: string) => views.has(name);
+  const views = reads.map((name) => arch.registerViews(name));
+  const overlaps = (name: string) => views.some((view) => view.has(name));
   for (let i = from; i < until; i++) {
     const inst = insts[i];
     const producer = i === from && after !== undefined;
@@ -248,7 +243,7 @@ export function inputsChanged(
             k >= start && effect instanceof ConditionalEffectExpression
           ))
     ) return true;
-    if (views.size && someRegisterWrite(inst, overlaps, start)) return true;
+    if (views.length && someRegisterWrite(inst, overlaps, start)) return true;
   }
   return false;
 }
@@ -358,7 +353,7 @@ export function registerWriteBefore(
   includeCalls = false,
 ) {
   const local = localRegion(insts, before, options.blocks, options.fallthrough);
-  const overlap = arch.overlappingRegisters(name);
+  const overlap = arch.registerViews(name);
   for (let idx = before - 1; idx >= start; idx--) {
     const inst = insts[idx];
     if (!local(inst)) return null;

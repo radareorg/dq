@@ -874,7 +874,7 @@ export class InstructionMapper {
         if (!matches(target)) {
           if (
             target && arch
-              .overlappingRegisters(readRegister).has(target)
+              .registerViews(readRegister).has(target)
           ) return undefined;
           continue;
         }
@@ -934,7 +934,7 @@ export class InstructionMapper {
         const dst = effect.dst;
         const rname = dst.register.name;
         if (!matches(rname)) {
-          if (arch.overlappingRegisters(readRegister).has(rname)) return;
+          if (arch.registerViews(readRegister).has(rname)) return;
           continue;
         }
         if (
@@ -1053,7 +1053,7 @@ export class InstructionMapper {
     const arch = this.arch;
     const dstName = destination.name;
     const selfReads = variableReads(mapped).filter((read) =>
-      arch.overlappingRegisters(dstName).has(read.name)
+      arch.registerViews(dstName).has(read.name)
     );
     if (selfReads.length === 0) return mapped;
     // Resolve the actual read view (AL/AX), not the wider destination (RAX).
@@ -1085,7 +1085,7 @@ export class InstructionMapper {
       // destination. Substituting it would repeat the final update.
       inner === undefined ||
       variableReads(inner).some((read) =>
-        arch.overlappingRegisters(dstName).has(read.name)
+        arch.registerViews(dstName).has(read.name)
       ) || containsCall(inner) &&
         (selfReads.length > 1 || callIndex < 0 || intervening.length > 1 ||
           intervening.some((inst) => inst.opcode !== IROpcode.Cmp))
@@ -1279,7 +1279,7 @@ export class InstructionMapper {
   }
 
   private writesRegisterView(inst: IRInstruction, name: string): boolean {
-    const overlaps = this.arch.overlappingRegisters(
+    const overlaps = this.arch.registerViews(
       name,
     );
     return someRegisterWrite(inst, (written) => overlaps.has(written));

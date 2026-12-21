@@ -134,7 +134,7 @@ function relation(a: Storage, b: Storage, arch?: ArchModel): Relation {
     }
     if (a.temporary || b.temporary) return Relation.Disjoint;
     if (!arch) return Relation.Unknown;
-    return arch.overlappingRegisters(a.name).has(b.name)
+    return arch.registerViews(a.name).has(b.name)
       ? Relation.Partial
       : Relation.Disjoint;
   }

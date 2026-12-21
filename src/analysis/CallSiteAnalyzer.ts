@@ -998,7 +998,7 @@ export class CallSiteAnalyzer {
         ? slot.value.register.name
         : undefined;
       if (reg && snapshot) {
-        const aliases = arch.overlappingRegisters(reg);
+        const aliases = arch.registerViews(reg);
         const expr = insts.slice(slot.index + 1, callIdx).some((inst) =>
             someRegisterWrite(inst, (name) =>
               aliases.has(name))
@@ -1408,7 +1408,7 @@ export class CallSiteAnalyzer {
     const first = args[0];
     const bits = arch.stackSlotSize() * 8;
     if (arch.registerBitWidth(first) !== bits) return false;
-    const overlaps = arch.overlappingRegisters(first);
+    const overlaps = arch.registerViews(first);
     const pending = new Set(args.slice(1, arity));
     for (const inst of block.instructions) {
       if (inst.addr === call.addr) break;
@@ -2423,7 +2423,7 @@ export class CallSiteAnalyzer {
     start: number,
     end: number,
   ): boolean {
-    const views = registers.map((name) => this.arch.overlappingRegisters(name));
+    const views = registers.map((name) => this.arch.registerViews(name));
     const matches = (register?: IRRegister) =>
       !!register && views.some((view) => view.has(register.name));
     for (let index = start; index < end; index++) {

@@ -4347,3 +4347,10 @@ ambiguous roles, shadowed locals and collisions. Leave types intact.
 Check the required ABI prefix directly, including the case where
 the caller requests more registers than exist. Read snapshot aliases
 through ArchModel and report diagnostics when populating the cache.
+
+### P1 · Reuse register overlap sets
+
+Use read-only overlap sets in register, storage and call queries.
+Cache only known register groups on the architecture instance and
+invalidate them when the calling convention changes. Clients that
+need to mutate an overlap set still receive their own copy.

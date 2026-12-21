@@ -175,6 +175,7 @@ function armFeatures(profile: RegisterProfile, target?: string) {
 
 export class ArchModel {
   private roles: FunctionRoles;
+  private views?: Map<string, RegisterGroup>;
   private temporaryRegisters: ReadonlyMap<string, number> = new Map();
 
   constructor(
@@ -373,6 +374,7 @@ export class ArchModel {
     self?: string,
     rets?: readonly string[],
   ): void {
+    this.views = undefined;
     this.roles = this.resolveRoles({
       args: args.length ? args : this.getArgumentRegisters(),
       ret,
@@ -538,6 +540,15 @@ export class ArchModel {
     return overlaps;
   }
 
+  /** Share read-only views for profile and convention registers only. */
+  registerViews(name: string): RegisterGroup {
+    const cached = this.views?.get(name);
+    if (cached) return cached;
+    const views = this.overlappingRegisters(name);
+    if (this.group(name)) (this.views ??= new Map()).set(name, views);
+    return views;
+  }
+
   /** A use of any overlapping bits keeps a definition live. */
   isRead(
     name: string,
@@ -545,7 +556,7 @@ export class ArchModel {
   ): boolean {
     if (reads.has(name)) return true;
     if (!reads.size || !this.isRegister(name)) return false;
-    for (const view of this.overlappingRegisters(name)) {
+    for (const view of this.registerViews(name)) {
       if (reads.has(view)) return true;
     }
     return false;

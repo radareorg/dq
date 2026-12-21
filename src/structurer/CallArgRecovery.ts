@@ -423,7 +423,7 @@ export class CallArgRecovery {
     // A partial or guarded write leaves a composite value in the ABI slot.
     // Do not recover its source or look through it to a stale full write.
     const protect = (inst: IRInstruction, written: string, guarded = false) => {
-      const views = this.arch.overlappingRegisters(written);
+      const views = this.arch.registerViews(written);
       for (const slot of argRegNames) {
         if (
           views.has(slot) &&

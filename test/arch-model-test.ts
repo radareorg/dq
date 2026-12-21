@@ -102,6 +102,16 @@ assert(
       views.overlappingRegisters("second").has("pair"),
   );
 }
+const model = ArchModel.fromRegisterProfile({
+  reg_info: [{ name: "x8", size: 64, offset: 0, type_str: "gpr" }],
+  alias_info: [],
+});
+const initial = model.registerViews("x8");
+model.applyCallingConvention(["x8"]);
+assert(
+  "convention aliases refresh the read-only views",
+  !initial.has("w8") && model.registerViews("x8").has("w8"),
+);
 const returnedOverlaps = overlappingViews.overlappingRegisters("ah");
 returnedOverlaps.clear();
 returnedOverlaps.add("invented");
