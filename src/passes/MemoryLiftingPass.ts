@@ -73,8 +73,7 @@ export class MemoryLiftingPass implements OptimizationPass {
     };
     for (const inst of block.instructions) {
       if (
-        inst.isCall() && inst.callSummary?.effects?.memory === "none" &&
-        !inst.unlifted?.length
+        inst.preservesMemoryOnCall()
       ) {
         // Purity preserves memory, not caller-saved registers used by a slot.
         for (const [key, fact] of stored) {

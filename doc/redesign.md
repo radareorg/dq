@@ -5028,3 +5028,12 @@ Share first-access scanning between iterator recovery and Kotlin boolean
 folding. A local return or overwriting call cannot prove a value dead
 inside an enclosing protected region. Treat unresolved gotos conservatively.
 Java and Kotlin checks cover a finally reader on both exits.
+
+### Effects · Memory across calls
+
+Reaching definitions and memory lifting now use one proof of memory
+preservation. Unknown calls, system effects and kernel transitions retire
+nested loads and outgoing stack values. Verified leaves still require
+stable base and index registers. Explicit result words take precedence
+over a preservation list. This may lose private spills until escape
+analysis can prove them safe.

@@ -559,6 +559,10 @@ export class IRInstruction {
   isCall(): boolean {
     return this.opcode === IROpcode.Call;
   }
+  preservesMemoryOnCall(): boolean {
+    return this.isCall() && this.callSummary?.effects?.memory === "none" &&
+      !this.unlifted?.length && !instructionHasStateBarrier(this);
+  }
   /** A guarded call may not run. A source statement already accounts for its call. */
   canReplayCall(): boolean {
     return this.isCall() && !this.conditionalCall && !this.sourceStatement &&

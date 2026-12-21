@@ -1,3 +1,4 @@
+import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 // Reaching definitions preserve values from the program point where a copy
 // was made, even when the copied register is overwritten later.
 
@@ -1193,5 +1194,62 @@ for (const offset of [4, 8]) {
   assert(
     "a plain register copy cannot justify replaying a stale load",
     saved() === null,
+  );
+}
+
+for (const pure of [false, true]) {
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: ["x19", "x20", "x21", "sp"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+  });
+  const call = new IRInstruction(0x4010, 0x4014, IROpcode.Call);
+  call.callStorage = {
+    argumentRegisters: [],
+    preservedRegisters: ["x19", "x20", "x21", "sp"],
+    returnRegisters: ["x21"],
+  };
+  if (pure) {
+    call.callSummary = {
+      address: 1,
+      name: "leaf",
+      attributes: functionAttributes(),
+      variadic: false,
+      doesNotReturn: false,
+      effects: { memory: "none", returns: true, mayThrow: false },
+    };
+  }
+  const load = new MemoryExpression(
+    new IRMemoryRef(reg("x20").register, 0, undefined, 1, 64),
+  );
+  const slot = new MemoryExpression(
+    new IRMemoryRef(reg("sp").register, 0, undefined, 1, 64),
+  );
+  const state = snapshotAfter([
+    write(
+      0x4000,
+      "x19",
+      new BinaryOpExpression(BinaryOperator.Add, load, constant(1)),
+    ),
+    write(0x4004, "x21", constant(9)),
+    new IRInstruction(
+      0x4008,
+      0x400c,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(slot, constant(42)),
+    ),
+    call,
+  ], arch);
+  assert(
+    "memory proof controls nested loads and outgoing stack data " + pure,
+    !!state.regs.get("x19") === pure && !!state.mem.get("sp:0") === pure,
+  );
+  assert(
+    "explicit return overrides preservation",
+    state.regs.get("x21") === null,
   );
 }

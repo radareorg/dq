@@ -103,6 +103,18 @@ function invalidateIf<K>(
   }
 }
 
+// A saved register keeps its bits, but rereading the underlying memory
+// after an unknown writer would observe a different point in time.
+function invalidateMemory(regs: Definitions, mem: Memory) {
+  invalidateIf(
+    regs,
+    (expr) =>
+      !!expr &&
+      someIRExpression(expr, (node) => node instanceof MemoryExpression),
+  );
+  for (const slot of mem.keys()) mem.set(slot, null);
+}
+
 function sameMap<K>(
   left: Map<K, Definition>,
   right: Map<K, Definition>,
@@ -527,8 +539,7 @@ export class ReachingDefsPass {
       for (const reg of inst.syscallClobbers) {
         this.invalidateRegister(reg, regs);
       }
-      // Kernel calls can write through pointers, including pointers into the frame.
-      for (const slot of mem.keys()) mem.set(slot, null);
+      invalidateMemory(regs, mem);
       return;
     }
     this.applyCallClobbers(inst, regs, mem);
@@ -689,9 +700,8 @@ export class ReachingDefsPass {
    * call, including argument registers whose pre-call constants would
    * otherwise appear to survive into post-call uses (P0.4).
    *
-   * Tracked stack slots are kept: they are only invalidated by explicit
-   * aliasing stores today, and dropping all of them at every call would
-   * discard the spilled-argument reloads this analysis exists to resolve.
+   * A preserved pointer does not preserve its pointee. Outgoing argument
+   * slots and escaped locals need the same proof as other memory.
    *
    * Explicit effects carried by the call instruction itself (a modeled
    * result assignment, a link-register write) are applied by the normal
@@ -703,15 +713,25 @@ export class ReachingDefsPass {
     mem: Memory,
   ): void {
     if (inst.opcode !== IROpcode.Call) return;
-    if (this.callsPreserveRegisters) return;
-    for (const slot of mem.keys()) {
-      const base = slot.base.name;
-      if (
-        !this.arch.isStackBase(base) && !this.arch.isPreservedByCall(inst, base)
-      ) {
-        mem.delete(slot);
+    const pure = inst.preservesMemoryOnCall();
+    const preserved = (name: string) =>
+      this.callsPreserveRegisters || this.arch.isPreservedByCall(inst, name);
+    if (!pure) invalidateMemory(regs, mem);
+    else if (!this.callsPreserveRegisters) {
+      const staleLoad = (expr: Definition) =>
+        !!expr &&
+        someIRExpression(expr, (node) =>
+          node instanceof MemoryExpression &&
+          [node.memref.base, node.memref.index].some((r) =>
+            r && !preserved(r.name)
+          ));
+      invalidateIf(regs, staleLoad);
+      invalidateIf(mem, staleLoad);
+      for (const slot of mem.keys()) {
+        if (!preserved(slot.base.name)) mem.delete(slot);
       }
     }
+    if (this.callsPreserveRegisters) return;
     if (inst.sourceResultNames?.length) {
       const writes = new Set(inst.sourceResultNames);
       const stale = (expr: Definition) =>
@@ -730,19 +750,7 @@ export class ReachingDefsPass {
       ? new Set([...regs.keys(), ...this.arch.getRegisterSizes().keys()])
       : regs.keys();
     for (const name of names) {
-      // A saved register keeps the loaded value, not a way to reload it
-      // through a scratch register clobbered by the call.
-      const key = this.rk(name);
-      const value = regs.get(key);
-      if (
-        !this.arch.isPreservedByCall(inst, name) ||
-        (value instanceof MemoryExpression &&
-          [value.memref.base, value.memref.index].some((r) =>
-            r && !this.arch.isPreservedByCall(inst, r.name)
-          ))
-      ) {
-        regs.set(key, null);
-      }
+      if (!preserved(name)) regs.set(this.rk(name), null);
     }
     // Registers never written so far are absent from the map; after a call
     // the caller-saved ones no longer hold their entry value either.
@@ -785,7 +793,7 @@ export class ReachingDefsPass {
       return;
     }
     for (const name of effect.clobbers) this.invalidateRegister(name, regs);
-    for (const slot of mem.keys()) mem.set(slot, null);
+    invalidateMemory(regs, mem);
   }
 
   private invalidateState(

@@ -610,8 +610,11 @@ export class ArchModel {
 
   isPreservedByCall(inst: IRInstruction, name: string): boolean {
     const preserved = inst.preservedRegisters;
-    if (preserved) return preserved.some((reg) => this.sameRegister(reg, name));
-    if (!this.isPreservedAcrossCalls(name)) return false;
+    if (
+      !(preserved
+        ? preserved.some((reg) => this.sameRegister(reg, name))
+        : this.isPreservedAcrossCalls(name))
+    ) return false;
     const storage = inst.callStorage;
     return !storage || !this.sameRegister(storage.returnRegister, name) &&
         !this.sameRegister(storage.errorRegister, name) &&
