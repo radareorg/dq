@@ -743,3 +743,70 @@ await check(
   2,
   "unsupported prologue",
 );
+const wrapperBytes =
+  "hex://7f2303d5fd7bbfa9fd0300910500009420008052fd7bc1a8ff2303d5c0035fd6000000f9c0035fd6";
+const wrapper = { target: "0x20", args: ["w0"], w0: 1 };
+await check("wrapper infer", wrapperBytes, "--infer aarch64", 0, '"w0":1');
+await check(
+  "wrapper normal return",
+  wrapperBytes,
+  { bits: 32, wrapper },
+  0,
+  "PROVED wrapper BL",
+);
+await check(
+  "wrapper combined return",
+  wrapperBytes.replace("ff2303d5c0035fd6", "ff0f5fd61f2003d5"),
+  { bits: 32, wrapper },
+  0,
+  "PROVED wrapper BL",
+);
+await check(
+  "wrapper wrong target",
+  wrapperBytes,
+  { bits: 32, wrapper: { ...wrapper, target: "0x28" } },
+  1,
+  "REFUTED",
+);
+await check(
+  "wrapper wrong arg",
+  wrapperBytes,
+  { bits: 32, wrapper: { ...wrapper, args: ["w1"] } },
+  1,
+  "REFUTED",
+);
+await check(
+  "wrapper wrong constant",
+  wrapperBytes,
+  { bits: 32, wrapper: { ...wrapper, w0: 0 } },
+  1,
+  "REFUTED",
+);
+await check(
+  "wrapper arbitrary callee output",
+  wrapperBytes.replace("20008052", "e003002a"),
+  { bits: 32, wrapper },
+  1,
+  "post-call registers",
+);
+await check(
+  "wrapper damaged frame",
+  wrapperBytes.replace("fd7bc1a8", "fd7bc2a8"),
+  { bits: 32, wrapper },
+  2,
+  "unsupported wrapper",
+);
+await check(
+  "wrapper wrong auth key",
+  wrapperBytes.replace("ff2303d5", "bf2303d5"),
+  { bits: 32, wrapper },
+  2,
+  "unsupported wrapper",
+);
+await check(
+  "wrapper mixed claims",
+  wrapperBytes,
+  { bits: 32, wrapper, returns: "1" },
+  2,
+  "standalone",
+);

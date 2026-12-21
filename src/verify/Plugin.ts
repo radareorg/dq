@@ -1,3 +1,4 @@
+import { wrapperAST } from "./Wrapper.ts";
 import { callSetupAST } from "./CallSetup.ts";
 import { flowContract } from "./FlowEquivalence.ts";
 import { earlyReturns } from "./EarlyReturns.ts";
@@ -58,7 +59,8 @@ function decompiledContract(
         ? returnContract(ast)
         : statementContract(ast);
     } catch (error) {
-      const partial = flowContract(ast) ?? earlyReturns(code, entry, ast) ??
+      const partial = wrapperAST(ast, code, entry) ?? flowContract(ast) ??
+        earlyReturns(code, entry, ast) ??
         prologue(code, entry, ast) ?? callSetupAST(ast, code, entry, r2);
       if (partial) return partial;
       throw error;

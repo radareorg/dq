@@ -1,3 +1,4 @@
+import { checkWrapper, type Wrapper } from "./Wrapper.ts";
 import { type CallSetup, checkCallSetup } from "./CallSetup.ts";
 import { checkReadFlow, type ReadFlow } from "./ReadFlow.ts";
 import { checkEarly, type EarlyReturns } from "./EarlyReturns.ts";
@@ -11,6 +12,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  wrapper?: Wrapper;
   callSetup?: CallSetup;
   flow?: ReadFlow;
   early?: EarlyReturns;
@@ -79,6 +81,7 @@ export function queries(
         "loops",
         "calls",
         "tail",
+        "wrapper",
         "callSetup",
         "flow",
         "early",
@@ -98,6 +101,13 @@ export function queries(
     initial: string[],
     current = initial,
   ) => parseExpression(target, text, bits, initial, current);
+  if (c.wrapper !== undefined) {
+    if (
+      target.arch !== "aarch64" || bits !== 32 ||
+      Object.keys(c).some((k) => !["arch", "bits", "wrapper"].includes(k))
+    ) throw Error("expected a standalone 32-bit wrapper contract");
+    return checkWrapper(code, entry, c.wrapper, target.registers);
+  }
   if (c.callSetup !== undefined) {
     if (
       target.arch !== "aarch64" || bits !== 64 ||

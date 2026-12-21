@@ -38,6 +38,8 @@ export function report(
     "\n" +
     (query.regionStart
       ? "Registers at " + query.regionStart
+      : query.variables.includes("post0")
+      ? "Entry and post-call registers (postN = XN after BL)"
       : "Entry registers") +
     " (omitted registers are zero)\n" +
     JSON.stringify(Object.fromEntries(entries));

@@ -1,3 +1,4 @@
+import { inferWrapper } from "./Wrapper.ts";
 import { inferCallSetup } from "./CallSetup.ts";
 import { inferFlow } from "./InferFlow.ts";
 import { earlyReturns } from "./EarlyReturns.ts";
@@ -49,7 +50,8 @@ export function infer(
     const partial = arch === "aarch64" &&
       (branchReturn(code, entry, renderInteger) ?? inferFlow(code, entry) ??
         earlyReturns(code, entry) ??
-        prologue(code, entry) ?? inferCallSetup(code, entry));
+        inferWrapper(code, entry) ?? prologue(code, entry) ??
+        inferCallSetup(code, entry));
     if (partial) return partial;
     throw error;
   }

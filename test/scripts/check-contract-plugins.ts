@@ -83,6 +83,25 @@ for (
   if (!wrongStatus.includes("REFUTED decompiled AST call setup only")) {
     throw Error(wrongStatus);
   }
+  const wrapper = (cmd: string) =>
+    run(
+      cmd,
+      "7f2303d5fd7bbfa9fd0300910500009420008052fd7bc1a8ff2303d5c0035fd6000000f9c0035fd6",
+      "arm",
+      "af sym.imp.putchar @ 32;af",
+    );
+  const wrapped = wrapper("pdqvd");
+  if (
+    !wrapped.includes(
+      "PROVED decompiled 32-bit AST wrapper BL 0x20 (w0), w0 = 1",
+    )
+  ) throw Error(wrapped);
+  const changedResult = wrapper("ahe 2,w0,=,w0,x0,= @ 16;pdqvd");
+  if (
+    !changedResult.includes(
+      "REFUTED decompiled 32-bit AST wrapper BL 0x20 (w0), w0 = 2",
+    )
+  ) throw Error(changedResult);
   const compareBytes =
     "283040f90a1940f9093040f92b1940f95f010beb6d00005420008052c0035fd66a00005400008012c0035fd6081d40f9291d40f91f0109eb0cffff544bffff546800009008b10091080140b91f0100710800819a2900809a00a1019121a10191020000141f2003d50000018bc0035fd6";
   const compare = run(
