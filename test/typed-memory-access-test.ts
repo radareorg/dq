@@ -287,3 +287,44 @@ check(
   "preserve actual pointers in C++",
   render(cpp, "uint64_t *", consume(address)).includes("consume(x8)"),
 );
+
+for (const barrier of ["index", "call", "branch", "none"]) {
+  const index = new VarRefExpr(r, "i");
+  const stride = new VarRefExpr(r, "stride");
+  const update = new AssignmentNode(r, index, new ConstExpr(r, 7));
+  const ret = new ReturnNode(
+    r,
+    new MemExpr(
+      r,
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "items", typeInfoFromCType("int *")),
+        stride,
+      ),
+      TypeInfo.integer(32),
+    ),
+  );
+  rewriteTypedMemoryAccess(
+    new BlockNode(r, [
+      new AssignmentNode(
+        r,
+        stride,
+        new BinaryExpr(r, BinaryOperator.Mul, index, new ConstExpr(r, 4)),
+      ),
+      ...(barrier === "index"
+        ? [update]
+        : barrier === "call"
+        ? [new AssignmentNode(r, index, new CallExpr(r, "next", []))]
+        : barrier === "branch"
+        ? [new IfNode(r, index, new BlockNode(r, [update]))]
+        : []),
+      ret,
+    ]),
+    layouts,
+  );
+  check(
+    "scaled index stays valid only until a clobber " + barrier,
+    (ret.expr instanceof ArrayAccessExpr) === (barrier === "none"),
+  );
+}

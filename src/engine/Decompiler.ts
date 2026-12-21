@@ -293,6 +293,7 @@ function transformFunction(
     r2Client.getStructLayouts?.() ??
       structLayoutsFrom(r2Client.getStructsJson?.()),
     r2Client.getBaseTypeSizes?.(),
+    arch,
   );
   if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
   if (lang === "rust") {

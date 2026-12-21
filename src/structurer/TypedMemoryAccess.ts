@@ -4,31 +4,33 @@
 // becomes `a[2]` for an `int *a`, and `*(pts + (i << 3))` becomes `pts[i].x`
 // for a `Point *pts`. Runs AFTER type propagation, so the base expression
 // carries its semantic pointer type (the IR-level base is only register-width
-// at structuring time). Index registers are resolved by a backward scan over
-// the enclosing statement list, since the scaled index is often a separate
-// temp (`x9 = i << 3; *(x9 + pts)`).
+// at structuring time). Track copies and scaled indices in statement order.
 
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { scalarBytes, typeShape } from "../types/CTypeParser.ts";
 import { type StructLayouts, structSize } from "../types/StructLayout.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
+  AstKind,
   type AstNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   CastExpr,
   ConstExpr,
   type ExprNode,
   MemberAccessExpr,
   MemExpr,
   UnaryExpr,
-  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   forEachStatementList,
   rewriteExpressions,
+  someAst,
+  variableWrite,
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 
@@ -183,116 +185,83 @@ function addTerms(expr: ExprNode, out: ExprNode[]): void {
   }
 }
 
-/** The defining right-hand side of `name` in a statement, if it assigns it. */
-function assignedValue(stmt: AstNode, name: string): ExprNode | undefined {
-  if (stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr) {
-    return stmt.target.name === name ? stmt.value : undefined;
-  }
-  if (stmt instanceof VariableDeclNode) {
-    return stmt.name === name ? stmt.initializer : undefined;
-  }
-  return undefined;
-}
-
-/**
- * Scale factor and index expression of a (possibly temp-held) index term.
- * `i << 3` -> {scale: 8, index: i}; `i * 4` -> {scale: 4, index: i}; a bare
- * index register is chased back through the statement list to its shift/mul.
- */
-function resolveScaleIndex(
-  expr: ExprNode,
-  list: readonly AstNode[],
-  stmtIdx: number,
-  depth = 0,
-): { scale: number; index: ExprNode } | undefined {
-  if (depth > 6 || !expr) return undefined;
-  const node = unwrapCast(expr);
-  if (
-    node instanceof BinaryExpr && node.right instanceof ConstExpr &&
-    typeof node.right.value === "number"
-  ) {
-    const k = node.right.value;
-    if (node.op === BinaryOperator.Shl) {
-      return { scale: 2 ** k, index: resolveName(node.left, list, stmtIdx) };
-    }
-    if (node.op === BinaryOperator.Mul) {
-      return { scale: k, index: resolveName(node.left, list, stmtIdx) };
-    }
-  }
-  if (node instanceof VarRefExpr) {
-    for (let j = stmtIdx - 1; j >= 0; j--) {
-      const val = assignedValue(list[j], node.name);
-      if (val !== undefined) return resolveScaleIndex(val, list, j, depth + 1);
-    }
-  }
-  return undefined;
-}
-
-/**
- * Simplify an index expression to a nameable local: unwrap casts and follow
- * bare copies (`x9 = i`) to the source, stopping at the first real computation.
- */
-function resolveName(
-  expr: ExprNode,
-  list: readonly AstNode[],
-  stmtIdx: number,
-  depth = 0,
-): ExprNode {
-  const node = unwrapCast(expr);
-  if (depth > 6 || !(node instanceof VarRefExpr)) return node;
-  for (let j = stmtIdx - 1; j >= 0; j--) {
-    const val = assignedValue(list[j], node.name);
-    if (val === undefined) continue;
-    const inner = unwrapCast(val);
-    // Follow a pure rename or a width conversion of a single variable; a real
-    // computation (add/shift/load) stops the chase.
-    if (inner instanceof VarRefExpr) {
-      return resolveName(inner, list, j, depth + 1);
-    }
-    return node;
-  }
-  return node;
-}
-
+type Definitions = Map<string, ExprNode>;
 const ARRAY_SCALES = new Set([1, 2, 4, 8, 16]);
 
-/** The stack variable a term ultimately takes the address of (`&a`). */
-function resolveAddressBase(
-  expr: ExprNode,
-  list: readonly AstNode[],
-  stmtIdx: number,
-  depth = 0,
-): VarRefExpr | undefined {
-  if (depth > 6 || !expr) return undefined;
+function resolve(expr: ExprNode, defs: Definitions): ExprNode {
   const node = unwrapCast(expr);
-  if (
-    node instanceof UnaryExpr &&
-    node.op === UnaryOperator.AddressOf &&
-    node.operand instanceof VarRefExpr
-  ) {
-    return node.operand;
-  }
-  if (node instanceof VarRefExpr) {
-    for (let j = stmtIdx - 1; j >= 0; j--) {
-      const val = assignedValue(list[j], node.name);
-      if (val !== undefined) {
-        return resolveAddressBase(val, list, j, depth + 1);
-      }
-    }
-  }
-  return undefined;
+  return node instanceof VarRefExpr ? defs.get(node.name) ?? node : node;
 }
 
-/**
- * Convert `*(...)` into field/array access. `list`/`stmtIdx` give the enclosing
- * statement context for resolving scaled index temps.
- */
+function resolveName(expr: ExprNode, defs: Definitions) {
+  const value = resolve(expr, defs);
+  return value instanceof VarRefExpr ? value : unwrapCast(expr);
+}
+
+function resolveScaleIndex(expr: ExprNode, defs: Definitions) {
+  const node = resolve(expr, defs);
+  if (
+    !(node instanceof BinaryExpr && node.right instanceof ConstExpr &&
+      typeof node.right.value === "number")
+  ) return;
+  const k = node.right.value;
+  const scale = node.op === BinaryOperator.Shl
+    ? 2 ** k
+    : node.op === BinaryOperator.Mul
+    ? k
+    : undefined;
+  if (scale) return { scale, index: resolveName(node.left, defs) };
+}
+
+/** Keep only replayable address components. A reassigned input makes
+ * the old computation unsafe to spell using the new input. */
+function record(stmt: AstNode, defs: Definitions, arch?: ArchModel) {
+  const write = variableWrite(stmt);
+  if (
+    someAst(
+      stmt,
+      (n) =>
+        n instanceof CallExpr ||
+        n instanceof AssignmentNode && !variableWrite(n) ||
+        n.kind === AstKind.Label ||
+        n.kind === AstKind.Goto || n.kind === AstKind.TupleAssignment ||
+        n !== stmt && !!variableWrite(n),
+    )
+  ) {
+    defs.clear();
+    return;
+  }
+  if (!write) return;
+  const views = arch?.isRegister(write.name)
+    ? arch.overlappingRegisters(write.name)
+    : undefined;
+  const changed = (name: string) => name === write.name || views?.has(name);
+  for (const [name, value] of defs) {
+    const source = value instanceof BinaryExpr ? value.left : value;
+    if (changed(name) || source instanceof VarRefExpr && changed(source.name)) {
+      defs.delete(name);
+    }
+  }
+  if (!write.value) return;
+  const value = resolve(write.value, defs);
+  if (
+    value instanceof UnaryExpr && value.op === UnaryOperator.AddressOf &&
+    value.operand instanceof VarRefExpr
+  ) defs.set(write.name, value);
+  else if (value instanceof VarRefExpr && !changed(value.name)) {
+    defs.set(write.name, value);
+  } else if (
+    value instanceof BinaryExpr && value.left instanceof VarRefExpr &&
+    value.right instanceof ConstExpr && !changed(value.left.name) &&
+    (value.op === BinaryOperator.Shl || value.op === BinaryOperator.Mul)
+  ) defs.set(write.name, value);
+}
+
 function convertDeref(
   mem: MemExpr,
   layouts: StructLayouts,
   sizes: ReadonlyMap<string, number> | undefined,
-  list: readonly AstNode[],
-  stmtIdx: number,
+  defs: Definitions,
 ): ExprNode | undefined {
   const terms: ExprNode[] = [];
   addTerms(mem.expr, terms);
@@ -329,9 +298,14 @@ function convertDeref(
     (!base || /\[\d+\]$/.test(pointee ?? ""))
   ) {
     for (let k = 0; k < 2; k++) {
-      const stackVar = resolveAddressBase(terms[k], list, stmtIdx);
-      if (!stackVar) continue;
-      const scaled = resolveScaleIndex(terms[1 - k], list, stmtIdx);
+      const address = resolve(terms[k], defs);
+      if (
+        !(address instanceof UnaryExpr &&
+          address.op === UnaryOperator.AddressOf &&
+          address.operand instanceof VarRefExpr)
+      ) continue;
+      const stackVar = address.operand;
+      const scaled = resolveScaleIndex(terms[1 - k], defs);
       if (
         !scaled || !ARRAY_SCALES.has(scaled.scale) ||
         accessBytes && accessBytes !== scaled.scale
@@ -371,11 +345,11 @@ function convertDeref(
     );
   }
   if (!record && offset) return undefined;
-  const scaled = resolveScaleIndex(rest[0], list, stmtIdx);
+  const scaled = resolveScaleIndex(rest[0], defs);
   if (!scaled || scaled.scale !== eltBytes) return undefined;
   const element = new ArrayAccessExpr(
     base.addrRange,
-    resolveName(base, list, stmtIdx),
+    resolveName(base, defs),
     scaled.index,
     type,
   );
@@ -391,16 +365,19 @@ export function rewriteTypedMemoryAccess(
   body: BlockNode,
   layouts: StructLayouts,
   sizes?: ReadonlyMap<string, number>,
+  arch?: ArchModel,
 ): void {
   forEachStatementList(body, (list) => {
+    const defs: Definitions = new Map();
     for (let i = 0; i < list.length; i++) {
       list[i] = rewriteExpressions(list[i], (expr) => {
         if (!(expr instanceof MemExpr)) return expr;
-        const converted = convertDeref(expr, layouts, sizes, list, i);
+        const converted = convertDeref(expr, layouts, sizes, defs);
         if (!converted) return expr;
         converted.integer = expr.integer;
         return converted;
       }, "statement");
+      if (i + 1 < list.length) record(list[i], defs, arch);
     }
   }, "post");
 }

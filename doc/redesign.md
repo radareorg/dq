@@ -3774,3 +3774,10 @@ After label placement, reuse the escaping-arm transformation only when
 the enclosing continuation is the exact target and the arm has no interior
 labels. /bin/ls drops from 60 gotos to 50. The inventory of printed calls
 is unchanged. This check compares syntax, not dynamic behavior.
+
+### P2 · Share index and address definitions
+
+Replace three recursive backward searches with one table scoped to a
+statement list. Only retain copies, address expressions and simple scaled
+indices. Invalidate on overlapping writes, calls, control transfers and
+memory stores. A reassigned index can no longer change an earlier stride.
