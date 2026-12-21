@@ -76,6 +76,11 @@ unit: script-build
 integration: check-r2 script-build
 	@$(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts $(FILTER)
 
+.PHONY: java-runtime
+java-runtime: check-r2
+	@R2="$(R2)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env harness/run.ts java-try-finally
+	@$(DENO) run --allow-read --allow-write --allow-run scripts/check-jvm.ts
+
 .PHONY: swift-objc-runtime swift-metadata-runtime swift-errors-runtime
 swift-errors-runtime: check-r2
 	@R2="$(R2)" SWIFTC="$(SWIFTC)" PLUGIN="$(abspath $(PLUGIN))" $(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-swift-errors.ts

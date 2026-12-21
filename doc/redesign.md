@@ -4713,3 +4713,9 @@ Give each handler a scoped exception binding. Redirect reads through
 the first definition of its register, including the right side of that
 write. Later reads use the new value. The Java and Kotlin safeDiv
 fixtures now log the exception and return a distinct integer result.
+
+### Java · Execute recovered handlers
+
+The opt-in java-runtime target consumes fresh integration output and
+checks the return value, caught type, logging count and exactly one
+cleanup call per invocation. Both division paths passed on the JDK.

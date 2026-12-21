@@ -285,3 +285,9 @@ metadata (`brew install vala`) and runs in macOS CI after the ordinary suite.
 collapsed) against `bin/<dir>/golden/<name>.<platform>.c`. Only enable it for
 programs whose output should be stable; contract checks are the primary gate.
 Regenerate with `make update` and review the diff in git.
+
+### DEX execution checks
+
+Run `make -C test java-runtime` from the repository root with a built
+plugin and JDK. It compiles the recovered method with a minimal Log stub
+and checks both division paths, including the number of cleanup calls.
