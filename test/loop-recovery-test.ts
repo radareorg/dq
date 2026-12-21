@@ -1857,3 +1857,51 @@ for (const mode of ["chain", "fallthrough", "guard", "cycle", "mismatch"]) {
         arms.map((c) => c.label).join() === "4,3,1,2,default",
   );
 }
+
+for (const shared of [false, true]) {
+  const r: [number, number] = [4, 8];
+  const guard = (name: string) =>
+    new IfNode(
+      r,
+      new CallExpr(r, name, []),
+      new BlockNode(r, [new GotoNode(r, 20)]),
+    );
+  const arm = new BlockNode(r, [guard("first"), new GotoNode(r, 12)]);
+  const dispatch = new SwitchNode(r, new VarRefExpr(r, "choice"), [
+    new SwitchCase(r, "default", arm),
+  ]);
+  if (shared) {
+    dispatch.cases.unshift(
+      new SwitchCase(r, 1, new BlockNode(r, [new GotoNode(r, 12)])),
+    );
+  }
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    new ConstExpr(r, 1),
+    undefined,
+    new BlockNode(r, [dispatch]),
+  );
+  const list = [
+    new LabelNode(r, "label_4"),
+    loop,
+    new LabelNode([12, 12], "label_c"),
+    guard("second"),
+    new GotoNode(r, 4),
+    new LabelNode([20, 20], "label_14"),
+    new ExprStmtNode(r, new CallExpr(r, "work", [])),
+    new GotoNode(r, 4),
+  ];
+  new LoopSynthesizer().recoverDispatchTails(list);
+  const first = arm.statements[0] as IfNode;
+  assert(
+    "only join guards when the second has no other entry " + shared,
+    shared
+      ? first.condition.toString() === "first()" &&
+        arm.statements[1] instanceof GotoNode
+      : first.condition.toString() === "(first() || second())" &&
+        first.thenBlock.statements[0] instanceof ExprStmtNode &&
+        first.thenBlock.statements[1] instanceof ContinueNode,
+  );
+}

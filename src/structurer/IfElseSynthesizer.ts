@@ -79,6 +79,45 @@ function entryCheck(root: AstNode[]) {
   };
 }
 
+function exitJump(stmt: AstNode) {
+  if (!(stmt instanceof IfNode) || stmt.elseBlock || stmt.swiftPattern) {
+    return;
+  }
+  const tail = stmt.thenBlock.statements.at(-1);
+  if (tail instanceof GotoNode) return tail;
+}
+
+function singleGotoBranch(stmt: AstNode): GotoNode | undefined {
+  return stmt instanceof IfNode && stmt.thenBlock.statements.length === 1
+    ? exitJump(stmt)
+    : undefined;
+}
+
+/** The caller proves that no edge can bypass the first test. Keep its
+ * jump node so outstanding references to the surviving edge stay valid. */
+export function mergeExitGuards(
+  first: AstNode | undefined,
+  second: AstNode | undefined,
+): boolean {
+  if (!(first instanceof IfNode && second instanceof IfNode)) return false;
+  const left = singleGotoBranch(first), right = singleGotoBranch(second);
+  if (
+    !left || !right || left.target !== right.target ||
+    left.label !== right.label
+  ) return false;
+  first.addrRange = [
+    first.addrRange[0],
+    Math.max(first.addrRange[1], second.addrRange[1]),
+  ];
+  first.condition = new BinaryExpr(
+    first.addrRange,
+    BinaryOperator.LogOr,
+    first.condition,
+    second.condition,
+  );
+  return true;
+}
+
 /** Synthesizes if/else structures from CFG diamonds with condition facts. */
 export class IfElseSynthesizer {
   private log = new Logger("IfElseSynthesizer");
@@ -267,7 +306,7 @@ export class IfElseSynthesizer {
       if (!test || guard.kind !== AstKind.If || test.kind !== AstKind.If) {
         continue;
       }
-      const jump = this.singleGotoBranch(guard);
+      const jump = singleGotoBranch(guard);
       if (!jump) continue;
       const arms = test as IfNode;
       // An edge into the second test bypasses the first condition. Include
@@ -278,19 +317,8 @@ export class IfElseSynthesizer {
         targets.some((t) => t > range[0] && t <= test.addrRange[0])
       ) continue;
       const a = (guard as IfNode).condition;
-      const second = this.singleGotoBranch(test);
-      if (
-        second && second.target === jump.target && second.label === jump.label
-      ) {
-        stmts.splice(
-          i,
-          2,
-          new IfNode(
-            range,
-            new BinaryExpr(range, BinaryOperator.LogOr, a, arms.condition),
-            (guard as IfNode).thenBlock,
-          ),
-        );
+      if (mergeExitGuards(guard, test)) {
+        stmts.splice(i + 1, 1);
         changed = true;
         i--;
         continue;
@@ -861,7 +889,7 @@ export class IfElseSynthesizer {
 
     for (let i = 0; i < stmts.length; i++) {
       const stmt = stmts[i];
-      const jump = this.exitJump(stmt);
+      const jump = exitJump(stmt);
       if (!jump) continue;
       const target = jump.target;
       const single = stmt instanceof IfNode &&
@@ -937,7 +965,7 @@ export class IfElseSynthesizer {
         !containsObservableEffect(select, () => false, true) &&
         [stmt.thenBlock, stmt.elseBlock].every((arm) =>
           arm.statements.some((s) =>
-            this.singleGotoBranch(s)?.label === exit.name
+            singleGotoBranch(s)?.label === exit.name
           ) &&
           this.closedArm(arm.statements, true)
         )
@@ -981,21 +1009,13 @@ export class IfElseSynthesizer {
   ): boolean {
     let changed = false;
     for (let index = stmts.length - 1; index >= 0; index--) {
-      const jump = this.exitJump(stmts[index]);
+      const jump = exitJump(stmts[index]);
       if (
         jump?.target === continuation &&
         this.foldExit(stmts, index, stmts.length, jump, true, entered)
       ) changed = true;
     }
     return changed;
-  }
-
-  private exitJump(stmt: AstNode) {
-    if (!(stmt instanceof IfNode) || stmt.elseBlock || stmt.swiftPattern) {
-      return;
-    }
-    const tail = stmt.thenBlock.statements.at(-1);
-    if (tail instanceof GotoNode) return tail;
   }
 
   /** A bare jump guards the skipped statements. When the taken arm
@@ -1143,7 +1163,7 @@ export class IfElseSynthesizer {
           (s) =>
             s !== ifNode &&
             s.addrRange?.[0] === branchInst.addr &&
-            (this.singleGotoBranch(s) !== undefined ||
+            (singleGotoBranch(s) !== undefined ||
               s.kind === AstKind.Goto),
         );
         if (branchIdx >= 0) stmts.splice(branchIdx, 1);
@@ -1156,12 +1176,6 @@ export class IfElseSynthesizer {
 
   private hasConditionalJump(bb: IRBasicBlock): boolean {
     return bb.instructions.some((inst) => inst.opcode === IROpcode.CJmp);
-  }
-
-  private singleGotoBranch(stmt: AstNode): GotoNode | undefined {
-    return stmt instanceof IfNode && stmt.thenBlock.statements.length === 1
-      ? this.exitJump(stmt)
-      : undefined;
   }
 
   private findNearestCommonJoin(

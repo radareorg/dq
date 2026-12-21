@@ -41,6 +41,7 @@ import {
   statementTerminates,
   walkAst,
 } from "../ast/AstTraversal.ts";
+import { mergeExitGuards } from "./IfElseSynthesizer.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
@@ -1202,6 +1203,9 @@ export class LoopSynthesizer {
         )
       ) continue;
       const moved = tail.splice(start, end - start + 1).slice(1);
+      // Only the removed jump could enter the moved guard. The first
+      // guard's jump is still pending and may now own the shared exit.
+      if (mergeExitGuards(list[idx - 1], moved[0])) moved.shift();
       list.splice(idx, 1, ...moved);
       // The moved body may itself jump to another detached case.
       for (const site of gotoSites(moved)) {

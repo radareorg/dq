@@ -4421,3 +4421,12 @@ Focused regressions cover parent-list entries and sibling landings.
 The isolated /bin/ls comparison fell from 611 to 607 lines and
 34 to 32 gotos. Numbered register references stayed at 328 and
 call spelling counts were unchanged.
+
+### Recheck guards exposed by dispatch recovery
+
+A detached case can place a second test immediately after a guard
+with the same exit. Combine them in evaluation order after proving
+that only the removed edge entered the second test. Keep the first
+jump so the pending tail lookup sees the new single predecessor.
+On /bin/ls the null check still short-circuits the strcmp calls.
+The shared store stays single and two gotos disappear.
