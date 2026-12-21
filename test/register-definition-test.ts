@@ -1,3 +1,4 @@
+import { flagInput } from "../src/analysis/ConditionRecovery.ts";
 import {
   registerDefinitionBefore,
   registerWriteBefore,
@@ -39,6 +40,15 @@ const scan = (options?: Parameters<typeof registerDefinitionBefore>[4]) =>
 if (scan() !== null) {
   throw Error("partial writes must block the earlier constant");
 }
+if (
+  flagInput(
+    [first, second, use],
+    2,
+    new IRRegister("wide", 64),
+    undefined,
+    arch,
+  )
+) throw Error("shifted byte invalidates the wide flag input");
 second.expr = write("top", 7);
 if (scan()?.idx !== 0 || scan({ stopAtStackWrite: true }) !== null) {
   throw Error("a changed stack pointer invalidates address copies");

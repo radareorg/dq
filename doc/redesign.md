@@ -4278,3 +4278,11 @@ that incorrectly read x8. Check the original inputs at every intervening
 call, and keep loads at their original site even when the address register
 survives. Snapshot and return recovery share the interval check. A
 preserved scalar input remains eligible for forwarding.
+
+### P0 · Stop flag recovery at partial register writes
+
+A shifted byte write reproduced an incorrect wide constant in a flag
+input. Use the architecture profile and shared write lookup for both
+branches and selects. Treat overlapping views as kills, and require a
+complete definition before using a materialized Boolean. The shifted
+byte regression and condition suites passed.

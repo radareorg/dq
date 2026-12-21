@@ -283,7 +283,7 @@ for (
     return new ConditionRecovery(
       [add, jump],
       mapOperand,
-      (a, b) => arch.sameRegister(a, b),
+      arch,
     )
       .conditionFromConsumer(jump, add);
   };

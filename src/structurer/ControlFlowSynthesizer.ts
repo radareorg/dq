@@ -29,7 +29,7 @@ export function recoverSelect(
     new ConditionRecovery(
       insts,
       mapOperandFn,
-      (a, b) => arch.sameRegister(a, b),
+      arch,
     )
       .conditionForConsumer(idx);
   if (!condition) return;

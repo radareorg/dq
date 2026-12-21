@@ -1,4 +1,9 @@
-import { localProducers, writesMemory } from "./RegisterInputs.ts";
+import {
+  inputsChanged,
+  localProducers,
+  registerWriteBefore,
+  writesMemory,
+} from "./RegisterInputs.ts";
 import {
   BinaryExpr,
   CastExpr,
@@ -104,8 +109,6 @@ export function floatComparison(
 }
 
 const fallbackArch = ArchModel.fromRegisterProfile();
-const sameRegisterWithoutProfile = (a: string, b: string) =>
-  fallbackArch.sameRegister(a, b);
 
 /**
  * `vs`/`vc` after a flag-setting add or subtract: the signed overflow of
@@ -118,7 +121,7 @@ export function overflowCondition(
   code: string,
   producer: IRInstruction,
   operand: (op: IROperand) => ExprNode,
-  sameRegister = sameRegisterWithoutProfile,
+  arch = fallbackArch,
 ): BinaryExpr | undefined {
   if (code !== "vs" && code !== "vc") return undefined;
   const mnemonic = normalizeMnemonic(producer.mnemonic ?? "");
@@ -132,7 +135,7 @@ export function overflowCondition(
     if (!dst) return;
     for (const input of [a, b]) {
       const name = operandName(input);
-      if (name && sameRegister(name, dst)) return;
+      if (name && arch.overlappingRegisters(name).has(dst)) return;
     }
   }
   const add = mnemonic === "adds" || mnemonic === "cmn";
@@ -285,47 +288,32 @@ export function flagInput(
   before: number,
   reg: IRRegister,
   blocks: ReadonlyMap<number, number> | undefined,
-  same = sameRegisterWithoutProfile,
+  arch = fallbackArch,
 ) {
-  if (reg.entry || reg.readAt !== undefined || before < 0) return;
-  for (const i of localProducers(insts, before, blocks)) {
-    const inst = insts[i];
-    if (inst.isCall()) return;
-    if (!someRegisterWrite(inst, (name) => same(name, reg.name))) continue;
-    const def = inst.expr;
-    if (
-      instructionExprs(inst).length !== 1 ||
-      !(def instanceof AssignExpression) ||
-      !(def.dst instanceof RegisterExpression) ||
-      def.dst.register.name !== reg.name ||
-      def.dst.register.size !== reg.size
-    ) return;
-    const value = def.src;
-    if (value instanceof ConstantExpression) return value;
-    if (!(value instanceof MemoryExpression) || !isPlainValue(value)) return;
-    const { base, index } = value.memref;
-    for (let j = i; j < before; j++) {
-      if (
-        writesMemory(insts[j]) ||
-        someRegisterWrite(
-          insts[j],
-          (name) =>
-            !!(base && same(name, base.name) ||
-              index && same(name, index.name)),
-        )
-      ) return;
-    }
-    return value;
-  }
+  if (
+    reg.entry || reg.readAt !== undefined || before < 0 ||
+    blocks && !blocks.has(insts[before]?.addr)
+  ) return;
+  const def = registerWriteBefore(insts, before, reg.name, arch, { blocks });
+  if (
+    !def?.dst || def.dst.register.name !== reg.name ||
+    def.dst.register.size !== reg.size ||
+    instructionExprs(insts[def.idx]).length !== 1
+  ) return;
+  const value = def.src;
+  if (value instanceof ConstantExpression) return value;
+  if (!(value instanceof MemoryExpression) || !isPlainValue(value)) return;
+  const { base, index } = value.memref;
+  const reads = [base, index].flatMap((r) => r ? [r.name] : []);
+  if (!inputsChanged(insts, arch, def.idx, before, reads, true)) return value;
 }
 
 export class ConditionRecovery {
   constructor(
     private insts: IRInstruction[],
     private mapOperandFn: (op: IROperand) => ExprNode,
-    private sameRegister = sameRegisterWithoutProfile,
+    private arch = fallbackArch,
     private blocks?: ReadonlyMap<number, number>,
-    private preservesFlags?: (inst: IRInstruction) => boolean,
   ) {}
 
   branchFactAt(branchIdx: number): BranchConditionFact | undefined {
@@ -401,7 +389,7 @@ export class ConditionRecovery {
         code,
         cmp,
         this.mapOperandFn,
-        this.sameRegister,
+        this.arch,
       );
     }
     const op = code ? this.conditionOperator(code) : undefined;
@@ -585,7 +573,7 @@ export class ConditionRecovery {
         idx,
         side.register,
         this.blocks,
-        this.sameRegister,
+        this.arch,
       );
       return this.mapOperandFn(
         src instanceof MemoryExpression
@@ -637,7 +625,8 @@ export class ConditionRecovery {
         (floating ? name === "fcmp" : !name || name === "cmp");
       if (!first && name !== last) {
         if (
-          floating || isConditionalCompare(inst) || !this.preservesFlags?.(inst)
+          floating || isConditionalCompare(inst) ||
+          !preservesConditionFlags(inst, this.arch)
         ) return;
         someRegisterWrite(inst, (name) => {
           changed.add(name);
@@ -650,10 +639,8 @@ export class ConditionRecovery {
       if (
         !(left instanceof IRRegister) ||
         !(right instanceof IRRegister || right instanceof IRConstant) ||
-        [...changed].some((name) =>
-          this.sameRegister(name, left.name) ||
-          right instanceof IRRegister && this.sameRegister(name, right.name)
-        )
+        this.arch.isRead(left.name, changed) ||
+        right instanceof IRRegister && this.arch.isRead(right.name, changed)
       ) return;
       // MI/PL inspect N alone. Signed ordering also needs V, so a
       // subtraction that overflowed cannot use the generic sign aliases.
@@ -758,8 +745,7 @@ export class ConditionRecovery {
         return { inst, idx: i };
       }
       if (
-        !(this.preservesFlags?.(inst) ??
-          preservesConditionFlags(inst, fallbackArch))
+        !preservesConditionFlags(inst, this.arch)
       ) break;
     }
   }
@@ -924,10 +910,11 @@ export class ConditionRecovery {
     const name = operandName(reg);
     const branchIdx = this.insts.indexOf(branch);
     if (!name || branchIdx < 0) return undefined;
+    const views = this.arch.overlappingRegisters(name);
     for (const i of localProducers(this.insts, branchIdx, this.blocks)) {
       const inst = this.insts[i];
       if (inst.isCall()) break;
-      if (!someRegisterWrite(inst, (reg) => this.sameRegister(reg, name))) {
+      if (!someRegisterWrite(inst, (reg) => views.has(reg))) {
         // Re-evaluating the original comparison also needs its inputs.
         if (writesMemory(inst) || someRegisterWrite(inst, () => true)) break;
         continue;
@@ -935,7 +922,7 @@ export class ConditionRecovery {
       if (
         !(inst.expr instanceof AssignExpression) ||
         !(inst.expr.dst instanceof RegisterExpression) ||
-        !this.sameRegister(inst.expr.dst.register.name, name)
+        !this.arch.registerWriteDefines(inst.expr.dst.register.name, name)
       ) break;
       const value = inst.expr.src;
       if (

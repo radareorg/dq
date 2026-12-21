@@ -334,7 +334,7 @@ export class TernarySynthesizer {
     const conditions = new ConditionRecovery(
       insts,
       (op) => ctx.mapOperandFn(op),
-      (a, b) => ctx.arch.sameRegister(a, b),
+      ctx.arch,
     );
     const branch = conditions.nearestBranchFactBefore(storeIdx);
     if (!branch) return undefined;

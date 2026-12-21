@@ -1250,6 +1250,7 @@ export class InstructionMapper {
     const recovery = new ConditionRecovery(
       insts,
       (op) => this.ctx.exprMapper.mapOperand(op),
+      this.ctx.callArgRecovery.archModel(),
     );
     const fact = recovery.branchFactAt(insts.length - 1);
     if (!fact) return;
@@ -1335,9 +1336,8 @@ export class InstructionMapper {
     return new ConditionRecovery(
       this.ctx.currentInsts,
       (op) => this.mapConditionOperand(consumer, op),
-      (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
+      this.ctx.callArgRecovery.archModel(),
       this.ctx.instructionBlocks,
-      (i) => preservesConditionFlags(i, this.ctx.callArgRecovery.archModel()),
     );
   }
 
@@ -1381,7 +1381,7 @@ export class InstructionMapper {
               ? new ConstExpr([prev.addr, prev.endAddr], value)
               : this.preSubtractionOperand(op, prev);
           },
-          (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
+          arch,
         );
         return condition && !stale(condition) ? condition : undefined;
       }
@@ -1512,7 +1512,7 @@ export class InstructionMapper {
         this.registerWrites().position(producer),
         op,
         this.ctx.instructionBlocks,
-        (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
+        this.ctx.callArgRecovery.archModel(),
       );
     return src
       ? this.ctx.exprMapper.mapExpr(src)
