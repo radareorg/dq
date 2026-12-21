@@ -90,3 +90,12 @@
     case let .other(x): return add(x)
     }
 }
+
+@inline(never) public func pick(_ input: Int?) -> Int {
+    switch input {
+    case let .some(n) where first(n): return 1
+    case let .some(n) where second(n): return 2
+    case let .some(n): return n
+    case .none: return -1
+    }
+}

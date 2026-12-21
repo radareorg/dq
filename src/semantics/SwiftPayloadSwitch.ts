@@ -1,3 +1,4 @@
+import { arm64Frame } from "./Arm64Frame.ts";
 import { PayloadRegisters } from "./SwiftPayloadValues.ts";
 import {
   BlockNode,
@@ -18,9 +19,11 @@ import { invertCondition } from "../ast/Condition.ts";
 import {
   instructionHasStateBarrier,
   type IRBasicBlock,
+  IRConstant,
   type IRFunction,
   type IRInstruction,
   IROpcode,
+  IRRegister,
   TypeInfo,
 } from "../ir/IR.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
@@ -54,14 +57,18 @@ function terminal(
   values: Values,
   module: string,
   host: Host,
+  predicate = false,
 ) {
+  if (predicate && !i.isCall()) return;
   if (i.isReturn() && i.mnemonic === "ret" && !i.operands.length) {
     return swiftDirectScalar(values.get("x0"), "Int");
   }
   const target = swiftDirectTarget(fn, i, host);
   if (
     !target || target.info.path[0] !== module ||
-    target.info.resultNominal?.name !== "Swift.Int" ||
+    target.info.resultNominal?.name !==
+      (predicate ? "Swift.Bool" : "Swift.Int") ||
+    predicate && target.info.params.length !== 1 ||
     /^(?:input|value[1-3]?|child\d*|part\d+)$/.test(target.info.path[1]) ||
     target.info.params.length > 8 ||
     !target.info.params.every((_, j) =>
@@ -74,7 +81,94 @@ function terminal(
     if (!value) return;
     args.push(value);
   }
-  return swiftDirectCall(i, target, args, int);
+  return swiftDirectCall(i, target, args, predicate ? TypeInfo.boolean() : int);
+}
+
+// A failed first predicate restores the same saved payload for a second
+// predicate. The select uses its Bool exactly once before the shared return.
+function predicateCases(
+  fn: IRFunction,
+  block: IRBasicBlock,
+  values: Values,
+  module: string,
+  host: Host,
+  reached: Set<IRBasicBlock>,
+): Exit[] | undefined {
+  const ops = block.instructions, frame = arm64Frame(ops);
+  const input = swiftDirectScalar(values.get("x0"), "Int");
+  if (
+    !frame || !input || ops.length !== frame.start + 3 ||
+    block.successors.size !== 2
+  ) return;
+  const [save, call, branch] = ops.slice(frame.start);
+  const matches = (
+    i: IRInstruction,
+    op: string,
+    ...args: (string | number)[]
+  ) =>
+    i.mnemonic === op && i.operands.length === args.length &&
+    i.operands.every((v, n) =>
+      v instanceof IRRegister
+        ? v.name === args[n]
+        : v instanceof IRConstant && Number(v.value) === args[n]
+    );
+  const saved = save.operands[0];
+  if (
+    !(saved instanceof IRRegister) || !/^x\d+$/.test(saved.name) ||
+    !frame.saved.has(saved.name) ||
+    !matches(save, "mov", saved.name, "x0") ||
+    branch.opcode !== IROpcode.CJmp ||
+    branch.jump === undefined ||
+    !matches(branch, "tbz", "w0", 0, branch.jump) ||
+    branch.fail !== branch.endAddr
+  ) return;
+  const yes = fn.basicBlocks.get(branch.fail),
+    no = fn.basicBlocks.get(branch.jump);
+  if (
+    !yes || !no || yes === no || !block.successors.has(yes) ||
+    !block.successors.has(no) ||
+    yes.instructions.length !== 2 || no.instructions.length !== 5 ||
+    yes.successors.size !== 1 || no.successors.size !== 1
+  ) return;
+  const [one, jump] = yes.instructions,
+    [reload, next, test, two, select] = no.instructions;
+  const [end] = yes.successors;
+  if (
+    !no.successors.has(end) || end.successors.size || jump.mnemonic !== "b" ||
+    jump.jump !== end.addr ||
+    select.endAddr !== end.addr || !matches(reload, "mov", "x0", saved.name) ||
+    !matches(test, "tst", "w0", 1) ||
+    !matches(select, "csel", "x0", "x8", saved.name) || select.condCode !== "ne"
+  ) return;
+  const ret = end.instructions.at(-1);
+  if (
+    !ret?.isReturn() || !matches(ret, "ret") ||
+    !end.instructions.slice(0, -1).every((i) => frame.restore(i)) ||
+    frame.saved.size
+  ) return;
+  const constant = (i: IRInstruction, name: string) => {
+    const [dst, n] = i.operands;
+    if (
+      i.mnemonic === "mov" && dst instanceof IRRegister && dst.name === name &&
+      n instanceof IRConstant && Number.isSafeInteger(Number(n.value))
+    ) {
+      return new ConstExpr(
+        [i.addr, i.endAddr],
+        Number(BigInt.asUintN(32, BigInt(n.value))),
+        int,
+      );
+    }
+  };
+  const a = constant(one, "w0"), b = constant(two, "w8");
+  const first = terminal(fn, call, values, module, host, true),
+    second = terminal(fn, next, values, module, host, true);
+  if (!a || !b || !first || !second) return;
+  for (const part of [yes, no, end]) reached.add(part);
+  const exit = (value: ExprNode, guard?: ExprNode) => ({
+    result: new ReturnNode(value.addrRange, value),
+    guard,
+  });
+  return [exit(a, first), exit(b, second), exit(input)];
 }
 
 // Follow a single case from the entry. Only its payload words exist on
@@ -108,6 +202,9 @@ function trace(
     const setup = transfer
       ? block.instructions.slice(0, -1)
       : block.instructions;
+    if (!state.empty && tested.size && setup[0]?.mnemonic === "stp") {
+      return predicateCases(fn, block, state.values, module, host, reached);
+    }
     if (state.empty && setup[0]?.mnemonic === "adrp") {
       const exit = transfer ? block : [...block.successors][0];
       if (

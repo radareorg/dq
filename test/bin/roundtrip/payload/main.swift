@@ -24,6 +24,15 @@ var calls = [Int]()
     return x &* 7
 }
 
+@inline(never) public func first(_ n: Int) -> Bool {
+    calls.append(4)
+    return n > 10
+}
+@inline(never) public func second(_ n: Int) -> Bool {
+    calls.append(5)
+    return n > 0
+}
+
 for x in [Int.min, -2, -1, 0, 1, 2, 3, 4, 5, Int.max] {
     let y = x &+ 23
     calls.removeAll()
@@ -35,6 +44,7 @@ for x in [Int.min, -2, -1, 0, 1, 2, 3, 4, 5, Int.max] {
     print(nested(.some(x)), nested(.some(nil)), nested(.other(x)))
     print(wrap(.some(.value(x))), wrap(.some(.other(x))), wrap(.other(x)))
     print(named(.change(values: (x, y))), named(.other(x)))
+    print(pick(x), pick(nil))
     print(calls)
     print(score(.amount(x)), score(.point(x: x, y: y)), score(.id(code: x)))
     print(outer(.pair(x, y)), outer(.key(x)))

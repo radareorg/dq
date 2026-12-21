@@ -5014,3 +5014,10 @@ Allow a verified zero test between construction and the protected call
 when both return values reach one destructor sequence. Compare the
 rebuilt program's event log with the original for three functions and
 five inputs, including both constructor failures and a throwing call.
+
+### Swift · Ordered payload predicates
+
+Follow the branch and final select of two Int-to-Bool guards on one
+saved payload. Require a balanced frame, unambiguous calls and one common
+return. Rebuild pick and compare values and predicate logs for nil,
+integer extremes, first success, second success and both failures.
