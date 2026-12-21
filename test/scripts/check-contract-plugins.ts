@@ -36,6 +36,20 @@ for (
     local.proved !== 3 || local.transfers !== 2 || !local.entryClosed ||
     local.closedBlocks !== 3
   ) throw Error(JSON.stringify(local));
+  const tail = JSON.parse(
+    run("pdqvj", "02000014c0035fd6c0035fd6", "arm", "af @ 8;af"),
+  );
+  if (
+    !tail.entryClosed || tail.directExits !== 1 ||
+    tail.blocks[0].steps[0].directExit !== 8
+  ) throw Error(JSON.stringify(tail));
+  const badTail = JSON.parse(
+    run("ahe 4,pc,:=;pdqvj", "02000014c0035fd6c0035fd6", "arm", "af @ 8;af"),
+  );
+  if (
+    badTail.entryClosed || badTail.status !== "REFUTED" ||
+    badTail.directExits !== 0
+  ) throw Error(JSON.stringify(badTail));
   const loop = JSON.parse(run("pdqvj", "00000034c0035fd6"));
   if (!loop.entryClosed || loop.closedBlocks !== 2) {
     throw Error(JSON.stringify(loop));

@@ -6,10 +6,13 @@ type Report = ReturnType<typeof regions>;
 function summary(r: Report) {
   const closure = r.entryClosed === undefined
     ? ""
-    : `, ${r.closedBlocks} closed blocks, entry ${
-      r.entryClosed ? "closed" : "open"
-    }`;
-  return `${r.status} ${r.scope} ${r.name} ${r.proved}/${r.total} instructions, ${r.completeBlocks}/${r.blocks.length} blocks, ${r.transfers} checked transfers${closure}`;
+    : `, ${r.closedBlocks} closed block${
+      r.closedBlocks === 1 ? "" : "s"
+    }, entry ${r.entryClosed ? "closed" : "open"}`;
+  const exits = r.directExits
+    ? `, ${r.directExits} direct CFG exit${r.directExits === 1 ? "" : "s"}`
+    : "";
+  return `${r.status} ${r.scope} ${r.name} ${r.proved}/${r.total} instructions, ${r.completeBlocks}/${r.blocks.length} blocks, ${r.transfers} checked transfers${exits}${closure}`;
 }
 
 export function regionCommand(
@@ -55,7 +58,7 @@ export function regionCommand(
   r2.log(summary(r));
   if (mode === "x") {
     r2.log(
-      "Arbitrary entry registers, normal memory events, PC advanced before ESIL. Calls check transfer only. Closed blocks preserve byte/ESIL agreement through all direct successors until return. No termination or AST proof.",
+      "Arbitrary entry registers, normal memory events, PC advanced before ESIL. Calls check transfer only. Closed blocks preserve byte/ESIL agreement through all direct successors until return or direct CFG exit. No termination or AST proof.",
     );
   }
   for (const b of r.blocks) {
@@ -69,10 +72,15 @@ export function regionCommand(
     }
     if (mode !== "f") {
       for (const s of b.steps) {
-        if (mode === "b" || s.status !== "PROVED" || s.boundary) {
+        if (
+          mode === "b" || s.status !== "PROVED" || s.boundary ||
+          s.directExit !== undefined
+        ) {
           r2.log(
             `${s.status} ${hex(s.addr)} ${s.opcode}  ${
-              s.reason ?? s.boundary ?? s.kind
+              s.reason ?? s.boundary ?? (s.directExit !== undefined
+                ? "direct CFG exit to " + hex(s.directExit)
+                : s.kind)
             }`,
           );
         }

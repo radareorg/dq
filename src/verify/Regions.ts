@@ -10,6 +10,7 @@ interface Step {
   status: Status;
   reason?: string;
   boundary?: string;
+  directExit?: number;
 }
 function status(items: { status: Status }[]): Status {
   if (items.some((i) => i.status === "REFUTED")) return "REFUTED";
@@ -57,7 +58,7 @@ function check(batch: [Step, string][], solve: (query: string) => string) {
 }
 
 // Compute the greatest set of proved blocks closed under all direct
-// successors, treating RET as an exit. Propagating exclusions backwards
+// successors up to RET or an explicit direct exit. Backward propagation
 // keeps a fully checked cycle without needing a bound on loop iterations.
 function closedRegion(
   blocks: {
@@ -105,6 +106,9 @@ export function regions(
     throw Error("no unique analyzed block at seek");
   }
   const code = instructions({ blocks: selected });
+  // An interior seek limits checking to one block, never the membership
+  // test used to distinguish outgoing jumps from internal CFG gaps.
+  const inside = new Set(fn.blocks.flatMap((b) => b.ops.map((op) => op.addr)));
   const batch: [Step, string][] = [];
   const pending = selected.map((b) => {
     if (
@@ -138,6 +142,17 @@ export function regions(
             throw Error("unverified indirect CFG edge");
           }
           step.boundary = "indirect destination set unchecked";
+        } else if (
+          effect.kind === "branch" && last && effect.fail === undefined &&
+          b.jump === undefined && b.fail === undefined &&
+          effect.jump !== undefined &&
+          Number.isSafeInteger(effect.jump) && effect.jump >= 0 &&
+          op.jump === effect.jump &&
+          op.fail === undefined && !inside.has(effect.jump)
+        ) {
+          // Some agfj blocks omit an outgoing B edge. The byte target
+          // and instruction metadata must agree before checking ESIL.
+          step.directExit = effect.jump;
         } else if (effect.kind === "branch" || effect.kind === "return") {
           if (!last || effect.jump !== b.jump || effect.fail !== b.fail) {
             throw Error("inconsistent CFG transfer");
@@ -181,6 +196,7 @@ export function regions(
     closedBlocks: closed.size,
     entryClosed: seek === undefined ? closed.has(fn.addr) : undefined,
     transfers: count(edges),
+    directExits: count(edges.filter((s) => s.directExit !== undefined)),
     blocks,
   };
 }
