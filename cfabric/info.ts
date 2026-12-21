@@ -12,7 +12,10 @@ export function printInfo(session: NativeHandle): void {
     session,
     JSON.stringify({
       name,
-      attributes: functionAttributes(host.functionAttrs(session)),
+      attributes: functionAttributes(
+        host.functionAttrs(session),
+        host.functionOrigin(session),
+      ),
     }),
   );
 }

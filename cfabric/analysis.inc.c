@@ -126,7 +126,10 @@ static JSValueRef js_functions(JSContextRef ctx, JSObjectRef fn, JSObjectRef sel
 		JSValueRef fields[] = {
 			JSValueMakeNumber (ctx, fcn->addr), js_string (ctx, name),
 			JSValueMakeNumber (ctx, r_anal_function_linear_size (fcn)),
-			js_string (ctx, r_anal_function_cc (fcn)), js_string (ctx, attrs)
+			js_string (ctx, r_anal_function_cc (fcn)), js_string (ctx, attrs),
+#if R2_ABIVERSION >= 212
+			fcn->origin? js_string (ctx, r_anal_function_origin_name (fcn->origin)): JSValueMakeUndefined (ctx),
+#endif
 		};
 		free (name);
 		free (attrs);

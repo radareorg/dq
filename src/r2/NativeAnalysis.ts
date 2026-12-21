@@ -9,6 +9,7 @@ type FunctionRow = [
   size: number,
   calltype: string,
   attrs: string,
+  origin?: string,
 ];
 type OperandRow = [
   addr: number,
@@ -66,12 +67,13 @@ export class NativeAnalysis {
     const rows = address === undefined
       ? __r2dqFunctions()
       : __r2dqFunctions(address);
-    return rows?.map(([addr, name, size, calltype, attrs]) => ({
+    return rows?.map(([addr, name, size, calltype, attrs, origin]) => ({
       addr,
       name,
       size,
       calltype,
       attrs,
+      origin,
     }));
   }
 

@@ -48,6 +48,7 @@ const client = new Radare2Client(
           size: 4,
           calltype: "arm64",
           attrs,
+          origin: "rt",
         }]);
       }
       if (command === "ij") return '{"bin":{"lang":""}}';
@@ -96,6 +97,14 @@ assert(
   !refreshed.inline && refreshed.naked && refreshed.noreturn,
 );
 const result = new Decompiler(client, "json").decompileAt(0x1000);
+assert(
+  "only recognized origins reach analysis and structured output",
+  !functionAttributes("", "arbitrary").origin &&
+    !functionAttributes("", "unk").origin &&
+    buildFunctionFacts(result.ir).attributes.origin === "rt" &&
+    JSON.parse(new JSONCodeGenerator().generateFunction(result.ast)).root
+        .attributes.origin === "rt",
+);
 assert(
   "attributes reach IR, function facts and AST",
   result.ir.attributes.raw === attrs &&

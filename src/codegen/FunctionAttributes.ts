@@ -30,10 +30,11 @@ export function functionAttributeNotes(
         : name === "method"
         ? "receiver convention"
         : name,
-  ).concat(fn.factNotes ?? []).join(", ").replace(/[\r\n]/g, " ").replace(
-    /\*\//g,
-    "* /",
-  );
+  ).concat(flags.origin ? ["origin " + flags.origin] : [], fn.factNotes ?? [])
+    .join(", ").replace(/[\r\n]/g, " ").replace(
+      /\*\//g,
+      "* /",
+    );
 }
 
 /** C declaration modifiers never apply naked/interrupt ABI attributes to C bodies. */

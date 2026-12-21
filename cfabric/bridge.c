@@ -43,6 +43,18 @@ CfTsString *r2dq_functionName(CfTsNativeHandle handle) {
 	return take_string (fcn? r_core_anal_fcn_name (session->core, fcn): NULL);
 }
 
+CfTsString *r2dq_functionOrigin(CfTsNativeHandle handle) {
+	const char *origin = "";
+#if R2_ABIVERSION >= 212
+	RCorePluginSession *session = handle;
+	RAnalFunction *fcn = current_function (session->core);
+	if (fcn && fcn->origin) {
+		origin = r_anal_function_origin_name (fcn->origin);
+	}
+#endif
+	return cf_ts_string_from_utf8 (origin, strlen (origin));
+}
+
 CfTsString *r2dq_functionAttrs(CfTsNativeHandle handle) {
 	RCorePluginSession *session = handle;
 	RAnalFunction *fcn = current_function (session->core);

@@ -512,7 +512,7 @@ export class Radare2Client implements Radare2Interface {
       addr: f.addr,
       size: f.size,
       callconv: f.callconv || f.callconv_name || f.calltype || "unknown",
-      attributes: functionAttributes(f.attrs),
+      attributes: functionAttributes(f.attrs, f.origin),
     };
   }
 

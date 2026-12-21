@@ -1,6 +1,8 @@
 /** Function attributes reported by current radare2 afij/aflj JSON. */
 export interface FunctionAttributes {
   readonly raw: string;
+  /** Missing on older hosts and unclassified functions. */
+  readonly origin?: "app" | "lib" | "sys" | "rt";
   readonly noreturn: boolean;
   readonly inline: boolean;
   readonly pure: boolean;
@@ -17,10 +19,17 @@ export interface FunctionAttributes {
   readonly method: boolean;
 }
 
-export function functionAttributes(value: unknown = ""): FunctionAttributes {
+export function functionAttributes(
+  value: unknown = "",
+  origin?: unknown,
+): FunctionAttributes {
   const raw = typeof value === "string" ? value : "";
   return {
     raw,
+    ...(origin === "app" || origin === "lib" || origin === "sys" ||
+        origin === "rt"
+      ? { origin }
+      : {}),
     noreturn: raw.includes("N"),
     inline: raw.includes("I"),
     pure: raw.includes("P"),

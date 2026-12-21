@@ -5350,3 +5350,10 @@ Start with private stack words whose saved operands have since changed.
 Compare operation snapshots with producer identity on identical IR. Keep
 callable recovery independent of opt-in expansion and require evidence
 for hidden arguments before rewriting a call.
+
+### Function origin · Boundaries for AOT analysis
+
+Read app, lib, sys and rt from existing radare2 function records. Missing
+or unk labels keep the previous output. Preserve known origins in function
+facts, source notes and pdqj. Both JS and CFabric read the same metadata.
+Use aflo app or aflo unk for triage. No label changes purity or inlining.
