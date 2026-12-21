@@ -4888,7 +4888,23 @@ export class Radare2Client implements Radare2Interface {
         }
       }
     }
-    return this.cache.dartFunctions.get(addr) ?? undefined;
+    const fact = this.cache.dartFunctions.get(addr);
+    if (!fact) return;
+    if (
+      fact.name?.includes(".get:") && fact.signature &&
+      !fact.signature.endsWith("()")
+    ) {
+      // The function dump can take a name and a receiver from different
+      // aliases of a shared entry. Do not mix them into one declaration.
+      const method = this.getDartMethod(addr);
+      if (
+        !method ||
+        fact.name !==
+          "method." + (method.owner + "." + method.name).replace(/@/g, "_") ||
+        !fact.signature.endsWith("(" + method.owner + ")")
+      ) return;
+    }
+    return fact;
   }
 
   /** Index only on demand. AOT can share one getter across unrelated classes. */

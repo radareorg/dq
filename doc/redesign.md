@@ -5293,3 +5293,10 @@ receiver location, tagged displacement, access width and decompression.
 Android first (8-byte slots) recovered ExternalBuffer.end. Android w0rdle
 (4-byte slots) recovered TextSpan.onExit and PointerEvent.obscured. Keep
 the original load for shared entry points and layout mismatches.
+
+### Dart · Keep shared getter aliases out of signatures
+
+The Android class table and function table can disagree. A Closure getter
+was labeled with a SocketControlMessage receiver. Require the exact owner
+and method on non-static getter signatures before exposing the metadata.
+The shared body keeps its underlying load.

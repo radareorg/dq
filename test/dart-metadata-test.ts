@@ -56,6 +56,21 @@ const client = new Radare2Client(
             { addr: 2, name: "twice" },
             { addr: 3, name: "stub" },
             { addr: 3, name: "other" },
+            {
+              addr: 16,
+              name: "method.Point.get:y",
+              signature: "dynamic(Other)",
+            },
+            {
+              addr: 24,
+              name: "method.Point.get:y",
+              signature: "dynamic(Point)",
+            },
+            {
+              addr: 25,
+              name: "method.Other.get:y",
+              signature: "dynamic(Point)",
+            },
           ]);
         case "r2flutter -jO pp+24":
           return '{"pp_slot":{"resolved_kind":"string"}}';
@@ -113,6 +128,8 @@ if (client.resolveDartPoolRef(24) || client.resolveDartPoolRef(32)) {
 }
 
 if (
+  client.getDartFunctionSignature(16) || client.getDartFunctionSignature(25) ||
+  client.getDartFunctionSignature(24) !== "dynamic(Point)" ||
   client.getDartMethod(16) || client.getDartMethod(24)?.field?.offset !== 24 ||
   client.getDartMethod(32)?.field ||
   commands.filter((c) => c === "r2flutter -q -j -c").length !== 1
