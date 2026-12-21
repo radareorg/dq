@@ -6,12 +6,14 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConstExpr,
   ExprNode,
   ExprStmtNode,
   ReturnNode,
   ThrowNode,
   TryNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { someAst } from "../ast/AstTraversal.ts";
@@ -23,7 +25,9 @@ import {
   IRMemoryRef,
   type IROperand,
   IRRegister,
+  TypeInfo,
 } from "../ir/IR.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { arm64Frame } from "./Arm64Frame.ts";
 import type { CPlusPlusFunctionResolver } from "./CPlusPlus.ts";
@@ -70,7 +74,27 @@ function frameLayout(ir: IRFunction) {
   if (locals < 0 || locals % 16) return;
   const frame = arm64Frame(saves, false, allocation, locals);
   if (!frame) return;
-  return { frame, allocation, locals, start: saves[frame.start]?.addr };
+  const epilogue = (code: Map<number, IRInstruction>, op?: IRInstruction) => {
+    while (op?.mnemonic === "ldp") {
+      if (!frame.restore(op)) return;
+      op = code.get(op.endAddr);
+    }
+    if (allocation) {
+      if (!op || adjust(op, "add") !== allocation) return;
+      op = code.get(op.endAddr);
+    }
+    if (
+      !frame.saved.size && op?.isReturn() && op.mnemonic === "ret" &&
+      !op.operands.length
+    ) return op;
+  };
+  return {
+    frame,
+    allocation,
+    locals,
+    start: saves[frame.start]?.addr,
+    epilogue,
+  };
 }
 
 function clobber(state: State) {
@@ -248,7 +272,7 @@ function traceReturn(
 ) {
   const layout = frameLayout(ir);
   if (!layout) return;
-  const { frame, allocation, locals } = layout;
+  const { allocation, locals } = layout;
   const start = handler?.handler ?? call.addrRange[1];
   let pc = start, high = start;
   let equal: boolean | undefined;
@@ -272,20 +296,9 @@ function traceReturn(
     switch (op.mnemonic) {
       case "ldp": {
         if (rethrow || (handler && phase !== "ended")) return;
-        let end: IRInstruction | undefined = op;
-        while (end?.mnemonic === "ldp") {
-          if (!frame.restore(end)) return;
-          end = code.get(end.endAddr);
-        }
-        if (allocation) {
-          if (!end || adjust(end, "add") !== allocation) return;
-          end = code.get(end.endAddr);
-        }
+        const end = layout.epilogue(code, op);
         const value = state.get("x0");
-        if (
-          frame.saved.size || !end?.isReturn() || end.mnemonic !== "ret" ||
-          end.operands.length || !(value instanceof ExprNode)
-        ) return;
+        if (!end || !(value instanceof ExprNode)) return;
         const result = new ReturnNode([end.addr, end.endAddr], value);
         const statements = !handler && !someAst(value, (node) => node === call)
           ? [new ExprStmtNode(call.addrRange, call), result]
@@ -441,6 +454,29 @@ export function recoverCPlusPlusCatch(
   if (
     !first || ir.exceptionHandlers.length > 18 || ir.returnType?.name !== "int"
   ) return;
+  const code = new Map<number, IRInstruction>();
+  for (const block of ir.basicBlocks.values()) {
+    if (block.switchOp || !block.instructions.length) return;
+    let pc = block.addr;
+    for (const op of block.instructions) {
+      if (
+        op.addr !== pc || op.opex?.operands?.some((operand) => operand.shift) ||
+        op.endAddr !== op.addr + 4 || op.sourceStatement ||
+        op.sourceCondition || op.sourceReturn ||
+        op.unlifted?.length || code.has(op.addr) || code.size >= 256
+      ) return;
+      code.set(op.addr, op);
+      pc = op.endAddr;
+    }
+  }
+  const layout = frameLayout(ir);
+  if (!layout?.start) return;
+  if (first.kind === "cleanup") {
+    const objects = automaticObjects(ir, code, resolve, layout);
+    if (!objects) return;
+    body.statements = objects;
+    return true;
+  }
   const handlers = ir.exceptionHandlers.filter((h) => h.from === first.from);
   // Adjacent call sites can have distinct LSDA entries for one try.
   // Never cross a different selector, cleanup, handler or filter order.
@@ -479,23 +515,6 @@ export function recoverCPlusPlusCatch(
     ) ||
     new Set(handlers.map((h) => h.typeFilter)).size !== handlers.length
   ) return;
-  const code = new Map<number, IRInstruction>();
-  for (const block of ir.basicBlocks.values()) {
-    if (block.switchOp || !block.instructions.length) return;
-    let pc = block.addr;
-    for (const op of block.instructions) {
-      if (
-        op.addr !== pc || op.opex?.operands?.some((operand) => operand.shift) ||
-        op.endAddr !== op.addr + 4 || op.sourceStatement ||
-        op.sourceCondition || op.sourceReturn ||
-        op.unlifted?.length || code.has(op.addr) || code.size >= 256
-      ) return;
-      code.set(op.addr, op);
-      pc = op.endAddr;
-    }
-  }
-  const layout = frameLayout(ir);
-  if (!layout?.start) return;
   const state: State = new Map();
   for (const arg of ir.args) {
     if (
@@ -587,4 +606,136 @@ export function recoverCPlusPlusCatch(
     ),
   ];
   return true;
+}
+
+// Reconstruct automatic objects only when the normal exit and every
+// exceptional exit destroy precisely the completed constructor prefix.
+function automaticObjects(
+  ir: IRFunction,
+  code: Map<number, IRInstruction>,
+  resolve: CPlusPlusFunctionResolver,
+  layout: NonNullable<ReturnType<typeof frameLayout>>,
+) {
+  const { frame, allocation, locals, start } = layout;
+  const [arg] = ir.args;
+  const pads = ir.exceptionHandlers;
+  if (
+    !start || !allocation || ir.args.length !== 1 || arg.ref !== "x0" ||
+    arg.type.name !== "int" ||
+    pads.some((p) => p.kind !== "cleanup" || p.type || p.catchAll)
+  ) return;
+  const input = new VarRefExpr([ir.addr, ir.addr], arg.name, arg.type);
+  const saved = code.get(start)?.operands[0];
+  if (
+    !(saved instanceof IRRegister) || !frame.saved.has(saved.name) ||
+    !/^x\d+$/.test(saved.name)
+  ) return;
+  const copy = (pc: number, to: string, from: string) => {
+    const op = code.get(pc);
+    return op?.mnemonic === "mov" && op.operands.length === 2 &&
+      op.operands.every((v, i) =>
+        v instanceof IRRegister && v.name === (i ? from : to)
+      );
+  };
+  const slot = (pc: number) => {
+    const op = code.get(pc);
+    if (
+      op?.mnemonic === "add" && op.operands.length === 3 &&
+      op.operands[0] instanceof IRRegister && op.operands[0].name === "x0" &&
+      op.operands[1] instanceof IRRegister && op.operands[1].name === "sp"
+    ) return integer(op.operands[2]);
+  };
+  const target = (op?: IRInstruction) =>
+    runtimeCall(op) && op?.callTarget
+      ? resolve(op.callTargetAddr, op.callTarget)
+      : undefined;
+  const objects = new Map<number, VariableDeclNode>();
+  if (!copy(start, saved.name, "x0")) return;
+  let pc = start + 4;
+  for (const pad of pads) {
+    const offset = slot(pc),
+      setup = code.get(pc + 4),
+      call = code.get(pc + 8),
+      ctor = target(call);
+    if (
+      offset === undefined || offset < 0 || offset >= locals ||
+      objects.has(offset) ||
+      !setup || !call || !ctor?.isConstructor || !ctor.owner ||
+      ctor.addr !== call.callTargetAddr ||
+      !/C1Ei$/.test(ctor.rawName ?? "") ||
+      ctor.parameterTypes.join() !== "int" || pad.from !== call.endAddr
+    ) return;
+    const range: [number, number] = [pc, call.endAddr];
+    let value: ExprNode = input;
+    if (!copy(pc + 4, "x1", saved.name)) {
+      const [dst, src, n] = setup.operands;
+      const delta = integer(n);
+      if (
+        setup.mnemonic !== "add" || setup.operands.length !== 3 ||
+        !(dst instanceof IRRegister && dst.name === "w1") ||
+        !(src instanceof IRRegister &&
+          src.name === "w" + saved.name.slice(1)) ||
+        delta === undefined
+      ) return;
+      value = new BinaryExpr(
+        range,
+        BinaryOperator.Add,
+        input,
+        new ConstExpr(range, delta),
+      );
+      value.integer = integerSemantics(32);
+      value = new CastExpr(range, arg.type, value);
+    }
+    const name = "local" + objects.size;
+    if (name === arg.name) return;
+    const init = new CallExpr(range, ctor.qualifiedName, [value]);
+    init.targetAddr = call.callTargetAddr;
+    init.constructorCall = true;
+    objects.set(
+      offset,
+      new VariableDeclNode(range, name, new TypeInfo(ctor.owner, 0), init),
+    );
+    pc = call.endAddr;
+  }
+  const op = code.get(pc + 4), work = target(op);
+  if (
+    !copy(pc, "x0", saved.name) || !op?.callTarget || !work || work.owner ||
+    work.addr !== op.callTargetAddr ||
+    work.parameterTypes.join() !== "int" ||
+    pads.some((p, i) => p.to !== (pads[i + 1]?.from ?? op.endAddr))
+  ) return;
+  const result = new CallExpr([op.addr, op.endAddr], op.callTarget, [input]);
+  result.targetAddr = op.callTargetAddr;
+  const stack = [...objects];
+  const destructors = new Map<number, number>();
+  const cleanup = (at: number, count: number) => {
+    if (!copy(at, saved.name, "x0")) return;
+    at += 4;
+    while (count) {
+      const jump = code.get(at);
+      if (
+        jump?.mnemonic === "b" && jump.isJump() && jump.jump &&
+        jump.jump === integer(jump.operands[0])
+      ) at = jump.jump;
+      const [offset, decl] = stack[--count];
+      const call = code.get(at + 4), destructor = target(call);
+      if (
+        slot(at) !== offset || !call?.callTargetAddr ||
+        !destructor?.isDestructor || destructor.addr !== call.callTargetAddr ||
+        destructor.owner !== decl.typeInfo.name ||
+        !/D1Ev$/.test(destructor.rawName ?? "") ||
+        destructors.has(offset) &&
+          destructors.get(offset) !== call.callTargetAddr
+      ) return;
+      destructors.set(offset, call.callTargetAddr);
+      at = call.endAddr;
+    }
+    if (copy(at, "x0", saved.name)) return code.get(at + 4);
+  };
+  const ret = layout.epilogue(code, cleanup(op.endAddr, stack.length));
+  if (!ret) return;
+  for (const [i, pad] of pads.entries()) {
+    if (runtimeCall(cleanup(pad.handler, i + 1)) !== "Unwind_Resume") return;
+  }
+  return [...objects.values(), new ReturnNode([ret.addr, ret.endAddr], result)];
 }

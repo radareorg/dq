@@ -458,6 +458,22 @@ for (const language of ["c", "swift"] as const) {
 }
 if (languages.includes("cpp")) {
   if (host === "darwin-arm64") {
+    const guards = `${out}/cpp-guards-original`;
+    const guardDriver = `${sources}/guards-main.cpp`;
+    await run(cxx, [
+      "-std=c++17",
+      "-O2",
+      "-g",
+      `${sources}/guards.cpp`,
+      guardDriver,
+      "-o",
+      guards,
+    ]);
+    await roundtrip("cpp-guards", guards, await nativeRuns(guards, [[]]), {
+      language: "cpp",
+      targets: await addresses(guards, ["_Z7protecti"]),
+      driver: ["-include", `${sources}/guards.hpp`, guardDriver],
+    });
     for (const opt of ["-O0", "-O2"]) {
       for (
         const [fixture, symbols] of Object.entries({

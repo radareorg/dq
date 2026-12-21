@@ -4759,3 +4759,13 @@ direct optional result, including reversed tags. A standalone optimized
 UInt comparison previously dropped the second tuple field and optional
 tag. Recompiled the recovered pair and tested seven inputs including the
 boundary, the high bit and UInt.max. Unproved shared thunks stay explicit.
+
+### C++ · Recover automatic lifetimes from matching cleanup paths
+
+For an ARM64 integer wrapper, require complete-object constructor and
+destructor symbols, distinct local slots, a matching frame restore and
+a cleanup pad for each live prefix. Reconstruct local objects only when
+the normal path destroys all of them in reverse order and each unwind
+path destroys exactly the objects already constructed. Keep arbitrary
+cleanup explicit. Rebuilt the new two-guard fixture at -O0 and -O2.
+Both event traces matched, including failure of either constructor.

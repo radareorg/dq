@@ -34,9 +34,11 @@ call may consume the previous result or reload an argument into x0.
 - [x] Check adjacent protected ranges with the same handler in IR. Execute
       a shared-range sample where either call throws. Compare call order,
       arguments and results for nested and discarded first results.
-- [ ] Construct two guards and record their destructors on return, throw and
-      rethrow. Make the second constructor fail. Only the first guard should be
-      destroyed on that path.
+- [x] [Two automatic guards](../../test/bin/roundtrip/guards.cpp) exercise
+      normal return, a failed first or second constructor and a throwing
+      protected call. Compare constructor, destructor and exception events.
+- [ ] Extend guard cleanup to explicit catch and rethrow, including a
+      destructor with its own exception region.
 - [ ] Add nested catches, a derived exception caught by base reference and a
       handler that throws a new exception. Distinguish a bare rethrow from a
       copy that changes the dynamic type.
