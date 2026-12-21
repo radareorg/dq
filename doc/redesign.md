@@ -5342,3 +5342,11 @@ block loads reuse their own position, and Swift code, context and argument
 queries share the call position. This removes a whole-function indexOf
 per register on the production path. Register provenance still needs a
 bounded definition walk.
+
+### AOT · Track the producer before hiding ABI operands
+
+See [call and return experiments](astrfc.md#aot-recovery-at-calls-and-returns).
+Start with private stack words whose saved operands have since changed.
+Compare operation snapshots with producer identity on identical IR. Keep
+callable recovery independent of opt-in expansion and require evidence
+for hidden arguments before rewriting a call.

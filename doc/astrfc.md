@@ -644,6 +644,73 @@ stable across trials. Use the same input to compare which reads retain an
 assumption, which conflicts are reported and whether every observed target
 remains advisory. The wider scopes and solver behavior above remain proposals.
 
+## AOT recovery at calls and returns
+
+A useful question for a language adapter is “Which value reached this
+operation, and can I still name it here?” Knowing the current contents of
+the source register answers only half of that question.
+
+### Evidence from three paths
+
+| Case | What survived analysis | What the consumer can do |
+| --- | --- | --- |
+| Swift ARM64 optional integer at a shared return | The entry snapshot contains x1 when incoming paths agree on the tag. | Seed the existing local scan from that operation. Keep x0 live for a present value. Require proof at every exit before editing any exit. |
+| Android first, Dart 3.4, _FutureListener.handleWhenComplete at 0x7951c | The call snapshot has 64-bit words at x15 offsets 0, 8 and 16. The frame reservation precedes the block that stores them. | Recover the verified callback field. Keep the remaining argument list unresolved until both producer identity and argument roles are proved. |
+| Swift closure, Objective-C block or Vala delegate | CallableCallFact separates the source callee and visible arguments from code and context evidence. | Emit the invocation once. A typed callback parameter alone cannot identify a body to expand. |
+
+The Dart example distinguishes three failure modes. The local scan starts
+after the stack check and sees no push. Reading snapshotWords instead finds
+all three stores. But the word at offset 8 contains a load through x0, and x0
+changed from the result object to the callback before the call. Replaying
+that load at the call would select a field on the wrong object. Finally,
+_RootZone.run reads an argument descriptor through x4. The plugin can
+synthesize a receiver-only signature when FunctionType is missing. Neither
+the number of stores nor that fallback signature establishes source arity.
+
+### Decisions and next experiments
+
+1. **Reuse operation snapshots for agreed values.** Use snapshotBefore on the
+   actual instruction, including when several operations share an address.
+   The Swift diamond tests exercise equal, different and missing definitions,
+   local replacement and call clobbering. This case needed no new CFG solver.
+   Retain the local path when reaching definitions are disabled.
+2. **Preserve the producer of a saved word.** Prototype an optional record
+   beside the existing memory definition. Identify the defining operation
+   and effect index, the byte range and the operand definitions at that
+   point. Start with fixed private stack slots. Invalidate overlapping
+   writes and escaped storage. At joins keep an agreed constant or the same
+   producer on every edge. Otherwise return unknown. Reuse an existing
+   binding or materialize once at the original read when a base changes.
+   Never move a load across a possible write or duplicate a call.
+3. **Separate physical layout from source arguments.** Let each ABI describe
+   ordered locations and roles, including hidden type vectors, receiver,
+   context, payload and tag. Use the same producer query for each location.
+   Require a complete group before hiding operands. For Dart compare x4
+   descriptor evidence with an exact FunctionType and distinguish inferred
+   signatures upstream. For Swift keep floating and integer banks distinct
+   and preserve a common producer for both String words.
+4. **Keep invocation and expansion independent.** The default
+   `pdqe.lift.callables=true` recovers proved indirect invocations.
+   `pdqe.inline=true` separately enables expansion of eligible direct targets
+   marked with `afia+ inline`. A future indirect expansion needs one exact
+   target on all incoming edges, a matching ABI, and bindings for every
+   captured or hidden input. Start with a capture-free function pointer.
+   Keep the existing recursion, side effect and unbound-register checks.
+   A block invoke address alone says nothing about captured values.
+
+### How to compare the experiments
+
+Replay identical IR with the current code, snapshot-only queries and the
+producer prototype. Count complete calls and returns, stale reads, dropped
+effects, duplicate evaluations and incorrect hidden arguments. Include a
+case where x0 is overwritten, one with an intervening aliasing write, one
+with two possible closure contexts and one with conflicting optional tags.
+A wrong rewrite rejects a candidate even if more functions look readable.
+Compare median runtime, peak retained facts, instructions visited per
+query and net production lines after deleting replaced scans. Measure
+plugin extraction separately. Promote the producer record only when it
+recovers a second ABI case or replaces an existing independent analysis.
+
 ## References
 
 - [Land ahoy: leaving the Sea of Nodes (V8)](https://v8.dev/blog/leaving-the-sea-of-nodes)
