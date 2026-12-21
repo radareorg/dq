@@ -18,6 +18,7 @@ import {
   IRConstant,
   IRFunction,
   IRInstruction,
+  IROpcode,
   type IROperand,
   IRRegister,
   RegisterExpression,
@@ -248,23 +249,52 @@ export function recoverSwiftDirectResult(
   fn: IRFunction,
   info: SwiftSymbolInfo,
   layout: SwiftDirectValue,
+  readBody?: (addr: number) => IRInstruction[],
 ): boolean {
   if (
     fn.basicBlocks.size !== 1 || info.kind !== "function" || info.throws ||
     info.isAsync || info.wrappers.length
   ) return false;
   const instructions = fn.basicBlocks.get(fn.addr)?.instructions;
-  const ret = instructions?.at(-1);
-  if (
-    !instructions || !ret?.isReturn() || ret.sourceReturn ||
-    ret.unlifted?.length
-  ) return false;
+  const exit = instructions?.at(-1);
+  if (!instructions || !exit || exit.sourceReturn || exit.unlifted?.length) {
+    return false;
+  }
   const values = swiftEntryValues(fn, info);
-  const setup = instructions.slice(0, -1);
+  let setup = instructions.slice(0, -1);
+  if (!exit.isReturn()) {
+    // Swift can merge implementations whose source types differ. Interpret
+    // only a direct, register-only leaf with the wrapper's own ABI layout.
+    const target = fn.summary?.forwardTarget?.address;
+    if (
+      !readBody || setup.length || exit.mnemonic !== "b" ||
+      exit.opcode !== IROpcode.Jmp ||
+      target === undefined || fn.summary?.variadic || target === fn.addr ||
+      exit.jump !== target || fn.attributes.variadic ||
+      fn.attributes.interrupt || fn.summary?.doesNotReturn || fn.receiver
+    ) return false;
+    const body = readBody(target);
+    const end = body.findIndex((i) => i.isReturn());
+    if (
+      end < 0 || body[end].mnemonic !== "ret" || body[end].operands.length ||
+      body.slice(0, end + 1).some((i, n) =>
+        i.addr !== target + n * 4 || i.endAddr !== i.addr + 4 ||
+        i.opex?.operands?.some((o) => o.shift) ||
+        !/^(?:cmp|csel|cset|fcsel|mov|fmov|ret)$/.test(i.mnemonic ?? "")
+      )
+    ) return false;
+    setup = body.slice(0, end);
+  }
   if (!transferSwiftRegisters(values, setup)) return false;
-  const result = assembleSwiftValue(layout, values, [fn.addr, ret.endAddr]);
+  const result = assembleSwiftValue(layout, values, [fn.addr, exit.endAddr]);
   if (!result) return false;
-  ret.sourceReturn = result;
+  if (!exit.isReturn()) {
+    const ret = new IRInstruction(exit.addr, exit.endAddr, IROpcode.Ret, []);
+    ret.sourceReturn = result;
+    instructions[0] = ret;
+    return true;
+  }
+  exit.sourceReturn = result;
   for (const inst of setup) {
     inst.sourceStatement = new BlockNode([inst.addr, inst.endAddr]);
   }

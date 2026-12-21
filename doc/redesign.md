@@ -4821,3 +4821,10 @@ Keep guards outside a protected call when a catch-all immediately rethrows.
 Check the cleanup for end-catch, the terminate edge and reverse destruction
 before resuming the saved exception. Compare normal and exceptional traces
 with the original, including a failed constructor.
+
+### Swift · Shared register-only leaves
+
+Interpret a verified ARM64 tail branch using the caller's own source layout.
+Read at most 24 contiguous instructions and reject calls, shifts and unknown
+operations. Reuse register transfer and aggregate assembly. A compiled optional
+tuple probe preserved UInt64.max and Int.min through a shared signed leaf.

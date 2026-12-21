@@ -78,7 +78,7 @@ const layout = swiftDirectValue(tuple.result!)!;
 const reg = (name: string) =>
   new IRRegister(name, name.startsWith("w") ? 32 : 64);
 const imm = (n: number) => new IRConstant(n, 64);
-function make(flag: number, omit = "", clobber = false) {
+function make(flag: number, omit = "", clobber = false, thunk = false) {
   const fn = new IRFunction("makeTuple", 0x1000);
   fn.args = ["x0", "d0", "d1"].map((ref, i) => ({
     name: "arg" + i,
@@ -108,8 +108,27 @@ function make(flag: number, omit = "", clobber = false) {
   if (omit !== "second") emit("fmov", IROpcode.Assign, reg("x1"), reg("d1"));
   if (clobber) emit("bl", IROpcode.Call, imm(0x5000));
   if (omit !== "tag") emit("mov", IROpcode.Assign, reg("w2"), imm(flag));
-  const ret = emit("ret", IROpcode.Ret);
-  const ok = recoverSwiftDirectResult(fn, tuple, layout);
+  emit("ret", IROpcode.Ret);
+  const body = thunk ? bb.instructions.splice(0) : [];
+  if (thunk) {
+    const address = 0x2000;
+    for (const inst of body) {
+      inst.addr += 0x1000;
+      inst.endAddr += 0x1000;
+    }
+    const jump = emit("b", IROpcode.Jmp, imm(address));
+    jump.jump = address;
+    fn.summary = {
+      name: fn.name,
+      address: fn.addr,
+      attributes: fn.attributes,
+      doesNotReturn: false,
+      variadic: false,
+      forwardTarget: { name: "shared", address, chain: [fn.addr] },
+    };
+  }
+  const ok = recoverSwiftDirectResult(fn, tuple, layout, () => body);
+  const ret = bb.instructions.at(-1)!;
   if (!ok && bb.instructions.some((i) => i.sourceStatement || i.sourceReturn)) {
     throw Error("partial rewrite");
   }
@@ -117,6 +136,7 @@ function make(flag: number, omit = "", clobber = false) {
     new SwiftCodeGenerator().generateExpression(ret.sourceReturn);
 }
 if (
+  make(0, "", false, true) !== "(d0, d1)" || make(0, "", true, true) ||
   make(0) !== "(d0, d1)" || make(1, "second") !== "nil" ||
   make(0, "first") || make(0, "second") || make(0, "tag") || make(2) ||
   make(0, "", true)

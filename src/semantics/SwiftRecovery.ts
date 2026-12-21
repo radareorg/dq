@@ -34,6 +34,7 @@ import {
   bindSwiftTailOverloads,
   recoverSwiftDirectCalls,
 } from "./SwiftDirectCalls.ts";
+import { DisassemblyParser } from "../analysis/DisassemblyParser.ts";
 import { recoverSwiftDirectResult } from "./SwiftDirectResults.ts";
 import { recoverSwiftGetterPairs } from "./SwiftGetters.ts";
 import {
@@ -104,7 +105,20 @@ export function prepareSwiftRecovery(
     )
     : undefined;
   const directResult = direct && (
-    (layout && recoverSwiftDirectResult(irFn, swift, layout)) ||
+    (layout &&
+      recoverSwiftDirectResult(
+        irFn,
+        swift,
+        layout,
+        swiftArm64
+          ? (addr) => {
+            const parser = new DisassemblyParser(arch);
+            return (r2Client.getOpsAt?.(addr, 24) ?? []).map((op) =>
+              parser.parseOp(op)
+            );
+          }
+          : undefined,
+      )) ||
     recoverSwiftDirectCalls(irFn, swift, r2Client, swiftFacts, layout)
   );
   const optionalResult = !directResult && swift &&
