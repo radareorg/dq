@@ -135,7 +135,10 @@ export class ExprMapper {
    * Update the context (called when processing a new function)
    */
   updateContext(ctx: Partial<ExprMapperContext>): void {
-    this.writes = undefined;
+    // Moving the cursor does not invalidate the function's definitions.
+    if ("currentInsts" in ctx || "arch" in ctx || "instructionBlocks" in ctx) {
+      this.writes = undefined;
+    }
     Object.assign(this.ctx, ctx);
   }
 

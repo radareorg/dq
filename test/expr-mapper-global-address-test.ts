@@ -119,9 +119,16 @@ function assert(name: string, ok: boolean): void {
     "a copy after the receiver was lost cannot identify a field",
     !field(),
   );
+  let prefixReads = 0;
+  const instructions = new Proxy([assign(4, 16), assign(8, 24), use], {
+    get(list, key) {
+      if (key === "0") prefixReads++;
+      return Reflect.get(list, key);
+    },
+  });
   const mapper = new ExprMapper({
     r2: testClient({ getObjCSelectorAt: (addr) => "selector" + addr }),
-    currentInsts: [assign(4, 16), assign(8, 24), use],
+    currentInsts: instructions,
     currentInstruction: use,
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => [],
@@ -148,7 +155,11 @@ function assert(name: string, ok: boolean): void {
     "entry values ignore later constants",
     !(frozenLoad() instanceof ConstExpr),
   );
+  prefixReads = 0;
+  mapper.updateContext({ currentInstruction: undefined });
+  mapper.updateContext({ currentInstruction: use });
   const selector = read();
+  assert("cursor changes reuse the instruction index", prefixReads === 0);
   assert(
     "selector uses the reaching base",
     selector instanceof ConstExpr && selector.value === "selector32",

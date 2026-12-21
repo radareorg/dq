@@ -3911,3 +3911,11 @@ way out of an if arm. Pass its live inputs to both arms, then stop
 before the branch. Track initializer reads and preserve declarations.
 The last four x9 page writes in /bin/ls now have a proven kill at
 getenv or signal. The focused cases cover argument and saved registers.
+
+### P2 · Keep the definition index across cursor changes
+
+InstructionMapper updates the expression cursor for each instruction.
+Only invalidate the reader when replacing the instruction list, register
+model or block map. A counted lookup guards against rebuilding the
+index on cursor changes. Local /bin/ls elapsed time went from about
+4.04 s with repeated invalidation to 3.62 s with reuse.
