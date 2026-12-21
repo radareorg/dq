@@ -4995,10 +4995,10 @@ size. Halfword probes cover both boundaries and interior overlaps.
 
 ### Facts · Multiple operations at one address
 
-Keep the address entry snapshot and index additional operations by object
+Keep the transfer snapshot and index earlier operations by object
 identity within each analysis. Calls, returns, local addresses, Go, Rust,
 Solana and analysis export can now distinguish two writes and a call at
-the same PC. Address-only consumers see the state before the first write.
+the same PC. Address-only consumers see the state at the final transfer.
 No SSA numbering or global counters are needed for this lookup.
 
 ### Rust · Preserve errors across arithmetic chains

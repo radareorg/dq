@@ -70,9 +70,9 @@ function assign(
   fn.createBlock(0x80).instructions.push(first, second, call);
   const states = new ReachingDefsPass().analyze(fn);
   assert(
-    "address entry precedes the first operation",
-    states.get(0x80) === snapshotBefore(states, first) &&
-      !states.get(0x80)?.regs.get("x0"),
+    "address lookup retains the transfer after packet setup",
+    states.get(0x80) === snapshotBefore(states, call) &&
+      !snapshotBefore(states, first)?.regs.get("x0"),
   );
   assert(
     "same-address writes are ordered",

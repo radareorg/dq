@@ -11,25 +11,28 @@ export type Snapshot = {
   mem: Definitions;
 };
 
-/** Address queries see the state before the first lifted operation.
- * Only subsequent operations at a shared address need extra storage. */
+/** Address queries see the transfer after packet setup, as before.
+ * Retain displaced snapshots for queries by operation identity. */
 export class InstructionSnapshots extends Map<number, Snapshot> {
-  readonly later = new Map<IRInstruction, Snapshot>();
+  readonly earlier = new Map<IRInstruction, Snapshot>();
   record(inst: IRInstruction, state: Snapshot) {
-    if (this.has(inst.addr)) this.later.set(inst, state);
-    else this.set(inst.addr, state);
+    const previous = this.get(inst.addr);
+    const displaced = previous && snapshotStores.get(previous)?.operation;
+    if (previous && displaced) this.earlier.set(displaced, previous);
+    snapshotStores.get(state)!.operation = inst;
+    this.set(inst.addr, state);
   }
 }
 
 export function snapshotBefore<T>(
   states:
     | (ReadonlyMap<number, T> & {
-      readonly later?: ReadonlyMap<IRInstruction, T>;
+      readonly earlier?: ReadonlyMap<IRInstruction, T>;
     })
     | undefined,
   inst: IRInstruction,
 ): T | undefined {
-  return states?.later?.get(inst) ?? states?.get(inst.addr);
+  return states?.earlier?.get(inst) ?? states?.get(inst.addr);
 }
 
 export type Definition = IRExpression | null;
@@ -38,6 +41,7 @@ export type Slot = IRMemoryRef & { base: IRRegister };
 export type Memory = Map<Slot, Definition>;
 export type State = { regs: Definitions; mem: Memory };
 type SnapshotStore = State & {
+  operation?: IRInstruction;
   exposed?: Definitions;
   refs?: Map<string, Slot>;
 };
@@ -166,6 +170,6 @@ export function visitSnapshotValues(
   };
   snapshots.forEach(inspect);
   if (snapshots instanceof InstructionSnapshots) {
-    snapshots.later.forEach(inspect);
+    snapshots.earlier.forEach(inspect);
   }
 }
