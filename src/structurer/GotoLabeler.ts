@@ -22,6 +22,7 @@ export class GotoLabeler {
   labelGotos(
     root: BlockNode,
     blocks?: ReadonlyMap<number, IRBasicBlock>,
+    simplify?: (statements: AstNode[]) => void,
   ): void {
     const targets = collectBranchTargets(root.statements);
     if (targets.size === 0) return;
@@ -64,6 +65,7 @@ export class GotoLabeler {
       );
     }
     this.removeFallthroughGotos(root.statements);
+    simplify?.(root.statements);
     const remaining = new Set(
       [...collectBranchTargets(root.statements)].map(labelNameForAddr),
     );

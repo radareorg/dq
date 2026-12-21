@@ -992,16 +992,25 @@ export class IfElseSynthesizer {
 
   /**
    * Structure guards that escape a nested if-arm. VM bytecode commonly uses
-   * this shape, while native CFG recovery has stronger region information and
-   * must not be changed by this address-based fallback.
+   * this shape. For native code require a resolved continuation label
+   * and no entry into the arm.
    */
-  synthesizeEscapingArmBranches(stmts: AstNode[]): boolean {
+  synthesizeEscapingArmBranches(stmts: AstNode[], labeled = false): boolean {
     let changed = false;
     for (let index = 0; index < stmts.length; index++) {
       const stmt = stmts[index];
       for (const child of childStatementLists(stmt)) {
-        changed = this.synthesizeEscapingArmBranches(child) || changed;
-        const continuation = stmts[index + 1]?.addrRange?.[0];
+        changed = this.synthesizeEscapingArmBranches(child, labeled) || changed;
+        const next = stmts[index + 1];
+        if (
+          labeled && (!(next instanceof LabelNode) ||
+            next.name !== labelNameForAddr(next.addrRange[0]) ||
+            someAst(child, (node) =>
+              node instanceof LabelNode ||
+              node instanceof GotoNode &&
+                node.label !== labelNameForAddr(node.target)))
+        ) continue;
+        const continuation = next?.addrRange?.[0];
         if (stmt.kind === AstKind.If && typeof continuation === "number") {
           changed = this.synthesizeEscapingArmBranchesTo(
             child,

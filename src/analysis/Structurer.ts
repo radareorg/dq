@@ -954,6 +954,10 @@ export class Structurer {
     this.gotoLabeler.labelGotos(
       new BlockNode(fnNode.body.addrRange, reduced),
       irf.basicBlocks,
+      simplifyNative
+        ? (list) =>
+          this.ifElseSynthesizer.synthesizeEscapingArmBranches(list, true)
+        : undefined,
     );
     this.trace("labelGotos", reduced);
     if (native && !customFrame) {

@@ -3767,3 +3767,10 @@ Keep width checks for loads and stores.
 Both label cleanup and branch recovery use one rule to discard a
 fallthrough jump. Keep an observable condition as an expression statement
 so a call in the test still runs exactly once.
+
+### P1 · Recover guards at resolved native continuations
+
+After label placement, reuse the escaping-arm transformation only when
+the enclosing continuation is the exact target and the arm has no interior
+labels. /bin/ls drops from 60 gotos to 50. The inventory of printed calls
+is unchanged. This check compares syntax, not dynamic behavior.

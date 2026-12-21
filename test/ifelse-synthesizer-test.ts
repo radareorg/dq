@@ -586,3 +586,24 @@ assert(
     );
   }
 }
+
+for (const entry of [false, true]) {
+  const guard = skipIf(4, 16, "a", "b");
+  const block = new BlockNode([4, 16], [
+    guard,
+    ...(entry ? [new LabelNode([8, 8], "label_8")] : []),
+    printfStmt(8, "work"),
+  ]);
+  const list = [
+    new IfNode([0, 16], new VarRefExpr([0, 4], "flag"), block),
+    new LabelNode([16, 16], "label_10"),
+  ];
+  const changed = new IfElseSynthesizer().synthesizeEscapingArmBranches(
+    list,
+    true,
+  );
+  assert(
+    "labeled continuation guards require a closed arm " + entry,
+    changed === !entry,
+  );
+}
