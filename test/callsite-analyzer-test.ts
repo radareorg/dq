@@ -262,6 +262,39 @@ function analyzer(
 }
 
 {
+  const recovery = new CallArgRecovery(testClient(arm64R2));
+  const memory = (base: string, offset: number) =>
+    new MemoryExpression(
+      new IRMemoryRef(new IRRegister(base, 64), offset, undefined, 1, 64),
+    );
+  for (
+    const [base, offset, stale] of [["x8", 4, true], ["x8", 8, false], [
+      "x9",
+      16,
+      true,
+    ]] as const
+  ) {
+    const store = new IRInstruction(
+      4,
+      8,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(memory(base, offset), numberConst(1)),
+    );
+    const args = recovery.recoverRegisterArgs({
+      insts: [assignReg(0, "x0", memory("x8", 0)), store, call(8, "f")],
+      callIdx: 2,
+      mapExpr: () => new ConstExpr([0, 0], 99),
+      mapOperand: (op) => new VarRefExpr([0, 0], op.toString()),
+    });
+    assert(
+      "argument load across " + base + "+" + offset,
+      args.get("x0")?.toString() === (stale ? "x0" : "99"),
+    );
+  }
+}
+
+{
   const producer = call(0x3000, "calculate");
   const save = new IRInstruction(
     0x3004,

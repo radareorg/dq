@@ -6,7 +6,7 @@ import {
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
   reachingCallIndex,
-  readsStaleRegister,
+  readsStaleValue,
   registerDefinitionBefore,
   registerWriteIndex,
 } from "./RegisterInputs.ts";
@@ -1001,7 +1001,7 @@ export class CallSiteAnalyzer {
         const chased = expr && this.chaseSnapshotValue(snapshot, expr);
         if (
           chased &&
-          !readsStaleRegister(
+          !readsStaleValue(
             chased,
             this.ctx.currentInsts,
             callIdx,
@@ -1654,7 +1654,7 @@ export class CallSiteAnalyzer {
       // the instruction scan, which follows the copies and the producing
       // call.
       if (
-        readsStaleRegister(
+        readsStaleValue(
           chased,
           this.ctx.currentInsts,
           callIdx,

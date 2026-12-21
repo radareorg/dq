@@ -1,5 +1,5 @@
 import {
-  readsStaleRegister,
+  readsStaleValue,
   registerDefinitionBefore,
 } from "../analysis/RegisterInputs.ts";
 import {
@@ -578,7 +578,7 @@ export class CallArgRecovery {
                   ? scan.mapExpr(src, suppressString, prev)
                   : scan.mapOperand(address, suppressString),
               );
-            } else if (readsStaleRegister(src, insts, callIdx, this.arch, j)) {
+            } else if (readsStaleValue(src, insts, callIdx, this.arch, j)) {
               // The definition reads a register rewritten before the call
               // (`add x0, x1, 0x68; add x1, x8, 0x68; bl strcoll`): inlined
               // here it would read the NEW value. Keep the register; the

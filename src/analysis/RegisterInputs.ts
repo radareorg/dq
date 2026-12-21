@@ -18,6 +18,7 @@ import {
   instructionHasStateBarrier,
   type IRExpression,
   type IRInstruction,
+  type IRMemoryRef,
   IROpcode,
   IRRegister,
   isPlainValue,
@@ -27,7 +28,9 @@ import {
   someRegisterRead,
   someRegisterWrite,
   storeFromOperands,
+  storeReference,
 } from "../ir/IR.ts";
+import { mayAlias } from "../ir/Storage.ts";
 import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 
 /** Entry register values read on at least one CFG path before a definition.
@@ -180,13 +183,23 @@ export function inputRegisterPrefix(
 }
 
 /** Frozen snapshot reads carry their own point. Scans supply the producer. */
-export function readsStaleRegister(
+export function readsStaleValue(
   expr: IRExpression,
   insts: readonly IRInstruction[],
   call: number,
   arch: ArchModel,
   producer?: number,
 ): boolean {
+  // The snapshot already accounts for memory kills. For explicit scans
+  // check every source load, including those nested inside arithmetic.
+  if (
+    producer !== undefined && someIRExpression(expr, (node) => {
+      const ref = memoryReference(node);
+      return !!ref &&
+        (!!ref.hardwareRegister ||
+          inputsChanged(insts, arch, producer, call, [], ref));
+    })
+  ) return true;
   return someRegisterRead(expr, (reg) => {
     if (reg.entry || !arch.isGeneralPurposeRegister(reg.name)) return false;
     const first = reg.readAt !== undefined
@@ -206,7 +219,7 @@ export function inputsChanged(
   from: number,
   until: number,
   reads: readonly string[],
-  memory = false,
+  memory: boolean | IRMemoryRef = false,
   call = false,
   after?: number,
 ) {
@@ -229,7 +242,7 @@ export function inputsChanged(
     const start = producer ? after + 1 : 0;
     if (
       memory &&
-      (writesMemory(inst, start) ||
+      (writesMemory(inst, start, memory === true ? undefined : memory, arch) ||
         call &&
           instructionExprs(inst).some((effect, k) =>
             k >= start && effect instanceof ConditionalEffectExpression
@@ -450,14 +463,20 @@ export function reachingCallIndex(
   return -1;
 }
 
-export function writesMemory(inst: IRInstruction, start = 0): boolean {
-  return !start && !!storeFromOperands(inst) ||
-    instructionExprs(inst).some((effect, i) =>
-      i >= start &&
-      someIRExpression(
-        effect,
-        (node) =>
-          node instanceof AssignExpression && !!memoryReference(node.dst),
-      )
+export function writesMemory(
+  inst: IRInstruction,
+  start = 0,
+  read?: IRMemoryRef,
+  arch?: ArchModel,
+): boolean {
+  const aliases = (node: IRExpression) => {
+    if (!(node instanceof AssignExpression)) return false;
+    const dest = storeReference(inst, node);
+    return !!dest && (!read || mayAlias(read, dest, arch));
+  };
+  const raw = !start && storeFromOperands(inst);
+  return !!raw && aliases(raw) ||
+    instructionExprs(inst).some((e, i) =>
+      i >= start && someIRExpression(e, aliases)
     );
 }

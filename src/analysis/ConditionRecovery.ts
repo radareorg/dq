@@ -305,7 +305,9 @@ export function flagInput(
   if (!(value instanceof MemoryExpression) || !isPlainValue(value)) return;
   const { base, index } = value.memref;
   const reads = [base, index].flatMap((r) => r ? [r.name] : []);
-  if (!inputsChanged(insts, arch, def.idx, before, reads, true)) return value;
+  if (!inputsChanged(insts, arch, def.idx, before, reads, value.memref)) {
+    return value;
+  }
 }
 
 export class ConditionRecovery {

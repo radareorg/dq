@@ -4293,3 +4293,11 @@ Low-byte and shifted-byte patches both require the complete argument
 register at the call. Protect the ABI slot before resolving ordinary,
 operand-only, conditional and selected writes. Count overlapping reads
 when checking whether another consumer shares the result.
+
+### P0 · Honor stores when forwarding argument loads
+
+Reproduced replay of an eight-byte argument load after a four-byte
+overlap. Use the existing storage relation for both arithmetic inputs
+and call arguments. An adjacent store preserves the load, while a
+partial overlap, unknown base or device read keeps the register live.
+Check operand-only stores and multi-effect packets as well.
