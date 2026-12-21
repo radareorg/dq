@@ -24,9 +24,22 @@ export interface PipelineEvents {
 }
 
 /** Mutating IR is supported only before the dependent analyses run. */
-export type PipelineHooks = {
-  [Stage in keyof PipelineEvents]?: (context: PipelineEvents[Stage]) => void;
-};
+export type PipelineHooks =
+  & {
+    [Stage in keyof PipelineEvents]?: (context: PipelineEvents[Stage]) => void;
+  }
+  & {
+    /** The `ir` and `ast` hooks only inspect: built-in recovery stays on. */
+    readOnly?: boolean;
+  };
+
+/** Recovery that relies on the unmodified IR or AST must skip this stage. */
+export function rewrites(
+  hooks: PipelineHooks | undefined,
+  stage: "ir" | "ast",
+): boolean {
+  return !!hooks?.[stage] && !hooks.readOnly;
+}
 
 export interface RenderOutput {
   code: string;

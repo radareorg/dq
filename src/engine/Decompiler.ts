@@ -81,7 +81,7 @@ import {
 import { eliminateGotos } from "../structurer/GotoElimination.ts";
 import { IRBuilder } from "../analysis/IRBuilder.ts";
 import type { ASTContext, PipelineHooks } from "./Hooks.ts";
-import { invokeHook } from "./Hooks.ts";
+import { invokeHook, rewrites } from "./Hooks.ts";
 
 const log = new Logger("Decompiler");
 const PASSES: Record<string, (arch: ArchModel) => OptimizationPass> = {
@@ -300,7 +300,8 @@ function transformFunction(
     const source = r2Client.getRustSource?.(irFn.addr);
     astFn.rust = source?.attributes;
     if (
-      source?.signature && !hooks?.ast && !hooks?.ir && !unlifted.size &&
+      source?.signature && !rewrites(hooks, "ast") &&
+      !rewrites(hooks, "ir") && !unlifted.size &&
       arch.isRegister("x0") && arch.registerBitWidth("x0") === 64 &&
       pointerBits === 64 && r2Client.getByteOrder?.() !== "big"
     ) {
@@ -317,7 +318,10 @@ function transformFunction(
   if (lang === "go" && r2Client.getGoFunctionAt?.(irFn.addr)) {
     recoverGoRuntime(astFn, r2Client);
     finishGoValues(astFn, irFn, arch);
-    if (!hooks?.ast && !hooks?.ir && irFn.goBuiltin && irFn.goSignature) {
+    if (
+      !rewrites(hooks, "ast") && !rewrites(hooks, "ir") && irFn.goBuiltin &&
+      irFn.goSignature
+    ) {
       applyGoBuiltin(astFn, irFn.goSignature, irFn.goBuiltin);
     }
   }

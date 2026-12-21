@@ -1,5 +1,5 @@
 /** Public in-process API. Runtime scripts receive these same class identities. */
-export type { ScriptAPI } from "./Script.ts";
+export type { HookOptions, ScriptAPI } from "./Script.ts";
 export { type RenderOptions, SourceRenderer } from "../codegen/Renderers.ts";
 export type {
   ASTContext,

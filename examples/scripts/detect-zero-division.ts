@@ -3,6 +3,7 @@ import type { ir, ScriptAPI } from "../../src/api/index.ts";
 declare const pdq: ScriptAPI;
 
 // Keep the original divisors, then consult the engine's incoming register facts.
+// Both hooks only read, so built-in recovery stays enabled.
 const divisions: {
   address: number;
   operation: string;
@@ -34,7 +35,7 @@ pdq.on("ir", ({ ir: fn }) => {
       }
     },
   });
-});
+}, { readOnly: true });
 pdq.on("ast", ({ snapshots, r2 }) => {
   const arch = pdq.ArchModel.fromRadare2(r2);
   function isZero(
@@ -63,7 +64,7 @@ pdq.on("ast", ({ snapshots, r2 }) => {
       findings.push({ address: `0x${address.toString(16)}`, operation });
     }
   }
-});
+}, { readOnly: true });
 pdq.setRenderer(({ ast }) => ({
   code: JSON.stringify({ function: ast.name, findings }, null, 2),
   format: "json",

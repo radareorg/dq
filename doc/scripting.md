@@ -87,6 +87,20 @@ IR and analysis results as read-only during AST hooks. They are not recomputed
 after arbitrary mutations. Use the earlier hook when changing semantics or
 types; there is no automatic invalidation or repeated typing.
 
+Some Swift, Go and Rust recovery relies on the IR and AST as lifted, so it is
+skipped when an `ir` or `ast` hook may have rewritten them. A callback that only
+inspects should say so, and recovery then stays enabled:
+
+```js
+pdq.on("ast", ({ ast }) => count(ast), { readOnly: true });
+```
+
+One `ir` or `ast` callback without `readOnly: true` makes the whole script count
+as rewriting. `beforeRender` callbacks run after that recovery and never disable
+it. Programs using the API set `readOnly: true` on their hooks object for the
+same effect. The engine does not check the declaration: a callback that declares
+`readOnly` and still modifies the IR or AST can produce wrong output.
+
 `pdq.ast` exposes the actual AST constructors plus `walkAst`, `visitAst`,
 `rewriteExpressions`, `cloneAst`, statement-list helpers and other structural
 queries. `accept(visitor)` dispatches a single node; `visitAst` traverses

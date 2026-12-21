@@ -18,6 +18,11 @@ import type {
 
 export const passes = { ConstPropPass, DeadCodeElimPass, MemoryLiftingPass };
 
+export interface HookOptions {
+  /** The callback does not modify the IR or AST it receives. */
+  readOnly?: boolean;
+}
+
 export interface ScriptAPI {
   readonly version: 1;
   readonly ast: typeof ast;
@@ -28,16 +33,18 @@ export interface ScriptAPI {
   readonly r2: R2Pipe;
   /** Off by default for scripts; ordinary pdq retains its export setting. */
   exportMetadata: boolean;
+  /** Declare `readOnly` when the callback only inspects the IR or AST. */
   on<Stage extends keyof PipelineEvents>(
     stage: Stage,
     callback: (context: PipelineEvents[Stage]) => void,
+    options?: HookOptions,
   ): void;
   setRenderer(renderer: Renderer): void;
 }
 
 /** Registrations belong to one command, including after a failing script. */
 export class ScriptSession {
-  readonly hooks: PipelineHooks = {};
+  readonly hooks: PipelineHooks = { readOnly: true };
   readonly api: ScriptAPI;
   private renderer?: Renderer;
   private configuring = true;
@@ -64,10 +71,14 @@ export class ScriptSession {
       on: <Stage extends keyof PipelineEvents>(
         stage: Stage,
         callback: (context: PipelineEvents[Stage]) => void,
+        options?: HookOptions,
       ) => {
         this.registration(callback);
         if (!Object.prototype.hasOwnProperty.call(callbacks, stage)) {
           throw Error(`Unknown pdq hook '${stage}'`);
+        }
+        if (options?.readOnly !== true && stage !== "beforeRender") {
+          this.hooks.readOnly = false;
         }
         callbacks[stage].push(callback);
         this.hooks[stage] =

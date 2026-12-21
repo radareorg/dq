@@ -3,7 +3,7 @@ import type { FunctionNode } from "../ast/HighLevelAST.ts";
 import type { IRFunction } from "../ir/IR.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import type { Radare2Client } from "../r2/Radare2Client.ts";
-import type { PipelineHooks } from "../engine/Hooks.ts";
+import { type PipelineHooks, rewrites } from "../engine/Hooks.ts";
 import {
   combineSwiftSmallStringReturn,
   swiftABIReturnWordCount,
@@ -64,7 +64,8 @@ export function prepareSwiftRecovery(
   const resultRegister = swiftIndirectResultRegister(arch);
   const swiftArm64 = resultRegister === "x8" && arch.stackSlotSize() === 8 &&
     r2Client.getByteOrder?.() !== "big";
-  const untouched = complete && !hooks?.ast && !hooks?.ir;
+  const untouched = complete && !rewrites(hooks, "ast") &&
+    !rewrites(hooks, "ir");
   const pendingErrors = new Set<number>();
   const continuations = new Set<number>();
   for (const block of irFn.basicBlocks.values()) {
@@ -117,7 +118,8 @@ export function prepareSwiftRecovery(
   // Capture the original tag comparisons before structuring introduces
   // temporaries for flags whose operands are overwritten before a select.
   const applyPayload = direct && resultRegister === "x8" && complete &&
-    !hooks?.ast && recoverSwiftPayloadSwitch(irFn, swift, r2Client, swiftFacts);
+    !rewrites(hooks, "ast") &&
+    recoverSwiftPayloadSwitch(irFn, swift, r2Client, swiftFacts);
   const applyStrings = swift && swiftArm64 && untouched &&
     recoverSwiftStringSwitch(irFn, swift, r2Client, swiftFacts);
   const applyErrors = pendingErrors.size && swift && swiftArm64 && untouched &&
