@@ -77,6 +77,15 @@ function assert(name: string, ok: boolean): void {
     "backward liveness keeps the address of a by-reference store",
     new PrologueEpilogueFilter(arch).reduceToMeaningful(indirect).length === 2,
   );
+  const decl = new VariableDeclNode(range, "r6", TypeInfo.integer(32));
+  const self = new AssignmentNode(range, register(), register());
+  self.indirectStore = true;
+  const stores = [decl, store, self];
+  fixup.mergeDeclarationsWithFirstAssignment(stores);
+  assert(
+    "indirect writes neither initialize the pointer nor form self copies",
+    stores.length === 3 && !decl.initializer,
+  );
   const load = new MemExpr(range, register());
   load.hardwareRegister = { name: "STATUS", address: 5, bits: 32, fields: [] };
   assert(

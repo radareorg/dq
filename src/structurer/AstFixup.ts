@@ -1400,14 +1400,18 @@ export class AstFixup {
       // Width normalization and parameter names can turn a copy into x = x.
       // Ignore it before counting references, even in a nested block.
       if (
-        s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+        s instanceof AssignmentNode && !s.indirectStore &&
+        s.target instanceof VarRefExpr &&
         s.value instanceof VarRefExpr && s.target.name === s.value.name
       ) {
         removed.add(i);
         continue;
       }
       if (!pending.size) continue;
-      if (!(s instanceof AssignmentNode && s.target instanceof VarRefExpr)) {
+      if (
+        !(s instanceof AssignmentNode && !s.indirectStore &&
+          s.target instanceof VarRefExpr)
+      ) {
         walkAst(s, markUse);
         continue;
       }

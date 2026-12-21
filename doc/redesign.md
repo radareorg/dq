@@ -3721,3 +3721,8 @@ For imports missing an afcfj signature, use the existing named type
 lookup. Preserve the ellipsis when deriving the fixed argument count.
 The ABI still decides where extra arguments live. On /bin/ls ioctl
 now receives x8 holding &var_60h, and errx receives x23 for its %s.
+
+### P0 · Preserve indirect writes in declaration merging
+
+A store through a pointer reads its address. Keep both *p = value and
+*p = p even when p has a pending declaration.
