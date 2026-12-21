@@ -3781,3 +3781,10 @@ Replace three recursive backward searches with one table scoped to a
 statement list. Only retain copies, address expressions and simple scaled
 indices. Invalidate on overlapping writes, calls, control transfers and
 memory stores. A reassigned index can no longer change an earlier stride.
+
+### P2 · Fold constant register lifetimes
+
+Track uses back from the next overwrite in a straight-line run.
+Substitute literals only when the entire intervening lifetime is known.
+Keep indirect writes, hardware effects, calls, aliases and labels as
+boundaries. On /bin/ls this removed 13 lines and 26 register references.

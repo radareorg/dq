@@ -938,47 +938,69 @@ export class AstFixup {
     }, "post");
   }
 
-  /**
-   * Fold a constant into an immediately-following self-update: `int w8 = 100;
-   * w8 = argc * w8` becomes `int w8 = argc * 100`. The compiler materializes a
-   * constant in a register and then overwrites it in place (multiply-by-const,
-   * mask-by-const); the intermediate constant is noise. Only the adjacent case
-   * (nothing reads the register in between) is folded.
-   */
-  foldConstantSelfUpdates(stmts: AstNode[]): void {
-    const walk = (list: AstNode[]) => {
-      for (let i = 0; i < list.length - 1; i++) {
-        const decl = list[i];
-        const next = list[i + 1];
-        // `<type> x = <const>` (decl) or `x = <const>` (assign) ...
-        const name = decl.kind === AstKind.VariableDecl
-          ? (decl as VariableDeclNode).name
-          : undefined;
-        const value = name ? (decl as VariableDeclNode).initializer : undefined;
-        if (
-          name && value?.kind === AstKind.Const &&
-          next.kind === AstKind.Assignment &&
-          (next as AssignmentNode).target.kind === AstKind.VarRef &&
-          ((next as AssignmentNode).target as VarRefExpr).name === name
-        ) {
-          const update = (next as AssignmentNode).value;
-          // ... where the update reads x itself (a genuine self-update).
-          if (variableReadNames(update).has(name)) {
-            (decl as VariableDeclNode).initializer = replaceVariableReads(
-              update,
-              name,
-              () => value as ExprNode,
-            );
-            list.splice(i + 1, 1);
-            i--;
+  /** Fold a literal only when the next write closes its live range.
+   * Keep declarations at their original scope and never cross a label. */
+  foldConstantSelfUpdates(stmts: AstNode[], arch?: ArchModel): void {
+    forEachStatementList(stmts, (list) => {
+      const uses = new Map<string, AssignmentNode[]>();
+      const invalidateAliases = (name: string) => {
+        if (!arch || !uses.size || !arch.isRegister(name)) return;
+        for (const other of arch.overlappingRegisters(name)) {
+          if (other !== name) uses.delete(other);
+        }
+      };
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        const write = variableWrite(stmt);
+        if (write && write.value instanceof ConstExpr) {
+          const { name, value } = write;
+          const readers = uses.get(name);
+          const decl = stmt instanceof VariableDeclNode;
+          if (
+            readers?.length &&
+            (decl
+              ? readers.length === 1 && readers[0] === list[i + 1] &&
+                variableWrite(readers[0])?.name === name
+              : arch?.isRegister(name) && typeof value.value !== "string")
+          ) {
+            for (const use of readers) {
+              replaceVariableReads(use, name, () => value);
+            }
+            if (decl) {
+              uses.clear();
+              stmt.initializer = readers[0].value;
+              list.splice(i + 1, 1);
+            } else list.splice(i, 1);
+            readers.length = 0;
+            continue;
           }
         }
+        if (
+          !(stmt instanceof AssignmentNode) || stmt.indirectStore ||
+          someAst(stmt, (node) =>
+            node instanceof CallExpr ||
+            node instanceof MemExpr && !!node.hardwareRegister)
+        ) {
+          uses.clear();
+          continue;
+        }
+        if (write) {
+          invalidateAliases(write.name);
+          uses.set(write.name, []);
+        }
+        if (!uses.size) continue;
+        for (const read of variableReadNames(stmt)) {
+          invalidateAliases(read);
+          uses.get(read)?.push(stmt);
+        }
+        walkAst(stmt, (node) => {
+          if (
+            node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf &&
+            node.operand instanceof VarRefExpr
+          ) uses.delete(node.operand.name);
+        });
       }
-      for (const stmt of list) {
-        for (const child of childStatementLists(stmt)) walk(child);
-      }
-    };
-    walk(stmts);
+    });
   }
 
   /**
@@ -1368,7 +1390,10 @@ export class AstFixup {
     }
     this.ensureRegisterDeclarations(stmts, declared, arch);
     this.mergeDeclarationsWithFirstAssignment(stmts);
-    this.foldConstantSelfUpdates(stmts);
+    this.foldConstantSelfUpdates(
+      stmts,
+      options.observableRegisters || fn.hasCustomFrame ? undefined : arch,
+    );
     if (!fn.hasCustomFrame) this.foldGuardedResult(stmts, arch);
   }
 

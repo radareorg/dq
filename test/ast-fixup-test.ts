@@ -1541,3 +1541,33 @@ assert(
     ).size,
   );
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "t0", size: 64, offset: 0, type_str: "gpr" },
+    ],
+  });
+  const r: [number, number] = [4, 8];
+  const t = () => new VarRefExpr(r, "t0");
+  for (const join of [true, false]) {
+    const store = new AssignmentNode(
+      r,
+      new MemExpr(r, new VarRefExpr(r, "ptr")),
+      t(),
+    );
+    const list = [
+      new AssignmentNode(r, t(), new ConstExpr(r, 1)),
+      ...(join ? [new LabelNode(r, "entry")] : []),
+      store,
+      new AssignmentNode(r, t(), new ConstExpr(r, 2)),
+    ];
+    new AstFixup().foldConstantSelfUpdates(list, arch);
+    assert(
+      "a closed constant lifetime respects labels " + join,
+      list.length === (join ? 4 : 2) &&
+        store.value.toString() === (join ? "t0" : "1"),
+    );
+  }
+}
