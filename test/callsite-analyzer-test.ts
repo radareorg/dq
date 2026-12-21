@@ -762,6 +762,28 @@ assert(
   strongSnapshotFact.confidence === "high",
 );
 
+{
+  const invoke = call(0x2010, "callee");
+  const fact = analyzer(
+    [
+      assignReg(0x2008, "x0", numberConst(1)),
+      assignReg(0x200c, "x1", stringConst("second")),
+      invoke,
+    ],
+    new Map([[invoke.addr, {
+      regs: new Map([["x0", stringConst("first")], ["x1", numberConst(2)]]),
+      mem: new Map(),
+    }]]),
+  ).analyze().get(invoke.addr)!;
+  assert(
+    "each argument retains its own resolved literal and source",
+    fact.args[0] instanceof ConstExpr && fact.args[0].value === "first" &&
+      fact.args[1] instanceof ConstExpr && fact.args[1].value === "second" &&
+      fact.provenance.includes("reaching-def-register") &&
+      fact.provenance.includes("scan-fallback"),
+  );
+}
+
 const chainedFirstCall = call(0x3004, "getenv");
 const chainedSecondCall = call(0x3008, "puts");
 const chain = analyzer([

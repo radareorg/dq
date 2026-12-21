@@ -3704,3 +3704,13 @@ Call recovery now finds a result producer and checks its intervening uses
 in one lookup. Shared IR register reads and writes replace private walkers,
 so a conditional overwrite also blocks unconditional nesting. Covered by
 the guarded overwrite case in `callsite-analyzer-test.ts`.
+
+### P2 · Merge recovered arguments by slot
+
+Remove whole-list scores and the special SysV format repair. Preserve
+calls and conditional moves, prefer resolved literals to raw registers,
+and retain the sources of mixed results. Complete printf arguments once.
+Skip stale stack snapshots after contiguous outgoing stores and defer
+the Objective-C scan when a super dispatch snapshot suffices. A two-slot
+regression needs a literal from each source. The /bin/ls output stayed
+byte-identical through the two P2 changes.

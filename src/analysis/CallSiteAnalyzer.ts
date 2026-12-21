@@ -51,6 +51,7 @@ import type { CallableRecoveryContext } from "./CallableRecovery.ts";
 import {
   BinaryExpr,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   type ExprNode,
   UnaryExpr,
@@ -688,7 +689,6 @@ export class CallSiteAnalyzer {
 
     const inputs = [callInst, idx, argRegNames, params?.types] as const;
     if (callInst.objcDispatch) {
-      const scanned = this.recoverScannedArgs(...inputs);
       if (
         callInst.objcDispatch.superSetup &&
         !callInst.objcDispatch.floatConstants.size
@@ -702,29 +702,18 @@ export class CallSiteAnalyzer {
           return snapshot;
         }
       }
-      return scanned;
+      return this.recoverScannedArgs(...inputs);
     }
-    const snapshotArgs = this.recoverSnapshotArgs(...inputs);
-    const scannedArgs = this.recoverScannedArgs(...inputs);
-    if (format?.index === 0 && onStack === undefined && !registers) {
-      this.completePrintfArgs(idx, snapshotArgs);
-      this.completePrintfArgs(idx, scannedArgs);
+    const scanned = this.recoverScannedArgs(...inputs);
+    // Contiguous outgoing stores supersede old stack slots in the snapshot.
+    const recovered = scanned.provenance.includes("stack-stores")
+      ? scanned
+      : this.mergeArguments(this.recoverSnapshotArgs(...inputs), scanned);
+    const completePrintf = format?.index === 0 && onStack === undefined &&
+      !registers;
+    if (completePrintf) {
+      this.completePrintfArgs(idx, recovered);
     }
-    // On SysV the format can be a constant in the snapshot while the
-    // following argument is a previous call result only the scan resolved.
-    if (
-      this.ctx.callArgRecovery.recompile &&
-      registers &&
-      format?.index === 0 &&
-      snapshotArgs.args.length === 1 &&
-      snapshotArgs.args[0] instanceof ConstExpr &&
-      scannedArgs.args[1] instanceof CallExpr
-    ) scannedArgs.args[0] = snapshotArgs.args[0];
-    const recovered = this.chooseRecoveredArgs(
-      callInst,
-      snapshotArgs,
-      scannedArgs,
-    );
     if (
       this.ctx.sourceLanguage === "c" &&
       recovered.args.some((a) => a instanceof BinaryExpr)
@@ -743,7 +732,10 @@ export class CallSiteAnalyzer {
     // rcx/rdx/r8/r9 vs rax) surface a preceding call's result as a bare
     // return-register read after `mov rdx, rax`. Substitute the producing
     // call so the value chain stays visible.
-    {
+    if (
+      completePrintf || recovered !== scanned ||
+      scanned.provenance.includes("stack-stores")
+    ) {
       const consumed = new Set<number>(recovered.consumedAddrs ?? []);
       this.resolveReturnRegisterArgReads(recovered.args, idx, consumed);
       if (consumed.size > 0) recovered.consumedAddrs = [...consumed];
@@ -1502,108 +1494,53 @@ export class CallSiteAnalyzer {
         : this.ctx.r2?.variadicOnStack?.());
   }
 
-  private chooseRecoveredArgs(
-    callInst: IRInstruction,
-    snapshotArgs: RecoveredArgs,
-    scannedArgs: RecoveredArgs,
+  /** Each slot has its own evidence. A literal format in one slot must
+   * never displace a producing call or conditional move in another. */
+  private mergeArguments(
+    snapshot: RecoveredArgs,
+    scan: RecoveredArgs,
   ): RecoveredArgs {
-    if (snapshotArgs.args.length === 0) return scannedArgs;
-    if (scannedArgs.args.length === 0) return snapshotArgs;
-
-    // Reaching-def memory snapshots retain old outgoing stack slots across
-    // calls. A contiguous set of stores immediately before an i386/cdecl call
-    // is the authoritative argument list and also identifies setup stores to
-    // remove from the emitted body.
-    if (
-      this.ctx.callArgRecovery.usesStackArguments(callInst) &&
-      scannedArgs.provenance.includes("stack-stores")
-    ) {
-      return scannedArgs;
-    }
-
-    const spelled = snapshotArgs.args.length;
-    const snapshotScore = this.recoveryScore(callInst, snapshotArgs, spelled);
-    const scannedScore = this.recoveryScore(callInst, scannedArgs, spelled);
-    if (
-      scannedScore === snapshotScore &&
-      scannedArgs.provenance.includes("call-result")
-    ) {
-      return scannedArgs;
-    }
-    if (scannedScore > snapshotScore) return scannedArgs;
-    // The snapshot stops at the first slot whose frozen value went stale
-    // (`ldr x1, [x21]` before an epilogue restores x21); the scan still saw
-    // that later slots were prepared. Keep the snapshot's better leading
-    // spellings and the scan's remaining slots, whose defining statements
-    // stay in the body when the scan consumed none of them.
-    if (
-      scannedArgs.args.length > spelled && !scannedArgs.consumedAddrs?.length
-    ) {
-      return {
-        ...snapshotArgs,
-        args: [...snapshotArgs.args, ...scannedArgs.args.slice(spelled)],
-        provenance: [
-          ...new Set([...snapshotArgs.provenance, ...scannedArgs.provenance]),
-        ],
-      };
-    }
-    return snapshotArgs;
-  }
-
-  /**
-   * `spelled` is how many leading slots the snapshot recovery filled; a
-   * register in a later slot is one whose snapshot value was rejected as
-   * stale, so the scan's register spelling is the honest one there.
-   */
-  private recoveryScore(
-    callInst: IRInstruction,
-    recovered: RecoveredArgs,
-    spelled: number,
-  ): number {
-    const snapshot = this.ctx.argSnapshots?.get(callInst.addr);
-    let score = recovered.args.length;
-
-    recovered.args.forEach((arg, i) => {
-      if (arg instanceof ConstExpr) {
-        score += typeof arg.value === "string" ? 4 : 1;
-      } else if (arg instanceof CallExpr) {
-        score += 3;
-      } else if (arg instanceof VarRefExpr) {
-        score += this.varRefScore(arg, i < spelled ? snapshot : undefined);
-      } else if (
-        this.ctx.callArgRecovery.recompile && arg instanceof UnaryExpr &&
-        arg.op === UnaryOperator.AddressOf &&
-        arg.operand instanceof VarRefExpr
-      ) {
-        score += this.varRefScore(
-          arg.operand,
-          i < spelled ? snapshot : undefined,
-        );
-      } else {
-        score += 2;
+    if (!snapshot.args.length) return scan;
+    if (!scan.args.length) return snapshot;
+    const args = snapshot.args.slice();
+    let fromScan = 0;
+    for (const [i, candidate] of scan.args.entries()) {
+      if (!args[i] || this.preferScan(args[i], candidate)) {
+        args[i] = candidate;
+        fromScan++;
       }
-    });
-
-    return score;
+    }
+    if (!fromScan) return snapshot;
+    if (fromScan === args.length) return scan;
+    return {
+      ...scan,
+      args,
+      provenance: [...new Set([...snapshot.provenance, ...scan.provenance])],
+    };
   }
 
-  private varRefScore(
-    arg: VarRefExpr,
-    snapshot: CallSiteSnapshot | undefined,
-  ): number {
-    if (
-      this.ctx.currentFunctionParams?.some((param) => param.name === arg.name)
-    ) {
-      return 3;
+  private preferScan(value: ExprNode, candidate: ExprNode): boolean {
+    if (candidate instanceof CallExpr || candidate instanceof ConditionalExpr) {
+      return true;
     }
-    for (const name of this.ctx.localVarMap.values()) {
-      if (name === arg.name) return 3;
-    }
-    if (arg.name.startsWith("str.")) return 4;
-    // A raw register the snapshot resolved to a value is a worse spelling
-    // than that value; one the snapshot could not resolve (killed at a
-    // merge) is the honest spelling of a path-dependent argument.
-    return snapshot?.regs.get(arg.name) ? -2 : 2;
+    const literal = (arg: ExprNode) =>
+      arg instanceof ConstExpr && typeof arg.value === "string" ||
+      arg instanceof VarRefExpr && arg.name.startsWith("str.");
+    if (literal(value)) return false;
+    if (literal(candidate)) return true;
+    const raw = (arg: ExprNode) => {
+      if (arg instanceof UnaryExpr && arg.op === UnaryOperator.AddressOf) {
+        arg = arg.operand;
+      }
+      return arg instanceof VarRefExpr &&
+        this.ctx.callArgRecovery.archModel().isRegister(arg.name) &&
+        !this.ctx.currentFunctionParams?.some((param) =>
+          param.name === arg.name
+        );
+    };
+    if (raw(candidate)) return false;
+    return raw(value) ||
+      value instanceof ConstExpr && !(candidate instanceof ConstExpr);
   }
 
   /** Follow full-width copies of a stack address within this block.
