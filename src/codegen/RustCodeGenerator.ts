@@ -430,6 +430,9 @@ export class RustCodeGenerator implements CodeGenerator {
       }
       case AstKind.Call: {
         const n = node as CallExpr;
+        if (n.callKind === "rust-try" && n.args.length === 1) {
+          return this.generateExpression(n.args[0]) + "?";
+        }
         const target = n.callee
           ? renderCallCallee(n.callee, (e) => this.generateExpression(e))
           : /^(?:rust-intrinsic|rust-unsafe-intrinsic)$/.test(
@@ -451,7 +454,6 @@ export class RustCodeGenerator implements CodeGenerator {
             )
           ).join(", ")
         })`;
-        if (n.callKind === "rust-try") return call + "?";
         return ["extern", "rust-unsafe-intrinsic"].includes(n.callKind ?? "")
           ? `unsafe { ${call} }`
           : call;

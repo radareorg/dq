@@ -2,6 +2,7 @@ import { rustMethod as method } from "./Rust.ts";
 import {
   CallExpr,
   ConstExpr,
+  ExprNode,
   FunctionNode,
   ReturnNode,
   VarRefExpr,
@@ -9,6 +10,12 @@ import {
 import { type IRFunction, TypeInfo } from "../ir/IR.ts";
 import type { NativeSourcePrototype } from "../r2/NativePrototype.ts";
 import { rustIdentifier, rustNonZeroOption } from "./RustTypes.ts";
+
+function propagate(value: ExprNode) {
+  const node = new CallExpr(value.addrRange, "__rust_try", [value]);
+  node.callKind = "rust-try";
+  return node;
+}
 
 /** Match the complete ARM64 expression, including the flag producer and both result registers. */
 function arithmetic(
@@ -149,9 +156,7 @@ export function recoverRustLeaf(
     const reg = /^ldr w([0-9]|[12][0-9]|30), \[x0, x2, lsl 2\]$/.exec(ops[2])
       ?.[1];
     if (!reg || reg === "3") return false;
-    const element = method(x, "get", [y]);
-    element.callKind = "rust-try";
-    value = element;
+    value = propagate(method(x, "get", [y]));
     const product = (i: number, dst: string) =>
       ops[i] === `umull x${dst}, w${reg}, w3` &&
       (ops[i + 1] === `tst x${dst}, -0x100000000` ||
@@ -168,7 +173,7 @@ export function recoverRustLeaf(
       ) {
         value = method(value, "checked_add", [values[2]]);
       } else return false;
-      value.callKind = "rust-try";
+      value = propagate(value);
     }
     const last = ops.slice(start, -2);
     if (last.length === 3 && product(start, "1") && last[2] === "cset w0, eq") {
@@ -243,6 +248,28 @@ export function recoverRustLeaf(
     }
     const option = /^Option<(&?[iu](?:32|64))>$/.exec(type);
     const result = /^Result<([iu](?:32|64)), \1>$/.exec(type);
+    // The discriminant stays in w0. Selecting the arithmetic identity on
+    // Err must preserve the entire payload in register 1, including its sign.
+    if (
+      result && type === ret && args.length === 2 &&
+      args[1].type === result[1] &&
+      ops.length === 3 && a === "tst w0, 1"
+    ) {
+      const r = result[1].endsWith("32") ? "w" : "x";
+      const scratch = /^(?:csel|csinc) ([wx](?:[3-9]|1[0-7])), /.exec(b)?.[1];
+      if (scratch?.startsWith(r)) {
+        const add = b === `csel ${scratch}, ${r}zr, ${r}2, ne`;
+        const mul = b === `csinc ${scratch}, ${r}2, ${r}zr, eq`;
+        if (
+          (add || mul) &&
+          ops[2] === `${add ? "add" : "mul"} ${r}1, ${scratch}, ${r}1`
+        ) {
+          value = new CallExpr(range, "Ok", [
+            method(propagate(x), add ? "wrapping_add" : "wrapping_mul", [y]),
+          ]);
+        }
+      }
+    }
     // NonZero reserves zero for None. Constructing this Option leaves the
     // input bits unchanged, so the exact linked result type is essential.
     if (args.length === 1 && !ops.length && rustNonZeroOption(ret) === type) {

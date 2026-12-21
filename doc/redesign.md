@@ -4870,3 +4870,10 @@ reach panicBounds. Verify both the adjusted pointer and the resulting capacity.
 Optimized ARM64 probes matched 392 byte slice cases. Compare append growth
 with identical inlining settings, since the compiler can choose a different
 initial capacity for an inlined append to nil.
+
+### Rust · Preserve Result payload propagation
+
+Use one propagation expression for both method results and bare inputs.
+Recognize same-width Result operations only when the error path selects
+the arithmetic identity and preserves the discriminant. Recompiled probes
+checked signed addition and unsigned multiplication at both extremes.

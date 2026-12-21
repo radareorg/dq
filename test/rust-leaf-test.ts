@@ -207,3 +207,21 @@ for (
       )
   ) throw Error(variant);
 }
+
+for (
+  const [ty, select, op, method] of [[
+    "i32",
+    "csel w8, wzr, w2, ne",
+    "add w1, w8, w1",
+    "wrapping_add",
+  ], ["u64", "csinc x8, x2, xzr, eq", "mul x1, x8, x1", "wrapping_mul"]]
+) {
+  const result = `Result<${ty}, ${ty}>`;
+  const check = (test: string, last = op) =>
+    recover(["tst w0, 1", test, last], result, result, undefined, ty);
+  if (
+    !check(select)?.includes(`Ok(a?.${method}(b))`) ||
+    check(select.replace(/(ne|eq)$/, "lo")) ||
+    check(select, op.replace("1,", "0,"))
+  ) throw Error("preserve Result errors and discriminant");
+}
