@@ -10,6 +10,7 @@ function recover(
   ret = "Option<u32>",
   rust?: FunctionNode["rust"],
   second: string | null = type,
+  third?: string,
 ) {
   const ir = new IRFunction("other", 0x1000);
   const guarded = ops[0]?.startsWith("cbz ");
@@ -43,7 +44,11 @@ function recover(
   const source = {
     name: "other",
     ret,
-    args: [{ name: "a", type }, ...second ? [{ name: "b", type: second }] : []],
+    args: [
+      { name: "a", type },
+      ...second ? [{ name: "b", type: second }] : [],
+      ...third ? [{ name: "c", type: third }] : [],
+    ],
   };
   return recoverRustLeaf(fn, ir, source)
     ? generator.generateFunction(fn)
@@ -225,3 +230,21 @@ for (
     check(select, op.replace("1,", "0,"))
   ) throw Error("preserve Result errors and discriminant");
 }
+
+const resultType = "Result<i32, i32>";
+const blend = ["madd w8, w2, w1, w3", "tst w0, 1", "csel w1, w1, w8, ne"];
+const transform = (ops: string[], third?: string) =>
+  recover(ops, resultType, resultType, undefined, "i32", third);
+if (
+  !transform(blend, "i32")?.includes(
+    "Ok(a?.wrapping_mul(b).wrapping_add(c))",
+  ) ||
+  transform(blend) || transform(blend, "u32") ||
+  transform(blend.with(2, "csel w1, w8, w1, ne"), "i32") ||
+  !transform(["add w8, w1, w2", "tst w0, 1", "csinc w1, w1, w8, ne"])?.includes(
+    "Ok(a?.wrapping_add(b).wrapping_add(1))",
+  ) ||
+  !transform(["tst w0, 1", "csel w8, wzr, w2, ne", "sub w1, w1, w8"])?.includes(
+    "Ok(a?.wrapping_sub(b))",
+  )
+) throw Error("Result expressions must preserve Err and arithmetic order");

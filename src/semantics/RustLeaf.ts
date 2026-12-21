@@ -17,6 +17,49 @@ function propagate(value: ExprNode) {
   return node;
 }
 
+// The tag in w0 must survive. Either select a neutral operand on Err or
+// select the untouched error payload after computing the successful value.
+function resultArithmetic(
+  [a, b, c]: string[],
+  r: string,
+  [x, y, z]: ExprNode[],
+) {
+  const first = a === "tst w0, 1";
+  const op = first ? b : a;
+  const tmp = /^(?:csel|csinc|add|madd) ([wx](?:[3-9]|1[0-7])), /.exec(op)?.[1];
+  if (!tmp?.startsWith(r)) return;
+  const input = propagate(x);
+  if (first && !z) {
+    if (op === `csel ${tmp}, ${r}zr, ${r}2, ne`) {
+      if (c === `add ${r}1, ${tmp}, ${r}1`) {
+        return method(input, "wrapping_add", [y]);
+      }
+      if (c === `sub ${r}1, ${r}1, ${tmp}`) {
+        return method(input, "wrapping_sub", [y]);
+      }
+    }
+    if (
+      op === `csinc ${tmp}, ${r}2, ${r}zr, eq` &&
+      c === `mul ${r}1, ${tmp}, ${r}1`
+    ) return method(input, "wrapping_mul", [y]);
+  }
+  if (b !== "tst w0, 1") return;
+  if (
+    z && a === `madd ${tmp}, ${r}2, ${r}1, ${r}3` &&
+    c === `csel ${r}1, ${r}1, ${tmp}, ne`
+  ) {
+    return method(method(input, "wrapping_mul", [y]), "wrapping_add", [z]);
+  }
+  if (
+    !z && a === `add ${tmp}, ${r}1, ${r}2` &&
+    c === `csinc ${r}1, ${r}1, ${tmp}, ne`
+  ) {
+    return method(method(input, "wrapping_add", [y]), "wrapping_add", [
+      new ConstExpr(x.addrRange, 1),
+    ]);
+  }
+}
+
 /** Match the complete ARM64 expression, including the flag producer and both result registers. */
 function arithmetic(
   ops: string[],
@@ -132,7 +175,19 @@ export function recoverRustLeaf(
   const type = args[0].type;
   const slice = /^&\[([iu](?:8|16|32|64|size))\]$/.exec(type);
   let value: CallExpr | undefined;
-  if (args.length === 3) {
+  const result = /^Result<([iu](?:32|64)), \1>$/.exec(type);
+  if (
+    result && type === ret && args.length >= 2 &&
+    args.slice(1).every((a) => a.type === result[1]) &&
+    blocks.length === 1 && !blocks[0].successors.size && ops.length === 3
+  ) {
+    const payload = resultArithmetic(
+      ops,
+      result[1].endsWith("32") ? "w" : "x",
+      values,
+    );
+    if (payload) value = new CallExpr(range, "Ok", [payload]);
+  } else if (args.length === 3) {
     // A slice occupies x0:x1. Each failed check must reach the same
     // None return. Only the successful path may load or use the payload.
     const head = blocks[0], tail = blocks.at(-2), absent = blocks.at(-1)!;
@@ -247,29 +302,7 @@ export function recoverRustLeaf(
       ) value = method(x, "is_empty");
     }
     const option = /^Option<(&?[iu](?:32|64))>$/.exec(type);
-    const result = /^Result<([iu](?:32|64)), \1>$/.exec(type);
-    // The discriminant stays in w0. Selecting the arithmetic identity on
-    // Err must preserve the entire payload in register 1, including its sign.
-    if (
-      result && type === ret && args.length === 2 &&
-      args[1].type === result[1] &&
-      ops.length === 3 && a === "tst w0, 1"
-    ) {
-      const r = result[1].endsWith("32") ? "w" : "x";
-      const scratch = /^(?:csel|csinc) ([wx](?:[3-9]|1[0-7])), /.exec(b)?.[1];
-      if (scratch?.startsWith(r)) {
-        const add = b === `csel ${scratch}, ${r}zr, ${r}2, ne`;
-        const mul = b === `csinc ${scratch}, ${r}2, ${r}zr, eq`;
-        if (
-          (add || mul) &&
-          ops[2] === `${add ? "add" : "mul"} ${r}1, ${scratch}, ${r}1`
-        ) {
-          value = new CallExpr(range, "Ok", [
-            method(propagate(x), add ? "wrapping_add" : "wrapping_mul", [y]),
-          ]);
-        }
-      }
-    }
+
     // NonZero reserves zero for None. Constructing this Option leaves the
     // input bits unchanged, so the exact linked result type is essential.
     if (args.length === 1 && !ops.length && rustNonZeroOption(ret) === type) {

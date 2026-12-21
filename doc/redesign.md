@@ -5000,3 +5000,10 @@ identity within each analysis. Calls, returns, local addresses, Go, Rust,
 Solana and analysis export can now distinguish two writes and a call at
 the same PC. Address-only consumers see the state before the first write.
 No SSA numbering or global counters are needed for this lookup.
+
+### Rust · Preserve errors across arithmetic chains
+
+Optimized arm64 probes use a final select for multiply-add and increment,
+or a neutral operand for subtraction. Recover wrapping operations only
+with an unchanged tag, error payload and matching integer types. Reversed
+selects and incomplete source prototypes retain generic output.
