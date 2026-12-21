@@ -254,7 +254,9 @@ function transformFunction(
       (slot) => r2Client.getIl2CppStringLiteral?.(slot),
     );
   }
-  if (arch.arm.vfp) recoverArmVfpValues(astFn, arch.arm.aarch64);
+  if (arch.arm.vfp) {
+    recoverArmVfpValues(astFn, arch.arm.aarch64, options.deadCode);
+  }
 
   new TypePropagator({
     getFunctionType: (name) =>

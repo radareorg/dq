@@ -10,6 +10,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  ExprStmtNode,
   FunctionNode,
   IfNode,
   MemExpr,
@@ -45,10 +46,70 @@ const isFloat = (node: ExprNode) =>
   /^(?:float|double)$/.test(node.typeInfo?.name || "") ||
   node instanceof CastExpr && /^(?:float|double)$/.test(node.toType.name);
 
+// A strict positive interval excludes NaN, both infinities and -0.
+// Stop at the first other statement: the parameter could change there.
+function pruneBoundedTraps(branch: IfNode, parameters: Map<string, number>) {
+  const pair = branch.condition;
+  if (!(pair instanceof BinaryExpr && pair.op === "&&")) return;
+  const { left, right } = pair;
+  if (!(left instanceof BinaryExpr && left.left instanceof VarRefExpr)) return;
+  const name = left.left.name;
+  if (parameters.get(name) !== 64) return;
+  const same = (v: ExprNode) => v instanceof VarRefExpr && v.name === name;
+  const bound = (v: AstNode, op: string) =>
+    v instanceof BinaryExpr && v.op === op && v.floatCompareBits === 64 &&
+      same(v.left) && v.right instanceof ConstExpr &&
+      typeof v.right.value === "number"
+      ? v.right.value
+      : NaN;
+  const low = bound(left, ">");
+  const high = bound(right, "<");
+  if (!(low >= 0 && low < high && Number.isFinite(high))) return;
+
+  // For a positive finite Double the sign and exponent fit in 0...2046.
+  const word = (v: ExprNode) =>
+    v instanceof CastExpr && v.toType.name === "uint64_t" ? v.expr : undefined;
+  function exponentOverflow(test: AstNode) {
+    if (!(test instanceof BinaryExpr && test.op === ">")) return false;
+    const shift = word(test.left);
+    const limit = word(test.right);
+    return limit instanceof ConstExpr &&
+      (limit.value === 2046 || limit.value === 2046n) &&
+      shift instanceof BinaryExpr && shift.op === ">>" &&
+      shift.right instanceof ConstExpr &&
+      (shift.right.value === 52 || shift.right.value === 52n) &&
+      shift.left instanceof CallExpr && !shift.left.callee &&
+      shift.left.callKind === "pure-intrinsic" &&
+      shift.left.func === "__reflow_float64_to_bits" &&
+      shift.left.args.length === 1 && same(shift.left.args[0]);
+  }
+  const body = branch.thenBlock.statements;
+  let count = 0;
+  for (const guard of body) {
+    if (!(guard instanceof IfNode) || guard.elseBlock) break;
+    const [stmt, extra] = guard.thenBlock.statements;
+    if (
+      extra ||
+      !(stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr &&
+        stmt.expr.callKind === "system-effect" &&
+        stmt.expr.func === "__reflow_control_trap" &&
+        stmt.expr.doesNotReturn)
+    ) break;
+    const test = guard.condition;
+    if (
+      !(bound(test, "<=") <= low || bound(test, ">=") >= high ||
+        exponentOverflow(test))
+    ) break;
+    count++;
+  }
+  if (count) body.splice(0, count);
+}
+
 /** ESIL stores VFP registers as bits; source expressions use floating values. */
 export function recoverArmVfpValues(
   fn: FunctionNode,
   aarch64 = false,
+  deadCode = false,
 ): void {
   const registers = new Map<string, number>();
   // r2 also names stack objects after libc parameters (e.g. strcspn's
@@ -248,6 +309,9 @@ export function recoverArmVfpValues(
     return node;
   });
   walkAst(fn.body, (node) => {
+    if (deadCode && floatParameters.size && node instanceof IfNode) {
+      pruneBoundedTraps(node, floatParameters);
+    }
     const target = variableWrite(node)?.name;
     const bits = target && registers.get(target);
     if (!bits) return;

@@ -9,7 +9,9 @@ import {
   CastExpr,
   ConditionalExpr,
   ConstExpr,
+  ExprStmtNode,
   FunctionNode,
+  IfNode,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
@@ -262,5 +264,70 @@ for (const raw of [true, false]) {
   assert(
     "only shift the floating bit pattern for an integer view " + raw,
     code.includes(".bitPattern") === raw,
+  );
+}
+
+for (
+  const mode of [
+    "strict",
+    "signed zero",
+    "other input",
+    "write",
+    "disabled",
+    "reachable",
+  ]
+) {
+  const B = BinaryOperator;
+  const cmp = (op: BinaryOperator, value: number, name = "arg3") => {
+    const test = new BinaryExpr(
+      r,
+      op,
+      new VarRefExpr(r, name),
+      new ConstExpr(r, value, TypeInfo.float(64)),
+    );
+    test.floatCompareBits = 64;
+    return test;
+  };
+  const trap = new CallExpr(r, "__reflow_control_trap", []);
+  trap.callKind = "system-effect";
+  trap.doesNotReturn = true;
+  const guard = (test: BinaryExpr) =>
+    new IfNode(r, test, new BlockNode(r, [new ExprStmtNode(r, trap)]));
+  const word = TypeInfo.integer(64, false);
+  const shift = new BinaryExpr(
+    r,
+    B.Shr,
+    new CastExpr(r, word, new VarRefExpr(r, "arg3", int64)),
+    new ConstExpr(r, 52),
+  );
+  const body = new BlockNode(r, [
+    guard(
+      new BinaryExpr(
+        r,
+        B.Gt,
+        new CastExpr(r, word, shift),
+        new CastExpr(r, word, new ConstExpr(r, 2046)),
+      ),
+    ),
+    guard(cmp(B.Le, -1)),
+    guard(cmp(B.Ge, mode === "reachable" ? 9 : 10)),
+  ]);
+  if (mode === "write") {
+    body.statements.unshift(
+      new AssignmentNode(r, new VarRefExpr(r, "arg3"), new ConstExpr(r, -1)),
+    );
+  }
+  const interval = new BinaryExpr(
+    r,
+    B.LogAnd,
+    cmp(mode === "signed zero" ? B.Ge : B.Gt, 0),
+    cmp(B.Lt, 10, mode === "other input" ? "arg2" : "arg3"),
+  );
+  fn.body.statements = [new IfNode(r, interval, body)];
+  recoverArmVfpValues(fn, true, mode !== "disabled");
+  const remaining = body.statements.filter((s) => s instanceof IfNode);
+  assert(
+    "bounded conversion traps: " + mode,
+    remaining.length === (mode === "strict" ? 0 : mode === "reachable" ? 1 : 3),
   );
 }

@@ -4642,3 +4642,17 @@ uses the ordinary lookup path. Select and straight-line operations share
 the same construction of tuple assignments and returns. Recovered output
 matched the 16-function channel fixture ignoring whitespace and the ARM64
 range and lookup sample byte for byte.
+
+### ARM64 · Prove unreachable floating conversion traps
+
+With dead-code elimination enabled, reuse the VFP walk after decoding
+constants. A strict interval on one Double parameter with a nonnegative
+lower bound and finite upper bound excludes NaN, infinities and negative
+zero. The sign and exponent together are then at most 2046. Drop only
+consecutive leading trap checks contradicted by that interval. Stop on
+any other statement. Keep inclusive lower bounds conservative because
+-0.0 compares equal to zero and carries the sign bit.
+
+The optimized standalone Swift display overload lost three nested traps.
+Recompiled output passed 12 inputs including both endpoints, a subnormal,
+signed zero, infinities and NaN.
