@@ -1,5 +1,7 @@
 // Compile fresh inputs and exercise exactly the methods printed by pdql.
-const language = Deno.args[0];
+const target = Deno.args[0];
+const language = target === "flutter" ? "dart" : target;
+const flutterPlugin = language === "dart" && Deno.env.get("R2FLUTTER_PLUGIN");
 
 const plugin = Deno.env.get("PLUGIN") ??
   new URL("../../r2dq.r2.js", import.meta.url).pathname;
@@ -33,7 +35,12 @@ async function recover(binary: string, names: string[]) {
     }
     return "0x" + matches[0].vaddr.toString(16);
   });
+  const flutterPath = flutterPlugin && await Deno.realPath(flutterPlugin);
+  if (flutterPath && !/^[\w./+-]+$/.test(flutterPath)) {
+    throw Error("Expected a simple r2flutter plugin path");
+  }
   const commands = [
+    ...(flutterPath ? ["L " + flutterPath] : []),
     ...addresses.map((a) => "af @ " + a),
     "pdqe.lang=" + language + " > /dev/null",
     "pdqe.recompile=true > /dev/null",
@@ -100,6 +107,36 @@ public static void Main(){
     throw e;
   }
 }
+// The checked-in macOS hello.aot loads its constant inside print. Run
+// the two recovered functions together, substituting only the VM console.
+async function flutter() {
+  const snapshot = Deno.env.get("DART_HELLO_AOT");
+  if (!snapshot || !flutterPlugin) {
+    throw Error(
+      "Set R2FLUTTER_PLUGIN and DART_HELLO_AOT to r2flutter's plugin and macOS hello.aot",
+    );
+  }
+  const methods = await recover(await Deno.realPath(snapshot), [
+    "main",
+    "print",
+  ]);
+  if (
+    methods.includes("StackOverflow") ||
+    methods.split("printToConsole(").length !== 2 ||
+    !methods.includes("printToConsole('Hello, Dart!')")
+  ) throw Error("Dart pool argument or stack guard lost\n" + methods);
+  await Deno.writeTextFile(
+    dir + "/hello.dart",
+    `import 'dart:io';
+void printToConsole(String message) => stdout.writeln(message);
+${methods}`,
+  );
+  const result = await run("dart", "hello.dart");
+  if (result !== "Hello, Dart!\n") {
+    throw Error("Unexpected Dart output\n" + methods);
+  }
+}
+
 async function dart() {
   const sdk = await Deno.realPath((await run("which", "dart")).trim());
   const runtime = sdk.slice(0, sdk.lastIndexOf("/") + 1) + "dartaotruntime";
@@ -241,11 +278,12 @@ static void Main(){
 }
 
 try {
-  if (language === "il2cpp") await il2cpp();
+  if (target === "flutter") await flutter();
+  else if (language === "il2cpp") await il2cpp();
   else if (language === "csharp") await csharp();
   else if (language === "dart") await dart();
   else throw Error("Unknown target");
-  console.log("PASS " + language + " binary roundtrip");
+  console.log("PASS " + target + " binary roundtrip");
 } finally {
   await Deno.remove(dir, { recursive: true });
 }

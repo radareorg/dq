@@ -5233,3 +5233,12 @@ body, split nested generics at top-level commas only and never invent a
 formal named this. The hello fixture has a dynamic closure parameter in
 r2flutter even though the original source declares no parameters. Treat
 the plugin arity as a hint and retain referenced ABI parameters.
+
+### Dart · Recompile the macOS r2flutter hello fixture
+
+Set R2FLUTTER_PLUGIN to a compatible core_flutter plugin and
+DART_HELLO_AOT to r2flutter's test/bins/macos/hello/hello.aot.
+Run `make -C test flutter-binary dart-binary`. The first check executes
+the recovered main and print together with a console adapter and expects
+one greeting. The second compares fresh arithmetic and nullable methods
+against their originals. Neither check installs the plugin.
