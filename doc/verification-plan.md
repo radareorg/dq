@@ -3,6 +3,10 @@
 Each check covers the stated subset. Unsupported code must give INCONCLUSIVE.
 See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 
+- [x] [AArch64 local byte/ESIL checks](contracts.md#local-aarch64-checks) and
+      block composition
+- [x] Function coverage, analyzed-function sweep, diagnostics and JSON in both
+      plugin hosts
 - [x] Entry assumptions, returns, exit predicates and instruction assertions
 - [x] Register influence, radius2 SAT models and SMT replay
 - [x] JavaScript and full CFabric plugin commands

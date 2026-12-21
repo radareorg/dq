@@ -55,6 +55,11 @@ pdqvs examples/contracts/wrap.smt2
 | `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
 | `pdqvi` | Infer and verify an integer return or a scoped AArch64 contract. |
 | `pdqvd` | Check an AArch64 AST against the bytes for returns, tail calls, early returns or prologue saves. |
+| `pdqvb` | Check the block containing the seek and show each instruction. |
+| `pdqvf` | Show local byte/ESIL coverage for every block in the function. |
+| `pdqvj` | Print the same function report with per-instruction results as JSON. |
+| `pdqvx` | Explain assumptions and list every unproved instruction. |
+| `pdqva` | Sweep all functions from `aflj` and summarize coverage. |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
 The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
@@ -618,3 +623,66 @@ For extended contracts the queries labeled `requires` and `reachable` must
 be satisfiable. Coverage, visit bounds, return link checks and all violation
 queries must be unsatisfiable. Each reset starts a fresh solver. Check the process exit code and the status
 of every JSON line before relying on replay results.
+
+## Local AArch64 checks
+
+When `pdqvd` cannot extract a return expression, inspect individual instructions
+in a little-endian AArch64 binary. With the plugin installed, open `r2 /bin/ls`
+and run
+
+```text
+aaa
+s main
+pdqvb
+pdqvf
+pdqvx
+pdqvj
+pdqva
+```
+
+On the macOS binary tested here, `pdqvb` checked 10 of 19 instructions in the
+entry block. The frame pointer addition passed. The pointer authentication
+instruction had no ESIL and the comparison that sets flags was unsupported.
+Across main, `pdqvf` reported 663 of 771 effects proved and 102 of 153 blocks
+complete. Counts depend on the binary and radare2 analysis. The sweep counts
+each function's blocks separately, including shared code. Unavailable functions
+are excluded from the instruction totals.
+
+For a reproducible example, open `r2 -a arm -b 64 hex://00040011c0035fd6` and
+run
+
+```text
+af
+pdqvb
+ahe 2,w0,+,w0,=,w0,x0,=
+pdqvb
+```
+
+The first check proves both the increment and the return. The hint changes the
+ESIL increment to two. The second check refutes the increment and still proves
+the return.
+
+The checker decodes instruction bytes independently of the ESIL supplied by
+`agfj`. It matches effect structure and asks radius2 whether any register input
+can make the values differ. A satisfiable batch is split until the mismatching
+instructions are isolated. Register arithmetic uses modular bit vectors.
+Supported single loads and stores compare address, width and destination or
+stored value, assuming successful accesses to the same memory. Direct calls
+check the link and target with PC advanced by four. Continuing after a call
+assumes identical returning callee behavior. Conditional branches use incoming
+flags or register values and check CFG targets. A checked flag consumer says
+nothing about an unchecked producer.
+
+Each proved step holds for arbitrary incoming registers. Starting with equal
+states, consecutive proved steps therefore preserve equality along the same
+execution, including across checked edges to complete blocks. An unchecked step
+interrupts this argument. These checks cover local effects only. They do not
+establish reachability, termination, callee behavior, a function postcondition
+or equivalence of the decompiled AST. Use `pdqv FILE` for explicit contracts and
+`pdqvd` for AST checks.
+
+In `pdqvj`, inspect `blocks[].steps[]` for the address, opcode, status and
+optional reason. A mismatch makes the enclosing report `REFUTED`. Otherwise, all
+steps proved gives `PROVED`, some gives `PARTIAL` and none gives `INCONCLUSIVE`.
+Missing analysis or invalid instruction bytes can stop the command with a
+plain-text diagnostic before a report exists.
