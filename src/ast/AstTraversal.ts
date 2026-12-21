@@ -556,6 +556,7 @@ function collectReads(
   reset: () => void,
   visitCall?: (call: CallExpr) => void,
   scope: "all" | "statement" = "all",
+  observe?: (node: AstNode) => void,
 ): void {
   let tupleTargets: Set<object> | undefined;
   const read = (node: AstNode, parent?: ChildParent, key?: ChildKey) => {
@@ -569,6 +570,7 @@ function collectReads(
   walkAst(
     root,
     (node, parent, key) => {
+      observe?.(node);
       if (node instanceof TupleAssignmentNode) {
         (tupleTargets ??= new Set()).add(node.targets);
       } else if (node instanceof CallExpr) visitCall?.(node);
@@ -617,25 +619,31 @@ export function machineReads(
   root: AstNode | readonly AstNode[] | undefined,
   arch: ArchModel,
   scope: "all" | "statement" = "all",
+  observe?: (node: AstNode) => void,
 ): string[] {
   const reads: string[] = [];
   let implicit: string[] | undefined;
-  collectReads(root, (node) => reads.push(node.name), () => {
-    reads.length = 0;
-  }, (call) => {
+  const visitCall = (call: CallExpr) => {
     if (call.callKind === "opaque-effect" || call.machineClobbers === "all") {
       for (const name of arch.getRegisterSizes().keys()) {
         (implicit ??= []).push(name);
       }
     }
-    if (!call.callee) {
-      for (const name of call.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
-        if (arch.isRegister(name)) {
-          (implicit ??= []).push(name);
-        }
-      }
+    if (call.callee) return;
+    for (const name of call.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
+      if (arch.isRegister(name)) (implicit ??= []).push(name);
     }
-  }, scope);
+  };
+  collectReads(
+    root,
+    (node) => reads.push(node.name),
+    () => {
+      reads.length = 0;
+    },
+    visitCall,
+    scope,
+    observe,
+  );
   return implicit ? reads.concat(implicit) : reads;
 }
 

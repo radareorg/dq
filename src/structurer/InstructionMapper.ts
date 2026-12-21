@@ -97,7 +97,6 @@ import {
   containsCall,
   machineReads,
   replaceVariableReads,
-  someAst,
   variableReadNames,
   variableReads,
 } from "../ast/AstTraversal.ts";
@@ -1004,35 +1003,28 @@ export class InstructionMapper {
     effectIdx: number,
     until: number,
   ): boolean {
-    if (
-      someAst(
-        value,
-        (node) => node instanceof MemExpr && !!node.hardwareRegister,
-      )
-    ) return true;
     const arch = this.arch;
-    const reads = machineReads(value, arch).filter((name) =>
-      arch.isRegister(name)
-    );
-    const call = containsCall(value);
-    const memory = call ||
-      someAst(
-        value,
-        (node) =>
-          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
-          node instanceof MemberAccessExpr ||
-          node instanceof VarRefExpr && !arch.isRegister(node.name),
+    let hardware = false, call = false, memory = false;
+    const reads = machineReads(value, arch, "all", (node) => {
+      if (node instanceof CallExpr) call = true;
+      if (node instanceof MemExpr && node.hardwareRegister) hardware = true;
+      if (
+        node instanceof MemExpr || node instanceof ArrayAccessExpr ||
+        node instanceof MemberAccessExpr ||
+        node instanceof VarRefExpr && !arch.isRegister(node.name)
+      ) memory = true;
+    }).filter((name) => arch.isRegister(name));
+    return hardware ||
+      inputsChanged(
+        insts,
+        arch,
+        from,
+        until,
+        reads,
+        memory || call,
+        call,
+        effectIdx,
       );
-    return inputsChanged(
-      insts,
-      arch,
-      from,
-      until,
-      reads,
-      memory,
-      call,
-      effectIdx,
-    );
   }
 
   /**

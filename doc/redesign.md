@@ -4354,3 +4354,9 @@ Use read-only overlap sets in register, storage and call queries.
 Cache only known register groups on the architecture instance and
 invalidate them when the calling convention changes. Clients that
 need to mutate an overlap set still receive their own copy.
+
+### P1 · Inspect replay inputs in one AST walk
+
+Observe hardware accesses, calls and possible memory reads during
+the existing machine-input walk. Keep hidden call registers and
+tuple-target exclusions in the common traversal.
