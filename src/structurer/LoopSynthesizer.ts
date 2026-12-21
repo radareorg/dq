@@ -35,6 +35,7 @@ import {
   childStatementLists,
   collectBranchTargets,
   containsCall,
+  gotoSites,
   rewriteExpressions,
   someAst,
   statementTerminates,
@@ -459,11 +460,13 @@ export class LoopSynthesizer {
       }
 
       const loopPos = stmts.indexOf(lnode);
-      this.normalizeLoopBreaks(stmts, lnode, loopPos, addrRange, loop);
+      const normalExit = this.loopNormalExit(loop, addrRange);
+      if (normalExit !== undefined) {
+        this.normalizeLoopBreaks(stmts, lnode, loopPos, addrRange, normalExit);
+      }
       // When the condition-exit target is not the statement laid out
       // after the loop, falling through would run another branch's code:
       // make the exit explicit.
-      const normalExit = this.loopNormalExit(loop, addrRange);
       const afterLoop = stmts[loopPos + 1];
       if (
         normalExit !== undefined &&
@@ -927,42 +930,18 @@ export class LoopSynthesizer {
     lnode: LoopNode,
     loopPos: number,
     loopRange: [number, number],
-    loop: LoopFact,
+    normalExit: number,
   ): void {
-    const normalExit = this.loopNormalExit(loop, loopRange);
-    if (normalExit === undefined) return;
-
-    const exitGotos: Array<{ list: AstNode[]; idx: number }> = [];
-    const collect = (list: AstNode[]): void => {
-      for (let i = 0; i < list.length; i++) {
-        const s = list[i];
-        if (s.kind === AstKind.Goto) {
-          const target = (s as GotoNode).target;
-          if (target < loopRange[0] || target >= loopRange[1]) {
-            exitGotos.push({ list, idx: i });
-          }
-          continue;
-        }
-        for (const child of childStatementLists(s)) collect(child);
-      }
-    };
-    collect(lnode.body.statements);
-
-    // Reverse order: sinking splices extra statements into a list, which
-    // would shift the indices of later sites in the same list.
-    for (const site of [...exitGotos].reverse()) {
-      const target = (site.list[site.idx] as GotoNode).target;
-      const range = site.list[site.idx].addrRange;
+    // Replace from the end so list indices survive splices.
+    for (const site of gotoSites(lnode.body.statements, "break").reverse()) {
+      const { target, addrRange: range } = site.jump;
+      if (target >= loopRange[0] && target < loopRange[1]) continue;
       if (target === normalExit) {
         site.list[site.idx] = new BreakNode(range);
         continue;
       }
       // Sink candidate: the region [target, normalExit) laid out directly
       // after the loop, jumped to only from this goto.
-      const sameTarget = exitGotos.filter(
-        (g) => (g.list[g.idx] as GotoNode).target === target,
-      );
-      if (sameTarget.length !== 1) continue;
       const first = stmts[loopPos + 1];
       if (!first || first.addrRange?.[0] !== target) continue;
       let end = loopPos + 1;
@@ -974,8 +953,13 @@ export class LoopSynthesizer {
       ) {
         end++;
       }
+      if (
+        end === loopPos + 1 ||
+        [...collectBranchTargets(stmts, site.jump)].some((addr) =>
+          addr >= target && addr < normalExit
+        )
+      ) continue;
       const region = stmts.splice(loopPos + 1, end - (loopPos + 1));
-      if (region.length === 0) continue;
       const terminal = region.at(-1)?.kind;
       site.list.splice(
         site.idx,
@@ -1173,17 +1157,9 @@ export class LoopSynthesizer {
     stmts: AstNode[],
     continueTargets: Set<number>,
   ): void {
-    for (let i = 0; i < stmts.length; i++) {
-      const stmt = stmts[i];
-      if (stmt.kind === AstKind.Goto) {
-        const jump = stmt as GotoNode;
-        if (continueTargets.has(jump.target)) {
-          stmts[i] = new ContinueNode(stmt.addrRange);
-        }
-        continue;
-      }
-      for (const child of childStatementLists(stmt)) {
-        this.normalizeLoopContinues(child, continueTargets);
+    for (const { list, idx, jump } of gotoSites(stmts, "continue")) {
+      if (continueTargets.has(jump.target)) {
+        list[idx] = new ContinueNode(jump.addrRange);
       }
     }
   }

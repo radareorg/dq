@@ -32,6 +32,7 @@ import {
   childStatementLists,
   collectBranchTargets,
   dropRedundantGuard,
+  gotoSites,
   someAst,
 } from "../ast/AstTraversal.ts";
 import { invertCondition } from "../ast/Condition.ts";
@@ -77,8 +78,7 @@ export class IfElseSynthesizer {
     maxStatements = Math.floor(maxStatements);
     let changed = false;
     for (let pass = 0; pass < 8; pass++) {
-      const sites: Array<{ list: AstNode[]; idx: number }> = [];
-      this.collectGotoSites(stmts, sites);
+      const sites = gotoSites(stmts);
       if (sites.length === 0) break;
       // Resolve every region against the pristine list BEFORE splicing:
       // inlined copies break the address ordering the lookup relies on.
@@ -86,7 +86,7 @@ export class IfElseSynthesizer {
       const regions = new Map<number, AstNode[] | undefined>();
       const resolved = sites
         .map((site) => {
-          const target = (site.list[site.idx] as GotoNode).target;
+          const target = site.jump.target;
           if (!regions.has(target)) {
             const landing = lookup(target);
             regions.set(
@@ -113,7 +113,7 @@ export class IfElseSynthesizer {
         })
         .filter((entry): entry is typeof entry & { region: AstNode[] } =>
           entry.region !== undefined &&
-          !entry.region.includes(entry.site.list[entry.site.idx])
+          !entry.region.includes(entry.site.jump)
         );
       if (resolved.length === 0) break;
       // Reverse order: splicing extra statements shifts later indices in
@@ -130,7 +130,7 @@ export class IfElseSynthesizer {
       for (const { site, region } of resolved.reverse()) {
         // Tail duplication must copy: later passes rewrite nodes in place,
         // and one copy's rewrite must not leak into the others.
-        const jump = site.list[site.idx] as GotoNode;
+        const jump = site.jump;
         const copies = region.map((stmt) => cloneAst(stmt));
         // Other branches can still enter the jump instruction being replaced.
         if (
@@ -154,12 +154,6 @@ export class IfElseSynthesizer {
   }
 
   /**
-   * Loop-body counterpart of inlineReturnRegions: a goto into the tail of
-   * its own loop body (statements that run and then fall into the latch)
-   * is a branch arm ending in an implicit continue. Inline the tail plus
-   * an explicit continue, then prune the copy left unreachable.
-   */
-  /**
    * Move a tail region only one goto reaches (nothing falls into it: the
    * statement before it returns or jumps away) to that goto. gcc lays out
    * a cold case's loop after the function's returns and enters it with a
@@ -174,18 +168,16 @@ export class IfElseSynthesizer {
     ) return false;
     let changed = false;
     for (let pass = 0; pass < 8; pass++) {
-      const sites: Array<{ list: AstNode[]; idx: number }> = [];
-      this.collectGotoSites(stmts, sites);
+      const sites = gotoSites(stmts);
       if (sites.length === 0) break;
       const targets = new Map<number, number>();
-      for (const { list, idx } of sites) {
-        const target = (list[idx] as GotoNode).target;
+      for (const { jump: { target } } of sites) {
         targets.set(target, (targets.get(target) ?? 0) + 1);
       }
       const lookup = this.indexLandings(stmts);
       let moved = false;
       for (const site of sites) {
-        const jump = site.list[site.idx] as GotoNode;
+        const jump = site.jump;
         if (targets.get(jump.target) !== 1) continue;
         const entry = lookup(jump.target);
         const landing = entry && !entry.ambiguous ? entry.deepest : undefined;
@@ -214,7 +206,7 @@ export class IfElseSynthesizer {
             break;
           }
         }
-        if (otherEntry || region.some((s) => this.containsStatement(s, jump))) {
+        if (otherEntry || someAst(region, (n) => n === jump)) {
           continue;
         }
         list.splice(index, region.length);
@@ -226,16 +218,6 @@ export class IfElseSynthesizer {
       if (!moved) break;
     }
     return changed;
-  }
-
-  private containsStatement(root: AstNode, needle: AstNode): boolean {
-    if (root === needle) return true;
-    for (const child of childStatementLists(root)) {
-      if (child.some((stmt) => this.containsStatement(stmt, needle))) {
-        return true;
-      }
-    }
-    return false;
   }
 
   /**
@@ -295,12 +277,7 @@ export class IfElseSynthesizer {
         ? "else"
         : undefined;
       if (!lands) continue;
-      const sites: Array<{ list: AstNode[]; idx: number }> = [];
-      this.collectGotoSites(root, sites);
-      const others = sites.filter((site) =>
-        (site.list[site.idx] as GotoNode).target === jump.target
-      );
-      if (others.length !== 1) continue;
+      if (collectBranchTargets(root, jump).has(jump.target)) continue;
       let condition: ExprNode | undefined;
       if (lands === "else") {
         const notA = invertCondition(a, true);
@@ -347,8 +324,7 @@ export class IfElseSynthesizer {
   }
 
   private inlineContinueRegionsInBody(body: AstNode[]): boolean {
-    const sites: Array<{ list: AstNode[]; idx: number }> = [];
-    this.collectGotoSites(body, sites);
+    const sites = gotoSites(body, "continue");
     // Lists whose end is the end of the loop body: falling off them is a
     // `continue`. The body itself, and the last statement's own tails.
     const tails = new Set<AstNode[]>();
@@ -362,7 +338,7 @@ export class IfElseSynthesizer {
     markTails(body);
     let changed = false;
     for (const site of sites.reverse()) {
-      const jump = site.list[site.idx] as GotoNode;
+      const jump = site.jump;
       const landing = this.findLandingStatement(body, jump.target);
       if (!landing || !tails.has(landing.list)) continue;
       const list = landing.list;
@@ -512,22 +488,6 @@ export class IfElseSynthesizer {
       }
     }
     return changed;
-  }
-
-  private collectGotoSites(
-    stmts: AstNode[],
-    out: Array<{ list: AstNode[]; idx: number }>,
-  ): void {
-    for (let i = 0; i < stmts.length; i++) {
-      const stmt = stmts[i];
-      if (stmt.kind === AstKind.Goto) {
-        out.push({ list: stmts, idx: i });
-        continue;
-      }
-      for (const child of childStatementLists(stmt)) {
-        this.collectGotoSites(child, out);
-      }
-    }
   }
 
   /**

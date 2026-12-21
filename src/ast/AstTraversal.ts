@@ -23,11 +23,33 @@ import {
   VarRefExpr,
 } from "./HighLevelAST.ts";
 
-/** Include indirect destinations when deciding which statement entries are live. */
-export function collectBranchTargets(stmts: AstNode[]): Set<number> {
+/** Only visit sites where a replacement would bind to the intended construct. */
+export function gotoSites(stmts: AstNode[], binding?: "break" | "continue") {
+  const sites: { list: AstNode[]; idx: number; jump: GotoNode }[] = [];
+  const visit = (list: AstNode[]) => {
+    for (const [idx, node] of list.entries()) {
+      if (node instanceof GotoNode) sites.push({ list, idx, jump: node });
+      else if (
+        !(binding && node instanceof LoopNode ||
+          binding === "break" && node instanceof SwitchNode)
+      ) {
+        for (const child of childStatementLists(node)) visit(child);
+      }
+    }
+  };
+  visit(stmts);
+  return sites;
+}
+
+/** Include indirect destinations, optionally ignoring one edge being moved. */
+export function collectBranchTargets(
+  stmts: AstNode[],
+  except?: GotoNode,
+): Set<number> {
   const targets = new Set<number>();
   walkAst(stmts, (n) => {
-    if (n instanceof GotoNode) targets.add(n.target);
+    if (n === except) except = undefined;
+    else if (n instanceof GotoNode) targets.add(n.target);
     if (n instanceof CallExpr && n.branchTargets) {
       for (const target of n.branchTargets) targets.add(target);
     }

@@ -3991,3 +3991,10 @@ reads and full overwrites. Terminal-store cleanup shares the effect
 and liveness decision with statement reduction while keeping its
 stricter removable-value rule. Join branches into the returned live
 set directly. Filter, join and live-out tests pass.
+
+### P1 · Share jump sites and respect control scope
+
+Loop and branch recovery use one traversal. A continue cannot target
+an outer loop through an inner loop. A break must also stop at a nested
+switch. When moving a loop exit region, check all other direct and
+indirect entries to the region. Traversal, branch and loop tests pass.

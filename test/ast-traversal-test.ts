@@ -2,9 +2,11 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import {
   astChildren,
   childStatementLists,
+  collectBranchTargets,
   containsCall,
   countAst,
   forEachStatementList,
+  gotoSites,
   isExpressionNode,
   localFacts,
   replaceVariableReads,
@@ -127,6 +129,25 @@ const fn = new FunctionNode(range, "f", {
 }, body);
 const program = new ProgramNode(range, [fn]);
 
+{
+  const jump = new GotoNode(range, 8);
+  const inner = new LoopNode(
+    range,
+    LoopType.While,
+    undefined,
+    variable,
+    undefined,
+    new BlockNode(range, [new GotoNode(range, 8)]),
+  );
+  const select = new SwitchNode(range, variable, [
+    new SwitchCase(range, 1, new BlockNode(range, [jump, inner])),
+  ]);
+  if (
+    gotoSites([select], "break").length ||
+    gotoSites([select], "continue").length !== 1 ||
+    !collectBranchTargets([select], jump).has(8)
+  ) throw Error("wrong switch or loop jump binding");
+}
 const guarded = new SwitchCase(
   range,
   2,
