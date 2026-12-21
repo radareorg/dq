@@ -3854,3 +3854,10 @@ has a known register boundary at continue. Walk only the linear suffix
 of a continuing case. Protect explicit reads, ABI arguments, receiver,
 error storage and preserved registers. /bin/ls loses 27 x9 and 9 x8 page
 loads. The diff contains only those removals.
+
+### P1 · Move shared dispatch tails into the loop
+
+After label placement, move a closed region after a non-fallthrough
+switch back inside its infinite loop. Require an edge from the dispatch,
+no outside entries and an exact back edge. Retain the shared statements
+once. Six /bin/ls jumps to the header become continues or fallthrough.

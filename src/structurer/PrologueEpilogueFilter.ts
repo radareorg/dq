@@ -1868,7 +1868,7 @@ export class PrologueEpilogueFilter {
       ) return;
       const body = loop.body.statements;
       const call = variableWrite(body[0])?.value;
-      const dispatch = body.at(-1);
+      const dispatch = body.find((n) => n instanceof SwitchNode);
       if (
         !(call instanceof CallExpr) || !(dispatch instanceof SwitchNode) ||
         call.callee ||

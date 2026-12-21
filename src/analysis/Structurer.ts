@@ -955,8 +955,10 @@ export class Structurer {
       new BlockNode(fnNode.body.addrRange, reduced),
       irf.basicBlocks,
       simplifyNative
-        ? (list) =>
-          this.ifElseSynthesizer.synthesizeEscapingArmBranches(list, true)
+        ? (list) => {
+          this.ifElseSynthesizer.synthesizeEscapingArmBranches(list, true);
+          this.loopSynthesizer.recoverDispatchTails(list);
+        }
         : undefined,
     );
     this.trace("labelGotos", reduced);

@@ -25,15 +25,19 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
+  SwitchNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
   childStatementLists,
+  collectBranchTargets,
   containsCall,
   rewriteExpressions,
   someAst,
+  statementTerminates,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { negateExpression } from "../ast/Condition.ts";
@@ -1094,6 +1098,74 @@ export class LoopSynthesizer {
       for (const child of childStatementLists(stmt)) {
         this.invertSingleStatementSkips(child);
       }
+    }
+  }
+
+  /** Reattach shared switch tails laid out after an infinite dispatch
+   * loop. No switch path may fall through into the moved region. */
+  recoverDispatchTails(stmts: AstNode[]): void {
+    for (let i = 1; i + 1 < stmts.length; i++) {
+      const header = stmts[i - 1], loop = stmts[i];
+      if (
+        !(header instanceof LabelNode && loop instanceof LoopNode) ||
+        loop.loopType !== LoopType.While || loop.init || loop.iter ||
+        !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1 ||
+        !(stmts[i + 1] instanceof LabelNode)
+      ) continue;
+      const body = loop.body.statements;
+      const dispatch = body.at(-1);
+      if (
+        !(dispatch instanceof SwitchNode) || !dispatch.cases.some((c) =>
+          c.label === "default"
+        ) ||
+        body.some((node) => node.kind === AstKind.VariableDecl) ||
+        !collectBranchTargets([dispatch]).has(stmts[i + 1].addrRange[0]) ||
+        someAst(dispatch, (node) => node instanceof BreakNode) ||
+        !statementTerminates(dispatch.cases.at(-1)?.body) &&
+          dispatch.cases.at(-1)?.body.statements.at(-1)?.kind !==
+            AstKind.Continue
+      ) continue;
+      let end = i;
+      for (let j = i + 1; j < stmts.length; j++) {
+        const stmt = stmts[j];
+        if (
+          someAst(stmt, (n) =>
+            n instanceof BreakNode || n instanceof ContinueNode ||
+            n instanceof LoopNode || n instanceof SwitchNode ||
+            n.kind === AstKind.Try ||
+            n.kind === AstKind.VariableDecl || n.kind === AstKind.Return ||
+            n.kind === AstKind.Throw)
+        ) {
+          break;
+        }
+        if (
+          stmt instanceof GotoNode && stmt.label === header.name &&
+          stmt.target === header.addrRange[0]
+        ) {
+          end = j;
+        }
+      }
+      if (end === i) {
+        continue;
+      }
+      const tail = stmts.slice(i + 1, end + 1);
+      const outside = collectBranchTargets([
+        ...stmts.slice(0, i),
+        ...stmts.slice(end + 1),
+      ]);
+      if (
+        someAst(
+          tail,
+          (n) =>
+            n instanceof LabelNode && outside.has(n.addrRange[0]),
+        )
+      ) {
+        continue;
+      }
+      this.normalizeLoopContinues(tail, new Set([header.addrRange[0]]));
+      tail.pop(); // The final back edge is implicit.
+      body.push(...tail);
+      stmts.splice(i + 1, end - i);
     }
   }
 

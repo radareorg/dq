@@ -23,10 +23,13 @@ import {
   ExprStmtNode,
   GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
   MemExpr,
   ReturnNode,
+  SwitchCase,
+  SwitchNode,
   UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -1683,5 +1686,36 @@ assert(
   assert(
     "rotated loop preserves its fallthrough error return",
     error instanceof IfNode && error.thenBlock.statements.includes(fail),
+  );
+}
+
+for (const mode of ["closed", "external", "break"]) {
+  const r: [number, number] = [4, 8];
+  const arm = new BlockNode(r, [
+    mode === "break" ? new BreakNode(r) : new GotoNode(r, 12),
+  ]);
+  const dispatch = new SwitchNode(r, new VarRefExpr(r, "choice"), [
+    new SwitchCase(r, "default", arm),
+  ]);
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    new ConstExpr(r, 1),
+    undefined,
+    new BlockNode(r, [dispatch]),
+  );
+  const list: AstNode[] = [
+    ...(mode === "external" ? [new GotoNode([0, 4], 12)] : []),
+    new LabelNode(r, "label_4"),
+    loop,
+    new LabelNode([12, 12], "label_c"),
+    new ExprStmtNode(r, new CallExpr(r, "work", [])),
+    new GotoNode(r, 4),
+  ];
+  new LoopSynthesizer().recoverDispatchTails(list);
+  assert(
+    "move shared tails only inside a closed dispatch: " + mode,
+    loop.body.statements.length === (mode === "closed" ? 3 : 1),
   );
 }
