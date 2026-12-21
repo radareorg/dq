@@ -147,3 +147,9 @@ check-r2:
 
 clean:
 	rm -rf .out .build
+
+.PHONY: managed-runtime csharp-runtime dart-runtime javascript-runtime
+managed-runtime: csharp-runtime dart-runtime javascript-runtime
+
+csharp-runtime dart-runtime javascript-runtime:
+	@$(DENO) run --allow-read --allow-write --allow-run --allow-env scripts/check-managed.ts $(@:-runtime=)

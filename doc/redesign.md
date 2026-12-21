@@ -4834,3 +4834,11 @@ tuple probe preserved UInt64.max and Int.min through a shared signed leaf.
 Use the shared canonical bit and conditional selection rules for explicitly
 boolean results. Apply JavaScript truth conversion once because logical
 operators can return operands. Dynamic results retain their original values.
+
+### C#, Dart and JavaScript · Executable renderer checks
+
+Run `make -C test managed-runtime` or the individual csharp-runtime,
+dart-runtime and javascript-runtime targets with mcs/Mono, Dart and Node.
+Render the same typed AST and check both boundaries and signed extremes.
+Use strict equality in JavaScript. These checks cover source generation
+independently of binary lifting and stay outside the default suite.
