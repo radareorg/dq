@@ -2679,8 +2679,9 @@ export class Radare2Client implements Radare2Interface {
         let methods = methodsOf.get(fact);
         if (!methods) methodsOf.set(fact, methods = new Map());
         const existing = methods.get(m.addr);
-        if (existing) Object.assign(existing, entry);
-        else {
+        if (existing && (cls.lang !== "c++" || sameMethod(existing, entry))) {
+          Object.assign(existing, entry);
+        } else {
           fact.methods.push(entry);
           methods.set(m.addr, entry);
         }
@@ -2694,8 +2695,10 @@ export class Radare2Client implements Radare2Interface {
   /** Exact demangler/RTTI-backed C++ function fact at a code address. */
   getCPlusPlusFunctionAt(addr: number): CPlusPlusFunctionFact | undefined {
     if (!isAddress(addr)) return undefined;
-    return this.cPlusPlusMethods().get(addr) ??
-      this.cPlusPlusSymbolFunctionAt(addr);
+    const methods = this.cPlusPlusMethods();
+    return methods.has(addr)
+      ? methods.get(addr)
+      : this.cPlusPlusSymbolFunctionAt(addr);
   }
 
   /** The C++ function of the symbol at `addr`, without parsing them all. */
@@ -2717,13 +2720,22 @@ export class Radare2Client implements Radare2Interface {
     return cache.get(addr);
   }
 
-  /** C++ methods of the class facts, which analysis can change. */
-  private cPlusPlusMethods(): Map<number, CPlusPlusFunctionFact> {
+  private *classCppMethods() {
+    for (const cls of this.getClassFacts()) {
+      if (cls.lang === "c++") yield* cls.methods;
+    }
+  }
+
+  /** A shared implementation blocks symbol fallback even without a unique method. */
+  private cPlusPlusMethods(): Map<number, CPlusPlusFunctionFact | undefined> {
     if (!this.cache.cPlusPlusFunctions) {
-      const functions = new Map<number, CPlusPlusFunctionFact>();
-      for (const cls of this.getClassFacts()) {
-        if (cls.lang !== "c++") continue;
-        for (const method of cls.methods) functions.set(method.addr, method);
+      const functions = new Map<number, CPlusPlusFunctionFact | undefined>();
+      for (const method of this.classCppMethods()) {
+        const prior = functions.get(method.addr);
+        if (!functions.has(method.addr)) functions.set(method.addr, method);
+        else if (prior && !sameMethod(prior, method)) {
+          functions.set(method.addr, undefined);
+        }
       }
       this.cache.cPlusPlusFunctions = functions;
     }
@@ -2787,7 +2799,7 @@ export class Radare2Client implements Radare2Interface {
     const methods = this.cPlusPlusMethods();
     if (!this.cache.cPlusPlusFunctionsByName) {
       const byName = new Map<string, CPlusPlusFunctionFact>();
-      for (const method of methods.values()) {
+      for (const method of this.classCppMethods()) {
         for (const key of this.cPlusPlusKeys(method)) {
           if (!byName.has(key)) byName.set(key, method);
         }
@@ -5008,4 +5020,12 @@ export class Radare2Client implements Radare2Interface {
       return null;
     }
   }
+}
+
+function sameMethod(
+  a: CPlusPlusFunctionFact,
+  b: CPlusPlusFunctionFact,
+): boolean {
+  return a.owner === b.owner && a.signature === b.signature &&
+    a.isStatic === b.isStatic && a.isConst === b.isConst;
 }

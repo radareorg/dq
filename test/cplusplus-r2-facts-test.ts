@@ -404,4 +404,38 @@ for (
   );
 }
 
+const shared = new Radare2Client(
+  new MetadataContext({
+    fload: () => "",
+    cmd(command: string) {
+      if (command === "icj") {
+        return JSON.stringify(["Alpha", "Beta"].map((classname) => ({
+          classname,
+          lang: "c++",
+          methods: [{
+            addr: 0x7770,
+            name: classname + "::" + classname + "()",
+            flags: ["constructor"],
+          }],
+        })));
+      }
+      if (command === "isj") {
+        return JSON.stringify([{
+          vaddr: 0x7770,
+          type: "FUNC",
+          demname: "Alpha::Alpha()",
+          name: "_ZN5AlphaC1Ev",
+        }]);
+      }
+      return "[]";
+    },
+  } as any),
+);
+assert(
+  "shared constructors retain named owners without guessing a receiver by address",
+  shared.findCPlusPlusFunction("Alpha::Alpha")?.owner === "Alpha" &&
+    shared.findCPlusPlusFunction("Beta::Beta")?.owner === "Beta" &&
+    !shared.getCPlusPlusFunctionAt(0x7770),
+);
+
 console.log("cplusplus-r2-facts: all assertions passed");

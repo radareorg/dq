@@ -136,7 +136,7 @@ class MetadataCache {
   signatureCache = new Map<number, AnalyzedSignature | null>();
   hermesBinary?: boolean;
   classFacts?: CPlusPlusClassFact[];
-  cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact>;
+  cPlusPlusFunctions?: Map<number, CPlusPlusFunctionFact | undefined>;
   cPlusPlusFunctionsByName?: Map<string, CPlusPlusFunctionFact>;
   ccRegsCache = new Map<number, any>();
   conventions?: ConventionDatabase;
