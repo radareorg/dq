@@ -4470,3 +4470,17 @@ Call spelling counts, 146 global references and 328 numbered W/X
 register references stayed constant. Those checks describe the
 output and do not establish semantic equivalence. Production
 TypeScript changed by +187/-191 across the two synthesizers.
+
+### P0 · Prove overwrites across branches and calls
+
+Intersect the registers definitely overwritten on both paths of an
+if. The missing arm of a one-sided if inherits its continuation.
+Retain overlapping reads, including those in the condition. A known
+direct call can carry an existing overwrite proof backwards only
+for registers outside its explicit and implicit inputs. Unknown
+control flow, nested effects and unresolved calls stop the proof.
+
+On /bin/ls main this removes the redundant w10 bitwise expression
+and one x8 address assignment. The output falls from 600 to 598
+lines. Focused AST and prologue tests cover both positive and
+negative cases.

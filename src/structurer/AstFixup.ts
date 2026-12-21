@@ -8,7 +8,8 @@ import type { VariableReference } from "../r2/RadareInterface.ts";
 // src/structurer/AstFixup.ts
 // Extracted from Structurer.ts - handles AST post-processing and fixups
 
-import { type IRVariableFact, TypeInfo } from "../ir/IR.ts";
+import { callBoundary } from "./RegisterLiveness.ts";
+import { type IRInstruction, type IRVariableFact, TypeInfo } from "../ir/IR.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import {
   ArrayAccessExpr,
@@ -463,50 +464,76 @@ export class AstFixup {
     }
   }
 
-  /** Track guaranteed overwrites within each straight-line run. Reads of
-   * any overlapping view keep the earlier value live. A full write also
-   * kills narrower views, but a partial write keeps the parent live. */
+  /** A register is dead here only if every path overwrites its entire
+   * view before any read. Unknown transfers terminate the proof. */
   removeOverwrittenRegisterAssignments(
     stmts: AstNode[],
     arch: ArchModel,
+    calls?: ReadonlyMap<number, IRInstruction>,
   ): void {
-    forEachStatementList(stmts, (list) => {
-      const overwritten = new Set<string>();
+    const visit = (list: AstNode[], dead = new Set<string>()) => {
+      const retain = (reads: Iterable<string>) => {
+        for (const name of reads) {
+          for (const view of arch.registerViews(name)) dead.delete(view);
+        }
+      };
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
-        if (
-          !(stmt instanceof AssignmentNode ||
-            stmt instanceof VariableDeclNode) ||
-          containsObservableEffect(stmt)
-        ) {
-          overwritten.clear();
+        if (stmt instanceof IfNode && !stmt.swiftPattern) {
+          const yes = visit(stmt.thenBlock.statements, new Set(dead));
+          if (stmt.elseBlock) visit(stmt.elseBlock.statements, dead);
+          for (const name of dead) if (!yes.has(name)) dead.delete(name);
+          if (containsObservableEffect(stmt.condition, () => false)) {
+            dead.clear();
+          } else retain(machineReads(stmt.condition, arch));
           continue;
         }
-        const { name, value } = variableWrite(stmt) ?? {};
+        if (
+          !(stmt instanceof AssignmentNode ||
+            stmt instanceof VariableDeclNode || stmt instanceof ExprStmtNode)
+        ) {
+          dead.clear();
+          for (const child of childStatementLists(stmt)) visit(child);
+          continue;
+        }
+        const write = variableWrite(stmt);
+        const value = stmt instanceof ExprStmtNode ? stmt.expr : write?.value;
+        if (containsObservableEffect(stmt, () => false)) {
+          const boundary = calls && dead.size && value instanceof CallExpr &&
+              !value.args.some((arg) =>
+                containsObservableEffect(arg, () => false)
+              )
+            ? callBoundary(value, calls, arch)
+            : undefined;
+          if (!boundary) dead.clear();
+          else retain(boundary.live);
+          continue;
+        }
         const reads = variableReadNames(stmt);
         if (
-          name && value &&
-          (arch.isRegister(name) || arch.isFlagRegister(name))
+          write?.value &&
+          (arch.isRegister(write.name) || arch.isFlagRegister(write.name))
         ) {
+          const { name } = write;
           if (
-            overwritten.has(name) &&
+            dead.has(name) &&
             !(arch.isFlagRegister(name) && arch.isRead(name, reads))
           ) {
             if (stmt instanceof AssignmentNode) list.splice(i, 1);
-            else stmt.initializer = undefined;
+            else if (stmt instanceof VariableDeclNode) {
+              stmt.initializer = undefined;
+            }
             continue;
           }
-          for (const view of arch.overlappingRegisters(name)) {
-            if (arch.registerWriteCovers(name, view)) overwritten.add(view);
+          for (const view of arch.registerViews(name)) {
+            if (arch.registerWriteCovers(name, view)) dead.add(view);
           }
         }
-        for (const read of reads) {
-          for (const view of arch.overlappingRegisters(read)) {
-            overwritten.delete(view);
-          }
-        }
+        retain(reads);
       }
-    });
+      return dead;
+    };
+    visit(stmts);
   }
 
   /** Replace stack addresses with &local. Keep the enclosing load or

@@ -50,12 +50,8 @@ import { type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
-import { cScalarBits } from "../types/CTypeParser.ts";
-import {
-  ArchModel,
-  indirectResultRegister,
-  MIN_MAPPED_ADDR,
-} from "../arch/ArchUtils.ts";
+import { type Boundary, callBoundary } from "./RegisterLiveness.ts";
+import { ArchModel, MIN_MAPPED_ADDR } from "../arch/ArchUtils.ts";
 import { stripR2SymbolPrefix } from "../utils/SymbolName.ts";
 
 interface StatementPaths {
@@ -1797,41 +1793,8 @@ export class PrologueEpilogueFilter {
     calls: ReadonlyMap<number, IRInstruction>,
   ): void {
     if (this.preserveMachineState || !containsCall(stmts)) return;
-    type Boundary = { inst: IRInstruction; live: Set<string> };
-    const boundary = (call: AstNode | undefined): Boundary | undefined => {
-      if (
-        !(call instanceof CallExpr) || call.callee || call.syscall ||
-        call.branchTargets || call.machineClobbers ||
-        containsStateBarrier(call)
-      ) return;
-      const inst = calls.get(call.addrRange[0]);
-      if (
-        !inst || inst.conditionalCall || !inst.callTarget ||
-        inst.sampledCallee ||
-        this.arch.isRegister(inst.callTarget)
-      ) return;
-      const abi = inst.callStorage;
-      const live = new Set([
-        ...machineReads(call, this.arch),
-        ...abi?.argumentRegisters ?? this.arch.getArgumentRegisters(),
-        ...call.argumentStorage ?? [],
-        ...this.arch.registerVarargs(inst)?.floating ?? [],
-      ]);
-      const result = call.typeInfo;
-      for (
-        const role of [
-          abi ? abi.receiverRegister : this.arch.selfRegisterName(),
-          abi ? abi.errorRegister : this.arch.errorRegisterName(),
-          call.swiftError?.storage,
-          !result ||
-            (!result.isPointer && result.name !== "void" &&
-              !cScalarBits(result.name))
-            ? indirectResultRegister(this.arch)
-            : undefined,
-        ]
-      ) if (role) live.add(role);
-      return { inst, live };
-    };
+    const boundary = (call: AstNode | undefined) =>
+      callBoundary(call, calls, this.arch);
     const copy = (b?: Boundary) => b && { inst: b.inst, live: new Set(b.live) };
     const labels = new Map<number, Boundary>();
     const prune = (list: AstNode[], next?: Boundary, header?: Boundary) => {

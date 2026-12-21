@@ -953,7 +953,11 @@ export class Structurer {
         this.prologueFilter.dropInstrumentationCounters(reduced);
       }
       if (!customFrame) {
-        this.astFixup.removeOverwrittenRegisterAssignments(reduced, arch);
+        this.astFixup.removeOverwrittenRegisterAssignments(
+          reduced,
+          arch,
+          native && !irf.callsPreserveRegisters ? calls : undefined,
+        );
       }
       if (!customFrame && native) {
         foldStackProtector(reduced, arch, this.currentInsts);

@@ -31,7 +31,7 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { TypeInfo } from "../src/ir/IR.ts";
+import { IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { resolveSwiftPropertyAccessors } from "../src/semantics/SwiftState.ts";
 import { foldSwiftSmallStringArgs } from "../src/semantics/SwiftABI.ts";
@@ -1649,5 +1649,79 @@ assert(
         (list[0] === use) === closed,
       );
     }
+  }
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "x10", size: 64, offset: 0, type_str: "gpr" },
+      { name: "w10", size: 32, offset: 0, type_str: "gpr" },
+      { name: "lo", size: 8, offset: 0, type_str: "gpr" },
+      { name: "x0", size: 64, offset: 64, type_str: "gpr" },
+    ],
+  });
+  const r: [number, number] = [4, 8];
+  const v = (name: string) => new VarRefExpr(r, name);
+  const set = (name: string) =>
+    new AssignmentNode(r, v(name), new ConstExpr(r, 1));
+  for (
+    const mode of [
+      "both",
+      "after",
+      "call",
+      "implicit",
+      "explicit",
+      "partial",
+      "condition",
+      "read",
+      "goto",
+      "missing",
+      "unknown",
+    ]
+  ) {
+    const inst = new IRInstruction(4, 8, IROpcode.Call);
+    inst.callTarget = "direct";
+    inst.callStorage = {
+      argumentRegisters: [mode === "implicit" ? "x10" : "x0"],
+    };
+    const call = new CallExpr(
+      r,
+      "direct",
+      mode === "explicit" ? [v("lo")] : [],
+    );
+    const invoke = new AssignmentNode(r, v("x0"), call);
+    const yes = mode === "partial"
+      ? set("lo")
+      : mode === "read"
+      ? new AssignmentNode(r, v("x0"), v("lo"))
+      : mode === "goto"
+      ? new GotoNode(r, 20)
+      : ["call", "implicit", "explicit", "unknown"].includes(mode)
+      ? invoke
+      : set("w10");
+    const initial = set("x10");
+    const list: AstNode[] = [
+      initial,
+      new IfNode(
+        r,
+        v(mode === "condition" ? "w10" : "x0"),
+        new BlockNode(r, [yes]),
+        mode === "both" || mode === "partial"
+          ? new BlockNode(r, [set("x10")])
+          : undefined,
+      ),
+    ];
+    if (!["both", "missing", "partial"].includes(mode)) list.push(set("x10"));
+    new AstFixup().removeOverwrittenRegisterAssignments(
+      list,
+      arch,
+      new Map(mode === "unknown" ? [] : [[4, inst]]),
+    );
+    assert(
+      "all paths must overwrite before a register read " + mode,
+      list.includes(initial) === !["both", "after", "call"].includes(mode),
+    );
   }
 }
