@@ -1,4 +1,7 @@
-import { recoverDartStackGuard } from "../semantics/DartRuntime.ts";
+import {
+  recoverDartPoolArgument,
+  recoverDartStackGuard,
+} from "../semantics/DartRuntime.ts";
 import {
   recoverScalarFloat,
   scalarFloatLoad,
@@ -1120,6 +1123,9 @@ export class IRBuilder {
           }
         }
 
+        if (arm64 && this.sourceLanguage === "dart" && inst.isCall()) {
+          recoverDartPoolArgument(inst, bb.instructions.at(-1), this.r2);
+        }
         // Attach comment annotation
         if (commentMap.has(inst.addr)) {
           inst.annotation = commentMap.get(inst.addr);

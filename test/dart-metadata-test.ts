@@ -29,6 +29,10 @@ const client = new Radare2Client(
             { addr: 3, name: "stub" },
             { addr: 3, name: "other" },
           ]);
+        case "r2flutter -jO pp+24":
+          return '{"pp_slot":{"resolved_kind":"string"}}';
+        case "r2flutter -jO pp+32":
+          return '{"pp_slot":{"pp_offset":16,"resolved_kind":"string","resolved_name":"wrong"}}';
         case poolCommand:
           return '{"pp_slot":{"resolved_kind":"string","resolved_name":"hello"}}';
         default:
@@ -75,3 +79,7 @@ if (
   throw Error(`Dart snapshot metadata was not recovered: ${commands}`);
 }
 console.log("PASS Dart metadata reads require a detected snapshot");
+
+if (client.resolveDartPoolRef(24) || client.resolveDartPoolRef(32)) {
+  throw Error("Incomplete or mismatched Dart pool evidence");
+}

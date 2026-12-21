@@ -47,7 +47,13 @@ import {
 } from "../ast/AstTraversal.ts";
 
 import { isBooleanShaped, negateExpression } from "../ast/Condition.ts";
-import { TypeInfo } from "../ir/IR.ts";
+import {
+  ConstantExpression,
+  IRConstant,
+  type IRInstruction,
+  TypeInfo,
+} from "../ir/IR.ts";
+import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 // On ARM64 the Dart VM keeps null in x22. In the 16-byte aligned
@@ -820,4 +826,34 @@ export function recoverDartStackGuard(
       }
     ),
   };
+}
+
+// A Dart single-argument call may pass a constant in R1 with no stack
+// push. Capture the argument before dead-register elimination drops it.
+export function recoverDartPoolArgument(
+  call: IRInstruction,
+  previous: IRInstruction | undefined,
+  client: Pick<Radare2Interface, "getDartFunction" | "resolveDartPoolRef">,
+) {
+  if (
+    !previous || previous.endAddr !== call.addr || previous.unlifted?.length ||
+    call.unlifted?.length ||
+    call.mnemonic !== "bl" || call.callTargetAddr === undefined ||
+    call.conditionalCall || call.explicitCallArgs || call.sourceCall
+  ) return;
+  const load = /^ldr x1, \[x27, (0x[0-9a-f]+|[0-9]+)\]$/.exec(
+    previous.disasm ?? "",
+  );
+  if (!load) return;
+  const target = client.getDartFunction?.(call.callTargetAddr);
+  if (
+    !target?.signature ||
+    !/^[^()]+\((?:dynamic|String|Object\??)\)$/.test(target.signature)
+  ) return;
+  const offset = Number(load[1]);
+  const slot = client.resolveDartPoolRef?.(offset);
+  if (!slot || !POOL_STRING_KINDS.has(slot.kind)) return;
+  const literal = new IRConstant(offset, 64, new TypeInfo("String", 64));
+  literal.resolvedString = slot.name;
+  call.explicitCallArgs = [new ConstantExpression(literal)];
 }

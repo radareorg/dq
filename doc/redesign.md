@@ -5218,3 +5218,10 @@ For an ARM64 entry check at thread offset 56 or 72 require a private
 slow edge, a r2flutter overflow stub and a branch to the fast continuation.
 The macOS hello.aot main and print routines now each emit the continuation
 once. Keep application calls and shared blocks.
+
+### Dart · ARM64 register arguments from the ObjectPool
+
+A direct call immediately after an R1 pool load can use a resolved string
+when its single parameter accepts one. Attach the literal to the IR call
+before register cleanup. Reject conflicting slot offsets and absent names.
+The hello.aot print helper now emits `printToConsole('Hello, Dart!')`.

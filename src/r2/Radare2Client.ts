@@ -4837,7 +4837,12 @@ export class Radare2Client implements Radare2Interface {
     try {
       const j = this.cmdJson(`r2flutter -jO pp+${offset}`);
       const slot = j?.pp_slot;
-      if (slot && slot.resolved_kind) {
+      if (
+        slot?.resolved_kind && slot.resolved !== false &&
+        (slot.pp_offset === undefined || slot.pp_offset === offset) &&
+        (!/^(?:one_byte_|two_byte_)?string$/.test(slot.resolved_kind) ||
+          typeof slot.resolved_name === "string")
+      ) {
         result = {
           kind: String(slot.resolved_kind),
           name: typeof slot.resolved_name === "string"

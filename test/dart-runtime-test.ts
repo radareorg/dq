@@ -1,4 +1,9 @@
-import { TypeInfo } from "../src/ir/IR.ts";
+import {
+  ConstantExpression,
+  IRInstruction,
+  IROpcode,
+  TypeInfo,
+} from "../src/ir/IR.ts";
 // test/dart-runtime-test.ts
 // Dart AOT runtime idioms folded by recoverDartRuntime: stack-overflow checks,
 // Smi boxing, compressed array elements and label/goto loops; plus the
@@ -6,6 +11,7 @@ import { TypeInfo } from "../src/ir/IR.ts";
 
 import {
   recoverDartBooleanSelections,
+  recoverDartPoolArgument,
   recoverDartRuntime,
   recoverDartStackGuard,
 } from "../src/semantics/DartRuntime.ts";
@@ -322,5 +328,34 @@ function render(stmts: AstNode[]): string {
   assert(
     "retain shared stub blocks",
     recoverDartStackGuard(cfg, 4, stub) === cfg,
+  );
+}
+
+for (
+  const [signature, valid] of [
+    ["dynamic(dynamic)", true],
+    ["void(String)", true],
+    ["int()", false],
+    ["void(int)", false],
+    ["void(dynamic,dynamic)", false],
+  ] as const
+) {
+  const prev = new IRInstruction(4, 8, IROpcode.Assign);
+  prev.disasm = "ldr x1, [x27, 0x1750]";
+  const call = new IRInstruction(8, 12, IROpcode.Call);
+  call.mnemonic = "bl";
+  call.callTargetAddr = 100;
+  recoverDartPoolArgument(call, prev, {
+    getDartFunction: () => ({ signature }),
+    resolveDartPoolRef: (off) =>
+      off === 0x1750 ? { kind: "string", name: "Hello, Dart!" } : undefined,
+  });
+  const arg = call.explicitCallArgs?.[0];
+  assert(
+    "Dart register argument " + signature,
+    valid
+      ? arg instanceof ConstantExpression &&
+        arg.constant.resolvedString === "Hello, Dart!"
+      : !arg,
   );
 }
