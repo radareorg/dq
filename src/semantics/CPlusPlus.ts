@@ -241,8 +241,9 @@ export function recoverCPlusPlusRuntimeSemantics(
           index -= removedBefore;
         } else {
           diagnostics?.push(
-            "unresolved C++ exception object or type at 0x" +
-              statement.addrRange[0].toString(16),
+            `/* reflow: unresolved C++ exception object or type at 0x${
+              statement.addrRange[0].toString(16)
+            } */`,
           );
         }
         const next = statements[index + 1];

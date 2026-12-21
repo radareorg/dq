@@ -592,6 +592,7 @@ assert(
 // A raw typeinfo relocation can be the only indication that a small
 // integer is not an int. A different store width or pointer is a mismatch.
 {
+  const diagnostics: string[] = [];
   function scalar(type: string, object = "x0") {
     const pointer = new VarRefExpr(range, "x0");
     const body = new BlockNode(range, [
@@ -617,13 +618,15 @@ assert(
         ]),
       ),
     ]);
-    recoverCPlusPlusRuntimeSemantics(body, resolve);
+    recoverCPlusPlusRuntimeSemantics(body, resolve, undefined, diagnostics);
     return body.statements;
   }
   const unknown = scalar("x1");
   assert(
     "unresolved exceptions keep the runtime call",
-    unknown.length === 3 &&
+    diagnostics.length === 1 &&
+      /^\/\* reflow: unresolved C\+\+ .* \*\/$/.test(diagnostics[0]) &&
+      unknown.length === 3 &&
       unknown[2] instanceof ExprStmtNode &&
       unknown[2].expr instanceof CallExpr &&
       unknown[2].expr.func === "__cxa_throw",
