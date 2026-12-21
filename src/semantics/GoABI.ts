@@ -262,38 +262,24 @@ export function goAggregate(
     if (zero) return new ConstExpr(range, 0, goTypeInfo(type));
     const [data, length, capacity] = words;
     // A changed length alone is a prefix slice, including in arguments and fields.
-    const base = AbiProjectionExpr.source(
+    const result = goTypeInfo(type);
+    let base = AbiProjectionExpr.source(
       [data, null, capacity],
       "slice",
       type.name,
     );
-    if (base) {
-      return new CallExpr(
-        range,
-        "__go_reslice",
-        [base, length],
-        goTypeInfo(type),
+    if (!base) {
+      const element = new TypeInfo(
+        "*" + (type.element?.name ?? "byte"),
+        64,
+        true,
       );
+      const pointer = new CastExpr(range, element, data);
+      base = new CallExpr(range, "unsafe.Slice", [pointer, capacity], result);
     }
-    const element = type.element?.name ?? "byte";
-    const pointer = new CastExpr(
-      range,
-      new TypeInfo("*" + element, 64, true),
-      words[0],
-    );
-    const slice = new CallExpr(
-      range,
-      "unsafe.Slice",
-      [pointer, words[2]],
-      goTypeInfo(type),
-    );
-    // Slice length and capacity remain distinct; do not discard spare capacity.
-    return new CallExpr(
-      range,
-      "__go_reslice",
-      [slice, words[1]],
-      goTypeInfo(type),
-    );
+    const slice = new CallExpr(range, "__go_reslice", [base, length], result);
+    slice.callKind = "go-reslice";
+    return slice;
   }
   if (type.kind === GoKind.Struct && type.fields) {
     if (zero) return new CompositeExpr(range, goTypeInfo(type), []);

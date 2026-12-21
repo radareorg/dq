@@ -183,8 +183,6 @@ function armMapStore(tail: string[], slot?: string) {
   }
 }
 
-/** Prove the zero-trip edge, both loop-carried words and the map returned
- * to the next iteration. All stores, including the key spills, must match. */
 function branchArms(blocks: BasicBlockInfo[], branch: BasicBlockInfo) {
   const { jump, fail, succs } = branch;
   if (
@@ -199,6 +197,8 @@ function branchArms(blocks: BasicBlockInfo[], branch: BasicBlockInfo) {
   }
 }
 
+/** Prove the zero-trip edge, both loop-carried words and the map returned
+ * to the next iteration. All stores, including the key spills, must match. */
 function stringMapRange(
   blocks: BasicBlockInfo[],
   entry: BasicBlockInfo,
@@ -375,6 +375,8 @@ export function identifyGoBuiltin(
   const container = params[0]?.type;
   if (
     !container || params.length > 4 ||
+    (container.kind !== GoKind.Map && container.kind !== GoKind.Chan &&
+      results[0]?.kind !== GoKind.Slice) ||
     results.length > 3 || cfg.blocks.length > 8 ||
     cfg.exceptionHandlers?.length
   ) return;
@@ -395,14 +397,15 @@ export function identifyGoBuiltin(
     const { size, restore } = stack;
     const integer = (t: GoType) =>
       t.kind === GoKind.Int && t.size === 8 && t.name === "int";
-    const pair = params.length === 2;
     if (
       count === 1 && !body.succs.length && size >= 48 && size % 16 === 0 &&
       params.length <= 2 && params.every((p) => integer(p.type)) &&
       exact(text.slice(-3), ...restore) &&
       sliceAllocation(ops.slice(3, -3), size, params.length, slice.element, at)
     ) return "make";
-    if (!sameType(container, slice)) return;
+    if (
+      !sameType(container, slice) || !sameType(container.element, slice.element)
+    ) return;
     const indices = params.length - 1;
     if (
       size === 16 && indices && count === 2 * indices + 1 &&
@@ -418,7 +421,6 @@ export function identifyGoBuiltin(
       const limit = indices === 3 ? "x5" : "x2", scratch = "x" + (indices + 3);
       if (
         slice.element.size === 1 &&
-        sameType(container.element, slice.element) &&
         exact(
           tail,
           `sub ${scratch}, x3, ${limit}`,
@@ -432,25 +434,19 @@ export function identifyGoBuiltin(
       return;
     }
     if (
-      count !== 3 || !pair ||
-      body.succs.length !== 2
+      size !== 96 || count !== 3 || indices !== 1 ||
+      !sameType(slice.element, params[1].type)
     ) return;
     const arms = branchArms(cfg.blocks, body);
     if (!arms) return;
     const { taken, fall } = arms;
-    const branch = (cond: string) =>
-      "b." + cond + " 0x" + taken.addr.toString(16);
-    const target = taken.ops.filter(meaningful),
-      next = fall.ops.filter(meaningful);
+    const next = fall.ops.filter(meaningful);
     const wide = word(slice.element);
     const store = wide ? "str x3" : "strb w3",
       load = wide ? "ldr x3" : "ldrb w3";
     if (
-      size === 96 &&
       (wide ||
         slice.element.kind === GoKind.Uint8 && slice.element.size === 1) &&
-      sameType(slice.element, params[1].type) &&
-      sameType(container.element, slice.element) &&
       !taken.succs.length && fall.succs.length === 1 &&
       fall.succs[0] === taken.addr &&
       exact(
@@ -458,7 +454,7 @@ export function identifyGoBuiltin(
         "str x0, [sp, 0x68]",
         "add x1, x1, 1",
         "cmp x2, x1",
-        branch("hs"),
+        `b.hs 0x${taken.addr.toString(16)}`,
       ) &&
       next.length === 6 && code(next[0]) === `${store}, [sp, 0x80]` &&
       code(next[1]) === "orr x3, xzr, 1" &&
@@ -466,7 +462,7 @@ export function identifyGoBuiltin(
       runtimeTarget(next[4], at) === "runtime.growslice" &&
       code(next[5]) === `${load}, [sp, 0x80]` &&
       exact(
-        target.map(code),
+        taken.ops.filter(meaningful).map(code),
         "sub x4, x1, 1",
         `${store}, [x0, x4${wide ? ", lsl 3" : ""}]`,
         ...restore,
@@ -479,7 +475,7 @@ export function identifyGoBuiltin(
     container.size !== 8 ||
     params.length > (container.kind === GoKind.Map ? 3 : 2)
   ) return;
-  if (cfg.blocks.length === Number(split) + 4) {
+  if (count === 4) {
     return stringMapRange(cfg.blocks, body, sig, stack, at);
   }
   const { arm, restore } = stack;
@@ -490,7 +486,7 @@ export function identifyGoBuiltin(
   const after = text.slice(index + 1);
   const select = name === "runtime.selectnbsend" ||
     name === "runtime.selectnbrecv";
-  if (cfg.blocks.length !== Number(split) + (select ? 3 : 1)) return;
+  if (count !== (select ? 3 : 1)) return;
   if (!select && (body.succs.length || !exact(after.slice(-3), ...restore))) {
     return;
   }
@@ -702,6 +698,7 @@ export function applyGoBuiltin(
     expr = new ArrayAccessExpr(range, args[0], args.at(-1)!, results[0]);
   } else {
     const call = new CallExpr(range, op, args, fn.signature.returnType);
+    if (op === "__go_reslice") call.callKind = "go-reslice";
     if (op === "make") call.callKind = "go-make";
     if (op === "send") call.callKind = "go-send";
     if (op === "receive") call.callKind = "go-receive";

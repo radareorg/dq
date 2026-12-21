@@ -556,7 +556,7 @@ export class GoCodeGenerator implements CodeGenerator {
           })`;
         }
         if (
-          n.func === "__go_reslice" && !n.callee && n.args.length >= 2 &&
+          n.callKind === "go-reslice" && n.args.length >= 2 &&
           n.args.length <= 4
         ) {
           const [base, ...indices] = n.args.map((arg) =>

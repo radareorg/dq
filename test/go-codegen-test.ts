@@ -234,3 +234,16 @@ for (const first of [true, false]) {
       : tuple.values[1] === result && decl.initializer === call,
   );
 }
+
+{
+  const args = [new VarRefExpr([0, 4], "a"), new VarRefExpr([0, 4], "n")];
+  const call = new CallExpr([0, 4], "__go_reslice", args);
+  const gen = new GoCodeGenerator();
+  if (gen.generateExpression(call) === "a[:n]") {
+    throw Error("ordinary call mistaken for slice");
+  }
+  call.callKind = "go-reslice";
+  if (gen.generateExpression(call) !== "a[:n]") {
+    throw Error("typed prefix slice");
+  }
+}

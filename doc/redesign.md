@@ -4909,3 +4909,10 @@ Five Go programs passed ten rebuilt runs on Darwin ARM64.
 GO_ROUNDTRIP=slices limits the Go roundtrip to checked windows, explicit
 capacity and append on Darwin ARM64. Compare panic behavior, nil identity
 and writes through the backing array across optimized and debug rebuilds.
+
+### Go · Distinguish slice syntax from user calls
+
+Only emit slice syntax for a marked semantic operation. Keep ordinary
+calls intact even when their name matches the internal spelling. Share the
+final length application across reconstructed and existing backing slices.
+Skip frame decoding for signatures outside the supported families.

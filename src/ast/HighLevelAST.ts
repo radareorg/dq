@@ -307,18 +307,10 @@ export class AbiProjectionExpr extends ExprNode {
     shape: "optional" | "slice" | "string" | "interface",
     type?: TypeInfo,
   ) {
-    return Array.from(
-      { length: shape === "slice" ? 3 : 2 },
-      (_, i) =>
-        new AbiProjectionExpr(
-          value.addrRange,
-          value,
-          i,
-          sourceType,
-          type,
-          shape,
-        ),
-    );
+    const range = value.addrRange;
+    const word = (i: number) =>
+      new AbiProjectionExpr(range, value, i, sourceType, type, shape);
+    return shape === "slice" ? [word(0), word(1), word(2)] : [word(0), word(1)];
   }
 
   /** Match selected words by source identity, even when two inputs print alike. */
