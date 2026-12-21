@@ -13,6 +13,8 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Shared integer IR for exact arithmetic
 - [x] Architecture-independent contract queries with AArch64 and RV64 backends
 - [x] Automatic return contract inference for arithmetic leaves
+- [x] [Acyclic conditional returns and local assignments](contracts.md#verify-locals-and-branches)
+- [x] [Scoped checks of early returns and continuation](contracts.md#check-early-returns-in-binls)
 - [x] [AArch64 prologue argument saves](contracts.md#check-saved-arguments-in-main) with an explicit instruction boundary
 - [x] Decompiler equivalence for single modular integer return expressions
 - [x] [AArch64 direct tail calls](contracts.md#verify-comparator-wrappers-in-binls) with inferred and checked target, argument order, SP and LR
@@ -127,16 +129,16 @@ Run `src/verify/main.ts --infer hex://00040011c0035fd6 0` or `pdqvi` on
 an analyzed integer leaf. For raw RV64 append `rv64` to the CLI invocation.
 The inference pass composes explicit register assignments using the shared IR,
 then verifies the resulting expression before printing reusable JSON.
-It supports one arithmetic width per function and requires an explicit
-return register assignment. It makes no claims about intended preconditions
+It supports one arithmetic width per function. A conditional path may
+return the incoming result register unchanged. It makes no claims about intended preconditions
 or side effects. An inferred formula describes the modeled implementation.
 
 ## Decompiler return equivalence
 
 Use `pdqvd` in the JavaScript or full CFabric plugin. It obtains the C
 decompiler's AST from the current AArch64 function and binds parameters by
-their recorded entry register storage. It translates a single 32-bit or
-64-bit integer return expression into a contract and checks the original
+their recorded entry register storage. It translates supported assignments,
+branches and 32-bit or 64-bit returns into a contract and checks the original
 instruction bytes. The verdict prints the width and expression checked.
 
 ```sh
@@ -150,7 +152,7 @@ and require a counterexample.
 This compares return bits using modular integer semantics. Addition,
 subtraction, multiplication, AND, OR and XOR commute with projection to the
 observed low bits. Wider intermediate values are allowed for these operations.
-Narrower intermediate arithmetic, ambiguous argument storage, multiple
-statements and unsupported operators give INCONCLUSIVE. The result does
+Narrower intermediate arithmetic, ambiguous argument storage and
+unsupported operators can give INCONCLUSIVE. The result does
 not certify C compiler behavior, signed-overflow semantics, side effects,
 the inferred function prototype or equivalence of arbitrary programs.

@@ -53,8 +53,8 @@ pdqvs examples/contracts/wrap.smt2
 | --- | --- |
 | `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
 | `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
-| `pdqvi` | Infer and verify an arithmetic return, AArch64 tail transfer or argument saves in a prologue. |
-| `pdqvd` | Check a decompiled AArch64 integer return, direct tail call or prologue argument saves against the bytes. |
+| `pdqvi` | Infer and verify an integer return or a scoped AArch64 contract. |
+| `pdqvd` | Check an AArch64 AST against the bytes for returns, tail calls, early returns or prologue saves. |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
 The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
@@ -107,6 +107,61 @@ It ignores stack contents and excludes SP, FP and LR from the checked
 values. It makes no claim about pointer authentication, later branches,
 calls or the function result. Loads and control transfers inside the
 prefix give INCONCLUSIVE. Whole-function contracts keep their usual scope.
+
+## Verify locals and branches
+
+This AArch64 function increments W0 only when it is nonzero.
+
+```sh
+r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdq;pdqvi;pdqvd' hex://4000003400040011c0035fd6
+```
+
+`pdqvi` follows the branch and produces `((w0 == 0) ? w0 : (w0 + 1))`.
+`pdqvd` follows the assignments in the decompiler's if statement and
+proves `((w0 != 0) ? (w0 + 1) : w0)`. Both cover every input, including
+32-bit wraparound. To try two distinct returns, use
+`hex://1f0000716d00005400040011c0035fd600040051c0035fd6`.
+
+Automatic inference handles bounded acyclic paths with uniform arithmetic
+width, CMP, B.cond, CBZ, CBNZ and CSEL. The AST checker substitutes pure
+integer locals, copies their values at each branch and follows both arms
+through joins. Each path must reach a supported return. Loops, calls,
+uninitialized reads and ambiguous comparison widths can prevent this proof.
+
+## Check early returns in /bin/ls
+
+On the tested macOS arm64 build, run
+
+```sh
+r2 -q -c 'aaa;s 0x10000071c;pdq;pdqvi;pdqvd' /bin/ls
+```
+
+The comparator returns 1 for a signed greater-than comparison and -1
+for less-than. Equal values continue to the next comparison. Replay the
+following standalone contract with `pdqv` at the function entry.
+
+```json
+{
+  "arch": "aarch64",
+  "bits": 64,
+  "early": {
+    "from": "0x10000072c",
+    "until": "0x100000748",
+    "cases": [
+      { "when": "x10 s> x11", "w0": 1 },
+      { "when": "x10 s< x11", "w0": -1 }
+    ]
+  }
+}
+```
+
+The checker starts with arbitrary register values at `from`. The first
+matching case must return the given low 32 bits of W0. If none matches,
+execution must reach `until` before executing that instruction. A refutation
+reports registers at `from`. This proof covers the comparison and its exits.
+It excludes the loads that produced X10 and X11 and any later tie breaking.
+Both addresses depend on the binary. Inference recognizes a register CMP
+followed by conditional skips over constant returns.
 
 ## Verify an integer select
 
@@ -357,7 +412,7 @@ that exit. Faults, interrupts, mapped-address validity and
 runtime code changes are outside the model.
 
 Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,
-immediate ADD, SUB and CMP, MOVZ, CSEL, B, CBZ, CBNZ, B.cond, NOP and RET X30.
+immediate ADD, SUB and CMP, MOVZ, MOVN, CSEL, B, CBZ, CBNZ, B.cond, NOP and RET X30.
 Conditional selects and B.cond require a prior modeled CMP and support EQ, NE,
 HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
 The [verification checklist](verification-plan.md) describes SP arithmetic,
