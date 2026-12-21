@@ -3445,8 +3445,8 @@ export class Radare2Client implements Radare2Interface {
     ) {
       return true;
     }
-    this.getDartFunctionSignature(0);
-    return (this.cache.dartSigs?.size ?? 0) > 0;
+    this.getDartFunction(0);
+    return (this.cache.dartFunctions?.size ?? 0) > 0;
   }
 
   /** Read live analysis facts, never arbitrary mutable emulator registers. */
@@ -4855,28 +4855,37 @@ export class Radare2Client implements Radare2Interface {
     return result ?? undefined;
   }
 
-  /**
-   * Return the recovered Dart signature string (`RET(T0,T1,...)`, T0 = receiver)
-   * for the function at `addr`, from r2flutter's `-fj` dump, or undefined. The
-   * whole dump is fetched once and cached — it is fast even for large snapshots.
-   */
-  getDartFunctionSignature(addr: number): string | undefined {
-    if (!this.canReadDartMetadata()) return undefined;
-    if (this.cache.dartSigs === null) {
-      this.cache.dartSigs = new Map();
-      try {
-        const arr = this.cmdJson("r2flutter -q -j -f");
-        if (Array.isArray(arr)) {
-          for (const f of arr) {
-            const a = typeof f?.addr === "number" ? f.addr : f?.offset;
-            if (typeof a === "number" && typeof f?.signature === "string") {
-              this.cache.dartSigs.set(a, f.signature);
-            }
-          }
+  // Recent snapshots can retain names without signatures. Stubs also
+  // have no signature. Never select one of several conflicting entries.
+  getDartFunction(addr: number) {
+    if (!this.canReadDartMetadata()) return;
+    if (!this.cache.dartFunctions) {
+      const index = this.cache.dartFunctions = new Map<
+        number,
+        { name?: string; signature?: string } | null
+      >();
+      const rows = this.cmdJson("r2flutter -q -j -f");
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          const address = row?.addr ?? row?.offset;
+          const name = typeof row?.name === "string" ? row.name : undefined;
+          const signature = typeof row?.signature === "string"
+            ? row.signature
+            : undefined;
+          if (!isAddress(address) || (!name && !signature)) continue;
+          const previous = index.get(address);
+          if (previous === undefined) index.set(address, { name, signature });
+          else if (
+            previous?.name !== name || previous?.signature !== signature
+          ) index.set(address, null);
         }
-      } catch { /* plugin absent or no signatures */ }
+      }
     }
-    return this.cache.dartSigs.get(addr);
+    return this.cache.dartFunctions.get(addr) ?? undefined;
+  }
+
+  getDartFunctionSignature(addr: number): string | undefined {
+    return this.getDartFunction(addr)?.signature;
   }
 
   /** Return current seek/offset as number (or null on failure). */

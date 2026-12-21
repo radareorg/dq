@@ -183,7 +183,7 @@ class MetadataCache {
   dartPoolCache = new Map<number, DartPoolRef | null>();
   /** ObjectPool base (anal.gp); 0 when unknown, undefined before reading. */
   dartPoolBase: number | undefined = undefined;
-  dartSigs: Map<number, string> | null = null;
+  dartFunctions?: Map<number, { name?: string; signature?: string } | null>;
   json = new Map<string, any>();
   hints?: Map<number, AnalysisHint>;
   variableAccesses = new Map<number, Map<number, VariableAccess>>();

@@ -670,6 +670,12 @@ export interface Radare2Interface {
   getStrings(): LoaderString[];
   getStringByName?(sym: string): string | undefined;
   isDartSnapshot?(): boolean;
+  getDartFunction?(
+    addr: number,
+  ): { name?: string; signature?: string } | undefined;
+  resolveDartPoolRef?(
+    offset: number,
+  ): { kind: string; name: string } | undefined;
 
   /**
    * Get the string at a specific address (if any), returning JSON similar to `psj`.

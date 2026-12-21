@@ -23,7 +23,12 @@ const client = new Radare2Client(
         case headerCommand:
           return JSON.stringify(header);
         case signatureCommand:
-          return JSON.stringify([{ addr: address, signature: "int()" }]);
+          return JSON.stringify([
+            { addr: address, signature: "int()" },
+            { addr: 2, name: "twice" },
+            { addr: 3, name: "stub" },
+            { addr: 3, name: "other" },
+          ]);
         case poolCommand:
           return '{"pp_slot":{"resolved_kind":"string","resolved_name":"hello"}}';
         default:
@@ -61,6 +66,8 @@ if (
   !client.isDartSnapshot() ||
   client.getRegisterProfile()?.alias_info[0].reg !== "x15" ||
   client.getDartFunctionSignature(address) !== "int()" ||
+  client.getDartFunction(2)?.name !== "twice" ||
+  client.getDartFunction(3) !== undefined ||
   client.resolveDartPoolRef(16)?.name !== "hello" ||
   commands.filter((command) => command.startsWith("r2flutter ")).join() !==
     [headerCommand, signatureCommand, poolCommand].join()

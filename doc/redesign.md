@@ -5204,3 +5204,10 @@ Verify the actual 64-bit SP subtraction and reject incomplete lifts,
 extra allocation effects and unexpected writes on the call. A reduced
 ARM64 capture through IRBuilder retained the 32-byte frame proof.
 The missing-allocation regression rejects forwarding in both consumers.
+
+### Dart · Index r2flutter functions and stubs together
+
+The Dart 3.12 AOT probe returned names without signatures. Keep both
+forms from a single function dump, reject conflicting aliases and preserve
+the signature-only API for existing clients. A named stub can prove a
+runtime edge even when argument metadata is absent.
