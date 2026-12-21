@@ -1380,11 +1380,10 @@ assert(
 
 // --- call-consumed argument setup -------------------------------------------
 
-const argIndexOf = (name: string): number => {
-  const match = name.match(/^[wx]([0-7])$/);
-  return match ? Number(match[1]) : -1;
-};
-
+const argFilter = new PrologueEpilogueFilter(ArchModel.fromRegisterProfile({
+  alias_info: [{ role_str: "A0", reg: "x0" }, { role_str: "A1", reg: "x1" }],
+  reg_info: ["x0", "x1"].map((name, i) => ({ name, size: 64, offset: i * 64 })),
+}));
 const argSetupStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
   new AssignmentNode(
     [0x40, 0x44],
@@ -1396,7 +1395,7 @@ const argSetupStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
     new CallExpr([0x44, 0x48], "printf", [new ConstExpr([0, 0], "fmt")]),
   ),
 ];
-filter.removeCallConsumedArgAssignments(argSetupStmts, argIndexOf);
+argFilter.removeCallConsumedArgAssignments(argSetupStmts);
 assert(
   "removes arg-register setup folded into call fact",
   argSetupStmts.length === 1 && argSetupStmts[0].kind === AstKind.ExprStmt,
@@ -1418,13 +1417,13 @@ assert(
     new CallExpr([8, 12], "g", []),
   );
   const body = [setup, nested, consume];
-  filter.removeCallConsumedArgAssignments(body, argIndexOf);
+  argFilter.removeCallConsumedArgAssignments(body);
   assert("nested calls block argument cleanup", body.includes(setup));
   const joined = [new GotoNode([0, 4], 12), setup, consume];
-  filter.removeCallConsumedArgAssignments(joined, argIndexOf);
+  argFilter.removeCallConsumedArgAssignments(joined);
   assert("argument cleanup stops at a join", joined.includes(setup));
   const entry = [new GotoNode([0, 4], 4), setup, consume];
-  filter.removeCallConsumedArgAssignments(entry, argIndexOf);
+  argFilter.removeCallConsumedArgAssignments(entry);
   assert(
     "an entry on setup still executes the recovered argument",
     !entry.includes(setup),
@@ -1441,7 +1440,7 @@ const spelledArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
     new CallExpr([0x54, 0x58], "printf", [new VarRefExpr([0, 0], "x0")]),
   ),
 ];
-filter.removeCallConsumedArgAssignments(spelledArgStmts, argIndexOf);
+argFilter.removeCallConsumedArgAssignments(spelledArgStmts);
 assert(
   "keeps arg-register setup when call still spells the register",
   spelledArgStmts.length === 2,
@@ -1458,7 +1457,7 @@ const unrecoveredArgStmts: import("../src/ast/HighLevelAST.ts").AstNode[] = [
     new CallExpr([0x64, 0x68], "printf", [new ConstExpr([0, 0], "fmt")]),
   ),
 ];
-filter.removeCallConsumedArgAssignments(unrecoveredArgStmts, argIndexOf);
+argFilter.removeCallConsumedArgAssignments(unrecoveredArgStmts);
 assert(
   "keeps arg-register setup when fact has no value for that slot",
   unrecoveredArgStmts.length === 2,
@@ -3005,6 +3004,20 @@ const flag = (name: string, v: number) =>
   const inst = new IRInstruction(4, 8, IROpcode.Call);
   inst.callTarget = "next";
   inst.callStorage = { argumentRegisters: ["x0"], preservedRegisters: ["x20"] };
+  const calls = new Map([[inst.addr, inst]]);
+  for (const name of ["x9", "x20"]) {
+    const use = new CallExpr(r, "next", [new ConstExpr(r, 3)]);
+    use.argumentStorage = [name];
+    const list = [
+      new AssignmentNode([0, 4], new VarRefExpr(r, name), new ConstExpr(r, 3)),
+      new ExprStmtNode(r, use),
+    ];
+    resultFilter.removeCallConsumedArgAssignments(list, calls);
+    assert(
+      "explicit argument storage respects preservation of " + name,
+      list.length === (name === "x20" ? 2 : 1),
+    );
+  }
   const arm64 = new PrologueEpilogueFilter(ArchModel.fromRegisterProfile({
     alias_info: [{ role_str: "LR", reg: "x30" }],
     reg_info: ["x8", "x9", "x30"].map((name, i) => ({
@@ -3029,7 +3042,7 @@ const flag = (name: string, v: number) =>
     base.address = { bits: 64, unit: "bytes", absolute: 0x10000 };
     const page = new AssignmentNode(r, new VarRefExpr(r, "x21"), base);
     const list = [setup, page, store, new ExprStmtNode(r, call)];
-    resultFilter.simplifyCallSetup(list, [inst]);
+    resultFilter.simplifyCallSetup(list, calls);
     assert(
       "only a dead scratch store can use the literal directly " + name,
       !list.includes(page) && list.includes(setup) === (name !== "x9") &&
@@ -3077,7 +3090,7 @@ const flag = (name: string, v: number) =>
       if (edge === "direct") {
         const kept = () => {
           const list = [setup, new ExprStmtNode(r, call)];
-          arm64.simplifyCallSetup(list, [inst]);
+          arm64.simplifyCallSetup(list, calls);
           return list.includes(setup);
         };
         if (name === "x8") {
@@ -3101,13 +3114,13 @@ const flag = (name: string, v: number) =>
       resultFilter.simplifyCallSetup([
         new IfNode(r, new VarRefExpr(r, "flag"), branch),
         new ExprStmtNode(r, call),
-      ], [inst]);
+      ], calls);
       assert(
         "call after a branch protects preserved registers and arguments " +
           name,
         branch.statements.includes(setup) === (name === "x20" || name === "x0"),
       );
-      resultFilter.simplifyCallSetup([loop], [inst]);
+      resultFilter.simplifyCallSetup([loop], calls);
       assert(
         "scratch base at " + edge + " edge " + name,
         arm.statements.includes(setup) ===

@@ -4085,3 +4085,10 @@ Call arguments and branch predicates now use one block-local search.
 Stop at overlapping writes, unlifted effects and guarded calls. Keep the
 argument search budget and each consumer's type and storage checks.
 The regression keeps a guarded isatty result as a register read.
+
+### P1 · Respect preserved argument registers
+
+Index call instructions once for both setup cleanups. Prefer the
+callee's explicit argument storage and consult its preservation facts
+before dropping a folded setup. A guarded call cannot prove a kill.
+Focused cleanup, lifting, live-out and join tests passed.

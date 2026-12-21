@@ -214,7 +214,7 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
     new ConstExpr([0x1000, 0x1004], 42),
   );
   const statements = [definition, effect];
-  filter.removeCallConsumedArgAssignments(statements, () => 0);
+  filter.removeCallConsumedArgAssignments(statements);
   const uses = [
     definition,
     new ExprStmtNode(
@@ -225,7 +225,7 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
       ]),
     ),
   ];
-  filter.removeCallConsumedArgAssignments(uses, () => 0);
+  filter.removeCallConsumedArgAssignments(uses);
   assert(
     "a matching first literal does not kill a later register argument",
     uses.includes(definition),

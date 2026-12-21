@@ -1608,13 +1608,13 @@ export class PrologueEpilogueFilter {
   /**
    * Remove register argument setup that a recovered callsite fact already
    * folded into the call (e.g. `x0 = x19` right before `printf("fmt", ...)`).
-   * Argument registers are clobbered by the call itself, so the assignment is
+   * For a register clobbered by the call, the assignment is
    * dead once the call carries a recovered argument for that slot and no
    * statement in between reads the register.
    */
   removeCallConsumedArgAssignments(
     stmts: AstNode[],
-    argumentIndex: (name: string) => number,
+    calls: ReadonlyMap<number, IRInstruction> = new Map(),
   ): void {
     const joins = collectBranchTargets(stmts);
     forEachStatementList(stmts, (list) => {
@@ -1633,18 +1633,21 @@ export class PrologueEpilogueFilter {
           !containsObservableEffect(stmt)
         ) {
           const name = variableWrite(stmt)?.name;
-          const index = name ? argumentIndex(name) : -1;
-          if (name && index >= 0 && !this.arch.isRead(name, blocked)) {
-            const slot = call.argumentStorage
-              ? call.argumentStorage.findIndex((reg) =>
-                this.arch.sameRegister(reg, name)
-              )
-              : index;
-            if (slot >= 0 && slot < call.args.length) {
-              // An entry at the setup executes it. Only earlier assignments
-              // can be bypassed by this edge.
-              if (joins.has(stmt.addrRange[0])) call = undefined;
+          if (name && !this.arch.isRead(name, blocked)) {
+            const inst = calls.get(call.addrRange[0]);
+            const storage = call.argumentStorage ??
+              inst?.callStorage?.argumentRegisters;
+            const slot = storage
+              ? storage.findIndex((reg) => this.arch.sameRegister(reg, name))
+              : this.arch.argumentIndex(name);
+            if (
+              slot >= 0 && slot < call.args.length && !inst?.conditionalCall &&
+              !(inst
+                ? this.arch.isPreservedByCall(inst, name)
+                : this.arch.isPreservedAcrossCalls(name))
+            ) {
               list.splice(i, 1);
+              if (joins.has(stmt.addrRange[0])) call = undefined;
               continue;
             }
           }
@@ -1774,11 +1777,12 @@ export class PrologueEpilogueFilter {
 
   /** Simplify scratch definitions killed by a known call. Stop at
    * unknown edges, overlapping reads and observable effects. */
-  simplifyCallSetup(stmts: AstNode[], insts: readonly IRInstruction[]): void {
+  simplifyCallSetup(
+    stmts: AstNode[],
+    calls: ReadonlyMap<number, IRInstruction>,
+  ): void {
     if (this.preserveMachineState || !containsCall(stmts)) return;
     type Boundary = { inst: IRInstruction; live: Set<string> };
-    const calls = new Map<number, IRInstruction>();
-    for (const inst of insts) if (inst.isCall()) calls.set(inst.addr, inst);
     const boundary = (call: AstNode | undefined): Boundary | undefined => {
       if (
         !(call instanceof CallExpr) || call.callee || call.syscall ||

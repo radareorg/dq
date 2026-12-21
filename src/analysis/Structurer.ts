@@ -660,9 +660,13 @@ export class Structurer {
     this.astFixup.foldBranchAssignments(fnNode.body.statements, arch);
     // Drop argument setup and spill stores consumed by callsite facts, and
     // dead flag writes left over from comparison instructions.
+    const calls = new Map<number, IRInstruction>();
+    for (const inst of this.currentInsts) {
+      if (inst.isCall()) calls.set(inst.addr, inst);
+    }
     this.prologueFilter.removeCallConsumedArgAssignments(
       fnNode.body.statements,
-      (name) => this.callArgRecovery.getArgumentIndex(name),
+      calls,
     );
     this.trace("removeCallConsumedArgAssignments", fnNode.body.statements);
     const consumed = new Set<number>();
@@ -994,7 +998,7 @@ export class Structurer {
       stackArrays: native && !customFrame,
     });
     if (simplifyNative && !irf.callsPreserveRegisters) {
-      this.prologueFilter.simplifyCallSetup(reduced, this.currentInsts);
+      this.prologueFilter.simplifyCallSetup(reduced, calls);
     }
     this.trace("finishDeclarations", reduced);
 
