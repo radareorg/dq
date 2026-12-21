@@ -4389,3 +4389,15 @@ A read in the following case keeps the address setup live. A
 continue uses the loop header, and the final case starts without
 a presumed call. The regression distinguishes x9 from a live base,
 an argument and a preserved register.
+
+### Join switch cases at proven entries
+
+Group cases through their existing fallthrough edges. In a closed
+numeric dispatch, put each group immediately before its unconditional
+destination when the jump matches the first label by address and name.
+Leave additional incoming jumps and cycle back edges explicit. Keep
+guards, declarations and non-numeric patterns out of this rewrite.
+
+In the isolated /bin/ls comparison, cases 65, 60 and 28 now share a
+fallthrough chain. The same stores remain and the two intermediate
+labels and jumps disappear.

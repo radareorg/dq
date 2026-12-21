@@ -1212,6 +1212,61 @@ export class LoopSynthesizer {
         );
       }
     }
+    this.joinDispatchCases(dispatch);
+  }
+
+  /** Reorder whole fallthrough groups only. A case label still enters
+   * its original body, including when another jump uses the same label. */
+  private joinDispatchCases({ cases }: SwitchNode): void {
+    if (
+      cases.some((c) =>
+        c.whereCondition || c.swiftPattern || c.swiftString !== undefined ||
+        typeof c.label !== "number" && c.label !== "default"
+      ) ||
+      new Set(cases.map((c) => c.label)).size !== cases.length
+    ) return;
+    const pending = new Set<typeof cases>();
+    const entries = new Map<number, typeof cases>();
+    let start = 0;
+    for (const [i, arm] of cases.entries()) {
+      const last = arm.body.statements.at(-1);
+      if (!(last instanceof GotoNode || last instanceof ContinueNode)) continue;
+      const group = cases.slice(start, i + 1);
+      pending.add(group);
+      const entry = group[0].body.statements[0];
+      if (entry instanceof LabelNode) entries.set(entry.addrRange[0], group);
+      start = i + 1;
+    }
+    if (start !== cases.length || !entries.size) return;
+    const next = new Map<typeof cases, typeof cases>();
+    const heads = new Set(pending);
+    for (const group of pending) {
+      const jump = group.at(-1)!.body.statements.at(-1);
+      if (!(jump instanceof GotoNode)) continue;
+      const dest = entries.get(jump.target);
+      const entry = dest?.[0].body.statements[0];
+      if (
+        dest && dest !== group && entry instanceof LabelNode &&
+        entry.name === jump.label
+      ) {
+        next.set(group, dest);
+        heads.delete(dest);
+      }
+    }
+    if (!next.size) return;
+    // Emit chains first. A cycle retains its edge back to the first
+    // emitted group, as does any additional incoming jump.
+    cases.length = 0;
+    for (const head of [...heads, ...pending]) {
+      let group = head;
+      while (pending.delete(group)) {
+        for (const arm of group) cases.push(arm);
+        const dest = next.get(group);
+        if (!dest || !pending.has(dest)) break;
+        group.at(-1)!.body.statements.pop();
+        group = dest;
+      }
+    }
   }
 
   private normalizeLoopContinues(

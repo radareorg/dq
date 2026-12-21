@@ -1792,3 +1792,68 @@ for (
       : loop.body.statements.length === size,
   );
 }
+
+for (const mode of ["chain", "fallthrough", "guard", "cycle", "mismatch"]) {
+  const r: [number, number] = [4, 8];
+  const arm = (label: number | string, ...body: AstNode[]) =>
+    new SwitchCase(r, label, new BlockNode(r, body));
+  const first = arm(
+    1,
+    new LabelNode([32, 32], "label_20"),
+    new GotoNode(r, 24),
+  );
+  const second = arm(
+    2,
+    new LabelNode([24, 24], "label_18"),
+    new GotoNode(r, 16),
+  );
+  const third = arm(
+    3,
+    new LabelNode([16, 16], "label_10"),
+    mode === "cycle" ? new GotoNode(r, 32) : new ContinueNode(r),
+  );
+  const other = arm(4, ...mode === "fallthrough" ? [] : [new ContinueNode(r)]);
+  if (mode === "guard") second.whereCondition = new VarRefExpr(r, "guard");
+  if (mode === "mismatch") {
+    (second.body.statements[1] as GotoNode).label = "other";
+  }
+  const arms = [
+    other,
+    third,
+    second,
+    first,
+    arm("default", new GotoNode(r, 12)),
+  ];
+  const dispatch = new SwitchNode(r, new VarRefExpr(r, "key"), arms);
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    new ConstExpr(r, 1),
+    undefined,
+    new BlockNode(r, [dispatch]),
+  );
+  const list = [
+    new LabelNode(r, "label_4"),
+    loop,
+    new LabelNode([12, 12], "label_c"),
+    new GotoNode(r, 4),
+  ];
+  new LoopSynthesizer().recoverDispatchTails(list);
+  const jumps = arms.flatMap((c) => c.body.statements).filter((n) =>
+    n instanceof GotoNode
+  );
+  assert(
+    "preserve dispatch paths " + mode,
+    mode === "guard"
+      ? jumps.length === 2
+      : mode === "cycle"
+      ? jumps.length === 1 && jumps[0].target === 16 &&
+        arms.slice(-3).map((c) => c.label).join() === "3,1,2"
+      : mode === "chain"
+      ? jumps.length === 0 &&
+        arms.map((c) => c.label).join() === "4,1,2,3,default"
+      : jumps.length === 1 &&
+        arms.map((c) => c.label).join() === "4,3,1,2,default",
+  );
+}
