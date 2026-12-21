@@ -3668,3 +3668,11 @@ offsets and load widths inside a slot. Drop fixed frame setup only after
 its last external read disappears. On /bin/ls the save of x24 no longer
 initializes the buffer, both strtonum calls take &var_70h, and the window
 size read stays 16 bits at byte two. The rendered main has no raw SP or FP.
+
+### P1 · Use a named result on its fallthrough path
+
+Forward a newly materialized immutable local through exact register reads,
+including the condition and the fallthrough of a guard. Stop at incoming
+edges, overlapping writes and effects. The second strtonum on /bin/ls now
+uses env_columns2 directly. The first path still needs its register across
+a jump. Use target pointer width when declaring the local.

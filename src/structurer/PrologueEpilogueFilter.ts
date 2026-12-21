@@ -1119,6 +1119,7 @@ export class PrologueEpilogueFilter {
         !!this.pointerReturnCallBaseName(n as CallExpr))
     ) return;
     const usedNames = this.collectNames(stmts);
+    this.joinTargets = collectBranchTargets(stmts);
 
     // Visit each statement in its own block. Never hoist a call out of
     // a conditional arm, a short-circuit expression, or a loop test.
@@ -1145,7 +1146,11 @@ export class PrologueEpilogueFilter {
           if (!base) return expr;
           const name = this.makeUniqueName(base, usedNames);
           usedNames.add(name);
-          const type = this.charPtrType();
+          const type = new TypeInfo(
+            "char *",
+            this.arch.stackSlotSize() * 8,
+            true,
+          );
           generated.push(
             new VariableDeclNode(expr.addrRange, name, type, expr),
           );
@@ -1162,14 +1167,67 @@ export class PrologueEpilogueFilter {
         else if (stmt instanceof ReturnNode || stmt instanceof ExprStmtNode) {
           stmt.expr = result;
         }
+        if (
+          stmt instanceof AssignmentNode && !stmt.indirectStore &&
+          stmt.target instanceof VarRefExpr &&
+          result instanceof VarRefExpr && generated.some((d) =>
+            d.name === result.name
+          )
+        ) {
+          this.forwardNamedResult(list, i, stmt.target.name, result);
+        }
         list.splice(i, 0, ...generated);
         i += generated.length;
       }
     });
   }
 
-  private charPtrType(): TypeInfo {
-    return new TypeInfo("char *", 64, true);
+  /** The new local is immutable. A guard with a single outgoing jump
+   * leaves the same definition live on its fallthrough path. */
+  private forwardNamedResult(
+    list: AstNode[],
+    index: number,
+    name: string,
+    result: VarRefExpr,
+  ): void {
+    if (
+      !this.arch.isRegister(name) ||
+      this.arch.registerBitWidth(name) !== result.typeInfo?.size
+    ) return;
+    const views = this.arch.overlappingRegisters(name);
+    const replace = (value: AstNode) =>
+      replaceVariableReads(
+        value,
+        name,
+        (read) => new VarRefExpr(read.addrRange, result.name, result.typeInfo),
+      );
+    for (let i = index + 1; i < list.length; i++) {
+      const stmt = list[i];
+      if (this.isJoinTarget(stmt) || containsStateBarrier(stmt)) break;
+      if (stmt instanceof IfNode) {
+        stmt.condition = replace(stmt.condition);
+        const body = stmt.thenBlock.statements;
+        if (
+          stmt.elseBlock || body.length !== 1 ||
+          !(body[0] instanceof GotoNode) ||
+          containsObservableEffect(stmt.condition)
+        ) break;
+      } else if (
+        stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
+        !stmt.indirectStore
+      ) {
+        stmt.value = replace(stmt.value);
+        if (
+          views.has(stmt.target.name) || containsObservableEffect(stmt.value)
+        ) break;
+      } else {
+        if (
+          stmt instanceof ExprStmtNode ||
+          stmt instanceof ReturnNode && stmt.expr
+        ) stmt.expr = replace(stmt.expr!);
+        break;
+      }
+    }
   }
 
   private pointerReturnCallBaseName(call: CallExpr): string | undefined {
@@ -1262,21 +1320,7 @@ export class PrologueEpilogueFilter {
     node: AstNode | undefined,
     aliases: Set<string>,
   ): number {
-    if (!node) return 0;
-    if (node instanceof VarRefExpr) return aliases.has(node.name) ? 1 : 0;
-    if (node instanceof AssignmentNode) {
-      return this.countAliasReads(node.value, aliases) +
-        (node.target instanceof MemExpr
-          ? this.countAliasReads(node.target, aliases)
-          : 0);
-    }
-    if (node instanceof VariableDeclNode) {
-      return this.countAliasReads(node.initializer, aliases);
-    }
-    return astChildren(node).reduce(
-      (count, child) => count + this.countAliasReads(child, aliases),
-      0,
-    );
+    return variableReads(node).filter((read) => aliases.has(read.name)).length;
   }
 
   private aliasReadCount(

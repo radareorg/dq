@@ -2816,6 +2816,27 @@ const flag = (name: string, v: number) =>
         (block.toString().match(/getenv\(/g) ?? []).length === 1
       ),
   );
+  for (const join of [false, true]) {
+    const v = () => new VarRefExpr(r, "x0");
+    const guard = new IfNode(
+      [0x814, 0x818],
+      new BinaryExpr(r, BinaryOperator.Eq, v(), new ConstExpr(r, 0)),
+      new BlockNode(r, [new GotoNode(r, join ? 0x818 : 0x830)]),
+    );
+    const consumer = new CallExpr([0x818, 0x81c], "parse", [v()]);
+    const list: AstNode[] = [
+      new AssignmentNode(r, v(), lookup()),
+      guard,
+      new AssignmentNode(consumer.addrRange, v(), consumer),
+    ];
+    resultFilter.materializeStandaloneCallResults(list);
+    assert(
+      "named results stop at incoming edges " + join,
+      consumer.args[0] instanceof VarRefExpr &&
+        consumer.args[0].name === (join ? "x0" : "env_columns") &&
+        guard.condition.toString().includes("env_columns"),
+    );
+  }
   const guarded = new IfNode(
     r,
     new BinaryExpr(
