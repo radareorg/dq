@@ -214,8 +214,22 @@ for (const opcode of [IROpcode.Call, IROpcode.Ret, IROpcode.CJmp]) {
     new ConstExpr([0x1000, 0x1004], 42),
   );
   const statements = [definition, effect];
-  filter.removeRedundantArgAssignments(statements);
-  filter.removeNumericArgAssignments(statements);
+  filter.removeCallConsumedArgAssignments(statements, () => 0);
+  const uses = [
+    definition,
+    new ExprStmtNode(
+      [0x1004, 0x1008],
+      new CallExpr([0x1004, 0x1008], "use", [
+        definition.value as ConstExpr,
+        definition.target as VarRefExpr,
+      ]),
+    ),
+  ];
+  filter.removeCallConsumedArgAssignments(uses, () => 0);
+  assert(
+    "a matching first literal does not kill a later register argument",
+    uses.includes(definition),
+  );
   new AstFixup().propagateRegisterTemporaries(statements, arch);
   const reduced = filter.reduceToMeaningful(filter.filter(statements));
   filter.eliminateDeadCode(reduced);

@@ -4013,3 +4013,10 @@ ending in a jump or continue can move to its sole case entry. Require
 a resolved label and no fallthrough or other incoming targets. Keep
 the implicit final back edge. The local /bin/ls loses two gotos and
 two labels while retaining the shared destination.
+
+### P2 · Delete speculative argument cleanup
+
+Retire the two later scans that removed return-register literals
+based on proximity or a matching first argument. The existing call
+slot pass already removes consumed setup and protects later reads.
+A focused regression uses the register again in argument two.

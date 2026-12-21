@@ -716,10 +716,6 @@ export class Structurer {
       this.arch,
       sig.parameters,
     );
-    this.prologueFilter.removeRedundantArgAssignments(filtered);
-    this.trace("removeRedundantArgAssignments", filtered);
-    this.prologueFilter.removeNumericArgAssignments(filtered);
-    this.trace("removeNumericArgAssignments", filtered);
     if (!customFrame) {
       this.prologueFilter.fixReturnExpression(
         filtered,
