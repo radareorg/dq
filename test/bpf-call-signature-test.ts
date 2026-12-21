@@ -46,7 +46,7 @@ assert(
 const local = client().getFunctionType("sym.run");
 assert(
   "BPF register evidence limits call operands when applying function types",
-  local.args.length === 1 && !local.reflowInferredSignature,
+  local?.args?.length === 1 && !local.reflowInferredSignature,
 );
 inputs = ["r3", "sp"];
 assert(
@@ -75,7 +75,7 @@ inputs = ["r1"];
 assert(
   "BPF input inference is disabled for other architectures",
   !client().getCallableSignature("sym.run")?.return &&
-    client().getFunctionType("sym.run").reflowInferredSignature,
+    client().getFunctionType("sym.run")?.reflowInferredSignature === true,
 );
 probed.length = 0;
 architecture = "bpf";
