@@ -301,6 +301,7 @@ for (const level of [1, 2]) {
   if (
     names.some((n) => !functions.includes("fn " + n + "(")) ||
     !functions.includes("core::num::NonZero::new(") ||
+    !functions.includes("xs.get(i)?.checked_mul(k)") ||
     !functions.includes("x.copied().unwrap_or(") ||
     ![
       "checked_add",

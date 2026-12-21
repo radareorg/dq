@@ -1,9 +1,9 @@
 /*
 Package roadmap documents the remaining work for Rust recompilation in r2dq.
 
-# Next milestone
+# Checked slice products on ARM64
 
-Recover the two early exits of a slice lookup followed by a checked product.
+The optimized ARM64 leaf matcher recovers this three-block form from a linked signature.
 
 	fn scaled(xs: &[u32], i: usize, k: u32) -> Option<u32> {
 	    xs.get(i)?.checked_mul(k)

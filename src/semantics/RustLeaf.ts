@@ -100,14 +100,14 @@ export function recoverRustLeaf(
 ): boolean {
   const { args, ret } = source;
   if (
-    !args.length || args.length > 2 || ir.basicBlocks.size > 3 ||
+    !args.length || args.length > 3 || ir.basicBlocks.size > 3 ||
     fn.attributes.noreturn || fn.attributes.interrupt || fn.rust?.nocall ||
     new Set(args.map((a) => rustIdentifier(a.name))).size !== args.length
   ) return false;
   const blocks = [...ir.basicBlocks.values()].sort((a, b) => a.addr - b.addr);
   const insts = blocks.flatMap((b) => b.instructions);
   if (
-    !insts.length || insts.length > 6 ||
+    !insts.length || insts.length > (args.length === 3 ? 9 : 6) ||
     insts.some((i, index) =>
       i.addr !== ir.addr + 4 * index || i.endAddr !== i.addr + 4 ||
       i.isCall() || i.unlifted?.length
@@ -130,7 +130,30 @@ export function recoverRustLeaf(
   const type = args[0].type;
   const slice = /^&\[([iu](?:8|16|32|64|size))\]$/.exec(type);
   let value: CallExpr | undefined;
-  if (blocks.length === 3 && args.length === 1 && slice?.[1] === ret) {
+  if (args.length === 3) {
+    // The slice occupies x0:x1. Only the in-bounds path reads the element.
+    // The high half of the 64-bit product decides the Option tag in w0.
+    const [head, body, absent] = blocks;
+    const load = /^ldr (w(?:[0-9]|[12][0-9]|30)), \[x0, x2, lsl 2\]$/.exec(
+      ops[2],
+    );
+    if (
+      blocks.length !== 3 || type !== "&[u32]" || args[1].type !== "usize" ||
+      args[2].type !== "u32" || ret !== "Option<u32>" ||
+      head.instructions.length !== 2 || body.instructions.length !== 5 ||
+      absent.instructions.length !== 2 || head.successors.size !== 2 ||
+      !head.successors.has(body) || !head.successors.has(absent) ||
+      body.successors.size || absent.successors.size ||
+      insts[1].jump !== absent.addr || !insts[6].isReturn() ||
+      ops[0] !== "cmp x2, x1" || !ops[1].startsWith("b.hs ") ||
+      !load || load[1] === "w3" || ops[3] !== `umull x1, ${load[1]}, w3` ||
+      !/^tst x1, (-0x100000000|0xffffffff00000000)$/.test(ops[4]) ||
+      ops[5] !== "cset w0, eq" || ops[6] !== "ret" || ops[7] !== "mov w0, 0"
+    ) return false;
+    const element = method(x, "get", [y]);
+    element.callKind = "rust-try";
+    value = method(element, "checked_mul", [values[2]]);
+  } else if (blocks.length === 3 && args.length === 1 && slice?.[1] === ret) {
     const [head, body, empty] = blocks;
     const load: Record<string, string> = {
       u8: "ldrb w0",

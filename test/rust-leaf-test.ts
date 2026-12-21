@@ -1,6 +1,6 @@
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { RustCodeGenerator } from "../src/codegen/RustCodeGenerator.ts";
-import { IRFunction, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { recoverRustLeaf } from "../src/semantics/RustLeaf.ts";
 
 const generator = new RustCodeGenerator();
@@ -36,7 +36,7 @@ function recover(
   const fn = new FunctionNode(
     [ir.addr, ir.entryBlock.endAddr],
     ir.name,
-    { parameters: [], returnType: { name: "void" } } as any,
+    { parameters: [], returnType: new TypeInfo("void", 0) } as any,
     new BlockNode([0, 0], []),
   );
   fn.rust = rust;
@@ -118,3 +118,56 @@ if (
 console.log(
   "PASS Rust leaf operations require complete type, register and flag evidence",
 );
+
+for (
+  const variant of ["valid", "signed", "effect", "mask", "jump", "payload"]
+) {
+  const ir = new IRFunction("scaled", 0x1000);
+  const ops = [
+    "cmp x2, x1",
+    variant === "signed" ? "b.ge 0x101c" : "b.hs 0x101c",
+    "ldr w9, [x0, x2, lsl 2]",
+    ...variant === "effect" ? ["str w9, [x4]"] : [],
+    variant === "payload" ? "umull x0, w9, w3" : "umull x1, w9, w3",
+    variant === "mask" ? "tst x1, 1" : "tst x1, -0x100000000",
+    "cset w0, eq",
+    "ret",
+    "mov w0, 0",
+    "ret",
+  ];
+  const absent = ir.addr + 4 * (ops.length - 2);
+  ir.addEdge(ir.addr, ir.addr + 8);
+  ir.addEdge(ir.addr, absent);
+  for (const [i, op] of ops.entries()) {
+    const addr = ir.addr + 4 * i;
+    const inst = new IRInstruction(
+      addr,
+      addr + 4,
+      op === "ret" ? IROpcode.Ret : i === 1 ? IROpcode.CJmp : IROpcode.Assign,
+      [],
+    );
+    if (i === 1) inst.jump = variant === "jump" ? absent + 4 : absent;
+    inst.disasm = op;
+    ir.addInstruction(
+      inst,
+      addr >= absent ? absent : i < 2 ? ir.addr : ir.addr + 8,
+    );
+  }
+  const fn = new FunctionNode([ir.addr, absent + 8], "scaled", {
+    name: "scaled",
+    parameters: [],
+    returnType: new TypeInfo("void", 0),
+  }, new BlockNode([0, 0], []));
+  const ok = recoverRustLeaf(fn, ir, {
+    name: "scaled",
+    ret: "Option<u32>",
+    args: [{ name: "xs", type: "&[u32]" }, { name: "i", type: "usize" }, {
+      name: "k",
+      type: "u32",
+    }],
+  });
+  if (
+    ok !== (variant === "valid") ||
+    ok && !generator.generateFunction(fn).includes("xs.get(i)?.checked_mul(k)")
+  ) throw Error(variant);
+}

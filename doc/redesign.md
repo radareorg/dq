@@ -4559,3 +4559,10 @@ unique target, module, result and parameter before spelling Int or UInt.
 The optimized Double example now returns display(Int(arg1)) or
 display(Int(0)). A missing call, ambiguous symbol or internal edge stays
 untouched. This does not resolve the example's earlier FP guard flags.
+
+### Rust · Recover checked products after a slice bounds check
+
+Match both exits, the indexed load, the widened multiply and high-bit
+test against the linked ARM64 signature. Preserve the distinction between
+Some(0) and None. Recompiled the recovered function and checked six cases.
+A changed mask, branch, payload or intervening store rejects the rewrite.

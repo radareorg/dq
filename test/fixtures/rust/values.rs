@@ -119,7 +119,19 @@ pub fn valid(n: Option<core::num::NonZeroU32>) -> bool {
     n.is_some()
 }
 
+#[inline(never)]
+#[unsafe(no_mangle)]
+pub fn scaled(xs: &[u32], i: usize, k: u32) -> Option<u32> {
+    xs.get(i)?.checked_mul(k)
+}
 fn main() {
+    let xs = [0, u32::MAX, 7];
+    assert_eq!(scaled(&[], 0, 0), None);
+    assert_eq!(scaled(&xs, usize::MAX, 1), None);
+    assert_eq!(scaled(&xs, 0, 8), Some(0));
+    assert_eq!(scaled(&xs, 1, 2), None);
+    assert_eq!(scaled(&xs, 2, 6), Some(42));
+    assert_eq!(scaled(&xs, 3, 0), None);
     let make = std::hint::black_box(nonzero as fn(u32) -> Option<core::num::NonZeroU32>);
     for n in [0, 1, 23, u32::MAX] {
         let value = make(n);

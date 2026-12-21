@@ -429,6 +429,7 @@ export class RustCodeGenerator implements CodeGenerator {
             )
           ).join(", ")
         })`;
+        if (n.callKind === "rust-try") return call + "?";
         return ["extern", "rust-unsafe-intrinsic"].includes(n.callKind ?? "")
           ? `unsafe { ${call} }`
           : call;
