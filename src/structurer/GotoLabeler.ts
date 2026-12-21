@@ -1,4 +1,4 @@
-import type { IRBasicBlock } from "../ir/IR.ts";
+import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
 import {
   AstKind,
   AstNode,
@@ -13,12 +13,46 @@ import {
   collectBranchTargets,
   dropRedundantGuard,
   forEachStatementList,
+  gotoSites,
 } from "../ast/AstTraversal.ts";
 
 /**
  * Materializes labels for unresolved intra-function jumps.
  */
 export class GotoLabeler {
+  /**
+   * Point jumps past blocks that only jump again. Such a block leaves no
+   * statement of its own, so a label for it could land on unrelated code.
+   */
+  threadJumps(
+    stmts: AstNode[],
+    blocks: ReadonlyMap<number, IRBasicBlock>,
+  ): void {
+    const next = (addr: number): number | undefined => {
+      const block = blocks.get(addr);
+      const jump = block?.instructions[0];
+      if (
+        !block || !jump || block.instructions.length !== 1 ||
+        block.successors.size !== 1 || jump.opcode !== IROpcode.Jmp ||
+        jump.unlifted?.length ||
+        jump.sourceStatement !== undefined
+      ) return;
+      const [successor] = block.successors;
+      return successor.addr;
+    };
+    for (const { jump } of gotoSites(stmts)) {
+      const seen = new Set([jump.target]);
+      let target = jump.target;
+      for (let to = next(target); to !== undefined; to = next(target)) {
+        if (seen.has(to)) break;
+        seen.add(target = to);
+      }
+      if (target === jump.target) continue;
+      jump.target = target;
+      jump.label = labelNameForAddr(target);
+    }
+  }
+
   labelGotos(
     root: BlockNode,
     blocks?: ReadonlyMap<number, IRBasicBlock>,

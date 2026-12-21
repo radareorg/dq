@@ -48,6 +48,7 @@ export class IntegerC {
     const shape = typeShape(expression.typeInfo);
     let value = this.render(integerPredicate(expression) ?? expression);
     const storageBits = expression.integer?.bits ?? shape?.scalar?.bits;
+    if (value.startsWith(`(${this.type(bits)})`)) return value;
     // A signed source-level parameter can occupy an unsigned register view.
     if (
       storageBits && storageBits < bits && !shape?.scalar?.unsigned &&
@@ -56,7 +57,8 @@ export class IntegerC {
           BigInt(expression.value) < 0n) &&
       !(expression instanceof CastExpr)
     ) {
-      value = this.cast(this.type(storageBits), value);
+      const view = this.type(storageBits);
+      if (!value.startsWith(`(${view})`)) value = this.cast(view, value);
     }
     return this.cast(this.type(bits), value);
   }
@@ -205,7 +207,11 @@ export class IntegerC {
       ["<<", ">>", ">>>"].includes(op) &&
       this.boundedCount(expression.right, bits)
     ) {
-      return `(${left} ${op === ">>>" ? ">>" : op} ${
+      const value = expression.left instanceof ConstExpr && bits > 32 &&
+          !left.startsWith("(")
+        ? `(${u})${left}`
+        : left;
+      return `(${value} ${op === ">>>" ? ">>" : op} ${
         this.render(expression.right)
       })`;
     }

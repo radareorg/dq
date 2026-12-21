@@ -320,7 +320,9 @@ export class LoopSynthesizer {
       // continue edge instead targets the latch block that holds the
       // increment, so both count.
       const continueTargets = new Set([loop.header]);
-      if (iterNode) continueTargets.add(loop.tail);
+      // A post-test loop keeps the increment at the end of its body, where
+      // `continue` would skip it.
+      if (iterNode && !doWhile) continueTargets.add(loop.tail);
       this.normalizeLoopContinues(bodyStmts, continueTargets);
       if (bodyStmts.at(-1)?.kind === AstKind.Continue) {
         bodyStmts.pop();

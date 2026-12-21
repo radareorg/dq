@@ -76,6 +76,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { sameRegisterRead } from "../ir/Storage.ts";
 
 import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -1486,10 +1487,17 @@ export class InstructionMapper {
             new ConstExpr(range, equal ? 0 : 1, TypeInfo.boolean()),
           );
         }
+        const masked = new BinaryExpr(range, BinaryOperator.And, left, right);
+        if (cmp.left instanceof IRRegister && cmp.left.size <= 64) {
+          masked.integer = integerSemantics(cmp.left.size);
+        }
         return new BinaryExpr(
           range,
           equal ? BinaryOperator.Eq : BinaryOperator.Ne,
-          new BinaryExpr(range, BinaryOperator.And, left, right),
+          cmp.left instanceof IRRegister && cmp.right instanceof IRRegister &&
+            sameRegisterRead(cmp.left, cmp.right)
+            ? left
+            : masked,
           new ConstExpr(range, 0),
         );
       }
@@ -1533,7 +1541,11 @@ export class InstructionMapper {
       parameter &&
       (!producer || (name && this.isOriginalParameter(name, producer)))
     ) {
-      return new VarRefExpr([0, 0], parameter.name, parameter.type);
+      const value = new VarRefExpr([0, 0], parameter.name, parameter.type);
+      if (op instanceof IRRegister && op.size > 0 && op.size <= 128) {
+        value.integer = integerSemantics(op.size);
+      }
+      return value;
     }
     return this.ctx.exprMapper.mapOperand(op);
   }

@@ -387,13 +387,24 @@ export class IfElseSynthesizer {
     };
     markTails(body);
     let changed = false;
+    // An inlined copy keeps the addresses of its region. Find every landing
+    // first, or a later jump would land on the copy.
+    const landings = new Map(
+      sites.map((site) => {
+        const found = this.findLandingStatement(body, site.jump.target);
+        return [
+          site,
+          found && { list: found.list, stmt: found.list[found.index] },
+        ];
+      }),
+    );
     for (const site of sites.reverse()) {
       const jump = site.jump;
-      const landing = this.findLandingStatement(body, jump.target);
+      const landing = landings.get(site);
       if (!landing || !tails.has(landing.list)) continue;
       const list = landing.list;
-      const start = landing.index;
-      if (list === site.list && start > site.idx) continue;
+      const start = list.indexOf(landing.stmt);
+      if (start < 0 || list === site.list && start > site.idx) continue;
       const region = list.slice(start);
       if (region.length === 0 || region.includes(jump)) continue;
       if (
@@ -408,12 +419,30 @@ export class IfElseSynthesizer {
       site.list.splice(
         site.idx,
         1,
-        ...region,
+        ...region.map((s) => cloneAst(s)),
         new ContinueNode(jump.addrRange),
       );
       changed = true;
     }
-    if (changed) this.pruneUnreachableTails(body);
+    if (!changed) return false;
+    // Settle jumps over tails that were all inlined. Otherwise the original
+    // region looks unreachable and one of its copies would get the label.
+    const targets = collectBranchTargets(body);
+    for (const site of sites) {
+      const { list, jump } = site;
+      const landing = landings.get(site);
+      const from = list.indexOf(jump);
+      const to = landing?.list === list ? list.indexOf(landing.stmt) : -1;
+      if (from < 0 || to <= from) continue;
+      const end = landing!.stmt.addrRange[0];
+      if (
+        [...targets].some((target) =>
+          target > jump.addrRange[0] && target < end && target !== jump.target
+        )
+      ) continue;
+      list.splice(from, to - from);
+    }
+    this.pruneUnreachableTails(body);
     return changed;
   }
 

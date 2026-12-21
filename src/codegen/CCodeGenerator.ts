@@ -376,10 +376,10 @@ export class CCodeGenerator implements CodeGenerator {
           )
         ) {
           return `${pad}${
-            this.generateExpression(n.target, indentLevel)
+            this.generateTarget(n.target, indentLevel)
           } ${rhs.op}= ${this.generateExpression(rhs.right, indentLevel)};`;
         }
-        return `${pad}${this.generateExpression(n.target, indentLevel)} = ${
+        return `${pad}${this.generateTarget(n.target, indentLevel)} = ${
           this.storedValue(
             n.value,
             n.target instanceof VarRefExpr
@@ -558,11 +558,10 @@ ${pad}}`;
       }
       case AstKind.VarRef: {
         const n = node as VarRefExpr;
-        return /^(?:loc\.|global\.|str\.|sym\.|obj\.|reloc\.|fcn\.)/.test(
-            n.name,
-          )
-          ? this.cIdentifier(n.name)
-          : n.name;
+        const view = this.narrowView(n);
+        return view
+          ? `(uint${view}_t)${this.storageName(n)}`
+          : this.storageName(n);
       }
       case AstKind.MemberAccess: {
         const n = node as MemberAccessExpr;
@@ -585,7 +584,7 @@ ${pad}}`;
         const machine = this.integerC.unary(n);
         if (machine !== undefined) return machine;
         if (String(n.op) === "&") {
-          return `&${this.generateExpression(n.operand, indentLevel)}`;
+          return `&${this.generateTarget(n.operand, indentLevel)}`;
         }
         return `(${n.op}${this.generateExpression(n.operand, indentLevel)})`;
       }
@@ -645,10 +644,18 @@ ${pad}}`;
           BinaryOperator.Or,
           BinaryOperator.Xor,
         ].includes(n.op);
+        const ordered = !n.floating && ["<", "<=", ">", ">="].includes(n.op);
         const operand = (value: ExprNode, original: ExprNode) => {
           if (n.floating && value instanceof ConstExpr) {
             const literal = value.doubleLiteral;
             if (literal !== undefined) return literal;
+          }
+          if (ordered && value instanceof VarRefExpr) {
+            const view = this.narrowView(value);
+            if (view) {
+              const sign = value.typeInfo?.signed === false ? "uint" : "int";
+              return `(${sign}${view}_t)${this.storageName(value)}`;
+            }
           }
           if (bitwise) value = integerPredicate(value) ?? value;
           if (bitwise && original instanceof ConstExpr) {
@@ -751,6 +758,30 @@ ${pad}}`;
       default:
         return "/* unsupported expr */";
     }
+  }
+
+  /** Compiled output must read the same part of a variable as the machine. */
+  private narrowView(node: VarRefExpr): number | undefined {
+    const bits = node.integer?.bits;
+    if (!this.recompile || !bits || ![8, 16, 32].includes(bits)) return;
+    const shape = typeShape(this.storageType(node) ?? node.typeInfo);
+    return shape && !shape.pointerDepth && !shape.arraySuffix &&
+        shape.scalar?.category === "integer" && shape.scalar.bits > bits
+      ? bits
+      : undefined;
+  }
+
+  private storageName({ name }: VarRefExpr): string {
+    return /^(?:loc\.|global\.|str\.|sym\.|obj\.|reloc\.|fcn\.)/.test(name)
+      ? this.cIdentifier(name)
+      : name;
+  }
+
+  /** Storage that is written or whose address is taken has no value view. */
+  private generateTarget(node: AstNode, indent: number): string {
+    return node instanceof VarRefExpr
+      ? this.storageName(node)
+      : this.generateExpression(node, indent);
   }
 
   protected storageType(node: VarRefExpr): TypeInfo | string | undefined {

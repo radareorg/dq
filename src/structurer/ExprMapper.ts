@@ -877,13 +877,15 @@ export class ExprMapper {
       mapped.name,
       this.archModel(),
     );
-    return parameter
-      ? new VarRefExpr(
-        mapped.addrRange,
-        parameter.name,
-        parameter.type ?? mapped.typeInfo,
-      )
-      : mapped;
+    if (!parameter) return mapped;
+    const value = new VarRefExpr(
+      mapped.addrRange,
+      parameter.name,
+      parameter.type ?? mapped.typeInfo,
+    );
+    // `test edi, edi` reads half of a parameter declared with 64 bits.
+    value.integer = mapped.integer;
+    return value;
   }
 
   private cfStringLiteral(

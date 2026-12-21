@@ -26,6 +26,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { truncateInteger } from "../ast/Integer.ts";
 import {
   astChildren,
   childStatementLists,
@@ -2277,10 +2278,13 @@ export class PrologueEpilogueFilter {
           if (
             restore?.value instanceof VarRefExpr && restore.value.name === slot
           ) {
-            if (restore.name === src) list.splice(j, 1);
-            else if (stmt instanceof VariableDeclNode) {
-              stmt.initializer = save.value;
-            } else if (stmt instanceof AssignmentNode) stmt.value = save.value;
+            const bits = restore.value.integer?.bits;
+            const value = bits ? truncateInteger(save.value, bits) : save.value;
+            if (restore.name === src && value === save.value) {
+              list.splice(j, 1);
+            } else if (stmt instanceof VariableDeclNode) {
+              stmt.initializer = value;
+            } else if (stmt instanceof AssignmentNode) stmt.value = value;
             list.splice(i--, 1);
             break;
           }

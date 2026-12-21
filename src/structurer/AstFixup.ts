@@ -276,7 +276,13 @@ export class AstFixup {
         const old = replay ? values.get(alias) : undefined;
         values.delete(alias);
         if (canForwardWrite(arch, name, alias)) {
-          if (!unsafe) values.set(alias, value);
+          if (!unsafe) {
+            const view = arch.registerBitWidth(alias);
+            values.set(
+              alias,
+              view < width ? truncateInteger(value, view) : value,
+            );
+          }
           continue;
         }
         if (!replay && !inPlace) continue;
@@ -468,6 +474,16 @@ export class AstFixup {
     }
   }
 
+  /** `slot = (uint8_t)slot` clears the upper bits of a wider slot. */
+  private narrowsItself(stmt: AstNode, value: VarRefExpr): boolean {
+    const target = stmt instanceof AssignmentNode ? stmt.target : undefined;
+    const bits = value.integer?.bits;
+    const width = target instanceof VarRefExpr
+      ? target.integer?.bits ?? target.typeInfo?.size
+      : undefined;
+    return !!bits && !!width && bits < width;
+  }
+
   /** A register is dead here only if every path overwrites its entire
    * view before any read. Unknown transfers terminate the proof. */
   removeOverwrittenRegisterAssignments(
@@ -642,7 +658,7 @@ export class AstFixup {
     parameters: ReadonlyArray<{ name: string; storage?: VariableReference }>,
   ): void {
     // Only track copies of immutable parameters, keyed by register view.
-    const values = new Map<string, string>();
+    const values = new Map<string, { name: string; bits?: number }>();
 
     // Argument registers hold their incoming parameter only until a call
     // clobbers them (they are caller-saved). `paramLive` tracks which still do,
@@ -676,9 +692,21 @@ export class AstFixup {
       rewriteExpressions(node, (ref) => {
         if (!(ref instanceof VarRefExpr)) return ref;
         const replacement = values.get(ref.name);
-        return replacement
-          ? new VarRefExpr(ref.addrRange, replacement, ref.typeInfo)
-          : ref;
+        if (!replacement) return ref;
+        const value = new VarRefExpr(
+          ref.addrRange,
+          replacement.name,
+          ref.typeInfo,
+        );
+        // The copy kept only the bits that both views share.
+        const bits = Math.min(
+          replacement.bits ?? Infinity,
+          ref.integer?.bits ?? Infinity,
+        );
+        value.integer = Number.isFinite(bits)
+          ? integerSemantics(bits)
+          : ref.integer;
+        return value;
       });
 
     const walkBranches = (blocks: BlockNode[]) => {
@@ -731,6 +759,7 @@ export class AstFixup {
             // A pure parameter reference (directly, or an argument register
             // that resolves to one) is stable; anything else clobbers.
             let paramName: string | undefined;
+            const bits = (assignment.value as ExprNode).integer?.bits;
             if (assignment.value instanceof VarRefExpr) {
               const v = assignment.value.name;
               paramName = parameters.some((p) => p.name === v)
@@ -741,7 +770,7 @@ export class AstFixup {
             if (paramName) {
               for (const alias of arch.aliasesOf(target.name)) {
                 if (canForwardWrite(arch, target.name, alias)) {
-                  values.set(alias, paramName);
+                  values.set(alias, { name: paramName, bits });
                 }
               }
             }
@@ -1516,7 +1545,8 @@ export class AstFixup {
       }
       const write = s instanceof AssignmentNode ? variableWrite(s) : undefined;
       if (
-        write?.value instanceof VarRefExpr && write.name === write.value.name
+        write?.value instanceof VarRefExpr && write.name === write.value.name &&
+        !this.narrowsItself(s, write.value)
       ) {
         removed.add(i);
         continue;

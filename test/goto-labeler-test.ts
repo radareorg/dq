@@ -266,3 +266,29 @@ assert(
       body.statements[0].expr === test,
   );
 }
+
+{
+  // 0x10 jumps to 0x20, which only jumps to 0x30.
+  const block = (addr: number, ...insts: IRInstruction[]) => {
+    const result = new IRBasicBlock(addr);
+    insts.forEach((inst) => result.addInstruction(inst));
+    return result;
+  };
+  const jump = (addr: number) =>
+    new IRInstruction(addr, addr + 4, IROpcode.Jmp, []);
+  const middle = block(0x20, jump(0x20));
+  const last = block(0x30, new IRInstruction(0x30, 0x34, IROpcode.Return, []));
+  middle.successors.add(last);
+  const blocks = new Map([[0x20, middle], [0x30, last]]);
+  const site = new GotoNode([0x10, 0x14], 0x20);
+  new GotoLabeler().threadJumps([site], blocks);
+  assert(
+    "a jump to a jump-only block goes to its destination",
+    site.target === 0x30 && site.label === new GotoNode([0, 0], 0x30).label,
+  );
+  const self = block(0x40, jump(0x40));
+  self.successors.add(self);
+  const spin = new GotoNode([0x10, 0x14], 0x40);
+  new GotoLabeler().threadJumps([spin], new Map([[0x40, self]]));
+  assert("an empty infinite loop keeps its target", spin.target === 0x40);
+}

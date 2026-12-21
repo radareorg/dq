@@ -1235,7 +1235,13 @@ export class TypePropagator {
         return expr.typeInfo = TypeInfo.boolean();
       }
       let res: TypeInfo;
-      if (lt.isPointer) {
+      if (
+        expr.op === BinaryOperator.SignExt && !lt.isPointer &&
+        this.typeSize(lt) < (expr.integer?.bits ?? 64)
+      ) {
+        // The operand can be a narrow view. The extended value is not.
+        res = TypeInfo.integer(expr.integer?.bits ?? 64);
+      } else if (lt.isPointer) {
         res = lt;
       } else if (rt.isPointer) {
         res = rt;

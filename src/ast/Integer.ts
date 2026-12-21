@@ -4,6 +4,7 @@ import {
   type AstNode,
   BinaryExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
 } from "./HighLevelAST.ts";
@@ -13,7 +14,14 @@ import { integerSemantics } from "../ir/IntegerSemantics.ts";
 /** Inlining a register definition must retain the write's truncation. */
 export function truncateInteger(value: ExprNode, bits: number): ExprNode {
   if (value.address && bits >= value.address.bits) return value;
-  if (!value.integer || value.integer.bits <= bits || bits > 64) return value;
+  const width = value.integer?.bits ??
+    (value instanceof ConditionalExpr
+      ? Math.max(
+        value.whenTrue.integer?.bits ?? 0,
+        value.whenFalse.integer?.bits ?? 0,
+      )
+      : 0);
+  if (width <= bits || bits > 64) return value;
   if (
     value instanceof ConstExpr && typeof value.value !== "string" &&
     BigInt(value.value) >= 0n && BigInt(value.value) < (1n << BigInt(bits))

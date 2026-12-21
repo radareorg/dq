@@ -470,6 +470,20 @@ export class ConditionRecovery {
         new ConstExpr(range, 0),
       );
     }
+    // The same holds when other instructions sit in between, and for other
+    // operations: once the input is overwritten, only the result tells Z.
+    const result = consumer.opcode === IROpcode.CJmp &&
+        (op === BinaryOperator.Eq || op === BinaryOperator.Ne)
+      ? this.inPlaceResult(cmp, consumer)
+      : undefined;
+    if (result) {
+      return new BinaryExpr(
+        range,
+        op,
+        this.mapOperandFn(result),
+        new ConstExpr(range, 0),
+      );
+    }
     const alu = this.flagArithmetic(cmp);
     if (alu) {
       if (alu.op !== BinaryOperator.Sub) {
@@ -556,6 +570,43 @@ export class ConditionRecovery {
       }
     }
     return new BinaryExpr(range, op, left, right);
+  }
+
+  /** The register that `cmp` updated in place, if it still holds the result. */
+  private inPlaceResult(
+    cmp: IRInstruction,
+    consumer: IRInstruction,
+  ): IRRegister | undefined {
+    if (
+      !cmp.setsFlags || !(cmp.expr instanceof AssignExpression) ||
+      !(cmp.expr.dst instanceof RegisterExpression) ||
+      !(cmp.expr.src instanceof BinaryOpExpression) || cmp.expr.src.floating ||
+      ![
+        BinaryOperator.Add,
+        BinaryOperator.Sub,
+        BinaryOperator.And,
+        BinaryOperator.Or,
+        BinaryOperator.Xor,
+      ].some((op) =>
+        op === (cmp.expr as AssignExpression & {
+          src: BinaryOpExpression;
+        }).src.op
+      )
+    ) return;
+    const { dst, src } = cmp.expr;
+    const views = this.arch.registerViews(dst.register.name);
+    if (
+      ![src.left, src.right].some((value) =>
+        value instanceof RegisterExpression && views.has(value.register.name)
+      )
+    ) return;
+    const from = this.insts.indexOf(cmp), to = this.insts.indexOf(consumer);
+    if (from < 0 || to <= from) return;
+    return this.insts.slice(from + 1, to).some((inst) =>
+        inst.isCall() || someRegisterWrite(inst, (name) => views.has(name))
+      )
+      ? undefined
+      : dst.register;
   }
 
   private flagArithmetic(cmp: IRInstruction) {
