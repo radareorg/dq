@@ -14,3 +14,14 @@ int guarded(int x) {
         throw;
     }
 }
+
+int checked(int x) {
+    Guard a(x);
+    Guard b(x + 1);
+    try {
+        if (!x) return 4;
+        return work(x);
+    } catch (...) {
+        throw;
+    }
+}

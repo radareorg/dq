@@ -5007,3 +5007,10 @@ Optimized arm64 probes use a final select for multiply-add and increment,
 or a neutral operand for subtraction. Recover wrapping operations only
 with an unchanged tag, error payload and matching integer types. Reversed
 selects and incomplete source prototypes retain generic output.
+
+### C++ · Early exit through shared cleanup
+
+Allow a verified zero test between construction and the protected call
+when both return values reach one destructor sequence. Compare the
+rebuilt program's event log with the original for three functions and
+five inputs, including both constructor failures and a throwing call.

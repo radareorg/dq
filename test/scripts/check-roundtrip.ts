@@ -533,7 +533,11 @@ if (languages.includes("cpp")) {
     ]);
     await roundtrip("cpp-guards", guards, await nativeRuns(guards, [[]]), {
       language: "cpp",
-      targets: await addresses(guards, ["_Z7protecti", "_Z7guardedi"]),
+      targets: await addresses(guards, [
+        "_Z7protecti",
+        "_Z7guardedi",
+        "_Z7checkedi",
+      ]),
       driver: ["-include", `${sources}/guards.hpp`, guardDriver],
     });
     for (const opt of ["-O0", "-O2"]) {

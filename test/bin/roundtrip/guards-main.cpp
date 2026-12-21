@@ -17,7 +17,7 @@ int work(int x) {
 
 int main() {
     // Success, second constructor fails, first constructor fails, work throws.
-    for (auto run : {protect, guarded}) {
+    for (auto run : {protect, guarded, checked}) {
         for (int x = 0; x < 5; ++x) {
             try {
                 std::printf("=%d\n", run(x));

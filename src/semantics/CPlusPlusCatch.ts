@@ -11,6 +11,7 @@ import {
   ConstExpr,
   ExprNode,
   ExprStmtNode,
+  IfNode,
   ReturnNode,
   ThrowNode,
   TryNode,
@@ -692,7 +693,9 @@ function automaticObjects(
   const objects = new Map<number, VariableDeclNode>();
   if (!copy(start, saved.name, "x0")) return;
   let pc = start + 4;
-  for (const pad of pads) {
+  let early: IfNode | undefined;
+  const word = "w" + saved.name.slice(1);
+  for (const [i, pad] of pads.entries()) {
     const offset = slot(pc),
       setup = code.get(pc + 4),
       call = code.get(pc + 8),
@@ -703,7 +706,8 @@ function automaticObjects(
       !setup || !call || !ctor?.isConstructor || !ctor.owner ||
       ctor.addr !== call.callTargetAddr ||
       !/C1Ei$/.test(ctor.rawName ?? "") ||
-      ctor.parameterTypes.join() !== "int" || pad.from !== call.endAddr
+      ctor.parameterTypes.join() !== "int" ||
+      i > 0 && pads[i - 1].to !== call.endAddr
     ) return;
     const range: [number, number] = [pc, call.endAddr];
     let value: ExprNode = input;
@@ -714,7 +718,7 @@ function automaticObjects(
         setup.mnemonic !== "add" || setup.operands.length !== 3 ||
         !(dst instanceof IRRegister && dst.name === "w1") ||
         !(src instanceof IRRegister &&
-          src.name === "w" + saved.name.slice(1)) ||
+          src.name === word) ||
         delta === undefined
       ) return;
       value = new BinaryExpr(
@@ -736,13 +740,40 @@ function automaticObjects(
       new VariableDeclNode(range, name, new TypeInfo(ctor.owner, 0), init),
     );
     pc = call.endAddr;
+    if (pc === pad.from) continue;
+    // A nonthrowing guard can sit in the gap between LSDA ranges.
+    // Both results must enter the very same destructor chain.
+    if (!rethrows || pad !== caught || pc + 4 !== pad.from) return;
+    const branch = code.get(pc),
+      skip = code.get(pc + 16),
+      constant = code.get(pc + 20);
+    const isWord = (op?: IROperand) =>
+      op instanceof IRRegister && op.name === word;
+    const n = integer(constant?.operands[1]);
+    if (
+      branch?.mnemonic !== "cbz" || !branch.isJump() ||
+      !isWord(branch.operands[0]) ||
+      branch.jump !== pc + 20 || integer(branch.operands[1]) !== branch.jump ||
+      branch.fail !== pad.from ||
+      skip?.mnemonic !== "b" || !skip.isJump() || skip.jump !== pc + 24 ||
+      integer(skip.operands[0]) !== skip.jump ||
+      constant?.mnemonic !== "mov" || !isWord(constant.operands[0]) ||
+      n === undefined || n < 0 || n > 0x7fffffff
+    ) return;
+    const span: [number, number] = [pc, constant.endAddr];
+    early = new IfNode(
+      span,
+      new BinaryExpr(span, BinaryOperator.Eq, input, new ConstExpr(span, 0)),
+      new BlockNode(span, [new ReturnNode(span, new ConstExpr(span, n))]),
+    );
+    pc = pad.from;
   }
   const op = code.get(pc + 4), work = target(op);
   if (
     !copy(pc, "x0", saved.name) || !op?.callTarget || !work || work.owner ||
     work.addr !== op.callTargetAddr ||
     work.parameterTypes.join() !== "int" ||
-    pads.some((p, i) => p.to !== (pads[i + 1]?.from ?? op.endAddr))
+    pads.at(-1)?.to !== op.endAddr
   ) return;
   const result = new CallExpr([op.addr, op.endAddr], op.callTarget, [input]);
   result.targetAddr = op.callTargetAddr;
@@ -752,6 +783,7 @@ function automaticObjects(
     if (!copy(at, saved.name, "x0")) return;
     at += 4;
     if (endCatch) at += 4;
+    else if (early && at === op.endAddr + 4) at += 8;
     while (count) {
       const jump = code.get(at);
       if (
@@ -795,6 +827,7 @@ function automaticObjects(
       const handler = rethrowBlock(pad.handler, unwind.to, range);
       return [
         ...objects.values(),
+        ...early ? [early] : [],
         new TryNode(
           [pad.from, unwind.to],
           new BlockNode([pad.from, pad.to], [exit]),
