@@ -4680,3 +4680,13 @@ strings, addresses and annotated literals out of the matcher. The caller
 must establish boolean context. Rust now uses its ordinary coercion path
 for boolean returns. Checked typed and untyped returns in Go, Rust and
 Swift, including the Go 0n case that previously produced true.
+
+### Typed literals · Distinguish nulls from integer zero
+
+Use the destination type to interpret zero at storage and return sites.
+C and C++ use NULL and nullptr. Preserve explicit pointer types outside
+those contexts, including overload-sensitive C++ calls. Rust chooses
+null or null_mut from raw pointer mutability. Swift only accepts nil for
+optional pointer results and preserves Bool?'s separate spare value.
+Go keeps a concrete typed nil when boxing it into an interface. Tests
+cover plain and cast zero, BigInt, integer results and typed Go nils.

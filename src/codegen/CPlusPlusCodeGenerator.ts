@@ -1,3 +1,4 @@
+import { nullPointer } from "../ast/Condition.ts";
 import type { TypeInfo } from "../ir/IR.ts";
 // C++ backend backed by demangled symbols, RTTI class facts, and vtable slots.
 
@@ -40,6 +41,7 @@ import { CCodeGenerator } from "./CCodeGenerator.ts";
 import { cFunctionAttributes } from "./FunctionAttributes.ts";
 
 export class CPlusPlusCodeGenerator extends CCodeGenerator {
+  protected override nullPointerLiteral = "nullptr";
   private aliases = new Map<string, string>();
   private variableTypes = new Map<string, string>();
   private needsStorage = new Set<string>();
@@ -272,6 +274,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
 
   override generateExpression(node: AstNode, indentLevel = 0): string {
     if (node instanceof CastExpr && /\*/.test(node.toType.name)) {
+      if (nullPointer(node)) return `static_cast<${node.toType.name}>(nullptr)`;
       return `reinterpret_cast<${node.toType.name}>(${
         this.generateExpression(node.expr, indentLevel)
       })`;

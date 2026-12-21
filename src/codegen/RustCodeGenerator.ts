@@ -30,7 +30,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  isBooleanShaped,
+  nullPointer,
+} from "../ast/Condition.ts";
 import {
   hasLoopContinue,
   localFacts,
@@ -290,6 +294,11 @@ export class RustCodeGenerator implements CodeGenerator {
   }
 
   private coerce(node: ExprNode, expected?: string): string {
+    if (expected?.startsWith("*") && nullPointer(node)) {
+      return expected.startsWith("*mut ")
+        ? "core::ptr::null_mut()"
+        : "core::ptr::null()";
+    }
     if (expected === "bool") {
       const bit = booleanValue(node);
       if (bit !== undefined) return String(bit);
@@ -335,14 +344,11 @@ export class RustCodeGenerator implements CodeGenerator {
         const leftType = this.expressionType(n.left),
           rightType = this.expressionType(n.right);
         if (["==", "!="].includes(n.op)) {
-          const pointer =
-            leftType?.startsWith("*") && n.right instanceof ConstExpr &&
-              n.right.value === 0
-              ? n.left
-              : rightType?.startsWith("*") && n.left instanceof ConstExpr &&
-                  n.left.value === 0
-              ? n.right
-              : undefined;
+          const pointer = leftType?.startsWith("*") && nullPointer(n.right)
+            ? n.left
+            : rightType?.startsWith("*") && nullPointer(n.left)
+            ? n.right
+            : undefined;
           if (pointer) {
             return `${n.op === "!=" ? "!" : ""}${
               this.generateExpression(pointer)

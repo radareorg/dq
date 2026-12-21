@@ -1,6 +1,7 @@
 import { booleanValue } from "../src/ast/Condition.ts";
 import {
   BlockNode,
+  CastExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
@@ -30,13 +31,16 @@ function check(
     )
   ) throw Error(code + " expected " + expected);
 }
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+const c = new CCodeGenerator(), cpp = new CPlusPlusCodeGenerator();
 const go = new GoCodeGenerator(),
   rust = new RustCodeGenerator(),
   swift = new SwiftCodeGenerator();
 const bool = TypeInfo.boolean();
 for (const value of [0, 0n, 1, 1n]) {
   const expected = String(Boolean(value));
-  for (const renderer of [go, rust, swift]) {
+  for (const renderer of [c, cpp, go, rust, swift]) {
     check(renderer, bool, new ConstExpr(r, value), expected);
     check(renderer, bool, new ConstExpr(r, value, bool), expected);
     check(
@@ -55,3 +59,35 @@ for (const v of ["0", "1", 2n, -1]) {
     throw Error("not a bit " + v);
   }
 }
+
+const ptr = new TypeInfo("void *", 64, true);
+const optional = new TypeInfo("UnsafeMutablePointer<Int>?", 64);
+for (const value of [0, 0n]) {
+  const zero = new ConstExpr(r, value);
+  const cast = new CastExpr(r, ptr, zero);
+  for (const literal of [zero, cast]) {
+    check(c, ptr, literal, "NULL");
+    check(cpp, ptr, literal, "nullptr");
+    check(rust, ptr, literal, "core::ptr::null_mut()");
+    check(swift, optional, literal, "nil");
+  }
+  check(go, ptr, zero, "nil");
+  check(go, ptr, cast, "nil");
+  check(
+    go,
+    new TypeInfo("any", 128),
+    new ConstExpr(r, value, ptr),
+    "(*byte)(nil)",
+  );
+  check(
+    go,
+    new TypeInfo("any", 128),
+    new ConstExpr(r, value, TypeInfo.integer(32)),
+    "0",
+  );
+  check(go, new TypeInfo("any", 128), cast, "(*byte)(nil)");
+  check(rust, new TypeInfo("const int *", 64, true), zero, "core::ptr::null()");
+  check(swift, new TypeInfo("Bool?", 8), zero, "false");
+  check(swift, new TypeInfo("Int?", 64), zero, "0");
+}
+check(swift, new TypeInfo("Bool?", 8), new ConstExpr(r, 2n), "nil");

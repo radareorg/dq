@@ -69,7 +69,12 @@ import {
   formatCall,
   FormatSlot,
 } from "../semantics/Printf.ts";
-import { integerPredicate, isComparisonOperator } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  integerPredicate,
+  isComparisonOperator,
+  nullPointer,
+} from "../ast/Condition.ts";
 import type { StructLayouts } from "../types/StructLayout.ts";
 
 /** Marker prefixed to statements while line addresses are tracked. */
@@ -586,6 +591,24 @@ ${pad}}`;
       }
       case AstKind.Binary: {
         const n = withBitwiseHexLiterals(node as BinaryExpr);
+        if (n.op === "==" || n.op === "!=") {
+          const pointer = (v: ExprNode) =>
+            typeShape(
+              v instanceof VarRefExpr
+                ? this.storageType(v) ?? v.typeInfo
+                : v.typeInfo,
+            )?.pointerDepth;
+          const operand = nullPointer(n.right) && pointer(n.left)
+            ? n.left
+            : nullPointer(n.left) && pointer(n.right)
+            ? n.right
+            : undefined;
+          if (operand) {
+            return `(${
+              this.generateExpression(operand, indentLevel)
+            } ${n.op} ${this.nullPointerLiteral})`;
+          }
+        }
         const hardware = n.left instanceof MemExpr
           ? n.left.hardwareRegister
           : undefined;
@@ -758,6 +781,8 @@ ${pad}}`;
     return this.showCasts() ? `(${type})(uintptr_t)${value}` : value;
   }
 
+  protected nullPointerLiteral = "NULL";
+
   // Comparisons and logical operators already yield zero or one.
   // Leave call arguments alone to preserve overload resolution.
   private storedValue(
@@ -765,9 +790,16 @@ ${pad}}`;
     type: TypeInfo | undefined,
     indent: number,
   ): string {
+    const target = typeShape(type);
+    if (target?.pointerDepth && nullPointer(node)) {
+      return this.nullPointerLiteral;
+    }
+    if (target?.pointerDepth === 0 && target.scalar?.category === "boolean") {
+      const bit = booleanValue(node);
+      if (bit !== undefined) return String(bit);
+    }
     const predicate = integerPredicate(node);
     if (predicate) {
-      const target = typeShape(type);
       if (
         target?.pointerDepth === 0 &&
         (target.scalar?.category === "integer" ||

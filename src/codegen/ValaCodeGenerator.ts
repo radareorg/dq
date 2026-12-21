@@ -18,7 +18,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  isBooleanShaped,
+  nullPointer,
+} from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { normalizeRuntimeSymbolName } from "../semantics/RuntimeSymbol.ts";
 import {
@@ -38,6 +42,7 @@ const KEYWORDS = new Set(
 
 /** Vala syntax over the shared C-family statement/control-flow renderer. */
 export class ValaCodeGenerator extends CCodeGenerator {
+  protected override nullPointerLiteral = "null";
   protected override cArrayViews = false;
   private returnType = "void";
   private boolVariables = new Set<string>();
@@ -222,7 +227,7 @@ export class ValaCodeGenerator extends CCodeGenerator {
         return node.op === BinaryOperator.Eq ? `!(${expression})` : expression;
       }
       const nil = (value: ExprNode, other: ExprNode) =>
-        value instanceof ConstExpr && value.value === 0 &&
+        nullPointer(value) &&
           (this.sourceType(other.typeInfo).endsWith("?") ||
             other.typeInfo?.isPointer)
           ? "null"

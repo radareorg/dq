@@ -41,7 +41,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  isBooleanShaped,
+  nullPointer,
+} from "../ast/Condition.ts";
 import {
   lowerObjectiveCMessageToSwift,
   type SwiftMemberCall,
@@ -70,11 +74,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   /** Label continues must target inside a lowered for-loop body. */
   private continueLabel: string | undefined;
-  /** True while rendering a function whose return type is Bool. */
-  private returnIsBool = false;
+  private returnType = "Void";
   private runtime?: ReturnType<typeof swiftRuntimeValues>;
-  /** True while rendering a `Bool?` function: 0/1/2 are false/true/nil. */
-  private returnIsOptionalBool = false;
 
   /** When true (default), clean demangled Swift symbol names. */
   constructor(
@@ -137,8 +138,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
           }`
       )
       .join(", ");
-    this.returnIsBool = ret === "Bool";
-    this.returnIsOptionalBool = ret === "Bool?";
+    this.returnType = ret;
     const retSuffix = ret === "Void" ? "" : ` -> ${ret}`;
     const throwing = typeof sig.swiftThrows === "string"
       ? " throws(" + sig.swiftThrows + ")"
@@ -274,15 +274,20 @@ export class SwiftCodeGenerator implements CodeGenerator {
       }
       case AstKind.Return: {
         const n = node as ReturnNode;
+        if (
+          /^(?:Unsafe(?:Mutable)?(?:RawPointer|Pointer<.+>)|OpaquePointer)\?$/
+            .test(this.returnType) && nullPointer(n.expr)
+        ) return `${pad}return nil`;
         // A Bool-returning function's `return 0/1` reads as false/true.
-        if (this.returnIsBool || this.returnIsOptionalBool) {
+        if (this.returnType === "Bool" || this.returnType === "Bool?") {
           const bit = booleanValue(n.expr);
           if (bit !== undefined) return `${pad}return ${bit}`;
         }
         // A logical shift of the high bit returns 0 or 1. Swift's UInt64(x)
         // traps on negative Int, so spell the signed test directly.
         if (
-          this.recompile && this.returnIsBool && n.expr instanceof BinaryExpr &&
+          this.recompile && this.returnType === "Bool" &&
+          n.expr instanceof BinaryExpr &&
           n.expr.op === ">>" && n.expr.left instanceof CastExpr &&
           n.expr.right instanceof ConstExpr &&
           Number(n.expr.right.value) === 63 &&
@@ -295,7 +300,7 @@ export class SwiftCodeGenerator implements CodeGenerator {
         }
         // Optional<Bool> uses the byte's spare value 2 for nil.
         if (
-          this.returnIsOptionalBool && n.expr && n.expr.kind === AstKind.Const
+          this.returnType === "Bool?" && n.expr && n.expr.kind === AstKind.Const
         ) {
           const v = (n.expr as ConstExpr).value;
           if (v === 2 || v === 2n) return `${pad}return nil`;

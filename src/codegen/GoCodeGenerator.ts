@@ -36,7 +36,11 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { booleanValue, isBooleanShaped } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  isBooleanShaped,
+  nullLiteral,
+} from "../ast/Condition.ts";
 import { localFacts, variableReadNames } from "../ast/AstTraversal.ts";
 import {
   goIdentifier,
@@ -45,6 +49,12 @@ import {
   goStringLiteral,
   goSymbolName,
 } from "../semantics/GoTypes.ts";
+
+function nilable(type?: string) {
+  return !!type &&
+    /^(?:\*|\[\]|map\[|(?:<-)?chan(?:<-)? |func\(|(?:error|any|interface\{\})$)/
+      .test(type);
+}
 
 function goHeader(pkg: string, imports: ReadonlySet<string>) {
   return [
@@ -343,9 +353,23 @@ export class GoCodeGenerator implements CodeGenerator {
     const text = this.generateExpression(n);
     return isBooleanShaped(n) || this.type(n) === "bool"
       ? text
-      : `(${text} != ${this.type(n)?.startsWith("*") ? "nil" : "0"})`;
+      : `(${text} != ${nilable(this.type(n)) ? "nil" : "0"})`;
   }
   private coerce(n: ExprNode, expected?: string): string {
+    if (nilable(expected)) {
+      if (
+        n instanceof CastExpr && this.sourceType(n.toType) === expected &&
+        nullLiteral(n.expr)
+      ) return "nil";
+      if (n instanceof ConstExpr && nullLiteral(n)) {
+        const actual = this.type(n);
+        if (!actual || actual === expected || n.literalKind === "null") {
+          return "nil";
+        }
+        if (nilable(actual)) return `(${actual})(nil)`;
+        if (expected !== "any" && expected !== "interface{}") return "nil";
+      }
+    }
     if (expected === "bool") {
       const bit = booleanValue(n);
       if (bit !== undefined) return String(bit);
@@ -425,12 +449,7 @@ export class GoCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;
-        if (
-          n.value === 0 &&
-            ["error", "any", "interface{}"].includes(this.type(n) ?? "") ||
-          n.value === 0 &&
-            (this.type(n)?.startsWith("[]") || this.type(n)?.startsWith("*"))
-        ) return "nil";
+        if (nullLiteral(n) && nilable(this.type(n))) return "nil";
         if (
           n.typeInfo && !this.types.has("math") && this.packageName !== "math"
         ) {
@@ -461,14 +480,9 @@ export class GoCodeGenerator implements CodeGenerator {
           })`;
         }
         if (["==", "!=", "===", "!=="].includes(n.op)) {
-          const nullable = (n: ExprNode) =>
-            this.type(n)?.startsWith("*") ||
-            ["error", "any", "interface{}"].includes(this.type(n) ?? "");
-          const pointer = nullable(n.left) &&
-              n.right instanceof ConstExpr && n.right.value === 0
+          const pointer = nilable(this.type(n.left)) && nullLiteral(n.right)
             ? n.left
-            : nullable(n.right) &&
-                n.left instanceof ConstExpr && n.left.value === 0
+            : nilable(this.type(n.right)) && nullLiteral(n.left)
             ? n.right
             : undefined;
           if (pointer) {
@@ -578,7 +592,7 @@ export class GoCodeGenerator implements CodeGenerator {
         const type = this.sourceType(n.toType);
         if (type === "bool") return this.coerce(n.expr, type);
         if (type.startsWith("*")) {
-          if (n.expr instanceof ConstExpr && n.expr.value === 0) {
+          if (nullLiteral(n.expr)) {
             return `(${type})(nil)`;
           }
           return `(${type})(${this.unsafePointer(n.expr)})`;
