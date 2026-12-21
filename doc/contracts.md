@@ -128,6 +128,72 @@ integer locals, copies their values at each branch and follows both arms
 through joins. Each path must reach a supported return. Loops, calls,
 uninitialized reads and ambiguous comparison widths can prevent this proof.
 
+## Check every exit of an ls comparator
+
+The comparator at `0x10000071c` in the tested macOS arm64 build returns
+1 or -1 on the first unequal pair of signed fields. It compares a second
+pair on a tie. If both pairs match, a 32-bit global determines the argument
+order for a tail call to `strcoll`. Check the decompiled function and
+replay [the saved contract](../examples/contracts/ls-comparator.json) with
+
+```sh
+r2 -q -c 'aaa;s 0x10000071c;pdq;pdqvi;pdqvd;pdqv examples/contracts/ls-comparator.json' /bin/ls
+```
+
+The verdict covers all paths from entry to RET or the outgoing branch.
+For this build it checks up to seven reads, four W0 return cases, the
+target `0x1000046f8`, both outgoing pointers and preservation of SP and LR.
+The last two selects use the same comparison. The decompiler saves it in
+`is_equal` before the first select overwrites the register it compared.
+
+The standalone AArch64 `flow` contract uses 64-bit expressions and evaluates
+its `steps` in order.
+
+- A `read` names a byte address. The checker verifies that the load occurs
+  on exactly the expected paths, at that address and with the specified
+  width. The first read supplies `m0`, the next `m1`, and so on. For
+  example, `m0 + 48` follows a pointer read earlier. A 32-bit result is
+  zero-extended. Up to 16 reads and 32 total steps are supported.
+- A true `when` ends that path with the specified low 32 bits of W0.
+  Remaining paths proceed to the next step. After the last step they
+  must transfer to `tail.target` with the listed register values.
+
+The model assumes loads succeed and gives each read an independent
+value, even at repeated addresses. A counterexample may therefore require
+changing memory between reads. It covers neither address validity nor the
+behavior of the called function. Stores and unmodeled instructions prevent
+this proof. A shorter scoped check may still succeed.
+
+## Check constant arguments at a call
+
+To check an error-reporting helper on the same build, run
+
+```sh
+r2 -q -c 'aaa;s 0x100004198;pdq;pdqvi;pdqvd' /bin/ls
+```
+
+The helper calls `err(1, "fts_read")`. The inferred contract is
+
+```json
+{
+  "arch": "aarch64",
+  "bits": 64,
+  "callSetup": {
+    "at": "0x1000041b0",
+    "target": "0x100004438",
+    "args": ["0x1", "0x100004aed"]
+  }
+}
+```
+
+This checks a straight-line prefix through the target and argument
+registers of a direct BL. Arguments are consecutive from X0 to at most
+X7. The AST check also compares printable ASCII literals of up to 256
+bytes, including a separate NUL terminator, with the mapped bytes at the
+candidate pointers. Replaying a saved numeric contract checks pointer
+values only. The proof excludes the call's effects, termination, stack
+contents and any subsequent instructions. Addresses depend on the build.
+
 ## Check early returns in /bin/ls
 
 On the tested macOS arm64 build, run
@@ -136,9 +202,8 @@ On the tested macOS arm64 build, run
 r2 -q -c 'aaa;s 0x10000071c;pdq;pdqvi;pdqvd' /bin/ls
 ```
 
-The comparator returns 1 for a signed greater-than comparison and -1
-for less-than. Equal values continue to the next comparison. Replay the
-following standalone contract with `pdqv` at the function entry.
+To isolate the first comparison from the all-exit check above, save the
+following standalone contract and replay it with `pdqv` at the function entry.
 
 ```json
 {

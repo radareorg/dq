@@ -15,6 +15,8 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Automatic return contract inference for arithmetic leaves
 - [x] [Acyclic conditional returns and local assignments](contracts.md#verify-locals-and-branches)
 - [x] [Scoped checks of early returns and continuation](contracts.md#check-early-returns-in-binls)
+- [x] [Ordered reads and all comparator exits](contracts.md#check-every-exit-of-an-ls-comparator)
+- [x] [Constant register arguments and direct call destinations](contracts.md#check-constant-arguments-at-a-call)
 - [x] [AArch64 prologue argument saves](contracts.md#check-saved-arguments-in-main) with an explicit instruction boundary
 - [x] Decompiler equivalence for single modular integer return expressions
 - [x] [AArch64 direct tail calls](contracts.md#verify-comparator-wrappers-in-binls) with inferred and checked target, argument order, SP and LR
