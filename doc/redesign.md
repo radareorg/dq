@@ -4916,3 +4916,10 @@ Only emit slice syntax for a marked semantic operation. Keep ordinary
 calls intact even when their name matches the internal spelling. Share the
 final length application across reconstructed and existing backing slices.
 Skip frame decoding for signatures outside the supported families.
+
+### C++ · Rethrow into an enclosing catch-all
+
+For a typed catch that immediately rethrows, require the same outer
+begin-catch instruction as the unmatched path and track the exception
+through end-catch. Rebuild nested regions only after both paths agree.
+Debug and optimized ARM64 probes matched normal, int and double throws.

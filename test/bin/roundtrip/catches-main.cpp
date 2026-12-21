@@ -6,6 +6,7 @@ int classify(int);
 int integer_only(int);
 int fallback(int);
 int propagate(int);
+int nested(int);
 
 static int calls;
 int risk(int x) {
@@ -18,7 +19,7 @@ int risk(int x) {
 
 int main() {
     for (int x = -2; x <= 2; ++x) {
-        for (auto call : {classify, integer_only, fallback, propagate}) {
+        for (auto call : {classify, integer_only, fallback, propagate, nested}) {
             try {
                 std::printf("%d ", call(x));
             } catch (const std::logic_error &) {

@@ -253,6 +253,12 @@ export function constructorThrowPath(
   };
 }
 
+function rethrowBlock(start: number, end: number, range: [number, number]) {
+  return new BlockNode([start, end], [
+    new ThrowNode(range, new VarRefExpr(range, "__current_exception")),
+  ]);
+}
+
 function traceReturn(
   ir: IRFunction,
   code: Map<number, IRInstruction>,
@@ -261,6 +267,7 @@ function traceReturn(
   errorName: string,
   unwind: Map<number, IRExceptionHandler>,
   handler?: IRExceptionHandler,
+  outer?: { begin?: number },
 ) {
   const layout = frameLayout(ir);
   if (!layout) return;
@@ -317,17 +324,33 @@ function traceReturn(
         if (!handler) return;
         const name = runtimeCall(op);
         const pad = unwind.get(op.addr);
+        // A nested rethrow must reach exactly the same outer catch as
+        // an unmatched exception, carrying the original exception pointer.
+        if (
+          outer && rethrow && phase === "ended" && name === "cxa_begin_catch" &&
+          outer.begin === op.addr && state.get("x0") === "unwinding"
+        ) {
+          return rethrowBlock(start, high, rethrow);
+        }
         if (
           name === "cxa_begin_catch" && phase === "landing" &&
           state.get("x0") === "exception"
         ) {
+          if (outer && handler.catchAll) {
+            outer.begin = op.addr;
+            // Do not infer outer results from registers specific to one edge.
+            state.clear();
+          }
           phase = "active";
           clobber(state);
           state.set("x0", "caught");
         } else if (name === "cxa_rethrow" && phase === "active" && !rethrow) {
-          // A bare throw leaves through a cleanup landing pad. Verify that
-          // it ends the catch and resumes unwinding the same exception.
-          if (pad?.kind !== "cleanup") return;
+          // A rethrow must end the current catch and carry the exception
+          // to the enclosing handler or the unwinder.
+          if (
+            !pad ||
+            (outer ? handler.catchAll || !pad.catchAll : pad.kind !== "cleanup")
+          ) return;
           rethrow = range;
           pc = pad.handler;
           clobber(state);
@@ -335,7 +358,7 @@ function traceReturn(
           state.set("x1", "selector");
         } else if (name === "cxa_end_catch" && phase === "active") {
           if (
-            rethrow && (!pad?.catchAll || pad.kind !== "catch" ||
+            rethrow && !outer && (!pad?.catchAll || pad.kind !== "catch" ||
               runtimeCall(code.get(pad.handler)) !== "clang_call_terminate")
           ) return;
           phase = "ended";
@@ -344,12 +367,8 @@ function traceReturn(
           name === "Unwind_Resume" && phase === "ended" && rethrow &&
           state.get("x0") === "unwinding"
         ) {
-          return new BlockNode([start, high], [
-            new ThrowNode(
-              rethrow,
-              new VarRefExpr(rethrow, "__current_exception"),
-            ),
-          ]);
+          if (!outer) return rethrowBlock(start, high, rethrow);
+          return;
         } else return;
         equal = undefined;
         break;
@@ -499,7 +518,7 @@ export function recoverCPlusPlusCatch(
     unwind.set(h.from, h);
   }
   if (
-    (unwind.size !== 0 && unwind.size !== 2) ||
+    unwind.size > 2 ||
     handlers.some((h, i) =>
       h.kind !== "catch" ||
       h.to !== first.to || h.handler !== first.handler ||
@@ -532,6 +551,12 @@ export function recoverCPlusPlusCatch(
   const prior: ExprStmtNode[] = [];
   let call: CallExpr | undefined;
   while (op && op.addr >= first.from && op.addr < limit) {
+    // Debug builds include the result spill in the protected range.
+    // Let traceReturn validate it with the rest of the normal exit.
+    if (
+      call && op.endAddr === limit &&
+      (op.mnemonic === "str" || op.mnemonic === "stur")
+    ) break;
     if (call && op.mnemonic === "mov" && reg(op.operands[0]) === "x0") {
       if (!move(op, state)) return;
       op = code.get(op.endAddr);
@@ -569,8 +594,16 @@ export function recoverCPlusPlusCatch(
   const normal = traceReturn(ir, code, new Map(state), call, error, unwind);
   if (!normal) return;
   normal.statements.unshift(...prior);
+  const outer = unwind.size === 1 ? {} : undefined;
+  if (outer) {
+    const [pad] = unwind.values();
+    if (
+      handlers.length !== 2 || !handlers[1].catchAll || pad.kind !== "catch" ||
+      !pad.catchAll || pad.type || pad.typeFilter !== handlers[1].typeFilter
+    ) return;
+  }
   const clauses: TryNode["catchClauses"] = [];
-  for (const handler of handlers) {
+  for (const handler of [...handlers].reverse()) {
     const block = traceReturn(
       ir,
       code,
@@ -579,25 +612,31 @@ export function recoverCPlusPlusCatch(
       error,
       unwind,
       handler,
+      outer,
     );
     if (!block) return;
     const { type, typeFilter, kind, catchAll } = handler;
-    clauses.push({ type, typeFilter, kind, catchAll, body: block });
+    clauses.unshift({ type, typeFilter, kind, catchAll, body: block });
   }
   if (
     unwind.size &&
     !clauses.some((c) => c.body?.statements[0] instanceof ThrowNode)
   ) return;
-  const pad = new BlockNode([first.handler, body.addrRange[1]], []);
-  body.statements = [
+  const end = body.addrRange[1];
+  const region = (block: BlockNode, catches: TryNode["catchClauses"]) =>
     new TryNode(
-      [first.from, body.addrRange[1]],
-      normal,
+      [first.from, end],
+      block,
       error,
-      pad,
+      new BlockNode([first.handler, end], []),
       undefined,
-      clauses,
-    ),
+      catches,
+    );
+  const inner = region(normal, outer ? clauses.slice(0, 1) : clauses);
+  body.statements = [
+    outer
+      ? region(new BlockNode(inner.addrRange, [inner]), clauses.slice(1))
+      : inner,
   ];
   return true;
 }
@@ -753,9 +792,7 @@ function automaticObjects(
         runtimeCall(cleanup(unwind.handler, i + 1, true)) !== "Unwind_Resume"
       ) return;
       const range: [number, number] = [unwind.from, unwind.to];
-      const handler = new BlockNode([pad.handler, unwind.to], [
-        new ThrowNode(range, new VarRefExpr(range, "__current_exception")),
-      ]);
+      const handler = rethrowBlock(pad.handler, unwind.to, range);
       return [
         ...objects.values(),
         new TryNode(

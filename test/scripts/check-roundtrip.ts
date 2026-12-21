@@ -604,6 +604,7 @@ if (languages.includes("cpp")) {
         "_Z12integer_onlyi",
         "_Z8fallbacki",
         "_Z9propagatei",
+        "_Z6nestedi",
       ]);
       await roundtrip(name, original, await nativeRuns(original, [[]]), {
         language: "cpp",

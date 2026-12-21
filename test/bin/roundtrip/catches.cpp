@@ -37,3 +37,15 @@ int propagate(int x) {
         return 7;
     }
 }
+
+int nested(int x) {
+    try {
+        try {
+            return risk(x);
+        } catch (int) {
+            throw;
+        }
+    } catch (...) {
+        return -1;
+    }
+}
