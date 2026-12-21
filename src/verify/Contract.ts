@@ -1,3 +1,4 @@
+import { checkPrologue } from "./Prologue.ts";
 import { type Target, targetFor } from "./Targets.ts";
 import { parseExpression, register } from "./Expression.ts";
 import { bv, type Snapshot, view } from "./Machine.ts";
@@ -7,6 +8,7 @@ import { type CallChecks, type LoopChecks } from "./AArch64.ts";
 export interface Contract {
   bits: 32 | 64;
   arch?: Target["arch"];
+  prologue?: { before: string; saves: Record<string, string> };
   tail?: { target: string | number; args: string[] };
   calls?: {
     address: string | number;
@@ -70,6 +72,7 @@ export function queries(
         "loops",
         "calls",
         "tail",
+        "prologue",
       ].includes(k)
     )
   ) throw Error("invalid contract");
@@ -85,6 +88,13 @@ export function queries(
     initial: string[],
     current = initial,
   ) => parseExpression(target, text, bits, initial, current);
+  if (c.prologue !== undefined) {
+    if (
+      target.arch !== "aarch64" || bits !== 64 ||
+      Object.keys(c).some((k) => !["arch", "bits", "prologue"].includes(k))
+    ) throw Error("expected a standalone AArch64 prologue contract");
+    return checkPrologue(code, entry, c.prologue, target.registers);
+  }
   const program = new Map(code);
   const callChecks: CallChecks = { visits: new Map(), badLinks: [] };
   if (c.tail !== undefined) {

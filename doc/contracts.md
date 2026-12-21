@@ -53,8 +53,8 @@ pdqvs examples/contracts/wrap.smt2
 | --- | --- |
 | `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
 | `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
-| `pdqvi` | Infer and verify an arithmetic return or AArch64 tail transfer. |
-| `pdqvd` | Check a decompiled AArch64 integer return or direct tail call against the bytes. |
+| `pdqvi` | Infer and verify an arithmetic return, AArch64 tail transfer or argument saves in a prologue. |
+| `pdqvd` | Check a decompiled AArch64 integer return, direct tail call or prologue argument saves against the bytes. |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
 The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
@@ -73,6 +73,40 @@ Run `make test-contract-plugins` to exercise the JavaScript plugin.
 After `make cfabric`, include the full CFabric plugin on macOS with
 `make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
 Use the corresponding `.so` path on Linux.
+
+## Check saved arguments in main
+
+On the tested macOS arm64 build, `main` has no single return expression.
+To find where the compiler keeps the original arguments, run
+
+```sh
+r2 -q -c 'aaa;s main;pd 12;pdqvi;pdqvd' /bin/ls
+```
+
+`pdqvi` infers and checks this standalone contract. The address depends
+on the build. Save the JSON and use `pdqv file.json` at the same entry to
+replay it.
+
+```json
+{"arch":"aarch64","bits":64,"prologue":{"before":"0x10000098c","saves":{"x20":"x1","x19":"x0"}}}
+```
+
+`pdqvd` checks the parameter copies that survive in the decompiled AST.
+The pointer `argv` uses all 64 bits. The C parameter `argc` uses 32.
+
+```text
+PROVED decompiled AST prologue only before 0x10000098c: x20 = in.x1
+PROVED decompiled AST prologue only before 0x10000098c: w19 = in.w0
+```
+
+This fallback checks only the straight-line prefix ending immediately
+before the named instruction, up to 64 instructions. Each key names a
+destination X19–X28. A source X0–X7 compares all 64 bits and W0–W7
+compares the low 32. The model assumes instructions complete normally.
+It ignores stack contents and excludes SP, FP and LR from the checked
+values. It makes no claim about pointer authentication, later branches,
+calls or the function result. Loads and control transfers inside the
+prefix give INCONCLUSIVE. Whole-function contracts keep their usual scope.
 
 ## Verify comparator wrappers in /bin/ls
 

@@ -13,6 +13,7 @@ See [contracts](contracts.md) for running the CLI, plugins and SMT replay.
 - [x] Shared integer IR for exact arithmetic
 - [x] Architecture-independent contract queries with AArch64 and RV64 backends
 - [x] Automatic return contract inference for arithmetic leaves
+- [x] [AArch64 prologue argument saves](contracts.md#check-saved-arguments-in-main) with an explicit instruction boundary
 - [x] Decompiler equivalence for single modular integer return expressions
 - [x] [AArch64 direct tail calls](contracts.md#verify-comparator-wrappers-in-binls) with inferred and checked target, argument order, SP and LR
 

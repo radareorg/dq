@@ -530,3 +530,35 @@ await check(
   1,
   "REFUTED tail",
 );
+
+const start = "hex://7f2303d5fd7bbfa9fd030091f40301aaf30300aac0035fd6";
+const prologue = { before: "0x14", saves: { x20: "x1", x19: "w0" } };
+await check("prologue inference", start, "--infer aarch64", 0, '"x19":"x0"');
+await check(
+  "prologue saved args",
+  start,
+  { bits: 64, prologue },
+  0,
+  "w19 = in.w0",
+);
+await check(
+  "prologue swapped",
+  start,
+  { bits: 64, prologue: { ...prologue, saves: { x20: "x0" } } },
+  1,
+  "REFUTED prologue",
+);
+await check(
+  "prologue rejects load",
+  start.replace("f40301aa", "000040f9"),
+  { bits: 64, prologue },
+  2,
+  "unsupported prologue",
+);
+await check(
+  "prologue rejects return claim",
+  start,
+  { bits: 64, prologue, returns: "x0" },
+  2,
+  "standalone",
+);

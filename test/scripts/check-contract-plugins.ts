@@ -65,6 +65,13 @@ for (
   if (!duplicate.includes("REFUTED decompiled 64-bit AST tail")) {
     throw Error(duplicate);
   }
+  const saved = JSON.parse(
+    run("pdqvi", "7f2303d5fd7bbfa9fd030091f40301aaf30300aac0035fd6"),
+  );
+  if (
+    saved.prologue?.before !== "0x14" || saved.prologue.saves.x20 !== "x1" ||
+    saved.prologue.saves.x19 !== "x0"
+  ) throw Error("wrong prologue contract");
   const frame = run(
     "af @ 0x14;pdqv examples/contracts/frame.json",
     "fd7bbfa9fd03009103000094fd7bc1a8c0035fd600040091c0035fd6",

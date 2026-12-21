@@ -1,3 +1,4 @@
+import { prologue } from "./Prologue.ts";
 import {
   BinaryOpExpression,
   ConstantExpression,
@@ -34,6 +35,19 @@ export function renderInteger(
 // Compose assignments in program order. Callers must verify the candidate
 // against the full machine model before displaying it as an inferred contract.
 export function infer(
+  code: ReadonlyMap<number, number>,
+  entry: number,
+  arch = "aarch64",
+): Contract {
+  try {
+    return inferReturn(code, entry, arch);
+  } catch (error) {
+    const partial = arch === "aarch64" && prologue(code, entry);
+    if (partial) return partial;
+    throw error;
+  }
+}
+function inferReturn(
   code: ReadonlyMap<number, number>,
   entry: number,
   arch = "aarch64",

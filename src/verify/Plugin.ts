@@ -1,3 +1,4 @@
+import { prologue } from "./Prologue.ts";
 import { targetFor, targetForR2 } from "./Targets.ts";
 import { Logger } from "../utils/Logger.ts";
 import { Decompiler } from "../engine/Decompiler.ts";
@@ -11,8 +12,8 @@ import { exportQuery, readModel, report } from "./Results.ts";
 const help = [
   "pdqv contract.json   Verify the analyzed function at the current seek",
   "pdqv* contract.json  Export SMT-LIB queries for radius2 --solve",
-  "pdqvd                Check the decompiled AArch64 return or tail arguments",
-  "pdqvi                Infer and check a return or tail transfer contract",
+  "pdqvd                Check the decompiled AArch64 return, tail arguments or prologue saves",
+  "pdqvi                Infer and check a return, tail transfer or prologue contract",
   "pdqvs query.smt2     Solve a file and print JSON results",
 ].join("\n");
 
@@ -37,13 +38,18 @@ function solve(r2: R2Pipe, smt: string): string {
   return output.join("\n");
 }
 
-function decompiledReturn(entry: number) {
+function decompiledReturn(entry: number, code: ReadonlyMap<number, number>) {
   const level = Logger.level;
   try {
     Logger.setLevel("WARN");
-    return returnContract(
-      new Decompiler(undefined, "C").decompileAt(entry).ast,
-    );
+    const ast = new Decompiler(undefined, "C").decompileAt(entry).ast;
+    try {
+      return returnContract(ast);
+    } catch (error) {
+      const partial = prologue(code, entry, ast);
+      if (partial) return partial;
+      throw error;
+    }
   } finally {
     Logger.setLevel(level);
   }
@@ -78,7 +84,7 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
     }
     const code = instructions(fn);
     const contract = mode === "d"
-      ? decompiledReturn(entry)
+      ? decompiledReturn(entry, code)
       : mode === "i"
       ? infer(code, entry, spec.arch)
       : spec;
@@ -103,7 +109,8 @@ export function verifyCommand(r2: R2Pipe, arg: string): void {
         throw Error("inferred contract failed verification");
       }
       if (mode === "d") {
-        q.label = "decompiled " + contract.bits + "-bit AST " + q.label;
+        q.label = "decompiled " +
+          (contract.prologue ? "AST " : contract.bits + "-bit AST ") + q.label;
       }
       if (mode !== "i") r2.log(report(q, model));
     }
