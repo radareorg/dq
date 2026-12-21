@@ -1,16 +1,17 @@
 # Assembly contracts
 
 Use `src/verify/main.ts` to check little-endian AArch64 functions or RV64
-arithmetic leaves. See the [verification checklist](verification-plan.md)
-for supported instruction forms, assumptions and runnable examples. Use Deno, radare2 and a radius2 build with `--solve` on PATH.
-The checker runs separately from the plugin. It uses the Boolector solver
-already linked into radius2. No separate solver installation is required.
+arithmetic leaves. See the [verification checklist](verification-plan.md) for
+supported instruction forms, assumptions and runnable examples. Use Deno,
+radare2 and a radius2 build with `--solve` on PATH. The checker runs separately
+from the plugin. It uses the Boolector solver already linked into radius2. No
+separate solver installation is required.
 
 ## Build and select radius2
 
-Use radius2 commit `94a64a8` or a later build with `--solve`. Run these
-commands from the r2dq root with the radius2 checkout beside it.
-Building inside that checkout picks up its Cargo configuration.
+Use radius2 commit `94a64a8` or a later build with `--solve`. Run these commands
+from the r2dq root with the radius2 checkout beside it. Building inside that
+checkout picks up its Cargo configuration.
 
 ```sh
 (cd ../radius2 && cargo build -p radius2)
@@ -19,19 +20,18 @@ radius2 --help | grep -- --solve
 make test-contracts
 ```
 
-The PATH change applies to this shell. If you already have a compatible
-radius2 on PATH, skip the build and export. Older builds without `--solve`
-cannot check contracts. The normal decompiler build and test suite do not
-require radius2.
+The PATH change applies to this shell. If you already have a compatible radius2
+on PATH, skip the build and export. Older builds without `--solve` cannot check
+contracts. The normal decompiler build and test suite do not require radius2.
 
 ## Run inside radare2
 
-The standard JavaScript plugin and the full CFabric plugin share these
-commands. The experimental native-only CFabric leaf renderer has no JS
-verification engine. The plugin uses a POSIX shell and the radius2 executable.
-Set `R2DQ_RADIUS2` to an absolute executable path before starting r2 if
-r2pm puts an older build first on PATH. This override applies to the plugin.
-The standalone Deno checker finds radius2 on PATH.
+The standard JavaScript plugin and the full CFabric plugin share these commands.
+The experimental native-only CFabric leaf renderer has no JS verification
+engine. The plugin uses a POSIX shell and the radius2 executable. Set
+`R2DQ_RADIUS2` to an absolute executable path before starting r2 if r2pm puts an
+older build first on PATH. This override applies to the plugin. The standalone
+Deno checker finds radius2 on PATH.
 
 ```sh
 make
@@ -49,64 +49,67 @@ pdqv* examples/contracts/increment.json
 pdqvs examples/contracts/wrap.smt2
 ```
 
-| Command | What it does |
-| --- | --- |
-| `pdqv FILE` | Read a JSON contract, check the analyzed function at the current seek and print each verdict. |
-| `pdqv* FILE` | Print the precondition and violation queries without invoking the solver. |
-| `pdqvi` | Infer and verify an integer return or a scoped AArch64 contract. |
-| `pdqvd` | Check an AArch64 AST against the bytes for returns, tail calls, early returns or prologue saves. |
+| Command      | What it does                                                                                          |
+| ------------ | ----------------------------------------------------------------------------------------------------- |
+| `pdqv FILE`  | Read a JSON contract, check the analyzed function at the current seek and print each verdict.         |
+| `pdqv* FILE` | Print the precondition and violation queries without invoking the solver.                             |
+| `pdqvi`      | Infer and verify an integer return or a scoped AArch64 contract.                                      |
+| `pdqvd`      | Check an AArch64 AST against the bytes for returns, tail calls, early returns or prologue saves.      |
 | `pdqvs FILE` | Solve an SMT-LIB file directly and print one JSON result per query. No analyzed function is required. |
 
-The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes
-zero after adding one. Expect `{"model":{"x":"0xff"},"status":"sat"}`.
-Here SAT gives an input satisfying the assertion. During verification SAT
-on a violation query instead gives a counterexample. An unknown solver
-result makes a contract check inconclusive.
+The [wrap query](../examples/contracts/wrap.smt2) asks which byte becomes zero
+after adding one. Expect `{"model":{"x":"0xff"},"status":"sat"}`. Here SAT gives
+an input satisfying the assertion. During verification SAT on a violation query
+instead gives a counterexample. An unknown solver result makes a contract check
+inconclusive.
 
-Use the SMT-LIB subset described in radius2's `doc/solve.md`. The plugin
-passes the query through r2's captured shell command with a restricted
-token alphabet. The limit is 100,000 characters per invocation after
-comments and excess whitespace are removed. For larger inputs use the
-standalone checker or pipe the export directly to `radius2 --solve`.
+Use the SMT-LIB subset described in radius2's `doc/solve.md`. The plugin passes
+the query through r2's captured shell command with a restricted token alphabet.
+The limit is 100,000 characters per invocation after comments and excess
+whitespace are removed. For larger inputs use the standalone checker or pipe the
+export directly to `radius2 --solve`.
 
-Run `make test-contract-plugins` to exercise the JavaScript plugin.
-After `make cfabric`, include the full CFabric plugin on macOS with
+Run `make test-contract-plugins` to exercise the JavaScript plugin. After
+`make cfabric`, include the full CFabric plugin on macOS with
 `make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
 Use the corresponding `.so` path on Linux.
 
 ## Check saved arguments in main
 
-On the tested macOS arm64 build, `main` has no single return expression.
-To find where the compiler keeps the original arguments, run
+On the tested macOS arm64 build, `main` has no single return expression. To find
+where the compiler keeps the original arguments, run
 
 ```sh
 r2 -q -c 'aaa;s main;pd 12;pdqvi;pdqvd' /bin/ls
 ```
 
-`pdqvi` infers and checks this standalone contract. The address depends
-on the build. Save the JSON and use `pdqv file.json` at the same entry to
-replay it.
+`pdqvi` infers and checks this standalone contract. The address depends on the
+build. Save the JSON and use `pdqv file.json` at the same entry to replay it.
 
 ```json
-{"arch":"aarch64","bits":64,"prologue":{"before":"0x10000098c","saves":{"x20":"x1","x19":"x0"}}}
+{
+  "arch": "aarch64",
+  "bits": 64,
+  "prologue": { "before": "0x10000098c", "saves": { "x20": "x1", "x19": "x0" } }
+}
 ```
 
-`pdqvd` checks the parameter copies that survive in the decompiled AST.
-The pointer `argv` uses all 64 bits. The C parameter `argc` uses 32.
+`pdqvd` checks the parameter copies that survive in the decompiled AST. The
+pointer `argv` uses all 64 bits. The C parameter `argc` uses 32.
 
 ```text
 PROVED decompiled AST prologue only before 0x10000098c: x20 = in.x1
 PROVED decompiled AST prologue only before 0x10000098c: w19 = in.w0
 ```
 
-This fallback checks only the straight-line prefix ending immediately
-before the named instruction, up to 64 instructions. Each key names a
-destination X19–X28. A source X0–X7 compares all 64 bits and W0–W7
-compares the low 32. The model assumes instructions complete normally.
-It ignores stack contents and excludes SP, FP and LR from the checked
-values. It makes no claim about pointer authentication, later branches,
-calls or the function result. Loads and control transfers inside the
-prefix give INCONCLUSIVE. Whole-function contracts keep their usual scope.
+This fallback checks only the straight-line prefix ending immediately before the
+named instruction, up to 64 instructions. Each key names a destination X19–X28.
+A source X0–X7 compares all 64 bits and W0–W7 compares the low 32. The model
+assumes instructions complete normally. It ignores stack contents and excludes
+SP, FP and LR from the checked values. It makes no claim about pointer
+authentication, later branches, calls or the function result. Loads and control
+transfers inside the prefix give INCONCLUSIVE. Whole-function contracts keep
+their usual scope.
 
 ## Verify locals and branches
 
@@ -116,17 +119,17 @@ This AArch64 function increments W0 only when it is nonzero.
 r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdq;pdqvi;pdqvd' hex://4000003400040011c0035fd6
 ```
 
-`pdqvi` follows the branch and produces `((w0 == 0) ? w0 : (w0 + 1))`.
-`pdqvd` follows the assignments in the decompiler's if statement and
-proves `((w0 != 0) ? (w0 + 1) : w0)`. Both cover every input, including
-32-bit wraparound. To try two distinct returns, use
+`pdqvi` follows the branch and produces `((w0 == 0) ? w0 : (w0 + 1))`. `pdqvd`
+follows the assignments in the decompiler's if statement and proves
+`((w0 != 0) ? (w0 + 1) : w0)`. Both cover every input, including 32-bit
+wraparound. To try two distinct returns, use
 `hex://1f0000716d00005400040011c0035fd600040051c0035fd6`.
 
-Automatic inference handles bounded acyclic paths with uniform arithmetic
-width, CMP, B.cond, CBZ, CBNZ and CSEL. The AST checker substitutes pure
-integer locals, copies their values at each branch and follows both arms
-through joins. Each path must reach a supported return. Loops, calls,
-uninitialized reads and ambiguous comparison widths can prevent this proof.
+Automatic inference handles bounded acyclic paths with uniform arithmetic width,
+CMP, B.cond, CBZ, CBNZ and CSEL. The AST checker substitutes pure integer
+locals, copies their values at each branch and follows both arms through joins.
+Each path must reach a supported return. Loops, calls, uninitialized reads and
+ambiguous comparison widths can prevent this proof.
 
 ## Check early returns in /bin/ls
 
@@ -136,9 +139,9 @@ On the tested macOS arm64 build, run
 r2 -q -c 'aaa;s 0x10000071c;pdq;pdqvi;pdqvd' /bin/ls
 ```
 
-The comparator returns 1 for a signed greater-than comparison and -1
-for less-than. Equal values continue to the next comparison. Replay the
-following standalone contract with `pdqv` at the function entry.
+The comparator returns 1 for a signed greater-than comparison and -1 for
+less-than. Equal values continue to the next comparison. Replay the following
+standalone contract with `pdqv` at the function entry.
 
 ```json
 {
@@ -155,39 +158,41 @@ following standalone contract with `pdqv` at the function entry.
 }
 ```
 
-The checker starts with arbitrary register values at `from`. The first
-matching case must return the given low 32 bits of W0. If none matches,
-execution must reach `until` before executing that instruction. A refutation
-reports registers at `from`. This proof covers the comparison and its exits.
-It excludes the loads that produced X10 and X11 and any later tie breaking.
-Both addresses depend on the binary. Inference recognizes a register CMP
-followed by conditional skips over constant returns.
+The checker starts with arbitrary register values at `from`. The first matching
+case must return the given low 32 bits of W0. If none matches, execution must
+reach `until` before executing that instruction. A refutation reports registers
+at `from`. This proof covers the comparison and its exits. It excludes the loads
+that produced X10 and X11 and any later tie breaking. Both addresses depend on
+the binary. Inference recognizes a register CMP followed by conditional skips
+over constant returns.
 
 ## Verify an integer select
 
-A parenthesized conditional `((w0 s> w1) ? w0 : w1)` selects the signed
-maximum. Use `>` for unsigned ordering. The comparison and both values
-use the contract width. For example, run
+A parenthesized conditional `((w0 s> w1) ? w0 : w1)` selects the signed maximum.
+Use `>` for unsigned ordering. The comparison and both values use the contract
+width. For example, run
 `r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdqvd' hex://1f00016b00c0811ac0035fd6`.
-The decompiled comparison must have an explicit integer width matching
-the return width. A 64-bit comparison selecting 32-bit values remains
-inconclusive because truncation can change the predicate.
+AArch64 predicates can use a different width. In a 32-bit contract,
+`(bv64(x0 s> x1) ? w0 : w1)` compares the full inputs before selecting their low
+words. For the reverse case use `bv32(w0 > w1)`. The scope sets the width of
+register reads and literals inside the parentheses. Missing width or
+insufficient input storage remains inconclusive.
 
 ## Verify comparator wrappers in /bin/ls
 
 Does a reverse comparator swap its inputs and still call the intended
-comparator? On the tested macOS arm64 build, run this from the repository
-root with the plugin installed. Addresses vary by build. On another build,
-use `afl` and `pdf` to find a short wrapper ending in a direct `b` to
-another analyzed function and adjust the target in the example contract.
+comparator? On the tested macOS arm64 build, run this from the repository root
+with the plugin installed. Addresses vary by build. On another build, use `afl`
+and `pdf` to find a short wrapper ending in a direct `b` to another analyzed
+function and adjust the target in the example contract.
 
 ```sh
 r2 -q -c 'aaa;s 0x1000008dc;pdq;pdqvi;pdqvd' /bin/ls
 ```
 
-The wrapper saves X0 in X8, swaps X0 and X1, then branches without a RET.
-`pdq` shows `return func_100000878(arg2, arg1);`. The next two commands
-infer a reusable contract and check the decompiler's expression respectively.
+The wrapper saves X0 in X8, swaps X0 and X1, then branches without a RET. `pdq`
+shows `return func_100000878(arg2, arg1);`. The next two commands infer a
+reusable contract and check the decompiler's expression respectively.
 
 ```text
 {"arch":"aarch64","bits":64,"tail":{"target":"0x100000878","args":["x1","x0"]}}
@@ -195,34 +200,33 @@ PROVED decompiled 64-bit AST tail 0x100000878 (x0 = in.x1, x1 = in.x0, SP and LR
 ```
 
 Replay [the saved contract](../examples/contracts/ls-swap.json) against two
-wrappers in the same session. The first proves it. The second refutes it
-because it swaps the arguments but jumps to `0x100000804`. Even two zero
-inputs demonstrate the wrong destination.
+wrappers in the same session. The first proves it. The second refutes it because
+it swaps the arguments but jumps to `0x100000804`. Even two zero inputs
+demonstrate the wrong destination.
 
 ```sh
 r2 -q -c 'aaa;pdqv examples/contracts/ls-swap.json @ 0x1000008dc;pdqv examples/contracts/ls-swap.json @ 0x100000868' /bin/ls
 ```
 
-For a pair with the same destination, compare the pointers passed to
-`strcoll`. Both wrappers add 104 bytes to each pointer. Only the second
-reverses the order.
+For a pair with the same destination, compare the pointers passed to `strcoll`.
+Both wrappers add 104 bytes to each pointer. Only the second reverses the order.
 
 ```sh
 r2 -q -c 'aaa;pdqvd @ 0x100000700;pdqvd @ 0x10000070c' /bin/ls
 ```
 
-A 64-bit AArch64 `tail` contract checks the target of a direct B leaving
-the modeled instruction map, unchanged SP and LR, and one to eight outgoing
+A 64-bit AArch64 `tail` contract checks the target of a direct B leaving the
+modeled instruction map, unchanged SP and LR, and one to eight outgoing
 registers starting at X0. Each `args` expression uses entry values. Inference
-lists consecutive written argument registers starting at X0. The proof
-stops at the branch and makes no claim about the callee's result or other
-arguments. Omit `returns`, `calls` and `independent` for this check.
+lists consecutive written argument registers starting at X0. The proof stops at
+the branch and makes no claim about the callee's result or other arguments. Omit
+`returns`, `calls` and `independent` for this check.
 
 ## Addresses, @ and at
 
-Use r2's `@` to select an analyzed function by its entry address for a
-single command. For example, in the session above, move to the RET and
-check the function starting at zero without changing the saved seek.
+Use r2's `@` to select an analyzed function by its entry address for a single
+command. For example, in the session above, move to the RET and check the
+function starting at zero without changing the saved seek.
 
 ```text
 s 4
@@ -235,12 +239,12 @@ postcondition to an intermediate instruction. Use an `at` assertion for that.
 
 ## Check registers at an instruction
 
-Use the contract's `at` array to assert register values immediately before
-or after a specific instruction. Each entry takes an absolute instruction
-address and one or both lists of Boolean expressions. Use a decimal number
-or a decimal or hexadecimal string for the address. It must fit a safe
-integer and be four-byte aligned. In a raw hex buffer the first byte is at
-zero. In a binary use the virtual address shown by r2.
+Use the contract's `at` array to assert register values immediately before or
+after a specific instruction. Each entry takes an absolute instruction address
+and one or both lists of Boolean expressions. Use a decimal number or a decimal
+or hexadecimal string for the address. It must fit a safe integer and be
+four-byte aligned. In a raw hex buffer the first byte is at zero. In a binary
+use the virtual address shown by r2.
 
 This example skips the increment for zero. Both paths reach the RET.
 
@@ -263,50 +267,57 @@ This example skips the increment for zero. Both paths reach the RET.
 }
 ```
 
-Bare registers refer to the state at the selected point. `in.w0` always
-means W0 at function entry. Every permitted execution that visits the
-instruction must satisfy each predicate. Here the zero input skips the ADD,
-so it does not violate `w0 != 0`. After a branch the checker observes the
-registers before either successor executes. RET supports only `before`.
+Bare registers refer to the state at the selected point. `in.w0` always means W0
+at function entry. Every permitted execution that visits the instruction must
+satisfy each predicate. Here the zero input skips the ADD, so it does not
+violate `w0 != 0`. After a branch the checker observes the registers before
+either successor executes. RET supports only `before`.
 
-Run the [complete contract](../examples/contracts/at.json), which also
-checks the joined state at 0x8, from the shell or the plugin.
+Run the [complete contract](../examples/contracts/at.json), which also checks
+the joined state at 0x8, from the shell or the plugin.
 
 ```sh
 src/verify/main.ts hex://4000003400040011c0035fd6 0 examples/contracts/at.json
 r2 -NN -q -a arm -b 64 -i r2dq.r2.js -c 'af;pdqv examples/contracts/at.json' hex://4000003400040011c0035fd6
 ```
 
-To see a counterexample, replace the predicate at 0x8 with
-`w0 == in.w0 + 1`. The zero input reaches RET without executing ADD.
-Adding `"requires": ["w0 == 0"]` to the original contract makes the
-assertions at 0x4 unreachable. The result is INCONCLUSIVE. A missing
-instruction or an `after` assertion on RET also yields INCONCLUSIVE.
+To see a counterexample, replace the predicate at 0x8 with `w0 == in.w0 + 1`.
+The zero input reaches RET without executing ADD. Adding
+`"requires": ["w0 == 0"]` to the original contract makes the assertions at 0x4
+unreachable. The result is INCONCLUSIVE. A missing instruction or an `after`
+assertion on RET also yields INCONCLUSIVE.
 
-When replaying SMT, expect `sat` for `requires` and each distinct
-`reachable` address, then `unsat` for every violation query. The complete
-example has three satisfiable checks and four unsatisfiable violations.
-Each site can have a different witness.
+When replaying SMT, expect `sat` for `requires` and each distinct `reachable`
+address, then `unsat` for every violation query. The complete example has three
+satisfiable checks and four unsatisfiable violations. Each site can have a
+different witness.
 
 ## External observations
 
 Use an [external facts file](facts.md) to record a register sample at a
-particular instruction.
-For example, this row records one observed X0 just before the RET.
+particular instruction. For example, this row records one observed X0 just
+before the RET.
 
 ```json
 {
-  "kind": "register", "function": "0x0", "scope": "before", "at": "0x4",
-  "strength": "observation", "source": "trace", "session": "run1",
-  "register": "x0", "bits": 64, "value": "0x6"
+  "kind": "register",
+  "function": "0x0",
+  "scope": "before",
+  "at": "0x4",
+  "strength": "observation",
+  "source": "trace",
+  "session": "run1",
+  "register": "x0",
+  "bits": 64,
+  "value": "0x6"
 }
 ```
 
 Put the row in the facts document's `facts` array and set
-`pdqe.analysis.facts=/path/to/facts.json` before `pdq`. The verifier
-does not import these observations into a contract.
-To check the increment for an entry value of five, set
-`"requires": ["w0 == 5"]` and `"returns": "6"` in a 32-bit contract.
+`pdqe.analysis.facts=/path/to/facts.json` before `pdq`. The verifier does not
+import these observations into a contract. To check the increment for an entry
+value of five, set `"requires": ["w0 == 5"]` and `"returns": "6"` in a 32-bit
+contract.
 
 ## Check an increment
 
@@ -335,20 +346,20 @@ still implements the specified return expression, but the result can wrap.
 src/verify/main.ts hex://00040011c0035fd6 0 '{"bits":32,"returns":"w0 + 1","expects":["w0 > in.w0"]}'
 ```
 
-Expect `PROVED returns w0 + 1` and `REFUTED expects w0 > in.w0`. The low
-32 bits of the counterexample's entry X0 are `0xffffffff`. Adding one produces
-zero. A counterexample is one satisfying assignment, with zero registers omitted.
+Expect `PROVED returns w0 + 1` and `REFUTED expects w0 > in.w0`. The low 32 bits
+of the counterexample's entry X0 are `0xffffffff`. Adding one produces zero. A
+counterexample is one satisfying assignment, with zero registers omitted.
 
-For a real binary, use a function entry virtual address in decimal or hex.
-This checks the Swift Counter.count initializer in the existing fixture.
+For a real binary, use a function entry virtual address in decimal or hex. This
+checks the Swift Counter.count initializer in the existing fixture.
 
 ```sh
 src/verify/main.ts test/bin/swift/swift-basics-darwin-arm64 0x100000cd4 '{"bits":64,"returns":"0"}'
 ```
 
-For signed maximum, the instructions are `cmp w0, w1`, `csel w0, w0, w1, gt`
-and `ret`. The [maximum contract](../examples/contracts/maximum.json) checks
-both lower bounds and that the result equals one of the inputs.
+For signed maximum, the instructions are `cmp w0, w1`, `csel w0, w0, w1, gt` and
+`ret`. The [maximum contract](../examples/contracts/maximum.json) checks both
+lower bounds and that the result equals one of the inputs.
 
 ```sh
 src/verify/main.ts hex://1f00016b00c0811ac0035fd6 0 examples/contracts/maximum.json
@@ -356,103 +367,102 @@ src/verify/main.ts hex://1f00016b00c0811ac0035fd6 0 examples/contracts/maximum.j
 
 ## Contract language
 
-On AArch64 set `bits` to 32 for W0 through W30 or 64 for X0 through X30. Use lowercase
-register names throughout. Every entry X register starts unconstrained.
-W reads take the low half and W writes clear the upper half.
+On AArch64 set `bits` to 32 for W0 through W30 or 64 for X0 through X30. Use
+lowercase register names throughout. Every entry X register starts
+unconstrained. W reads take the low half and W writes clear the upper half.
 Supply at least one obligation.
 
-| Field | Meaning |
-| --- | --- |
-| `arch` | Defaults to `aarch64`. Select `rv64` for [RV64 arithmetic](verification-plan.md#rv64). |
-| `memory` | Declare [aligned cells](verification-plan.md#memory) by entry address expression. |
-| `abi` | Use `aapcs64` for [stack and register checks](verification-plan.md#stack-and-preserved-registers). |
-| `loops` | Supply [header invariants and visit limits](verification-plan.md#loops) to prove. |
-| `calls` | Check [direct callees](verification-plan.md#calls) in the caller's context. |
-| `requires` | All listed predicates must hold at entry. Contradictions give INCONCLUSIVE. |
-| `returns` | The exit value of W0 or X0 (X10 on RV64) must equal this expression evaluated at entry. |
-| `expects` | Each predicate must hold at every return. Bare registers refer to exit values and `in.w0` or `in.x0` refers to entry. |
-| `at` | Check `before` and `after` predicates on every path reaching a specified instruction. |
-| `independent` | Each source names an entry register and each sink names an exit register. |
+| Field         | Meaning                                                                                                               |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `arch`        | Defaults to `aarch64`. Select `rv64` for [RV64 arithmetic](verification-plan.md#rv64).                                |
+| `memory`      | Declare [aligned cells](verification-plan.md#memory) by entry address expression.                                     |
+| `abi`         | Use `aapcs64` for [stack and register checks](verification-plan.md#stack-and-preserved-registers).                    |
+| `loops`       | Supply [header invariants and visit limits](verification-plan.md#loops) to prove.                                     |
+| `calls`       | Check [direct callees](verification-plan.md#calls) in the caller's context.                                           |
+| `requires`    | All listed predicates must hold at entry. Contradictions give INCONCLUSIVE.                                           |
+| `returns`     | The exit value of W0 or X0 (X10 on RV64) must equal this expression evaluated at entry.                               |
+| `expects`     | Each predicate must hold at every return. Bare registers refer to exit values and `in.w0` or `in.x0` refers to entry. |
+| `at`          | Check `before` and `after` predicates on every path reaching a specified instruction.                                 |
+| `independent` | Each source names an entry register and each sink names an exit register.                                             |
 
 Use decimal or `0x` constants fitting the contract width. Arithmetic wraps at
-that width. Operators from highest to lowest precedence are unary `!`, `~`,
-`-`, then multiplication, addition/subtraction, comparisons, equality
-(`==`, `!=`), bitwise AND, XOR, OR, logical AND (`&&`) and logical OR
-(`||`). Comparisons `< <= > >=` are unsigned. Use `s< s<= s> s>=` for signed
-comparisons. Parenthesize masks, e.g. `(w0 & 3) == 0`. Predicates must be
-Boolean. Expressions are limited to 4096 characters.
+that width. Operators from highest to lowest precedence are unary `!`, `~`, `-`,
+then multiplication, addition/subtraction, comparisons, equality (`==`, `!=`),
+bitwise AND, XOR, OR, logical AND (`&&`) and logical OR (`||`). Comparisons
+`< <= > >=` are unsigned. Use `s< s<= s> s>=` for signed comparisons.
+Parenthesize masks, e.g. `(w0 & 3) == 0`. Predicates must be Boolean.
+Expressions are limited to 4096 characters.
 
 ## Register source and sink checks
 
-The checker compares two executions with identical entry state except for
-the source. Both executions must meet the preconditions. If the sink can
-differ, radius2 supplies the first assignment and the second source value as
-`other`. For a W source the two upper halves stay identical.
+The checker compares two executions with identical entry state except for the
+source. Both executions must meet the preconditions. If the sink can differ,
+radius2 supplies the first assignment and the second source value as `other`.
+For a W source the two upper halves stay identical.
 
 ```sh
 src/verify/main.ts hex://4100003400040011c0035fd6 0 '{"bits":32,"independent":[{"source":"w1","sink":"w0"}]}'
 ```
 
-This is `cbz w1, done` followed by the increment and then `done: ret`.
-The check fails because W1 controls whether W0 changes. In contrast,
-`eor w0, w1, w1` always returns zero even though it reads W1.
-A precondition that fixes the source can make independence hold trivially.
-The check observes only the chosen exit value. It says nothing about timing,
-intermediate states or other outputs.
+This is `cbz w1, done` followed by the increment and then `done: ret`. The check
+fails because W1 controls whether W0 changes. In contrast, `eor w0, w1, w1`
+always returns zero even though it reads W1. A precondition that fixes the
+source can make independence hold trivially. The check observes only the chosen
+exit value. It says nothing about timing, intermediate states or other outputs.
 
 ## Proof scope and replay
 
 The checker reads `agfj` instruction bytes, validates them with r2dq's address
-and integer helpers and derives successor addresses from the encodings.
-It assumes radare2 supplied the intended bytes and mapping. It uses a dedicated
-instruction model so heuristic decompiler rewrites cannot remove a path.
-Each feasible path must reach a modeled return or, for a `tail` contract,
-a direct branch out of the function. The checker observes registers at
-that exit. Faults, interrupts, mapped-address validity and
-runtime code changes are outside the model.
+and integer helpers and derives successor addresses from the encodings. It
+assumes radare2 supplied the intended bytes and mapping. It uses a dedicated
+instruction model so heuristic decompiler rewrites cannot remove a path. Each
+feasible path must reach a modeled return or, for a `tail` contract, a direct
+branch out of the function. The checker observes registers at that exit. Faults,
+interrupts, mapped-address validity and runtime code changes are outside the
+model.
 
-Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and EOR,
-immediate ADD, SUB and CMP, MOVZ, MOVN, CSEL, B, CBZ, CBNZ, B.cond, NOP and RET X30.
-Conditional selects and B.cond require a prior modeled CMP and support EQ, NE,
-HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
+Supported AArch64 forms include unshifted register ADD, SUB, CMP, AND, ORR and
+EOR, immediate ADD, SUB and CMP, MOVZ, MOVN, CSEL, B, CBZ, CBNZ, B.cond, NOP and
+RET X30. Conditional selects and B.cond require a prior modeled CMP and support
+EQ, NE, HS, LO, HI, LS, GE, LT, GT and LE. Register moves encoded as ORR work.
 The [verification checklist](verification-plan.md) describes SP arithmetic,
-declared memory, direct calls and checked loop bounds. Missing instructions
-and unsupported encodings can give INCONCLUSIVE even on infeasible paths.
-Limits are 256 instructions per path, 2048 total instruction visits, 128 returns
-and a 10-second Boolector solver timeout per query.
+declared memory, direct calls and checked loop bounds. Missing instructions and
+unsupported encodings can give INCONCLUSIVE even on infeasible paths. Limits are
+256 instructions per path, 2048 total instruction visits, 128 returns and a
+10-second Boolector solver timeout per query.
 
 The solver first checks that the assumptions are satisfiable. For each
-obligation it looks for a legal input violating the claim using fixed-width
-bit vectors. An unsatisfiable violation query proves the claim under the
-model. This trusts the instruction model, translation and radius2's Boolector
-backend.
+obligation it looks for a legal input violating the claim using fixed-width bit
+vectors. An unsatisfiable violation query proves the claim under the model. This
+trusts the instruction model, translation and radius2's Boolector backend.
 
-r2dq translates each supported instruction into a symbolic register update
-and combines the path conditions at returns. It sends each query on stdin
-to `radius2 --solve`. This mode constructs symbolic bit vectors and solves
-the assertions directly, outside the normal radius2 path search. No search
-cutoff can be mistaken for an unsatisfiable violation. The CLI returns JSON
-with `status` equal to `sat`, `unsat` or `unknown`. A `sat` result includes
-a `model` of hexadecimal strings so 64-bit inputs stay exact. Only `unsat`
-on a violation query produces PROVED. See `doc/solve.md` in radius2 for
-the supported SMT-LIB subset and protocol.
+r2dq translates each supported instruction into a symbolic register update and
+combines the path conditions at returns. It sends each query on stdin to
+`radius2 --solve`. This mode constructs symbolic bit vectors and solves the
+assertions directly, outside the normal radius2 path search. No search cutoff
+can be mistaken for an unsatisfiable violation. The CLI returns JSON with
+`status` equal to `sat`, `unsat` or `unknown`. A `sat` result includes a `model`
+of hexadecimal strings so 64-bit inputs stay exact. Only `unsat` on a violation
+query produces PROVED. See `doc/solve.md` in radius2 for the supported SMT-LIB
+subset and protocol.
 
-| Exit | Result |
-| --- | --- |
-| 0 | All obligations PROVED |
-| 1 | At least one REFUTED with a counterexample |
-| 2 | INCONCLUSIVE, including input errors and solver failures |
+| Exit | Result                                                   |
+| ---- | -------------------------------------------------------- |
+| 0    | All obligations PROVED                                   |
+| 1    | At least one REFUTED with a counterexample               |
+| 2    | INCONCLUSIVE, including input errors and solver failures |
 
 To audit the generated SMT-LIB, use export mode. Exit zero here means export
-succeeded. Replay should print one `sat` for the preconditions followed by
-three `unsat` results for the increment contract. Check for solver errors too.
+succeeded. Replay should print one `sat` for the preconditions followed by three
+`unsat` results for the increment contract. Check for solver errors too.
 
 ```sh
 src/verify/main.ts --smt2 hex://00040011c0035fd6 0 examples/contracts/increment.json | radius2 --solve
 make test-contracts
 ```
 
-For extended contracts the queries labeled `requires` and `reachable` must
-be satisfiable. Coverage, visit bounds, return link checks and all violation
-queries must be unsatisfiable. Each reset starts a fresh solver. Check the process exit code and the status
-of every JSON line before relying on replay results.
+For extended contracts the queries labeled `requires` and `reachable` must be
+satisfiable. Coverage, visit bounds, return link checks and all violation
+queries must be unsatisfiable. Each reset starts a fresh solver. Check the
+process exit code and the status of every JSON line before relying on replay
+results.

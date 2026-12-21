@@ -37,8 +37,7 @@ export function returnContract(ast: FunctionNode): Contract {
         signature.returnRegisterWriteWidth !== bits)
     )
   ) throw Error("expected a direct integer return of known width");
-  const width = bits;
-  function lower(node: AstNode): string {
+  function lower(node: AstNode, width: number): string {
     if (
       node instanceof ConstExpr && !node.literalKind &&
       (typeof node.value === "bigint" ||
@@ -60,19 +59,23 @@ export function returnContract(ast: FunctionNode): Contract {
       // Truncating either side of an ordered comparison changes its truth.
       if (
         !(cmp instanceof BinaryExpr) || cmp.floating || cmp.floatCompareBits ||
-        cmp.integer?.bits !== width ||
+        (cmp.integer?.bits !== 32 && cmp.integer?.bits !== 64) ||
         !["==", "!=", "<", "<=", ">", ">="].includes(cmp.op)
       ) {
-        throw Error("expected a same-width integer comparison");
+        throw Error("expected a 32- or 64-bit integer comparison");
       }
       const op = cmp.integer.signed && /^[<>]/.test(cmp.op)
         ? "s" + cmp.op
         : cmp.op;
-      return `((${lower(cmp.left)} ${op} ${lower(cmp.right)}) ? ${
-        lower(node.whenTrue)
-      } : ${lower(node.whenFalse)})`;
+      const size = cmp.integer.bits;
+      const scope = size === width ? "" : "bv" + size;
+      return `(${scope}(${lower(cmp.left, size)} ${op} ${
+        lower(cmp.right, size)
+      }) ? ${lower(node.whenTrue, width)} : ${lower(node.whenFalse, width)})`;
     }
-    if (node instanceof CastExpr && !node.safeCast) return lower(node.expr);
+    if (node instanceof CastExpr && !node.safeCast) {
+      return lower(node.expr, width);
+    }
     if (node instanceof VarRefExpr) {
       const params = signature.parameters.filter((p) => p.name === node.name);
       const storage = params[0]?.storage;
@@ -90,7 +93,9 @@ export function returnContract(ast: FunctionNode): Contract {
       if (node.integer && node.integer.bits < width) {
         throw Error("narrow arithmetic in AST");
       }
-      return `(${lower(node.left)} ${node.op} ${lower(node.right)})`;
+      return `(${lower(node.left, width)} ${node.op} ${
+        lower(node.right, width)
+      })`;
     }
     throw Error("unsupported return expression");
   }
@@ -108,9 +113,9 @@ export function returnContract(ast: FunctionNode): Contract {
       bits: 64,
       tail: {
         target: "0x" + tail.targetAddr.toString(16),
-        args: tail.args.map(lower),
+        args: tail.args.map((arg) => lower(arg, 64)),
       },
     };
   }
-  return { bits, returns: lower(ret.expr) };
+  return { bits, returns: lower(ret.expr, bits) };
 }

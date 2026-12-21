@@ -54,7 +54,11 @@ for (
       ],
       [
         "1f0001eb00c0811ac0035fd6",
-        "INCONCLUSIVE expected a same-width integer comparison",
+        "PROVED decompiled 32-bit AST returns (bv64(x0 s> x1) ? w0 : w1)",
+      ],
+      [
+        "1f00016b0080819ac0035fd6",
+        "PROVED decompiled 64-bit AST returns (bv32(w0 > w1) ? x0 : x1)",
       ],
       ["00040051c0035fd6", "PROVED decompiled 32-bit AST returns (w0 - 1)"],
     ]

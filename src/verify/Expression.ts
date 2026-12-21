@@ -57,52 +57,59 @@ export function parseExpression(
     throw Error("expected a short expression");
   }
   const tokens = text.match(
-    /0x[\da-fA-F]+|\d+|(?:in\.)?(?:[xwm]\d+|sp)|s?[<>]=?|==|!=|&&|\|\||\S/g,
+    /0x[\da-fA-F]+|\d+|bv(?:32|64)|(?:in\.)?(?:[xwm]\d+|sp)|s?[<>]=?|==|!=|&&|\|\||\S/g,
   ) ?? [];
   let pos = 0;
-  function parse(level = 0): string {
+  function parse(level = 0, width = bits): string {
     if (level < precedence.length) {
-      let left = parse(level + 1);
+      let left = parse(level + 1, width);
       while (precedence[level].includes(tokens[pos])) {
         const op = operators.get(tokens[pos++]);
-        left = `(${op} ${left} ${parse(level + 1)})`;
+        left = `(${op} ${left} ${parse(level + 1, width)})`;
       }
       return left;
     }
     const token = tokens[pos++];
     if (!token) throw Error("missing operand in " + text);
-    if (token === "(") {
-      let term = parse();
+    if (token === "(" || token === "bv32" || token === "bv64") {
+      if (token !== "(") {
+        if (target.integerLeavesOnly || tokens[pos++] !== "(") {
+          throw Error("expected an AArch64 width scope");
+        }
+        width = Number(token.slice(2));
+      }
+      let term = parse(0, width);
       if (tokens[pos] === "?") {
         pos++;
-        const yes = parse();
+        const yes = parse(0, width);
         if (tokens[pos++] !== ":") throw Error("missing : in select");
-        term = `(ite ${term} ${yes} ${parse()})`;
+        term = `(ite ${term} ${yes} ${parse(0, width)})`;
       }
       if (tokens[pos++] !== ")") throw Error("missing )");
       return term;
     }
     if (token === "!" || token === "~" || token === "-") {
       return `(${token === "!" ? "not" : token === "~" ? "bvnot" : "bvneg"} ${
-        parse(level)
+        parse(level, width)
       })`;
     }
     if (/^\d/.test(token)) {
       const n = BigInt(token);
-      if (n >= (1n << BigInt(bits))) {
+      if (n >= (1n << BigInt(width))) {
         throw Error("constant exceeds contract width");
       }
-      return bv(n, bits);
+      return bv(n, width);
     }
     const old = token.startsWith("in.");
     const name = old ? token.slice(3) : token;
     const values = old ? initial : current;
     if (/^m(0|[1-9]\d*)$/.test(name)) {
+      if (width !== bits) throw Error("memory requires contract width");
       const term = values[32 + Number(name.slice(1))];
       if (!term) throw Error("undeclared memory cell " + name);
       return term;
     }
-    return view(values[register(name, bits, target)], bits);
+    return view(values[register(name, width, target)], width);
   }
   const result = parse();
   if (pos !== tokens.length) throw Error("unexpected token " + tokens[pos]);

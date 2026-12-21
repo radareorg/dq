@@ -4177,3 +4177,10 @@ result storage, keep the call before frame restoration and return the
 live register. An intervening alias write prevents forwarding. The
 existing SPARC binary now calls delay_sparc_identity(12) once, restores
 o7 and sp, then returns o0.
+
+### P0 · Prove mixed-width integer selects
+
+Lower each predicate at its own machine width and scope it with bv32
+or bv64 when the return width differs. Radius2 proved both directions
+through pdqvd. Keep rejecting missing widths, insufficient parameter
+storage and cross-width memory reads. Contract plugin checks passed.
