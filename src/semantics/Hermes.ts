@@ -25,6 +25,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
+  countAst,
   forEachStatementList,
   someAst,
   variableWrite,
@@ -53,6 +54,47 @@ export interface HermesSemanticsContext {
   stringByteLength?: number;
   /** Hermes uses SaveGenerator for both generator yield and async await. */
   isAsyncFunction?: boolean;
+}
+
+// JS new already performs prototype lookup and chooses the returned
+// object. Elide the VM pair only when its temporary has no other use.
+export function recoverHermesConstructors(block: BlockNode) {
+  forEachStatementList(block, (list) => {
+    for (let i = 2; i < list.length; i++) {
+      const select = variableWrite(list[i]);
+      const pick = select?.value;
+      if (
+        !(pick instanceof CallExpr) || pick.callee ||
+        pick.func !== "select_object" || pick.args.length !== 2
+      ) continue;
+      const init = list[i - 2];
+      const setup = variableWrite(init), invoke = variableWrite(list[i - 1]);
+      const create = setup?.value, construct = invoke?.value;
+      if (
+        !setup || !invoke || select?.name !== invoke.name ||
+        setup.name === invoke.name ||
+        !(construct instanceof CallExpr && construct.constructorCall &&
+          construct.callee instanceof VarRefExpr) ||
+        !(create instanceof CallExpr) || create.callee ||
+        create.func !== "new_this" || create.args.length !== 1
+      ) continue;
+      const proto = create.args[0], [receiver, result] = pick.args;
+      if (
+        !(proto instanceof MemberAccessExpr) || proto.member !== "prototype" ||
+        !(proto.object instanceof VarRefExpr) ||
+        proto.object.name !== construct.callee.name ||
+        !(receiver instanceof VarRefExpr) || receiver.name !== setup.name ||
+        !(result instanceof VarRefExpr) || result.name !== invoke.name ||
+        countAst(
+            block,
+            (node) => node instanceof VarRefExpr && node.name === setup.name,
+          ) !== (init instanceof AssignmentNode ? 2 : 1)
+      ) continue;
+      list.splice(i, 1);
+      list.splice(i - 2, 1);
+      i -= 2;
+    }
+  });
 }
 
 /**

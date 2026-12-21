@@ -47,7 +47,10 @@ import {
   recoverDartRuntime,
 } from "../semantics/DartRuntime.ts";
 import { recoverIl2CppRuntime } from "../semantics/Il2CppRuntime.ts";
-import { recoverHermesForIn } from "../semantics/Hermes.ts";
+import {
+  recoverHermesConstructors,
+  recoverHermesForIn,
+} from "../semantics/Hermes.ts";
 import { Logger } from "../utils/Logger.ts";
 import {
   type AnalysisOptions,
@@ -308,7 +311,10 @@ function transformFunction(
     r2Client.getBaseTypeSizes?.(),
     arch,
   );
-  if (irFn.javascriptVm === "hermes") recoverHermesForIn(astFn.body);
+  if (irFn.javascriptVm === "hermes") {
+    recoverHermesForIn(astFn.body);
+    recoverHermesConstructors(astFn.body);
+  }
   if (lang === "rust") {
     const source = r2Client.getRustSource?.(irFn.addr);
     astFn.rust = source?.attributes;

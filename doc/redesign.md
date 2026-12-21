@@ -5067,3 +5067,10 @@ prefixes affecting memory and exception regions. Method metadata types
 argument reads so reference guards compare with null. Mono recompilation
 covers instance field writes, arithmetic and a guarded read on null and
 non-null receivers.
+
+### Hermes · Executable constructors
+
+When a matching prototype read and result selection surround new and
+the receiver temporary has no other use, emit the constructor once.
+The real HBC runtime check now exercises new.target, primitive and
+object returns, identity, argument values and invocation counts in Node.

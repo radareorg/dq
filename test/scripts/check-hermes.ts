@@ -1,7 +1,7 @@
 import { loadSpec } from "../harness/spec.ts";
 
 const base = "bin/callable-hermes/callable-hermes";
-const targets = ["plain", "method", "bound"].map((name) =>
+const targets = ["plain", "method", "bound", "constructor"].map((name) =>
   loadSpec(base + "-" + name + ".yaml").function
 );
 const plugin = Deno.env.get("PLUGIN") ?? "../r2dq.r2.js";
@@ -33,7 +33,16 @@ function transform(x){
   calls++;
   return [this,x];
 }
+let constructed=0;
+function Box(x){
+  if(new.target!==Box || arguments.length!==1)throw Error("constructor target");
+  constructed++;
+  this.value=x;
+  return x;
+}
 for(const x of [undefined,null,0,-0,NaN,"",receiver]){
+  const box=invokeConstructor(Box,x);
+  if(x===receiver?box!==receiver:!(box instanceof Box && Object.is(box.value,x)))throw Error("constructor result");
   for(const [result,expected] of [
     [invokePlain(transform,x),undefined],
     [invokeMethod(receiver,x),receiver],
@@ -41,7 +50,7 @@ for(const x of [undefined,null,0,-0,NaN,"",receiver]){
     [invokeBound(transform,0,x),0]
   ])if(result[0]!==expected || !Object.is(result[1],x))throw Error("receiver or argument changed");
 }
-if(calls!==28)throw Error("call count");
+if(calls!==28 || constructed!==7)throw Error("call count");
 `;
 for (const code of [await Deno.readTextFile(base + ".js"), source]) {
   const check = await new Deno.Command("node", {
@@ -50,4 +59,4 @@ for (const code of [await Deno.readTextFile(base + ".js"), source]) {
   }).output();
   if (!check.success) throw Error("Hermes callable semantics");
 }
-console.log("PASS Hermes plain, method and bound calls");
+console.log("PASS Hermes plain, method, bound and constructor calls");
