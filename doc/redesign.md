@@ -4814,3 +4814,10 @@ nil, aliasing through spare capacity, zero lengths and invalid bounds.
 Check the in-place branch and the growth path together. Both must reach
 the same byte store at the old length. Verify the element descriptor and
 byte spill across growslice. A recompiled probe checked nil, reuse and growth.
+
+### C++ · Object lifetime across rethrow
+
+Keep guards outside a protected call when a catch-all immediately rethrows.
+Check the cleanup for end-catch, the terminate edge and reverse destruction
+before resuming the saved exception. Compare normal and exceptional traces
+with the original, including a failed constructor.

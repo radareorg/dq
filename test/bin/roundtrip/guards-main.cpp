@@ -1,4 +1,5 @@
 #include "guards.hpp"
+#include <initializer_list>
 #include <cstdio>
 
 Guard::Guard(int n) : value(n) {
@@ -16,11 +17,13 @@ int work(int x) {
 
 int main() {
     // Success, second constructor fails, first constructor fails, work throws.
-    for (int x = 0; x < 5; ++x) {
-        try {
-            std::printf("=%d\n", protect(x));
-        } catch (int n) {
-            std::printf("!%d\n", n);
+    for (auto run : {protect, guarded}) {
+        for (int x = 0; x < 5; ++x) {
+            try {
+                std::printf("=%d\n", run(x));
+            } catch (int n) {
+                std::printf("!%d\n", n);
+            }
         }
     }
 }

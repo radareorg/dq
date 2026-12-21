@@ -8,3 +8,4 @@ struct Guard {
 
 int work(int);
 int protect(int);
+int guarded(int);

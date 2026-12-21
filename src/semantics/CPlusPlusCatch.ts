@@ -471,11 +471,13 @@ export function recoverCPlusPlusCatch(
   }
   const layout = frameLayout(ir);
   if (!layout?.start) return;
-  if (first.kind === "cleanup") {
+  if (first.kind === "cleanup" || first.catchAll) {
     const objects = automaticObjects(ir, code, resolve, layout);
-    if (!objects) return;
-    body.statements = objects;
-    return true;
+    if (objects) {
+      body.statements = objects;
+      return true;
+    }
+    if (first.kind === "cleanup") return;
   }
   const handlers = ir.exceptionHandlers.filter((h) => h.from === first.from);
   // Adjacent call sites can have distinct LSDA entries for one try.
@@ -618,11 +620,18 @@ function automaticObjects(
 ) {
   const { frame, allocation, locals, start } = layout;
   const [arg] = ir.args;
-  const pads = ir.exceptionHandlers;
+  // A catch-all may rethrow through an end-catch cleanup before the guards die.
+  const handlers = ir.exceptionHandlers;
+  const caught = handlers.at(-3);
+  const rethrows = caught?.kind === "catch" && caught.catchAll && !caught.type;
+  const pads = rethrows ? handlers.slice(0, -2) : handlers;
   if (
     !start || !allocation || ir.args.length !== 1 || arg.ref !== "x0" ||
     arg.type.name !== "int" ||
-    pads.some((p) => p.kind !== "cleanup" || p.type || p.catchAll)
+    pads.some((p) =>
+      !(rethrows && p === caught) &&
+      (p.kind !== "cleanup" || p.type || p.catchAll)
+    )
   ) return;
   const input = new VarRefExpr([ir.addr, ir.addr], arg.name, arg.type);
   const saved = code.get(start)?.operands[0];
@@ -708,9 +717,10 @@ function automaticObjects(
   result.targetAddr = op.callTargetAddr;
   const stack = [...objects];
   const destructors = new Map<number, number>();
-  const cleanup = (at: number, count: number) => {
+  const cleanup = (at: number, count: number, endCatch = false) => {
     if (!copy(at, saved.name, "x0")) return;
     at += 4;
+    if (endCatch) at += 4;
     while (count) {
       const jump = code.get(at);
       if (
@@ -734,8 +744,44 @@ function automaticObjects(
   };
   const ret = layout.epilogue(code, cleanup(op.endAddr, stack.length));
   if (!ret) return;
+  const exit = new ReturnNode([ret.addr, ret.endAddr], result);
   for (const [i, pad] of pads.entries()) {
+    if (rethrows && pad === caught) {
+      const [unwind, terminate] = handlers.slice(-2);
+      if (
+        runtimeCall(code.get(pad.handler)) !== "cxa_begin_catch" ||
+        unwind.from !== pad.handler + 4 || unwind.to !== unwind.from + 4 ||
+        unwind.kind !== "cleanup" || unwind.type || unwind.catchAll ||
+        runtimeCall(code.get(unwind.from)) !== "cxa_rethrow" ||
+        terminate.from !== unwind.handler + 4 ||
+        terminate.to !== terminate.from + 4 ||
+        terminate.kind !== "catch" || !terminate.catchAll || terminate.type ||
+        runtimeCall(code.get(terminate.from)) !== "cxa_end_catch" ||
+        runtimeCall(code.get(terminate.handler)) !== "clang_call_terminate" ||
+        runtimeCall(cleanup(unwind.handler, i + 1, true)) !== "Unwind_Resume"
+      ) return;
+      const range: [number, number] = [unwind.from, unwind.to];
+      const handler = new BlockNode([pad.handler, unwind.to], [
+        new ThrowNode(range, new VarRefExpr(range, "__current_exception")),
+      ]);
+      return [
+        ...objects.values(),
+        new TryNode(
+          [pad.from, unwind.to],
+          new BlockNode([pad.from, pad.to], [exit]),
+          "error",
+          handler,
+          undefined,
+          [{
+            kind: "catch",
+            catchAll: true,
+            typeFilter: pad.typeFilter,
+            body: handler,
+          }],
+        ),
+      ];
+    }
     if (runtimeCall(cleanup(pad.handler, i + 1)) !== "Unwind_Resume") return;
   }
-  return [...objects.values(), new ReturnNode([ret.addr, ret.endAddr], result)];
+  return [...objects.values(), exit];
 }
