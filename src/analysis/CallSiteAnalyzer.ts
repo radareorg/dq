@@ -1633,6 +1633,19 @@ export class CallSiteAnalyzer {
       }
       const expr = this.snapshotRegisterValue(snapshot.regs, reg);
       if (!expr) break;
+      // A copy of a still-live load is the argument, not another memory access.
+      if (expr instanceof MemoryExpression) {
+        const copy = this.previousRegisterDefinition(reg, callIdx)?.src;
+        if (
+          copy instanceof RegisterExpression && !copy.register.entry &&
+          copy.register.size ===
+            this.ctx.callArgRecovery.archModel().registerBitWidth(reg) &&
+          this.snapshotRegisterValue(snapshot.regs, copy.register.name) === expr
+        ) {
+          args.push(this.ctx.exprMapper.mapOperand(copy.register));
+          continue;
+        }
+      }
       const chased = this.chaseSnapshotValue(snapshot, expr);
       // A frozen value that spells a register a call or merge had already
       // killed (`x21 = x0` right after `bl`, then `x1 = x21`) names a value

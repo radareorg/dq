@@ -4121,3 +4121,10 @@ Reuse the C address snapshots already supplied for stack accesses.
 A full-width reaching constant can resolve an unmasked base at the
 actual read. Unknown joins, entry reads and narrower constants stay
 unresolved. This removes repeated page-register indexing in /bin/ls.
+
+### P2 · Preserve copied loads in arguments
+
+If a full-width register copy and its source still hold the identical
+reaching load, use the source register. This keeps the first strcmp in
+/bin/ls on x23, matching the mov at 0x100000d7c and all later checks.
+The focused callsite test passed.

@@ -75,7 +75,7 @@ function numberConst(value: number): ConstantExpression {
 function assignReg(
   addr: number,
   reg: string,
-  value: ConstantExpression,
+  value: IRExpression,
 ): IRInstruction {
   return new IRInstruction(
     addr,
@@ -819,6 +819,28 @@ assert(
   );
 }
 
+{
+  const invoke = call(0x2108, "puts");
+  const load = new MemoryExpression(
+    new IRMemoryRef(new IRRegister("x8", 64), 0, undefined, 1, 64),
+  );
+  const use = assignReg(
+    0x2104,
+    "x0",
+    new RegisterExpression(new IRRegister("x9", 64)),
+  );
+  const fact = analyzer(
+    [use, invoke],
+    new Map([[invoke.addr, {
+      regs: new Map([["x0", load], ["x9", load]]),
+      mem: new Map(),
+    }]]),
+  ).analyze().get(invoke.addr)!;
+  assert(
+    "a copied live load stays a single memory access",
+    fact.args[0]?.toString() === "x9",
+  );
+}
 const chainedFirstCall = call(0x3004, "getenv");
 const chainedSecondCall = call(0x3008, "puts");
 const chain = analyzer([
