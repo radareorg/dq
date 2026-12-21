@@ -2521,7 +2521,6 @@ export class CallSiteAnalyzer {
       retReg,
       this.ctx.callArgRecovery.archModel(),
       this.ctx.instructionBlocks,
-      Math.max(0, callIdx - 20),
     );
     if (j < 0) return;
     const producer = this.ctx.currentInsts[j];

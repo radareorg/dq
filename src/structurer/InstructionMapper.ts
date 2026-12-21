@@ -1,4 +1,5 @@
 import {
+  localProducers,
   reachingCallIndex,
   registerWriteIndex,
 } from "../analysis/RegisterInputs.ts";
@@ -710,12 +711,12 @@ export class InstructionMapper {
     const ret = bb.instructions[idx];
     const flatIdx = this.registerWrites().position(ret);
     if (flatIdx < 0) return undefined;
-    const scanned = this.returnExprFromScan(
-      this.ctx.currentInsts,
-      flatIdx,
-      true,
-    );
-    if (scanned !== undefined) return scanned;
+    if (
+      !this.ctx.instructionBlocks && bb.instructions !== this.ctx.currentInsts
+    ) {
+      const scanned = this.returnExprFromScan(this.ctx.currentInsts, flatIdx);
+      if (scanned) return scanned;
+    }
     const primary = this.ctx.currentFunctionReturnStorage ??
       this.ctx.callArgRecovery.returnValueRegisters()[0];
     const arch = this.ctx.callArgRecovery.archModel();
@@ -780,13 +781,12 @@ export class InstructionMapper {
   private returnExprFromScan(
     insts: IRInstruction[],
     idx: number,
-    stopAtControlFlow = false,
   ): ExprNode | undefined {
     const resultRegisters = this.ctx.callArgRecovery.returnValueRegisters();
     const multi = this.ctx.multiRegisterReturn;
     if (multi && resultRegisters.length >= multi.registerCount) {
       const parts = resultRegisters.slice(0, multi.registerCount).map((reg) =>
-        this.returnRegisterExprFromScan(reg, insts, idx, stopAtControlFlow)
+        this.returnRegisterExprFromScan(reg, insts, idx)
       );
       if (parts.every((part) => part !== undefined)) {
         const combined = multi.combine(parts as ExprNode[]);
@@ -795,64 +795,23 @@ export class InstructionMapper {
     }
 
     const primary = this.ctx.currentFunctionReturnStorage ?? resultRegisters[0];
-    return primary
-      ? this.returnRegisterExprFromScan(
-        primary,
-        insts,
-        idx,
-        stopAtControlFlow,
-        true,
-      )
-      : this.returnExprMatchingRegister(
-        (register) =>
-          this.ctx.callArgRecovery.isPrimaryReturnRegister(register),
-        insts,
-        idx,
-        stopAtControlFlow,
-        true,
-      );
+    if (primary) {
+      return this.returnRegisterExprFromScan(primary, insts, idx, true);
+    }
   }
 
   private returnRegisterExprFromScan(
-    register: string,
+    readRegister: string,
     insts: IRInstruction[],
     idx: number,
-    stopAtControlFlow = false,
     allowCallResult = false,
   ): ExprNode | undefined {
-    return this.returnExprMatchingRegister(
-      (candidate) =>
-        this.ctx.callArgRecovery.registerWriteDefines(candidate, register),
-      insts,
-      idx,
-      stopAtControlFlow,
-      allowCallResult,
-      register,
-    );
-  }
-
-  private returnExprMatchingRegister(
-    matches: (register: string | undefined) => boolean,
-    insts: IRInstruction[],
-    idx: number,
-    stopAtControlFlow = false,
-    allowCallResult = false,
-    readRegister?: string,
-  ): ExprNode | undefined {
-    const blocks = this.ctx.instructionBlocks;
-    const consumerBlock = blocks?.get(insts[idx]?.addr);
-    for (let j = idx - 1; j >= Math.max(0, idx - 24); j--) {
+    const arch = this.ctx.callArgRecovery.archModel();
+    const matches = (name?: string) =>
+      arch.registerWriteDefines(name, readRegister);
+    for (const j of localProducers(insts, idx, this.ctx.instructionBlocks)) {
       const prev = insts[j];
-      if (prev.callSummary?.doesNotReturn && !prev.conditionalCall) {
-        return undefined;
-      }
-      if (
-        blocks &&
-        (consumerBlock === undefined || blocks.get(prev.addr) !== consumerBlock)
-      ) {
-        return undefined;
-      }
-      if (allowCallResult && readRegister && this.isSyscallInstruction(prev)) {
+      if (allowCallResult && this.isSyscallInstruction(prev)) {
         const statement = this.mapSyscall(prev, [prev.addr, prev.endAddr]);
         if (
           statement instanceof ExprStmtNode &&
@@ -871,20 +830,10 @@ export class InstructionMapper {
           )
           : undefined;
       }
-      if (instructionHasStateBarrier(prev) || prev.unlifted?.length) {
-        return undefined;
-      }
-      if (
-        stopAtControlFlow &&
-        (prev.opcode === IROpcode.Jmp || prev.opcode === IROpcode.CJmp ||
-          prev.opcode === IROpcode.Ret)
-      ) {
-        return undefined;
-      }
       if (prev.isCall()) {
         if (
-          readRegister && prev.preservedRegisters &&
-          this.ctx.callArgRecovery.archModel().isPreservedByCall(
+          prev.preservedRegisters &&
+          arch.isPreservedByCall(
             prev,
             readRegister,
           )
@@ -892,27 +841,37 @@ export class InstructionMapper {
         if (!allowCallResult || !prev.canReplayCall()) return undefined;
         const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
         const storage = call.returnStorage ??
-          this.ctx.callArgRecovery.archModel().returnStorageForType(
+          arch.returnStorageForType(
             call.typeInfo,
           );
         // A profile can name the full physical result register even when the
         // signature proves a narrow scalar result (int in x0, read as w0).
-        const arch = this.ctx.callArgRecovery.archModel();
+
         const category = typeShape(call.typeInfo)?.scalar?.category;
-        const bank = readRegister && arch.registerBank(readRegister);
-        const typedView = readRegister && storage &&
+        const bank = arch.registerBank(readRegister);
+        const typedView = storage &&
           arch.sameRegister(storage, readRegister) && call.typeInfo &&
           call.typeInfo.size === arch.registerBitWidth(readRegister) &&
           ((bank === "gpr" && !call.typeInfo.isPointer &&
             ["integer", "character", "boolean"].includes(category || "")) ||
             bank === "fpu" && category === "floating");
-        return storage && (matches(storage) || typedView) ? call : undefined;
+        if (!storage || !(matches(storage) || typedView)) return;
+        if (
+          this.readsRewrittenBefore(
+            call,
+            insts,
+            j,
+            instructionExprs(prev).length - 1,
+            idx,
+          )
+        ) return this.liveRegister([prev.addr, prev.endAddr], readRegister);
+        return call;
       }
       if (prev.opcode === IROpcode.Cmov) {
         const target = operandName(prev.operands?.[0]);
         if (!matches(target)) {
           if (
-            readRegister && target && this.ctx.callArgRecovery.archModel()
+            target && arch
               .overlappingRegisters(readRegister).has(target)
           ) return undefined;
           continue;
@@ -927,7 +886,7 @@ export class InstructionMapper {
           // an arithmetic in-place update, before moving it into a return.
           const destination = new IRRegister(
             target!,
-            this.ctx.callArgRecovery.archModel().registerBitWidth(target!),
+            arch.registerBitWidth(target!),
           );
           const value = this.resolveInPlaceUpdate(
             parsed.value,
@@ -952,7 +911,7 @@ export class InstructionMapper {
       // the register in any of its effects, not only the last one.
       const effects = instructionExprs(prev);
       if (
-        readRegister && effects.some((effect) =>
+        effects.some((effect) =>
           effect instanceof ConditionalEffectExpression
         ) &&
         this.writesRegisterView(prev, readRegister)
@@ -960,27 +919,20 @@ export class InstructionMapper {
         return this.ctx.exprMapper.mapOperand(
           new IRRegister(
             readRegister,
-            this.ctx.callArgRecovery.archModel().registerBitWidth(readRegister),
+            arch.registerBitWidth(readRegister),
           ),
         );
       }
       for (let e = effects.length - 1; e >= 0; e--) {
         const effect = effects[e];
-        if (!(effect instanceof AssignExpression)) {
-          continue;
-        }
+        if (
+          !(effect instanceof AssignExpression) ||
+          !(effect.dst instanceof RegisterExpression)
+        ) continue;
         const dst = effect.dst;
-        if (!(dst instanceof RegisterExpression)) {
-          continue;
-        }
         const rname = dst.register.name;
         if (!matches(rname)) {
-          if (
-            readRegister && this.ctx.callArgRecovery.archModel()
-              .overlappingRegisters(readRegister).has(rname)
-          ) {
-            return undefined;
-          }
+          if (arch.overlappingRegisters(readRegister).has(rname)) return;
           continue;
         }
         if (
@@ -990,25 +942,28 @@ export class InstructionMapper {
             effect.src.register.name,
           )
         ) {
-          const source = this.returnRegisterExprFromScan(
-            effect.src.register.name,
+          // Keep the destination live if the call result was copied here.
+          const name = effect.src.register.name;
+          const producer = reachingCallIndex(
             insts,
             j,
-            true,
-            true,
+            name,
+            arch,
+            this.ctx.instructionBlocks,
           );
-          // Keep the copy's destination live: call-result folding may put
-          // the call there, while its outgoing register held an older argument.
-          if (source instanceof CallExpr && source.returnStorage) {
+          const storage = producer >= 0 &&
+            this.callSiteFact(insts[producer])?.returnStorage;
+          if (storage && arch.sameRegister(storage, name)) {
             return this.ctx.exprMapper.mapOperand(dst.register);
           }
         }
         // Map at the producer's program point: scanning back from the ret
         // itself would see epilogue register restores (e.g. "ldp x20, x19")
         // and lose constant bases such as adrp page addresses.
-        this.ctx.exprMapper.updateContext({ currentInstruction: prev });
-        const mapped = this.ctx.exprMapper.mapExpr(effect.src);
-        this.ctx.exprMapper.updateContext({ currentInstruction: undefined });
+        const mapped = this.ctx.exprMapper.atInstruction(
+          prev,
+          () => this.ctx.exprMapper.mapExpr(effect.src),
+        );
         // Inlining a producer whose inputs are rewritten before the return
         // (`eax = ebx; ebx = swap; ret`) would read the new values: keep
         // the register, its assignment statement carries the value.
@@ -1017,7 +972,7 @@ export class InstructionMapper {
         }
         // A floating result converted from a raw integer register reads
         // better as the variable its assignment statement already named.
-        const arch = this.ctx.callArgRecovery.archModel();
+
         if (
           arch.registerBank(rname) === "fpu" &&
           [...variableReadNames(mapped)].some((name) =>
@@ -1123,13 +1078,11 @@ export class InstructionMapper {
     this.inPlaceDepth++;
     let inner: ExprNode | undefined;
     try {
-      inner = this.returnExprMatchingRegister(
-        (candidate) => arch.registerWriteDefines(candidate, readName),
+      inner = this.returnRegisterExprFromScan(
+        readName,
         insts,
         idx,
-        true,
         allowCallResult,
-        readName,
       );
     } finally {
       this.inPlaceDepth--;
@@ -1417,18 +1370,9 @@ export class InstructionMapper {
     const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
-    for (let i = idx - 1; i >= 0; i--) {
+    for (const i of localProducers(insts, idx, this.ctx.instructionBlocks)) {
       const prev = insts[i];
-      const blocks = this.ctx.instructionBlocks;
-      if (
-        blocks &&
-        (blocks.get(inst.addr) === undefined ||
-          blocks.get(prev.addr) !== blocks.get(inst.addr))
-      ) return undefined;
-      if (
-        instructionHasStateBarrier(prev) || prev.unlifted?.length ||
-        prev.isCall() || prev.isJump() || prev.isReturn()
-      ) return undefined;
+      if (prev.isCall()) return;
       if (isConditionalCompare(prev)) {
         return this.conditionRecovery(inst).conditionFromConsumer(inst, prev);
       }

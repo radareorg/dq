@@ -4190,3 +4190,12 @@ storage and cross-width memory reads. Contract plugin checks passed.
 The register reader exposes invalidate for equal-length replacements.
 The same operation clears write spans and instruction positions when
 length changes. The regression replaces a producer without resizing.
+
+### P1 · Use block boundaries for value recovery
+
+Share a backward traversal for return values, argument calls and
+select predicates. Stop on unknown effects and control transfers.
+Remove the 20- and 24-instruction cutoffs and redundant flattened
+return scan when the mapper has block facts. A copied call result
+uses the shared producer lookup. The long-block regression and
+call-result checks passed.

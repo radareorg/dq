@@ -377,6 +377,26 @@ export function registerWriteBefore(
   return undefined;
 }
 
+// Scan only the straight-line prefix of the consumer. Calls and register
+// writes need consumer-specific storage and preservation checks.
+export function* localProducers(
+  insts: readonly IRInstruction[],
+  before: number,
+  blocks?: ReadonlyMap<number, number>,
+) {
+  const block = blocks?.get(insts[before]?.addr);
+  if (blocks && block === undefined) return;
+  for (let i = before - 1; i >= 0; i--) {
+    const inst = insts[i];
+    if (
+      blocks?.get(inst.addr) !== block || inst.isJump() || inst.isReturn() ||
+      inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+      inst.callSummary?.doesNotReturn && !inst.conditionalCall
+    ) return;
+    yield i;
+  }
+}
+
 /** Find a replayable call in the same block. Consumers check result storage and type. */
 export function reachingCallIndex(
   insts: readonly IRInstruction[],
@@ -384,18 +404,11 @@ export function reachingCallIndex(
   name: string,
   arch: ArchModel,
   blocks?: ReadonlyMap<number, number>,
-  start = 0,
 ): number {
-  const block = blocks?.get(insts[before].addr);
-  if (blocks && block === undefined) return -1;
   const aliases = arch.overlappingRegisters(name);
-  for (let i = before - 1; i >= start; i--) {
+  for (const i of localProducers(insts, before, blocks)) {
     const inst = insts[i];
-    if (
-      blocks?.get(inst.addr) !== block || inst.unlifted?.length ||
-      instructionHasStateBarrier(inst) || inst.isJump() || inst.isReturn() ||
-      someRegisterWrite(inst, (reg) => aliases.has(reg))
-    ) break;
+    if (someRegisterWrite(inst, (reg) => aliases.has(reg))) break;
     if (inst.isCall()) return inst.canReplayCall() ? i : -1;
   }
   return -1;

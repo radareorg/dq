@@ -271,6 +271,23 @@ function mapperFor(
   );
 }
 
+{
+  const ret = new IRInstruction(0x20a0, 0x20a4, IROpcode.Ret);
+  const prefix = Array.from(
+    { length: 32 },
+    (_, i) => new IRInstruction(0x2004 + i * 4, 0x2008 + i * 4, IROpcode.Nop),
+  );
+  const block = blockWith(assign(0x2000, "x0", 7), ...prefix, ret);
+  const result = mapperFor(block.instructions).mapInstruction(
+    ret,
+    block,
+    block.instructions.length - 1,
+  ) as ReturnNode;
+  assert(
+    "return recovery reaches a distant definition in a straight-line block",
+    result.expr instanceof ConstExpr && result.expr.value === 7,
+  );
+}
 // Three-operand subtraction is a zero idiom only when both sources match.
 {
   const sub = new IRInstruction(
