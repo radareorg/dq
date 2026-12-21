@@ -16,13 +16,16 @@ import {
   ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  instructionExprs,
   instructionHasStateBarrier,
   type IRBasicBlock,
   IRConstant,
+  type IRExpression,
   IRInstruction,
   IROpcode,
   type IROperand,
   IRRegister,
+  isPlainValue,
   memoryBitWidth,
   MemoryExpression,
   memoryReference,
@@ -190,6 +193,41 @@ export function predecessorCompare(
       cmp.operands[1] instanceof IRConstant)
   ) return;
   return cmp;
+}
+
+/** Only cross fully modelled register computations that preserve flags. */
+export function preservesConditionFlags(
+  inst: IRInstruction,
+  arch: ArchModel,
+): boolean {
+  if (
+    inst.opcode === IROpcode.Cmp || inst.setsFlags ||
+    someRegisterWrite(
+      inst,
+      (name) => arch.isFlagRegister(name),
+    )
+  ) return false;
+  // A normal load or store can preserve flags. The caller checks whether
+  // an intervening store invalidated a comparison input.
+  const registerEffect = (effect: IRExpression): boolean => {
+    if (effect instanceof ConditionalEffectExpression) {
+      return isPlainValue(effect.condition) &&
+        [...effect.whenTrue, ...effect.whenFalse].every(registerEffect);
+    }
+    return effect instanceof AssignExpression &&
+      (effect.dst instanceof RegisterExpression ||
+        effect.dst instanceof MemoryExpression &&
+          isPlainValue(effect.dst)) &&
+      isPlainValue(effect.src);
+  };
+  const effects = instructionExprs(inst);
+  if (effects.length) return effects.every(registerEffect);
+  return inst.opcode === IROpcode.Nop ||
+    (inst.opcode === IROpcode.Cmov &&
+      inst.operands.length >= 3 &&
+      inst.operands.slice(0, 3).every((operand) =>
+        operand instanceof IRRegister
+      ));
 }
 
 export class ConditionRecovery {

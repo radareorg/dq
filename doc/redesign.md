@@ -3976,3 +3976,10 @@ Pass the current index into argument recovery and use the per-run
 reader for consumed producers and indirect targets. Standalone callers
 retain address-range lookup. Dart stack slots keep their exact producer
 index and use the shared alias-aware write check.
+
+### P1 · One availability check for conditions and values
+
+Move flag preservation into condition analysis. Use the same alias,
+device-read and store checks for branches, selects and returned values.
+This also catches operand-only stores and writes inside guarded effects.
+Seven focused suites pass and /bin/ls output is unchanged.

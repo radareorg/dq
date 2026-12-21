@@ -30,6 +30,7 @@ import {
   operandLiteral,
   operandName,
   RegisterExpression,
+  someIRExpression,
   someRegisterWrite,
   storeFromOperands,
   SystemEffectExpression,
@@ -108,6 +109,7 @@ import {
   floatComparison,
   overflowCondition,
   predecessorCompare,
+  preservesConditionFlags,
 } from "../analysis/ConditionRecovery.ts";
 import { isObjectiveCMessageSend } from "../semantics/ObjectiveCMessage.ts";
 import {
@@ -1040,7 +1042,7 @@ export class InstructionMapper {
    * of instruction `from` and before instruction `until`.
    */
   private readsRewrittenBefore(
-    value: ExprNode,
+    value: ExprNode | ExprNode[],
     insts: IRInstruction[],
     from: number,
     effectIdx: number,
@@ -1056,15 +1058,22 @@ export class InstructionMapper {
     const reads = machineReads(value, arch).filter((name) =>
       arch.isRegister(name)
     );
+    const call = containsCall(value);
+    const memory = call ||
+      someAst(
+        value,
+        (node) =>
+          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
+          node instanceof MemberAccessExpr ||
+          node instanceof VarRefExpr && !arch.isRegister(node.name),
+      );
     if (
-      containsCall(value) &&
+      memory &&
       insts.slice(from + 1, until).some((inst) =>
-        instructionExprs(inst).some((effect) =>
-          effect instanceof ConditionalEffectExpression ||
-          effect instanceof AssignExpression &&
-            (effect.dst instanceof MemoryExpression ||
-              (effect.dst as unknown) instanceof IRMemoryRef)
-        )
+        this.writesMemory(inst) ||
+        call && instructionExprs(inst).some((effect) =>
+            effect instanceof ConditionalEffectExpression
+          )
       )
     ) return true;
     if (reads.length === 0) return false;
@@ -1316,7 +1325,7 @@ export class InstructionMapper {
       ) ||
       gap.some((inst) =>
         inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-        !this.preservesConditionFlags(inst)
+        !preservesConditionFlags(inst, this.ctx.callArgRecovery.archModel())
       )
     ) return;
     return fact;
@@ -1327,38 +1336,6 @@ export class InstructionMapper {
       name,
     );
     return someRegisterWrite(inst, (written) => overlaps.has(written));
-  }
-
-  /** Only cross fully modelled register computations that preserve flags. */
-  private preservesConditionFlags(inst: IRInstruction): boolean {
-    if (
-      inst.opcode === IROpcode.Cmp || inst.setsFlags ||
-      someRegisterWrite(
-        inst,
-        (name) => this.ctx.callArgRecovery.isFlagRegister(name),
-      )
-    ) return false;
-    // A normal load or store can preserve flags. The caller checks whether
-    // an intervening store invalidated a comparison input.
-    const registerEffect = (effect: IRExpression): boolean => {
-      if (effect instanceof ConditionalEffectExpression) {
-        return isPlainValue(effect.condition) &&
-          [...effect.whenTrue, ...effect.whenFalse].every(registerEffect);
-      }
-      return effect instanceof AssignExpression &&
-        (effect.dst instanceof RegisterExpression ||
-          effect.dst instanceof MemoryExpression &&
-            isPlainValue(effect.dst)) &&
-        isPlainValue(effect.src);
-    };
-    const effects = instructionExprs(inst);
-    if (effects.length) return effects.every(registerEffect);
-    return inst.opcode === IROpcode.Nop ||
-      (inst.opcode === IROpcode.Cmov &&
-        inst.operands.slice(0, 3).length === 3 &&
-        inst.operands.slice(0, 3).every((operand) =>
-          operand instanceof IRRegister
-        ));
   }
 
   private isOriginalParameter(name: string, producer: IRInstruction): boolean {
@@ -1386,48 +1363,15 @@ export class InstructionMapper {
     );
   }
 
-  private conditionValueStillAvailable(
-    value: ExprNode,
-    producerIndex: number,
-    consumerIndex: number,
-  ): boolean {
-    const arch = this.ctx.callArgRecovery.archModel();
-    const registers = [...variableReadNames(value)].filter((name) =>
-      arch.isRegister(name)
-    );
-    return !this.ctx.currentInsts.slice(producerIndex, consumerIndex).some((
-      inst,
-    ) => registers.some((name) => this.writesRegisterView(inst, name)));
-  }
-
-  /** A store between producer and consumer may change a loaded operand. */
-  private memoryRewrittenBetween(
-    values: ExprNode[],
-    from: number,
-    to: number,
-  ): boolean {
-    const reads = values.some((value) =>
-      someAst(
-        value,
-        (node) =>
-          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
-          node instanceof MemberAccessExpr ||
-          node instanceof VarRefExpr &&
-            !this.ctx.callArgRecovery.archModel().isRegister(node.name),
-      )
-    );
-    return reads && this.hasStoreBetween(from, to);
-  }
-
-  private hasStoreBetween(from: number, to: number): boolean {
-    const stores = (effect: IRExpression): boolean =>
-      effect instanceof AssignExpression &&
-        !!memoryReference(effect.dst) ||
-      effect instanceof ConditionalEffectExpression &&
-        [...effect.whenTrue, ...effect.whenFalse].some(stores);
-    return this.ctx.currentInsts.slice(from, to).some((inst) =>
-      !!storeFromOperands(inst) || instructionExprs(inst).some(stores)
-    );
+  private writesMemory(inst: IRInstruction): boolean {
+    return !!storeFromOperands(inst) ||
+      instructionExprs(inst).some((effect) =>
+        someIRExpression(
+          effect,
+          (node) =>
+            node instanceof AssignExpression && !!memoryReference(node.dst),
+        )
+      );
   }
 
   private storedResult(
@@ -1456,7 +1400,7 @@ export class InstructionMapper {
       (op) => this.mapConditionOperand(consumer, op),
       (a, b) => this.ctx.callArgRecovery.sameRegister(a, b),
       this.ctx.instructionBlocks,
-      (i) => this.preservesConditionFlags(i),
+      (i) => preservesConditionFlags(i, this.ctx.callArgRecovery.archModel()),
     );
   }
 
@@ -1464,11 +1408,13 @@ export class InstructionMapper {
     inst: IRInstruction,
     code: string,
   ): BinaryExpr | undefined {
+    const insts = this.ctx.currentInsts;
+    const arch = this.ctx.callArgRecovery.archModel();
     const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
     for (let i = idx - 1; i >= 0; i--) {
-      const prev = this.ctx.currentInsts[i];
+      const prev = insts[i];
       const blocks = this.ctx.instructionBlocks;
       if (
         blocks &&
@@ -1482,9 +1428,19 @@ export class InstructionMapper {
       if (isConditionalCompare(prev)) {
         return this.conditionRecovery(inst).conditionFromConsumer(inst, prev);
       }
+      const stale = (value: ExprNode) =>
+        this.readsRewrittenBefore(
+          value,
+          insts,
+          i,
+          instructionExprs(prev).length - 1,
+          idx,
+        );
       if (code === "vs" || code === "vc") {
         if (!prev.setsFlags && prev.opcode !== IROpcode.Cmp) {
-          if (!this.preservesConditionFlags(prev)) return undefined;
+          if (
+            !preservesConditionFlags(prev, arch)
+          ) return undefined;
           continue;
         }
         const condition = overflowCondition(
@@ -1501,7 +1457,7 @@ export class InstructionMapper {
         );
         if (
           !condition ||
-          !this.conditionValueStillAvailable(condition.left, i + 1, idx)
+          stale(condition)
         ) return undefined;
         return condition;
       }
@@ -1513,7 +1469,9 @@ export class InstructionMapper {
       if (result) {
         const range: AddrRange = [prev.addr, inst.endAddr];
         const value = this.storedResult(result, range, true);
-        if (!this.conditionValueStillAvailable(value, i + 1, idx)) {
+        if (
+          stale(value)
+        ) {
           return undefined;
         }
         if (sign) {
@@ -1535,7 +1493,9 @@ export class InstructionMapper {
       }
       const cmp = selectComparison(prev, code);
       if (!cmp) {
-        if (!this.preservesConditionFlags(prev)) return undefined;
+        if (
+          !preservesConditionFlags(prev, arch)
+        ) return undefined;
         continue;
       }
       let left: ExprNode;
@@ -1559,9 +1519,13 @@ export class InstructionMapper {
         this.ctx.exprMapper.updateContext({ currentInstruction: inst });
       }
       if (
-        !this.conditionValueStillAvailable(left, i, idx) ||
-        !this.conditionValueStillAvailable(right, i, idx) ||
-        this.memoryRewrittenBetween([left, right], i + 1, idx)
+        this.readsRewrittenBefore(
+          [left, right],
+          insts,
+          i,
+          -1,
+          idx,
+        )
       ) return undefined;
       if (cmp.kind === ComparisonKind.Floating) {
         return floatComparison(
@@ -1814,8 +1778,8 @@ export class InstructionMapper {
       if (def?.src instanceof MemoryExpression && isPlainValue(def.src)) {
         const { base, index } = def.src.memref;
         if (
-          !this.hasStoreBetween(def.idx, idx) &&
           !insts.slice(def.idx, idx).some((inst) =>
+            this.writesMemory(inst) ||
             (base && this.writesRegisterView(inst, base.name)) ||
             (index && this.writesRegisterView(inst, index.name))
           )
@@ -2033,7 +1997,7 @@ export class InstructionMapper {
         foldIntegerExpression(write.src, arch) ?? write.src,
       );
     }
-    return value && this.conditionValueStillAvailable(value, i, idx)
+    return value && !this.readsRewrittenBefore(value, insts, i, -1, idx)
       ? value
       : undefined;
   }
@@ -2366,40 +2330,17 @@ export class InstructionMapper {
           new ConstExpr([branch.addr, branch.endAddr], 0),
         );
       }
-      const memoryRead = someAst(
-        condition,
-        (node) =>
-          node instanceof MemExpr || node instanceof ArrayAccessExpr ||
-          node instanceof MemberAccessExpr ||
-          node instanceof VarRefExpr &&
-            !this.ctx.callArgRecovery.archModel().isRegister(node.name),
-      );
-      const writesMemory = (effect: IRExpression): boolean =>
-        effect instanceof AssignExpression &&
-          (effect.dst instanceof MemoryExpression ||
-            (effect.dst as unknown) instanceof IRMemoryRef) ||
-        effect instanceof ConditionalEffectExpression &&
-          [effect.condition, ...effect.whenTrue, ...effect.whenFalse].some(
-            writesMemory,
-          );
       if (
         !instructionHasStateBarrier(insts[producerStart]) &&
         !insts[producerStart].unlifted?.length &&
         !between.some((inst) => (
           instructionHasStateBarrier(inst) || inst.unlifted?.length ||
           inst.isCall() || inst.isJump() || inst.isReturn() ||
-          inst.setsFlags ||
-          inst.opcode === IROpcode.Cmp ||
-          someRegisterWrite(
-            inst,
-            (name) => this.ctx.callArgRecovery.isFlagRegister(name),
-          )
+          !preservesConditionFlags(inst, arch)
         )) &&
         (fact.cmpIdx === index || storedZeroTest ||
           selectComparison(fact.cmp) !== undefined ||
           /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&
-        !(memoryRead &&
-          between.some((inst) => instructionExprs(inst).some(writesMemory))) &&
         (!blocks ||
           block !== undefined &&
             insts.slice(producerStart, index).every((inst) =>
