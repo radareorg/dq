@@ -685,78 +685,36 @@ export function isBreakpointMnemonic(mnemonic: string): boolean {
   return BREAKPOINTS.has(normalizeMnemonic(mnemonic));
 }
 
-/**
- * Map a condition code (bare cc, x86 j<cc>, or ARM b<cc> spelling) to the
- * comparison operator it tests. Unsigned and signed variants intentionally
- * collapse to the same operator; signedness is recovered from operand types.
- */
-export function conditionCodeToOperator(
-  code: string,
-): BinaryOperator | undefined {
-  const opMap: Record<string, BinaryOperator> = {
-    eq: BinaryOperator.Eq,
-    z: BinaryOperator.Eq,
-    je: BinaryOperator.Eq,
-    jz: BinaryOperator.Eq,
-    beq: BinaryOperator.Eq,
-    ne: BinaryOperator.Ne,
-    nz: BinaryOperator.Ne,
-    jne: BinaryOperator.Ne,
-    jnz: BinaryOperator.Ne,
-    bne: BinaryOperator.Ne,
-    gt: BinaryOperator.Gt,
-    jg: BinaryOperator.Gt,
-    bgt: BinaryOperator.Gt,
-    hi: BinaryOperator.Gt,
-    ja: BinaryOperator.Gt,
-    bhi: BinaryOperator.Gt,
-    ge: BinaryOperator.Ge,
-    jge: BinaryOperator.Ge,
-    bge: BinaryOperator.Ge,
-    hs: BinaryOperator.Ge,
-    cs: BinaryOperator.Ge,
-    jae: BinaryOperator.Ge,
-    bhs: BinaryOperator.Ge,
-    lt: BinaryOperator.Lt,
-    jl: BinaryOperator.Lt,
-    blt: BinaryOperator.Lt,
-    lo: BinaryOperator.Lt,
-    cc: BinaryOperator.Lt,
-    jb: BinaryOperator.Lt,
-    blo: BinaryOperator.Lt,
-    le: BinaryOperator.Le,
-    jle: BinaryOperator.Le,
-    ble: BinaryOperator.Le,
-    ls: BinaryOperator.Le,
-    jbe: BinaryOperator.Le,
-    bls: BinaryOperator.Le,
-    // x86 suffixes (cmovcc/setcc): unsigned a/b, signed g/l, and negations.
-    e: BinaryOperator.Eq,
-    a: BinaryOperator.Gt,
-    nbe: BinaryOperator.Gt,
-    g: BinaryOperator.Gt,
-    nle: BinaryOperator.Gt,
-    ae: BinaryOperator.Ge,
-    nb: BinaryOperator.Ge,
-    nc: BinaryOperator.Ge,
-    nl: BinaryOperator.Ge,
-    b: BinaryOperator.Lt,
-    nae: BinaryOperator.Lt,
-    c: BinaryOperator.Lt,
-    l: BinaryOperator.Lt,
-    nge: BinaryOperator.Lt,
-    be: BinaryOperator.Le,
-    na: BinaryOperator.Le,
-    ng: BinaryOperator.Le,
-    // Sign flag after `cmp a, b` / `test r, r`: negative means a < b.
-    s: BinaryOperator.Lt,
-    js: BinaryOperator.Lt,
-    mi: BinaryOperator.Lt,
-    ns: BinaryOperator.Ge,
-    jns: BinaryOperator.Ge,
-    pl: BinaryOperator.Ge,
-  };
-  return opMap[normalizeMnemonic(code)];
+// Keep the operator and its interpretation together across ISA aliases.
+// The sign bit alone is not a signed ordering when subtraction overflows.
+type ConditionKind = "zero" | "signed" | "unsigned" | "sign";
+const conditions = new Map<
+  string,
+  { readonly op: BinaryOperator; readonly kind: ConditionKind }
+>();
+function aliases(op: BinaryOperator, kind: ConditionKind, codes: string) {
+  const fact = { op, kind };
+  for (const code of codes.split(" ")) conditions.set(code, fact);
+}
+aliases(BinaryOperator.Eq, "zero", "eq z je jz beq e");
+aliases(BinaryOperator.Ne, "zero", "ne nz jne jnz bne");
+aliases(BinaryOperator.Gt, "signed", "gt jg bgt g nle");
+aliases(BinaryOperator.Ge, "signed", "ge jge bge nl");
+aliases(BinaryOperator.Lt, "signed", "lt jl blt l nge");
+aliases(BinaryOperator.Le, "signed", "le jle ble ng");
+aliases(BinaryOperator.Gt, "unsigned", "hi ja bhi a nbe");
+aliases(BinaryOperator.Ge, "unsigned", "hs cs jae bhs ae nb nc");
+aliases(BinaryOperator.Lt, "unsigned", "lo cc jb blo b nae c");
+aliases(BinaryOperator.Le, "unsigned", "ls jbe bls be na");
+aliases(BinaryOperator.Lt, "sign", "s js mi");
+aliases(BinaryOperator.Ge, "sign", "ns jns pl");
+
+export function conditionCodeFact(code: string) {
+  return conditions.get(normalizeMnemonic(code));
+}
+
+export function conditionCodeToOperator(code: string) {
+  return conditionCodeFact(code)?.op;
 }
 
 /** A short lift can establish the sampled value. Only a proven reserve

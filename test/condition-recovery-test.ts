@@ -50,13 +50,25 @@ function reg(name: string): IRRegister {
   const a = new VarRefExpr([0, 4], "a", TypeInfo.integer(64));
   const b = new VarRefExpr([0, 4], "b", TypeInfo.integer(64));
   const generator = new CCodeGenerator();
-  for (const [code, type] of [["gt", "int32_t"], ["hi", "uint32_t"]]) {
+  for (
+    const [code, type] of [
+      ["gt", "int32_t"],
+      ["hi", "uint32_t"],
+      ["b.gt", "int32_t"],
+      ["nle", "int32_t"],
+      ["nbe", "uint32_t"],
+    ]
+  ) {
     const test = integerComparison([0, 4], code, word, a, b)!;
     assert(
       "compact C preserves " + code + " at W width",
       generator.generateExpression(test, 0) === `((${type})a > (${type})b)`,
     );
   }
+  assert(
+    "sign alone cannot order subtraction operands",
+    !integerComparison([0, 4], "js", word, a, b),
+  );
   const min = integerComparison(
     [0, 4],
     "ge",

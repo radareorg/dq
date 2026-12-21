@@ -45,6 +45,7 @@ import {
 export { overflowExpression };
 import {
   cmnThreshold,
+  conditionCodeFact,
   conditionCodeToOperator,
   flagComparison,
   isCompareBranchMnemonic,
@@ -250,10 +251,11 @@ export function integerComparison(
   left: ExprNode,
   right: ExprNode,
 ) {
-  const op = conditionCodeToOperator(code);
-  if (!op || /^(mi|pl|s|ns)$/.test(code)) return;
+  const fact = conditionCodeFact(code);
+  if (!fact || fact.kind === "sign") return;
+  const { op } = fact;
   const bits = operandBits(operand);
-  const signed = /^(?:gt|ge|lt|le|g|l|nl|nge|nle|ng|jg|jge|jl|jle)$/.test(code);
+  const signed = fact.kind === "signed";
   const test = new BinaryExpr(range, op, left, right);
   if (!bits || ![8, 16, 32, 64].includes(bits)) return test;
   test.integer = integerSemantics(bits, signed);
@@ -528,14 +530,7 @@ export class ConditionRecovery {
     // Branch conditions carry signedness independently of a variable's inferred
     // display type. Preserve an unsigned range guard even for a signed input.
     if (
-      [
-        BinaryOperator.Lt,
-        BinaryOperator.Le,
-        BinaryOperator.Gt,
-        BinaryOperator.Ge,
-      ].includes(op) &&
-      /^(?:hi|ls|lo|hs|cc|cs|a|ae|b|be|ja|jae|jb|jbe|bhi|bls|blo|bhs|bcc|bcs)$/
-        .test(code ?? "")
+      conditionCodeFact(code ?? "")?.kind === "unsigned"
     ) {
       const bits = operandBits(operands[0]) ?? left.typeInfo?.size;
       if (

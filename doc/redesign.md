@@ -4128,3 +4128,10 @@ If a full-width register copy and its source still hold the identical
 reaching load, use the source register. This keeps the first strcmp in
 /bin/ls on x23, matching the mov at 0x100000d7c and all later checks.
 The focused callsite test passed.
+
+### P1 · Decode condition aliases once
+
+Keep ordering and operator in a single table shared by branches and
+selects. Dotted ARM aliases and negated x86 spellings retain their
+signedness. Sign-only tests cannot stand in for signed ordering.
+Condition recovery, cset and return checks passed.
