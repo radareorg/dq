@@ -1116,11 +1116,14 @@ export class LoopSynthesizer {
       const dispatch = body.at(-1);
       if (
         !(dispatch instanceof SwitchNode) || !dispatch.cases.some((c) =>
-          c.label === "default"
+          c.label === "default" && !c.whereCondition
         ) ||
-        body.some((node) => node.kind === AstKind.VariableDecl) ||
+        body.some((node) =>
+          node.kind === AstKind.VariableDecl
+        ) ||
         !collectBranchTargets([dispatch]).has(stmts[i + 1].addrRange[0]) ||
-        someAst(dispatch, (node) => node instanceof BreakNode) ||
+        // A break before the dispatch also falls through to the old tail.
+        someAst(body, (node) => node instanceof BreakNode) ||
         !statementTerminates(dispatch.cases.at(-1)?.body) &&
           dispatch.cases.at(-1)?.body.statements.at(-1)?.kind !==
             AstKind.Continue
@@ -1154,11 +1157,8 @@ export class LoopSynthesizer {
         ...stmts.slice(end + 1),
       ]);
       if (
-        someAst(
-          tail,
-          (n) =>
-            n instanceof LabelNode && outside.has(n.addrRange[0]),
-        )
+        someAst(tail, (n) =>
+          n instanceof LabelNode && outside.has(n.addrRange[0]))
       ) {
         continue;
       }

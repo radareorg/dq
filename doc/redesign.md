@@ -3963,3 +3963,9 @@ A sign test (MI or PL) cannot be interpreted as signed ordering when
 subtraction overflows. Apply the same supported NZCV predicate set to
 the initial and conditional pairs. Reject mixed widths. Regressions
 cover sign-only tests, unsigned carry and floating operands.
+
+### P0 · Keep dispatch tails reachable on early exits
+
+A break before the final switch still reaches the original tail.
+Reject relocation when a break can bypass dispatch or the only default
+is guarded. The loop fixture also checks external indirect targets.

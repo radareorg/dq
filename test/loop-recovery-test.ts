@@ -1689,7 +1689,16 @@ assert(
   );
 }
 
-for (const mode of ["closed", "external", "break"]) {
+for (
+  const mode of [
+    "closed",
+    "external",
+    "break",
+    "early break",
+    "guarded",
+    "indirect",
+  ]
+) {
   const r: [number, number] = [4, 8];
   const arm = new BlockNode(r, [
     mode === "break" ? new BreakNode(r) : new GotoNode(r, 12),
@@ -1705,7 +1714,23 @@ for (const mode of ["closed", "external", "break"]) {
     undefined,
     new BlockNode(r, [dispatch]),
   );
+  if (mode === "early break") {
+    loop.body.statements.unshift(
+      new IfNode(
+        r,
+        new VarRefExpr(r, "done"),
+        new BlockNode(r, [new BreakNode(r)]),
+      ),
+    );
+  }
+  if (mode === "guarded") {
+    dispatch.cases[0].whereCondition = new VarRefExpr(r, "ready");
+  }
+  const jumpTable = new CallExpr(r, "indirect", []);
+  jumpTable.branchTargets = [12];
+  const size = loop.body.statements.length;
   const list: AstNode[] = [
+    ...(mode === "indirect" ? [new ExprStmtNode(r, jumpTable)] : []),
     ...(mode === "external" ? [new GotoNode([0, 4], 12)] : []),
     new LabelNode(r, "label_4"),
     loop,
@@ -1716,6 +1741,6 @@ for (const mode of ["closed", "external", "break"]) {
   new LoopSynthesizer().recoverDispatchTails(list);
   assert(
     "move shared tails only inside a closed dispatch: " + mode,
-    loop.body.statements.length === (mode === "closed" ? 3 : 1),
+    loop.body.statements.length === (mode === "closed" ? 3 : size),
   );
 }
