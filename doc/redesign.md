@@ -4828,3 +4828,9 @@ Interpret a verified ARM64 tail branch using the caller's own source layout.
 Read at most 24 contiguous instructions and reject calls, shifts and unknown
 operations. Reuse register transfer and aggregate assembly. A compiled optional
 tuple probe preserved UInt64.max and Int.min through a shared signed leaf.
+
+### JavaScript · Boolean returns
+
+Use the shared canonical bit and conditional selection rules for explicitly
+boolean results. Apply JavaScript truth conversion once because logical
+operators can return operands. Dynamic results retain their original values.

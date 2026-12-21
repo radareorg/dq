@@ -2,6 +2,7 @@
 // before this stage; the renderer only turns the shared high-level AST into
 // syntactically valid JavaScript.
 
+import { renderBoolean } from "./BooleanLiterals.ts";
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
@@ -111,6 +112,7 @@ export function javascriptIdentifier(name: string): string {
 }
 
 export class JavaScriptCodeGenerator implements CodeGenerator {
+  private returnIsBool = false;
   private indentSize = 2;
 
   constructor(private humanizeSymbols = true) {}
@@ -138,7 +140,11 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         [...registers].sort(registerOrder).join(", ")
       };\n`;
     }
+    this.returnIsBool = ["bool", "boolean", "int1_t"].includes(
+      signature.returnType.name,
+    );
     output += this.generateBlock(fn.body, 1);
+    this.returnIsBool = false;
     output += "}\n";
     return output;
   }
@@ -162,12 +168,13 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         }${initializer};`;
       }
       case AstKind.Return: {
-        const statement = node as ReturnNode;
-        return `${pad}return${
-          statement.expr
-            ? ` ${this.generateExpression(statement.expr as ExprNode)}`
-            : ""
-        };`;
+        const expr = (node as ReturnNode).expr as ExprNode | undefined;
+        if (!expr) return pad + "return;";
+        // Logical operands can produce non-boolean values in JavaScript.
+        const bit = this.returnIsBool
+          ? renderBoolean(expr, (v) => `!!(${this.generateExpression(v)})`)
+          : undefined;
+        return `${pad}return ${bit ?? this.generateExpression(expr)};`;
       }
       case AstKind.Throw: {
         const statement = node as ThrowNode;

@@ -1,4 +1,5 @@
 // Focused tests for the VM-neutral JavaScript renderer (`pdqe.lang=js`).
+import { TypeInfo } from "../src/ir/IR.ts";
 
 import {
   JavaScriptCodeGenerator,
@@ -304,5 +305,19 @@ assert(
           return false;
         }
       })(),
+  );
+}
+
+for (const type of ["bool", "dynamic"]) {
+  const fn = new FunctionNode(range, "flag", {
+    name: "flag",
+    returnType: new TypeInfo(type, 8),
+    parameters: [],
+  }, new BlockNode(range, [new ReturnNode(range, new ConstExpr(range, 1))]));
+  assert(
+    "canonical bit return for " + type,
+    generator.generateFunction(fn).includes(
+      type === "bool" ? "return true;" : "return 1;",
+    ),
   );
 }
