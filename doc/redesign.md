@@ -5082,3 +5082,10 @@ Use r2unity Method signatures for float and double return locations.
 Preserve by-ref arguments in the integer bank and stop assigning native
 locations after an unknown value type. A native probe exposed a remaining
 full-width mask on floating conditional selects.
+
+### ARM64 · Float selects with integer register masks
+
+A complete 32-bit mask on two scalar float alternatives describes the
+register write. Drop it even when its address was symbolized. Partial
+masks remain. Verified nested selects against UnityEngine.Mathf ARM64
+methods with r2unity metadata.

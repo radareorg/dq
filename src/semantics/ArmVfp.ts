@@ -218,6 +218,26 @@ export function recoverArmVfpValues(
     return call;
   };
   rewriteExpressions(fn.body, (node) => {
+    // A write to Sn clears the upper half of Dn. The source select
+    // already returns a float. A mapped image can even give the mask
+    // a symbol, so use its original absolute value when available.
+    if (
+      aarch64 && node instanceof BinaryExpr && node.op === BinaryOperator.And &&
+      node.left instanceof ConditionalExpr &&
+      (node.right instanceof ConstExpr &&
+          typeof node.right.value !== "string" &&
+          Number(node.right.value) === 0xffffffff ||
+        node.right instanceof UnaryExpr &&
+          node.right.op === UnaryOperator.AddressOf &&
+          node.right.operand instanceof VarRefExpr &&
+          node.right.address?.absolute === 0xffffffff) &&
+      [node.left.whenTrue, node.left.whenFalse].every((v) =>
+        v.typeInfo?.name === "float" && !v.typeInfo.isPointer
+      )
+    ) {
+      node.left.typeInfo = floatType(32);
+      return node.left;
+    }
     // An LSR of the integer view of a floating parameter consumes its
     // representation. An explicit FCVT already has a floating operand.
     if (

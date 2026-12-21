@@ -270,3 +270,21 @@ for (const [condition, make] of Object.entries(conditions)) {
   ) throw Error("merged unrelated floating reads");
   console.log("PASS mismatched floating operand provenance");
 }
+
+for (const mask of [0xffffffff, 0x7fffffff]) {
+  const f = sample(1, 2, () => ref("zf"));
+  const operand = () => new VarRefExpr(r, "a", new TypeInfo("float", 32));
+  const choice = new ConditionalExpr(r, ref("zf"), operand(), operand());
+  const expression = new BinaryExpr(
+    r,
+    BinaryOperator.And,
+    choice,
+    new ConstExpr(r, mask),
+  );
+  const stmt = new AssignmentNode(r, ref("result"), expression);
+  f.body.statements = [stmt];
+  recoverArmVfpValues(f, true);
+  if (stmt.value !== (mask === 0xffffffff ? choice : expression)) {
+    throw Error("only a full float register mask is redundant");
+  }
+}
