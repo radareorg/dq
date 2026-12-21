@@ -1,4 +1,7 @@
-import { registerWriteIndex } from "../analysis/RegisterInputs.ts";
+import {
+  reachingCallIndex,
+  registerWriteIndex,
+} from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
 // Extracted from Structurer.ts - handles mapping IR instructions to AST statements
@@ -2217,40 +2220,33 @@ export class InstructionMapper {
     const idx = this.registerWrites().position(branch);
     if (idx < 0) return this.ctx.exprMapper.mapOperand(op);
 
-    for (let i = idx - 1; i >= 0; i--) {
-      const prev = this.ctx.currentInsts[i];
-      const blocks = this.ctx.instructionBlocks;
-      if (
-        blocks &&
-        (blocks.get(branch.addr) === undefined ||
-          blocks.get(prev.addr) !== blocks.get(branch.addr))
-      ) break;
-      if (
-        instructionHasStateBarrier(prev) || prev.unlifted?.length ||
-        prev.isJump() || prev.isReturn()
-      ) break;
-      if (this.writesRegisterView(prev, regName)) break;
-      if (prev.opcode === IROpcode.Call || prev.isCall()) {
-        const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
-        const arch = this.ctx.callArgRecovery.archModel();
-        const storage = call.returnStorage ??
-          arch.returnStorageForType(call.typeInfo);
-        if (
-          !storage || !arch.sameRegister(storage, regName) ||
-          call.typeInfo?.size &&
-            call.typeInfo.size !== arch.registerBitWidth(regName) ||
-          this.readsRewrittenBefore(
-            call,
-            this.ctx.currentInsts,
-            i,
-            instructionExprs(prev).length - 1,
-            idx,
-          )
-        ) break;
-        return call;
-      }
-    }
-    return this.ctx.exprMapper.mapOperand(op);
+    const arch = this.ctx.callArgRecovery.archModel();
+    const i = reachingCallIndex(
+      this.ctx.currentInsts,
+      idx,
+      regName,
+      arch,
+      this.ctx.instructionBlocks,
+    );
+    if (i < 0) return this.ctx.exprMapper.mapOperand(op);
+    const prev = this.ctx.currentInsts[i];
+    const call = this.mapCallExpr(prev, [prev.addr, prev.endAddr]);
+
+    const storage = call.returnStorage ??
+      arch.returnStorageForType(call.typeInfo);
+    if (
+      !storage || !arch.sameRegister(storage, regName) ||
+      call.typeInfo?.size &&
+        call.typeInfo.size !== arch.registerBitWidth(regName) ||
+      this.readsRewrittenBefore(
+        call,
+        this.ctx.currentInsts,
+        i,
+        instructionExprs(prev).length - 1,
+        idx,
+      )
+    ) return this.ctx.exprMapper.mapOperand(op);
+    return call;
   }
 
   private functionNameFromOperand(inst: IRInstruction): string | undefined {

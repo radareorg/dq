@@ -585,6 +585,13 @@ function conditionWithPrefix(
   });
   return (mapper.mapInstruction(branch) as IfNode).condition.toString();
 }
+const guardedCall = Object.assign(Object.create(isattyCall), {
+  conditionalCall: new RegisterExpression(new IRRegister("w2", 32)),
+});
+assert(
+  "a guarded producer cannot become an unconditional condition call",
+  conditionWithPrefix([guardedCall]) === "(w0 != 0)",
+);
 const unrelatedJump = new IRInstruction(0x2004, 0x2008, IROpcode.Jmp, [
   new IRConstant(0x2500, 64),
 ]);

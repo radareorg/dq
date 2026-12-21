@@ -5,6 +5,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
+  reachingCallIndex,
   readsStaleRegister,
   registerDefinitionBefore,
   registerWriteIndex,
@@ -2503,33 +2504,22 @@ export class CallSiteAnalyzer {
     retReg: string,
   ): { producer: IRInstruction; shared: boolean } | undefined {
     const call = this.ctx.currentInsts[callIdx];
-    const callBlock = this.ctx.instructionBlocks?.get(call.addr);
-
-    for (let j = callIdx - 1; j >= Math.max(0, callIdx - 20); j--) {
-      const inst = this.ctx.currentInsts[j];
-      if (instructionHasStateBarrier(inst)) return undefined;
-      if (
-        callBlock !== undefined &&
-        this.ctx.instructionBlocks?.get(inst.addr) !== callBlock
-      ) {
-        return undefined;
-      }
-      if (inst.opcode === IROpcode.Call || inst.isCall()) {
-        if (!this.returnsIn(inst, retReg)) return;
-        return {
-          producer: inst,
-          shared: !!call.conditionalCall ||
-            this.readsBetween([retReg], j + 1, callIdx),
-        };
-      }
-      if (
-        inst.isJump() || inst.isReturn() ||
-        someRegisterWrite(
-          inst,
-          (name) => this.ctx.callArgRecovery.sameRegister(name, retReg),
-        )
-      ) return;
-    }
+    const j = reachingCallIndex(
+      this.ctx.currentInsts,
+      callIdx,
+      retReg,
+      this.ctx.callArgRecovery.archModel(),
+      this.ctx.instructionBlocks,
+      Math.max(0, callIdx - 20),
+    );
+    if (j < 0) return;
+    const producer = this.ctx.currentInsts[j];
+    if (!this.returnsIn(producer, retReg)) return;
+    return {
+      producer,
+      shared: !!call.conditionalCall ||
+        this.readsBetween([retReg], j + 1, callIdx),
+    };
   }
 
   private recoverSecondArgFromLocals(

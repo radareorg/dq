@@ -367,3 +367,29 @@ export function registerWriteBefore(
   }
   return undefined;
 }
+
+/** Find a replayable call in the same block. Consumers check result storage and type. */
+export function reachingCallIndex(
+  insts: readonly IRInstruction[],
+  before: number,
+  name: string,
+  arch: ArchModel,
+  blocks?: ReadonlyMap<number, number>,
+  start = 0,
+): number {
+  const block = blocks?.get(insts[before].addr);
+  if (blocks && block === undefined) return -1;
+  const aliases = arch.overlappingRegisters(name);
+  for (let i = before - 1; i >= start; i--) {
+    const inst = insts[i];
+    if (
+      blocks?.get(inst.addr) !== block || inst.unlifted?.length ||
+      instructionHasStateBarrier(inst) || inst.isJump() || inst.isReturn() ||
+      someRegisterWrite(inst, (reg) => aliases.has(reg))
+    ) break;
+    if (inst.isCall()) {
+      return inst.conditionalCall || inst.sourceStatement ? -1 : i;
+    }
+  }
+  return -1;
+}

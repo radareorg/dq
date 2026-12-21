@@ -4078,3 +4078,10 @@ Check typed same-width conditional returns against AArch64 instructions.
 Radius2 proved signed and unsigned 32-bit selects, a signed 64-bit select
 and subtraction. Keep mixed-width comparisons inconclusive until the
 verifier can model their conversions. The contract plugin checks passed.
+
+### P1 · Share reaching call checks
+
+Call arguments and branch predicates now use one block-local search.
+Stop at overlapping writes, unlifted effects and guarded calls. Keep the
+argument search budget and each consumer's type and storage checks.
+The regression keeps a guarded isatty result as a register read.
