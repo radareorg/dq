@@ -645,10 +645,13 @@ export interface IRSwitchCaseInfo {
 }
 
 export interface IRSwitchInfo {
-  /** ARM64 range check and verified table index. */
+  /** Range check and verified table index. */
   checkedIndex?: CheckedSwitchIndex;
   addr: Addr;
   tableAddr?: Addr;
+  tableElemSize?: number;
+  tableCount?: number;
+  tableBase?: Addr;
   minVal: number;
   maxVal: number;
   defaultAddr?: Addr;

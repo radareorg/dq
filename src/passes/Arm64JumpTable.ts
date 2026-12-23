@@ -1,5 +1,5 @@
 import { extractMnemonic } from "../arch/Instructions.ts";
-import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
+import { relativeTableCases } from "./RelativeTable.ts";
 import type { BasicBlockInfo, InstructionInfo } from "../r2/RadareInterface.ts";
 import type { SwitchRecoverySource } from "./SwitchRecoveryPass.ts";
 
@@ -218,21 +218,16 @@ export function arm64JumpTable(
   // The register definitions establish the base independently.
   if (tableAddr === undefined || tableBase === undefined) return;
   const { count, defaultAddr, selector, guard } = bound;
-  if (!Number.isSafeInteger(tableAddr + width * count)) return;
-  const hex = source.readHex(tableAddr, width * count).trim();
-  if (hex.length !== 2 * width * count || !/^[\da-f]+$/i.test(hex)) return;
-  const bytes = hex.match(/../g)!.map((pair) => parseInt(pair, 16));
-  const type = integerSemantics(width * 8, !compact);
-  const little = source.getByteOrder?.() !== "big";
-  const cases = [];
-  for (let value = 0; value < count; value++) {
-    const raw = integerFromBytes(bytes, value * width, type, little);
-    const delta = Number(compact ? raw * 4n : raw);
-    if (!Number.isSafeInteger(delta)) return;
-    const jump = tableBase + delta;
-    if (!Number.isSafeInteger(jump) || jump < 0 || jump % 4) return;
-    cases.push({ addr: tableAddr + value * width, value, jump });
-  }
+  const cases = relativeTableCases(source, {
+    tableAddr,
+    tableBase,
+    count,
+    width,
+    signed: !compact,
+    scale: compact ? 4 : 1,
+    alignment: 4,
+  });
+  if (!cases) return;
   return {
     branch,
     minVal: 0,

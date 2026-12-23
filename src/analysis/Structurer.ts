@@ -396,6 +396,9 @@ export class Structurer {
     const sharedHeader = structureJumps && hasSwitch && loops &&
       new Set(loops.map((l) => l.header)).size < loops.length;
     const regionSwitches = decisions.length > 0 ||
+      functionFacts.switches.some((f) =>
+        f.requiresRegions && !!f.switchOp.checkedIndex
+      ) ||
       (swift && hasSwitch) || sharedHeader;
     const ternaryDecls = regionSwitches
       ? []

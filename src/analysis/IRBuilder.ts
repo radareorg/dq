@@ -81,6 +81,7 @@ import type {
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { bindFunctionArchitecture } from "./FunctionArchitecture.ts";
 import { isDynamicConvention } from "../r2/ConventionDatabase.ts";
+import { verifyRelativeTables } from "../passes/RelativeTable.ts";
 import { SwitchRecoveryPass } from "../passes/SwitchRecoveryPass.ts";
 import { CFGNormalizer } from "./CFGNormalizer.ts";
 import { DisassemblyParser } from "./DisassemblyParser.ts";
@@ -1197,6 +1198,7 @@ export class IRBuilder {
       );
     }
     this.postProcessIR(fn);
+    if (!managedInstructions) verifyRelativeTables(fn, this.arch, this.r2);
     if (this.arch.isM68k()) liftM68k(fn, cfg, this.r2);
     if (/^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)) {
       const x86 = this.arch.isRegister("rax");

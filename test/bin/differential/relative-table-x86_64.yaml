@@ -1,0 +1,9 @@
+binary: x86_64-Os.so
+function: sym.f_switch
+checks:
+  - has: "switch ((arg1 & 0x7))"
+  - has: "case 0:"
+  - has: "case 6:"
+  - has: "default:"
+  - lacks: "switch (*"
+  - lacks: "__reflow_control"
