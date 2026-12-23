@@ -213,10 +213,55 @@ class WordBlock {
     const view = new DataView(Uint8Array.from(bytes).buffer);
     return lanes.map((j) => this.num(view.getUint32(j * 4, true)));
   }
+  // Direct spills must stay inside one balanced private frame. Represent
+  // both scalar and vector slots as words so overlapping reloads agree.
+  private frameSize = 0;
+  private spill(m: string, d: Operand, mem: Operand) {
+    const vectorSlot = /^q\d+$/.test(reg(d));
+    const offset = mem.disp ?? 0, count = vectorSlot ? 4 : 2;
+    requireLift(
+      (vectorSlot || /^x\d+$/.test(reg(d))) && !mem.index && !mem.writeback &&
+        offset >= 0 && offset % 4 === 0 && offset + 4 * count <= this.frameSize,
+    );
+    const slots = lanes.slice(0, count).map((j) =>
+      this.ref("spill" + (offset / 4 + j))
+    );
+    if (m === "ldr") {
+      if (vectorSlot) return this.put(d, slots);
+      return this.write(d, this.pair(slots[0], slots[1]));
+    }
+    const words = vectorSlot ? lanes.map((j) => this.lane(d, j)) : [
+      this.cast(word, this.read(d)),
+      this.shift("lsr", this.read(d), 32, wide),
+    ];
+    slots.forEach((v, j) => this.set(v, words[j]));
+  }
+  finish() {
+    requireLift(this.frameSize === 0);
+    return this.body;
+  }
   private packed(i: IRInstruction, ops: Operand[]) {
     const [d, s, t] = ops, m = i.mnemonic;
     requireLift(s);
     const zeros = () => lanes.map(() => this.num(0));
+    if (m === "mov" && d.vas === "1d" && d.vector_index !== undefined) {
+      const j = d.vector_index * 2;
+      requireLift((j === 0 || j === 2) && /^x\d+$/.test(reg(s)));
+      this.set(this.lane(d, j), this.cast(word, this.read(s)));
+      return this.set(
+        this.lane(d, j + 1),
+        this.shift("lsr", this.read(s), 32, wide),
+      );
+    }
+    if (m === "mov" && /^d\d+$/.test(reg(d)) && s.vector_index !== undefined) {
+      const j = s.vector_index * 2;
+      return this.put(d, [
+        this.lane(s, j),
+        this.lane(s, j + 1),
+        this.num(0),
+        this.num(0),
+      ]);
+    }
     if (m === "fmov" && /^d\d+$/.test(reg(s)) && !this.narrow(reg(d))) {
       return this.write(d, this.pair(this.lane(s, 0), this.lane(s, 1)));
     }
@@ -369,6 +414,22 @@ class WordBlock {
       );
       return;
     }
+    if (
+      this.arm && d?.value === "sp" && s?.value === "sp" &&
+      (m === "add" || m === "sub")
+    ) {
+      const size = imm(t);
+      requireLift(
+        size > 0 && size % 16 === 0 && !t.shift &&
+          (m === "sub" ? this.frameSize === 0 : this.frameSize === size),
+      );
+      this.frameSize = m === "sub" ? size : 0;
+      return;
+    }
+    if (this.arm && (m === "ldr" || m === "str") && s?.base === "sp") {
+      requireLift(!t && !i.disasm?.includes("!"));
+      return this.spill(m, d, s);
+    }
     if (ops.some(vector)) return this.packed(i, ops);
     if (m === "mov" && !this.arm && d.value === "rbp" && s?.value === "rsp") {
       return;
@@ -446,6 +507,23 @@ class WordBlock {
         this.binary(Op.Add, this.gpr(s.base), this.num(s.disp ?? 0), wide),
       );
     }
+    if (this.arm && m === "umulh") {
+      const full = new TypeInfo("__uint128_t", 128);
+      const product = this.binary(Op.Mul, this.read(s), this.read(t), full);
+      product.integer = integerSemantics(128);
+      return this.write(d, this.shift("lsr", product, 64, full));
+    }
+    if (this.arm && (m === "mul" || m === "add") && !this.narrow(reg(d))) {
+      return this.write(
+        d,
+        this.binary(
+          m === "mul" ? Op.Mul : Op.Add,
+          this.read(s),
+          this.read(t),
+          wide,
+        ),
+      );
+    }
     const op = ({
       ands: Op.And,
       and: Op.And,
@@ -496,7 +574,7 @@ export function recoverPackedWords(
       const lift = new WordBlock(arm, r2, locals);
       for (const i of b.instructions) lift.lift(i);
       hasResult ||= lift.writesResult;
-      blocks.set(b, lift.body);
+      blocks.set(b, lift.finish());
     }
     requireLift(hasResult);
     const params = fn.signature.parameters.filter((p) =>
