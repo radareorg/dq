@@ -60,6 +60,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { captureIntegerFlag } from "../semantics/IntegerPredicates.ts";
 import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import type { FunctionType } from "../ir/IRTypes.ts";
@@ -494,6 +495,16 @@ export class Structurer {
           continue;
         }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
+        const next = bb.instructions[i + 1];
+        if (
+          native && inst.setsFlags && next &&
+          !ternaryConsumedAddrs.has(next.addr) &&
+          !(next.opcode === IROpcode.CJmp &&
+            loops?.some((l) => l.header === bb.addr || l.tail === bb.addr))
+        ) {
+          const flag = captureIntegerFlag(this.arch, inst, next, stmts);
+          if (flag) fnNode.body.statements.push(flag);
+        }
         if (
           (native || swift) && inst.setsFlags &&
           !ternaryConsumedAddrs.has(inst.endAddr)

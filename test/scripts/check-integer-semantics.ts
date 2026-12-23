@@ -35,6 +35,7 @@ async function run(command: string, args: string[]): Promise<string> {
 interface Sample {
   name: string;
   bytes?: string;
+  arch?: "arm";
   esil?: string;
   operandBits?: number;
   arithmeticBits?: number;
@@ -44,6 +45,88 @@ interface Sample {
   expected: string;
 }
 const samples: Sample[] = [
+  {
+    name: "add_carry",
+    // Save a, set CF on a+b, then compute a+b+CF.
+    bytes: "89f801f711f0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(uint32_t)a + (uint32_t)b + (((uint64_t)(uint32_t)a + (uint32_t)b) >> 32)",
+  },
+  {
+    name: "add_carry64",
+    bytes: "4889f84801f74811f0c3",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "a + b + (a + b < a)",
+  },
+  {
+    name: "partial_carry",
+    // SETB updates AL. The return still reads bits 8..31 of the old EAX.
+    bytes: "89f801f70f92c0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "((uint32_t)a & ~255u) | (((uint64_t)(uint32_t)a + (uint32_t)b) >> 32)",
+  },
+  {
+    name: "add_carry_chain",
+    // The middle ADC adds UINT32_MAX and the first carry.
+    bytes: "89f801f783d0ff11f0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(uint32_t)a - 1u + (((uint64_t)(uint32_t)a + (uint32_t)b) >> 32) + (uint32_t)b + ((uint32_t)a != 0)",
+  },
+  {
+    name: "sub_borrow",
+    bytes: "89f829f719f0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: "(uint32_t)a - (uint32_t)b - ((uint32_t)a < (uint32_t)b)",
+  },
+  {
+    name: "sub_borrow_chain",
+    bytes: "89f829f783d8ff19f0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(uint32_t)a + 1u - ((uint32_t)a < (uint32_t)b) - (uint32_t)b - ((uint32_t)a != UINT32_MAX)",
+  },
+  {
+    name: "arm_add_carry",
+    arch: "arm",
+    bytes: "0200012b0000011ac0035fd6",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(uint32_t)a + (uint32_t)b + (((uint64_t)(uint32_t)a + (uint32_t)b) >> 32)",
+  },
+  {
+    name: "arm_sub_borrow",
+    arch: "arm",
+    bytes: "0200016b0000015ac0035fd6",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: "(uint32_t)a - (uint32_t)b - ((uint32_t)a < (uint32_t)b)",
+  },
+  {
+    name: "overflow_branch",
+    bytes: "01f7700331c0c3b801000000c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(int64_t)(int32_t)a + (int32_t)b < INT32_MIN || (int64_t)(int32_t)a + (int32_t)b > INT32_MAX",
+  },
+  {
+    name: "sub_overflow",
+    bytes: "29f70f90c00fb6c0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected:
+      "(int64_t)(int32_t)a - (int32_t)b < INT32_MIN || (int64_t)(int32_t)a - (int32_t)b > INT32_MAX",
+  },
   {
     name: "signed_spill",
     // Store both inputs, compare eax against the second spill, jge.
@@ -272,7 +355,7 @@ try {
           "-w",
           "-n",
           "-a",
-          "x86",
+          sample.arch ?? "x86",
           "-b",
           "64",
           "-e",
@@ -282,7 +365,9 @@ try {
           "-c",
           "pdqe.casts=true > /dev/null",
           "-qc",
-          `wx ${sample.bytes};af;afc amd64;afs ${signature};pdq`,
+          `wx ${sample.bytes};af;afc ${
+            sample.arch ? "arm64" : "amd64"
+          };afs ${signature};pdq`,
           "malloc://128",
         ]);
       await Deno.writeTextFile(

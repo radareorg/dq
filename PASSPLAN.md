@@ -32,6 +32,18 @@ more than one cause.
 
 ## P0 — Correctness
 
+All four items are implemented. The differential run now matches 203 of
+240 cases, up from 187. Each of the four targeted functions passes all
+six builds on x86-64 and AArch64. The 37 remaining failures include 13
+cases where the generated output gives no warning.
+
+| Item | Shared implementation | Cases fixed | Equivalent after change |
+| --- | --- | ---: | ---: |
+| 1 | [Bit permutations](src/passes/BitPermutation.ts) | 3 | 190 |
+| 2 | [Bit counts](src/passes/BitCount.ts) | 6 | 196 |
+| 3 | [Relative tables](src/passes/RelativeTable.ts) | 3 | 199 |
+| 4 | [Integer predicates](src/semantics/IntegerPredicates.ts) and [saturating returns](src/passes/IntegerCleanup.ts) | 4 | 203 |
+
 ### 1. Byte permutations (very high benefit, medium difficulty)
 
 Fix compound updates of ESIL temporaries in [esil.ts](src/r2/esil.ts).
@@ -68,6 +80,15 @@ overflow, unsigned carry and borrow, chained additions and subtractions, and
 saturating arithmetic. Capture inputs before destructive writes. Verify flag
 polarity, width, intervening clobbers and wrapping arithmetic. Exercise
 `f_sat`, checked arithmetic, branches and conditional moves.
+
+The shared capture handles adjacent producers and consumers within one
+block. Target adapters still determine which flags an instruction sets
+and whether subtraction sets carry on borrow or no borrow. The C shortcut
+for signed saturation requires a matching overflow test, wrapped result
+and sign mask. Other forms keep their individual arithmetic and tests.
+The [integer runtime suite](test/scripts/check-integer-semantics.ts)
+checks carry and borrow chains, partial register writes, and overflow
+branches under UBSan at three optimization levels.
 
 ## P1 — Readability and coverage
 

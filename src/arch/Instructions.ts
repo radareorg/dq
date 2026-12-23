@@ -891,3 +891,29 @@ export function controlOnlyGuard(
   return !!transparentTransfer(effect.whenTrue, arch) &&
     (!effect.whenFalse.length || !!transparentTransfer(effect.whenFalse, arch));
 }
+
+/** False for a direct arithmetic flag, true when C means no borrow.
+ * A generic setsFlags alone is insufficient (e.g. INC preserves CF). */
+export function flagPolarity(
+  arch: ArchModel,
+  producer: IRInstruction,
+  flag: string,
+): boolean | undefined {
+  if (
+    !(producer.expr instanceof AssignExpression) ||
+    !(producer.expr.src instanceof BinaryOpExpression)
+  ) return;
+  const { op } = producer.expr.src;
+  const name = producer.mnemonic;
+  const add = op === "+" && (name === "add" || name === "adds");
+  const sub = op === "-" && (name === "sub" || name === "subs");
+  if (flag === "of" || flag === "vf") return add || sub ? false : undefined;
+  if (flag !== "cf") return;
+  if (add || op === "+" && (name === "adc" || name === "adcs")) return false;
+  const arm = arch.arm.aarch64 || arch.arm.literalPool;
+  if (sub && name === "subs" && arm) return true;
+  if (
+    op === "-" && (name === "sub" || name === "sbb") && !arm &&
+    arch.isRegister("eax")
+  ) return false;
+}

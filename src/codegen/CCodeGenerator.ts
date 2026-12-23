@@ -993,8 +993,21 @@ ${pad}}`;
       const body = esilMathHelpers.get(n.func);
       if (body) this.integerC.helpers.set(n.func, body);
     }
-    if (this.recompile && n.func === "__overflow") {
-      const overflow = this.integerC.overflow(n.args[0]);
+    if (
+      n.callKind === "pure-intrinsic" &&
+      (n.func === "__sat_add" || n.func === "__sat_sub")
+    ) {
+      const result = this.integerC.saturating(n);
+      if (result) return result;
+    }
+    if (
+      n.callKind === "pure-intrinsic" &&
+      (n.func === "__overflow" || n.func === "__carry" || n.func === "__borrow")
+    ) {
+      const overflow = this.integerC.overflow(
+        n.args[0],
+        n.func === "__overflow",
+      );
       if (overflow) return overflow;
     }
     const family = !n.callee && !this.storageTypes.has(n.func)

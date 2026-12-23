@@ -375,7 +375,19 @@ custom frames, variadic functions, VM slots and incomplete lifts. Partial or
 overlapping accesses disqualify the affected slots. Splitting aggregates
 into fields remains future work.
 
-### 4. Exact idiom recognizers — consistent with the existing design
+### 4. Exact idiom recognizers — implemented for selected integer patterns
+
+[BitPermutation](../src/passes/BitPermutation.ts) proves complete byte
+swaps and bit reversals. [BitCount](../src/passes/BitCount.ts) recognizes
+trailing zero counts from reversed inputs or a population count. The
+[scan lifter](../src/semantics/BitScans.ts) checks zero behavior and flag
+uses before replacing instruction-specific ESIL.
+
+[IntegerPredicates](../src/semantics/IntegerPredicates.ts) saves overflow,
+carry and borrow before destructive writes. A signed saturating return
+can become `reflow_sat_add32(a, b)` when the test, wrapped sum and sign
+mask agree. See the [P0 results](../PASSPLAN.md#p0--correctness) for the
+cross-architecture tests and relative jump-table recovery.
 
 CFabric's popcount recognizer resembles r2dq's byte-swap, memory-initialization,
 strided-loop, and read-only-table recoveries. Additional recognizers should match

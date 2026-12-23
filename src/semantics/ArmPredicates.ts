@@ -3,7 +3,6 @@ import {
   type AstNode,
   BinaryExpr,
   BlockNode,
-  CallExpr,
   CastExpr,
   cloneAst,
   ConstExpr,
@@ -23,22 +22,7 @@ import {
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { conditionCodeToOperator } from "../arch/Instructions.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-
-// This models the CPU's V bit. A binary may also call a real function
-// named __overflow, so identify the synthetic operation at its producer.
-export function overflowExpression(
-  range: [number, number],
-  arithmetic: ExprNode,
-): CallExpr {
-  const expr = new CallExpr(
-    range,
-    "__overflow",
-    [arithmetic],
-    TypeInfo.boolean(),
-  );
-  expr.callKind = "pure-intrinsic";
-  return expr;
-}
+import { saveIntegerFlag } from "./IntegerPredicates.ts";
 
 // A W-register can be renamed to a full-width Swift argument later. Keep
 // its signed view explicit where the bit width determines the predicate.
@@ -99,22 +83,19 @@ export function captureArmOverflow(
   }
   const r = result.addrRange;
   const bool = TypeInfo.boolean();
-  const name = "overflow_" + producer.addr.toString(16);
-  const saved = new VariableDeclNode(
-    r,
-    name,
-    bool,
-    overflowExpression(r, cloneAst(result.value)),
+  const saved = saveIntegerFlag(
+    producer,
+    stmts,
+    result.value,
+    "__overflow",
+    dst.size,
   );
-  saved.immutable = true;
-  result.value.wrapsInteger = true;
   branch.sourceCondition = new BinaryExpr(
     [branch.addr, branch.endAddr],
     branch.mnemonic === "bvs" ? BinaryOperator.Ne : BinaryOperator.Eq,
-    new VarRefExpr(r, name, bool),
+    new VarRefExpr(r, saved.name, bool),
     new ConstExpr(r, 0),
   );
-  producer.sourceStatement = new BlockNode(r, [saved, ...stmts]);
   return saved;
 }
 

@@ -44,10 +44,8 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import {
-  overflowExpression,
-  signedArmWord,
-} from "../semantics/ArmPredicates.ts";
+import { signedArmWord } from "../semantics/ArmPredicates.ts";
+import { overflowExpression } from "../semantics/IntegerPredicates.ts";
 export { overflowExpression };
 import {
   cmnThreshold,

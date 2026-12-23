@@ -382,23 +382,51 @@ export class IntegerC {
     return `${name}(${left}, ${right})`;
   }
 
-  /** The V flag of an addition or subtraction at its operands' width. */
-  overflow(value: ExprNode | undefined): string | undefined {
+  saturating(call: CallExpr): string | undefined {
+    const bits = call.integer?.bits;
+    if (!bits || ![8, 16, 32, 64].includes(bits) || call.args.length !== 2) {
+      return;
+    }
+    const operation = call.func === "__sat_add" ? "add" : "sub";
+    const name = `reflow_sat_${operation}${bits}`;
+    const type = this.type(bits, true);
+    this.helpers.set(
+      name,
+      `static inline ${type} ${name}(${type} a, ${type} b) {
+    ${type} result;
+    if (__builtin_${operation}_overflow(a, b, &result)) {
+        return a < 0 ? INT${bits}_MIN : INT${bits}_MAX;
+    }
+    return result;
+}`,
+    );
+    return `${name}(${this.unsigned(call.args[0], bits)}, ${
+      this.unsigned(call.args[1], bits)
+    })`;
+  }
+
+  /** Overflow or carry at the arithmetic destination width. */
+  overflow(value: ExprNode | undefined, signed = true): string | undefined {
     if (
       !(value instanceof BinaryExpr) || value.floating ||
       value.op !== "+" && value.op !== "-"
     ) return;
-    const bits = Math.max(
-      ...[value.left, value.right].map((side) =>
-        side instanceof ConstExpr
-          ? 0
-          : side.integer?.bits ?? typeShape(side.typeInfo)?.scalar?.bits ?? 64
-      ),
-    );
+    const bits =
+      (!signed || value.integer?.signed ? value.integer?.bits : undefined) ??
+        Math.max(
+          ...[value.left, value.right].map((side) =>
+            side instanceof ConstExpr
+              ? 0
+              : side.integer?.bits ?? typeShape(side.typeInfo)?.scalar?.bits ??
+                64
+          ),
+        );
     if (![8, 16, 32, 64].includes(bits)) return;
     const operation = value.op === "+" ? "add" : "sub";
-    const name = `reflow_${operation}_overflows${bits}`;
-    const type = this.type(bits, true);
+    const name = `reflow_${operation}_${
+      signed ? "overflows" : operation === "add" ? "carry" : "borrow"
+    }${bits}`;
+    const type = this.type(bits, signed);
     this.helpers.set(
       name,
       `static inline bool ${name}(${type} a, ${type} b) {\n    ${type} result;\n    return __builtin_${operation}_overflow(a, b, &result);\n}`,

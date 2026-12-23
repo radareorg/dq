@@ -267,6 +267,7 @@ export class AstFixup {
       name: string,
       values: Map<string, ExprNode>,
       repeated: (stmt: AstNode) => boolean,
+      written: Set<string>,
     ) => {
       const aliases = [...arch.overlappingRegisters(name)];
       // A cached expression is only valid while every register it
@@ -298,7 +299,14 @@ export class AstFixup {
           : undefined;
       const replay = !unsafe &&
         (part !== undefined || source instanceof VarRefExpr);
-      const inPlace = source instanceof MemExpr || source instanceof CallExpr;
+      // SETcc can overwrite just the low byte of a wider live value.
+      // Keep that value at the write and evaluate the condition once.
+      const inPlace = source instanceof MemExpr || source instanceof CallExpr ||
+        width === 8 && !!integerPredicate(source) &&
+          aliases.some((alias) =>
+            arch.registerBitWidth(alias) > width && written.has(alias)
+          );
+      written.add(name);
       let widest = width;
       for (const alias of aliases) {
         const old = replay ? values.get(alias) : undefined;
@@ -379,6 +387,7 @@ export class AstFixup {
       incoming = new Map<string, ExprNode>(),
     ) => {
       const values = new Map(incoming);
+      const written = new Set<string>();
       let multiple: Set<AstNode> | undefined;
       const repeated = (stmt: AstNode) =>
         (multiple ??= repeatedDefinitions(list)).has(stmt);
@@ -400,7 +409,7 @@ export class AstFixup {
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
-              recordWrite(assignment, name, values, repeated);
+              recordWrite(assignment, name, values, repeated, written);
             }
           } else {
             assignment.target = substitute(assignment.target);

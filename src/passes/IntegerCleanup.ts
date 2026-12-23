@@ -5,6 +5,7 @@ import {
   AstNode,
   BinaryExpr,
   BlockNode,
+  CallExpr,
   CastExpr,
   cloneAst,
   ConditionalExpr,
@@ -244,6 +245,91 @@ function stored(value: ExprNode, type: TypeInfo): ExprNode {
   return simplify(cast);
 }
 
+// On signed overflow the wrapped result has the opposite sign from
+// the exact result. Its arithmetic sign mask XOR (or plus) the sign bit
+// selects MIN or MAX. Require the very same operation on all three paths.
+function saturatingReturn(fn: FunctionNode): boolean {
+  const list = fn.body.statements, ret = list.at(-1);
+  const type = scalar(fn.signature.returnType);
+  if (
+    !type || type.unsigned || ![8, 16, 32, 64].includes(type.bits) ||
+    list.length > 2 || !(ret instanceof ReturnNode) ||
+    !(ret.expr instanceof ConditionalExpr)
+  ) return false;
+  const bits = type.bits;
+  const { condition, whenTrue, whenFalse } = ret.expr;
+  if (
+    !(condition instanceof BinaryExpr) ||
+    condition.op !== "==" && condition.op !== "!=" ||
+    literal(condition.right) !== 0n
+  ) return false;
+  let test: AstNode | undefined = condition.left;
+  if (list.length === 2) {
+    const saved = list[0];
+    if (
+      !(saved instanceof VariableDeclNode) || !(test instanceof VarRefExpr) ||
+      test.name !== saved.name || saved.typeInfo.name !== "bool"
+    ) return false;
+    test = saved.initializer;
+  }
+  if (
+    !(test instanceof CallExpr) || test.callKind !== "pure-intrinsic" ||
+    test.func !== "__overflow" || test.args.length !== 1
+  ) return false;
+  const [op] = test.args;
+  if (
+    !(op instanceof BinaryExpr) || op.floating ||
+    op.op !== "+" && op.op !== "-" ||
+    (op.integer
+      ? op.integer.bits !== bits
+      : op.left.integer?.bits !== bits || op.right.integer?.bits !== bits) ||
+    ![op.left, op.right].every((e) =>
+      e instanceof VarRefExpr &&
+      fn.signature.parameters.some((p) =>
+        p.name === e.name && (scalar(p.type)?.bits ?? 0) >= bits
+      )
+    )
+  ) return false;
+  const same = (e: ExprNode) => {
+    const value = low(e, bits);
+    return value instanceof BinaryExpr && value.op === op.op &&
+      !value.floating &&
+      (value.integer?.bits ?? 0) >= bits &&
+      sameInput(value.left, op.left, bits) &&
+      sameInput(value.right, op.right, bits);
+  };
+  const overflow = condition.op === "!=";
+  const limit = low(overflow ? whenTrue : whenFalse, bits);
+  if (
+    !same(overflow ? whenFalse : whenTrue) || !(limit instanceof BinaryExpr) ||
+    limit.floating || (limit.integer?.bits ?? 0) < bits ||
+    limit.op !== "^" && limit.op !== "+" ||
+    literal(limit.right) !== (1n << BigInt(bits - 1))
+  ) return false;
+  const mask = low(limit.left, bits);
+  if (
+    !(mask instanceof BinaryExpr) || mask.op !== "asr" || mask.floating ||
+    literal(mask.right) !== BigInt(bits - 1) || !same(mask.left)
+  ) return false;
+  const width = mask.integer?.operandBits ?? mask.integer?.bits;
+  if (
+    width !== bits &&
+    !(width && width > bits && mask.left instanceof BinaryExpr &&
+      mask.left.op === "signext" && literal(mask.left.right) === BigInt(bits))
+  ) return false;
+  const call = new CallExpr(
+    ret.expr.addrRange,
+    op.op === "+" ? "__sat_add" : "__sat_sub",
+    [op.left, op.right],
+    fn.signature.returnType,
+  );
+  call.integer = integerSemantics(bits, true);
+  call.callKind = "pure-intrinsic";
+  ret.expr = call;
+  fn.body.statements = [ret];
+  return true;
+}
+
 export function simplifyIntegerLocals(
   fn: FunctionNode,
   isRegister: (name: string) => boolean,
@@ -258,6 +344,7 @@ export function simplifyIntegerLocals(
     if (!scalar(p.type)) return;
     types.set(p.name, p.type);
   }
+  if (saturatingReturn(fn)) return;
   let loops = false;
   const modified = new Set<string>();
   if (

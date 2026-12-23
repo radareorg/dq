@@ -1,0 +1,7 @@
+binary: aarch64-O2.so
+function: sym.f_sat
+checks:
+  - has: "return reflow_sat_add32(arg1, arg2)"
+  - has: "__builtin_add_overflow"
+  - lacks: "reflow_sar"
+  - lacks: "machine state without a known value"
