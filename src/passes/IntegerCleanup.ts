@@ -29,83 +29,16 @@ import {
 } from "../ast/AstTraversal.ts";
 import type { ScalarSlot } from "./ScalarSROA.ts";
 import { isAutoNamedSlot } from "../structurer/AstFixup.ts";
-import { exactInteger } from "../ir/ConstantFolding.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { typeShape } from "../types/CTypeParser.ts";
 import { recoverBitCount } from "./BitCount.ts";
 import { recoverPermutation } from "./BitPermutation.ts";
 import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
-function scalar(type?: TypeInfo) {
-  if (type && /\bvolatile\b/.test(type.name)) return;
-  const shape = typeShape(type);
-  if (
-    !shape || shape.pointerDepth || shape.arraySuffix ||
-    !["boolean", "integer"].includes(shape.scalar?.category ?? "")
-  ) return;
-  return shape.scalar;
-}
-
-function literal(expr: ExprNode): bigint | undefined {
-  return expr instanceof ConstExpr && typeof expr.value !== "string"
-    ? exactInteger(expr.value)
-    : undefined;
-}
-
-// Only skip conversions and masks that retain every bit being observed.
-function low(expr: ExprNode, bits: number): ExprNode {
-  while (true) {
-    if (expr instanceof CastExpr) {
-      const type = scalar(expr.toType);
-      if (!type || type.category === "boolean" || type.bits < bits) break;
-      expr = expr.expr;
-      continue;
-    }
-    if (
-      !(expr instanceof BinaryExpr) || !expr.integer || expr.integer.bits < bits
-    ) break;
-    if (expr.op === "signext") {
-      const width = literal(expr.right);
-      if (width === undefined || width < bits || width > expr.integer.bits) {
-        break;
-      }
-      expr = expr.left;
-    } else if (expr.op === "&") {
-      if (allOnes(expr.left, bits)) expr = expr.right;
-      else if (allOnes(expr.right, bits)) expr = expr.left;
-      else break;
-    } else break;
-  }
-  return expr;
-}
-
-function allOnes(expr: ExprNode, bits: number): boolean {
-  const mask = literal(expr);
-  return mask !== undefined && BigInt.asIntN(bits, mask) === -1n;
-}
-
-function sameInput(a: ExprNode, b: ExprNode, bits: number): boolean {
-  a = low(a, bits);
-  b = low(b, bits);
-  if (
-    a instanceof CastExpr && b instanceof CastExpr &&
-    a.toType.name === b.toType.name
-  ) {
-    const type = scalar(a.toType);
-    return !!type && type.category !== "boolean" &&
-      sameInput(a.expr, b.expr, type.bits);
-  }
-  if (a instanceof VarRefExpr && b instanceof VarRefExpr) {
-    return a.name === b.name && (a.integer?.bits ?? bits) >= bits &&
-      (b.integer?.bits ?? bits) >= bits;
-  }
-  const x = literal(a), y = literal(b);
-  return x !== undefined && y !== undefined &&
-    BigInt.asUintN(bits, x) === BigInt.asUintN(bits, y);
-}
+import { allOnes, literal, low, sameInput, scalar } from "./IntegerViews.ts";
+import { recoverPopcountLoop } from "./PopcountLoop.ts";
 
 // x and x +/- odd have opposite parity, as do x and its complement.
 // This proof uses only bit zero, so it also holds after register wrap.
@@ -351,7 +284,7 @@ export function simplifyIntegerLocals(
     someAst(fn.body, (node) => {
       if (node instanceof LoopNode) {
         loops = true;
-        return !slots.length || !!node.iterationVariable;
+        return !!node.iterationVariable || !!node.iterable;
       }
       if (node instanceof VariableDeclNode) {
         if (!scalar(node.typeInfo) || types.has(node.name)) return true;
@@ -411,7 +344,7 @@ export function simplifyIntegerLocals(
   };
   if (slots.length) promoteCopies(fn, slots, modified, read);
   // Only the entry copies above are proven invariant across back edges.
-  if (loops) return;
+  if (loops) return recoverPopcountLoop(fn, types);
 
   // A disappearing branch or masked term may leave a formerly shared
   // spill with one reader. Recount once to expose adjacent cancellations.

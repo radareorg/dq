@@ -136,6 +136,9 @@ export class IntegerC {
       return `${name}(${this.render(expression.operand)})`;
     }
     if (expression.op === "popcnt") {
+      if (type.bits === 32) {
+        return `__builtin_popcount(${this.unsigned(expression.operand, 32)})`;
+      }
       return `__builtin_popcountll(${this.unsigned(expression.operand, 64)})`;
     }
     if (expression.op === "-") {
