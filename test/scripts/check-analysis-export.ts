@@ -94,7 +94,7 @@ if (
 const filled = await run(
   frame,
   "afvb- var_4h;afvb -4 sample int32_t",
-  "pdqe.export.analysis=true",
+  "pdqe.export=safe",
   "pdq;afvxj;pdq;afvxj",
 );
 if (
@@ -145,7 +145,7 @@ async function twice(
   const output = await run(
     bytes,
     setup,
-    "pdqe.export.analysis=true",
+    "pdqe.export=safe",
     "pdq**;?e START;pdq;?e NEXT;pdq;?e PENDING;pdq**",
   );
   const [preview, first, second, pending] = output.split(
@@ -182,7 +182,7 @@ console.log(
 const abi = await run(
   frame,
   "afia+ I;afvr- arg1",
-  "pdq*;pdqe.export.analysis=true;pdq;afvxj;?e DONE;pdq**",
+  "pdq*;pdqe.export=safe;pdq;afvxj;?e DONE;pdq**",
 );
 if (
   !abi.includes("afc amd64 @ 0x0") || !abi.includes("afia+ I @ 0x0") ||
@@ -220,7 +220,7 @@ if (!negative.includes("inconsistent layout") || negative.includes("td ")) {
 }
 const hints = await run(
   "554889e54883ec20b8020000004883c4205dc3",
-  "pdqe.export.analysis=true",
+  "pdqe.export=safe",
   "pdq;ahj;?e DONE;pdq**",
 );
 if (
