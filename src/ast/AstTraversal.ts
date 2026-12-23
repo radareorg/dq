@@ -647,7 +647,7 @@ export function machineReads(
         (implicit ??= []).push(name);
       }
     }
-    if (call.callee) return;
+    if (call.callee || call.cPlusPlusVirtualCall && call.receiver) return;
     for (const name of call.func.match(/[A-Za-z_][A-Za-z_0-9]*/g) ?? []) {
       if (arch.isRegister(name)) (implicit ??= []).push(name);
     }

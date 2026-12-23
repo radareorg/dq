@@ -1820,6 +1820,10 @@ assert(
     virtualFact.returnValue.cPlusPlusVirtualCall?.vtableOffset === 16,
 );
 assert(
+  "virtual dispatch consumes the method pointer load",
+  virtualFact.consumedAddrs?.includes(virtualSlotLoad.addr) === true,
+);
+assert(
   "virtual calls retain the recovered source receiver",
   virtualFact.returnValue?.receiver instanceof VarRefExpr &&
     virtualFact.returnValue.receiver.name === "shape",

@@ -316,6 +316,9 @@ export class CallSiteAnalyzer {
         fact.returnValue.args = [...fact.args];
         fact.returnValue.receiver = virtualCall.receiver;
         fact.returnValue.cPlusPlusVirtualCall = virtualCall.fact;
+        if (virtualCall.slotAddr !== undefined && !virtualTail) {
+          (fact.consumedAddrs ??= []).push(virtualCall.slotAddr);
+        }
       } else if (
         !fact.callable && !fact.returnValue.callee &&
         /^(?:c|cpp|c\+\+|cxx)$/i.test(this.ctx.sourceLanguage ?? "") &&
@@ -385,6 +388,7 @@ export class CallSiteAnalyzer {
     | {
       receiver: ExprNode;
       arity: number;
+      slotAddr?: number;
       fact: { owner?: string; method: string; vtableOffset: number };
     }
     | undefined {
@@ -541,6 +545,13 @@ export class CallSiteAnalyzer {
     if (args.length === 0) return undefined;
     return {
       receiver: args[0],
+      // A resolved method call reads the vtable slot itself. Only consume
+      // the adjacent, single-effect load into a call-clobbered register.
+      slotAddr: slotLoad.idx + 1 === callIndex &&
+          instructionExprs(this.ctx.currentInsts[slotLoad.idx]).length === 1 &&
+          !arch.isPreservedByCall(call, target)
+        ? this.ctx.currentInsts[slotLoad.idx].addr
+        : undefined,
       arity,
       fact: {
         owner: owner || candidates[0]?.owner,
