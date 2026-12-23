@@ -67,6 +67,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
   }
 
   override generateFunction(fn: FunctionNode): string {
+    this.resetDefinitions();
     const sig = fn.signature;
     this.currentReturnType = sig.returnType;
     this.currentFunction = this.resolve(fn.addrRange?.[0], fn.name);
@@ -169,7 +170,7 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
     })${qualifiers} {${notes ? ` /* ${notes} */` : ""}\n`;
     output += this.generateBlock(fn.body, 1);
     output += "}\n";
-    return output;
+    return this.withDefinitions(output);
   }
 
   protected override renderStatement(

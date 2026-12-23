@@ -11,7 +11,11 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import {
+  CCodeGenerator,
+  CSourceContext,
+} from "../src/codegen/CCodeGenerator.ts";
 import { RustCodeGenerator } from "../src/codegen/RustCodeGenerator.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { MemoryInitializationPass } from "../src/passes/MemoryInitializationPass.ts";
@@ -59,7 +63,19 @@ for (const bits of [16, 32, 64]) {
       }
       return new ReturnNode(r, value!);
     };
-    const code = render(sample([tree(1)], bits));
+    const fn = sample([tree(1)], bits);
+    const code = render(fn);
+    const helper = "static inline uint" + bits + "_t reflow_load" + bits +
+      order;
+    const cpp = new CPlusPlusCodeGenerator(), stream = new CSourceContext();
+    if (
+      !code.includes(helper) ||
+      !cpp.renderFunction(fn, false, false, stream).code.includes(helper) ||
+      cpp.renderFunction(fn, false, false, stream).code.includes(helper) ||
+      cpp.generateFunction(sample([new ReturnNode(r, num(0))], bits)).includes(
+        helper,
+      )
+    ) throw Error("load helper scope");
     if (!code.includes("return reflow_load" + bits + order + "(")) {
       throw Error(code);
     }

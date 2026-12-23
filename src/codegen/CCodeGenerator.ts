@@ -194,9 +194,13 @@ export class CCodeGenerator implements CodeGenerator {
     ].join("\n");
   }
 
-  generateFunction(fn: FunctionNode): string {
+  protected resetDefinitions(): void {
     this.hardwareDefinitions.clear();
     this.integerC.helpers.clear();
+  }
+
+  generateFunction(fn: FunctionNode): string {
+    this.resetDefinitions();
     // Signature
     const sig = fn.signature;
     this.storageTypes = new Map(
@@ -216,6 +220,10 @@ export class CCodeGenerator implements CodeGenerator {
     out += this.generateBlock(fn.body, 1);
 
     out += `}\n`;
+    return this.withDefinitions(out);
+  }
+
+  protected withDefinitions(out: string): string {
     const definitions = [
       ...this.hardwareDefinitions.values(),
       ...[...this.integerC.helpers.values()].filter((helper) => {
