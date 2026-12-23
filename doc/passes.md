@@ -444,6 +444,20 @@ passes.
   bounds and index scales before merging fixed and indexed accesses.
   These recoveries are automatic in C recompilation mode.
 
+The [packed IR](../src/ir/Packed.ts) now records all sources explicitly.
+This matters even for a two-input operation. SSE `pandn` computes
+`~old_dst & src`, while NEON `bic` and AltiVec `vandc` compute `a & ~b`.
+The decoders put the complemented operand on the right, so
+[PackedLanes](../src/passes/PackedLanes.ts) can use the same expression for
+all three. A decoder must account for additional writes before using this
+representation. AltiVec record forms update CR6 and remain excluded.
+
+The [32-bit word suite](../test/bin/differential/word/word.c) also exposed
+failures before optimization. Missing source registers made live arguments
+disappear on MIPS and RISC-V. On PowerPC a conditional return needed the
+value before the fallthrough assignment. Check radare2's input registers,
+ESIL and branch type against the instructions before adding a rewrite.
+
 ### 5. Worklist DCE — useful upgrade with strict safeguards
 
 CFabric's side-effect-root/worklist approach naturally removes dead dependency
@@ -499,8 +513,9 @@ still lose a cast, side effect or branch.
 Keep positive and negative tests for widths, aliases, calls, unknown effects,
 indirect control flow and loop back edges as applicable. Run
 `make -C test differential` separately to compare recompiled C against the
-source on 4,000 inputs per sample. All six builds of every function must
-compile and match. Use `DIFFERENTIAL=--audit` to group any failures by
+source on 4,000 inputs per sample. Every build in both suites must compile
+and match. The [test matrix](../test/README.md#differential-check) covers 300 cases on five
+architectures. Use `DIFFERENTIAL=--audit` to group any failures by
 compiler diagnostic and decompiler warning. A successful run covers the
 sampled inputs and the checked-in objects. It cannot prove equivalence for
 all inputs or compiler versions.

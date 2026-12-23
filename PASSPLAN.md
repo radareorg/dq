@@ -1,9 +1,9 @@
 # Cross-architecture recovery plan
 
-**Status** All 13 planned items and the follow-up audit are complete.
-All 240 differential cases compile and match the reference on 4,000 inputs
-each. See [P3](#p3--closing-the-audit) for the fixes. Counts in earlier
-sections describe the results at each milestone.
+**Status** The 13 original items and the follow-up audit are complete.
+P4.1 and P4.6 are also complete. All 300 differential cases match the reference
+on 4,000 inputs each. See [P3](#p3--closing-the-audit) for the original
+fixes. Counts in earlier sections describe the results at each milestone.
 
 ## Approach
 
@@ -225,10 +225,51 @@ syntax checks still verify the returned value or the local passed to the
 call. The 63 roundtrip tests passed in 342 executions of rebuilt programs.
 Runtime checks also exercise firmware vectors and thunk signatures.
 
+## P4 — Extending coverage
+
+### 1. Shared packed integer IR — complete
+
+[Decoders](src/semantics/Packed.ts) turn structured SSE, NEON and AltiVec
+operands into [packed operations](src/ir/Packed.ts). Each operation names
+its inputs, destination and active lanes. [PackedLanes](src/passes/PackedLanes.ts)
+implements arithmetic, masks, comparisons, shifts, shuffles and reductions.
+An overlapping shuffle samples the source before writing its destination.
+SSE `pandn` complements the old destination, while NEON `bic` and AltiVec
+`vandc` complement the second input.
+
+Whole-function SIMD recovery for C requires a supported little-endian x86-64
+or AArch64 leaf with a scalar result. PowerPC supplies register-only word
+operations to IR consumers. Dotted comparisons also update CR6 and stay
+outside this representation. radare2 `1c44ba91f1` adds AltiVec word ESIL
+and tests both 32-bit little-endian and 64-bit big-endian operation.
+
+### 2–5. Further candidates
+
+| Item | Next proof to establish |
+| --- | --- |
+| 2. Carry chains across blocks | Verify the incoming carry definition on every edge and reject intervening flag writes. |
+| 3. Stack objects across branches | Require consistent frame bounds, offsets and access widths at joins. |
+| 4. Worklist dead-code elimination | Measure surviving dead chains and preserve implicit reads, ABI outputs and unknown effects. |
+| 5. CFG cleanup | Identify remaining jump-only blocks and preserve indirect targets, exception edges and delay slots. |
+
+### 6. Differential coverage on three more targets — complete
+
+The [word suite](test/bin/differential/word/word.c) adds ten two-input
+operations built at O2 and Os for RV32, little-endian MIPS32 and big-endian
+PowerPC32. These 60 cases exercise scalar arithmetic, carry, masks, shifts
+and rotation. The original 40-function suite still runs at O0, O2 and Os
+on x86-64 and AArch64. Only the original suite exercises SIMD recompilation.
+
+The expansion initially passed 35 of 60 cases. A conditional return on
+PowerPC needs the value at the taken edge, before the fallthrough overwrites
+it. MIPS and RISC-V also needed corrections to the operand data and ESIL
+provided by radare2. See the [fixture requirements](test/README.md#differential-check)
+for the corresponding revisions.
+
 ## Delivery and validation
 
 Run `make fmt`, `make` and `make test`. The [differential runner](test/scripts/check-differential.ts)
-checks the six committed objects against the source in **960,000 comparisons**.
+checks twelve committed objects against the two sources in **1,200,000 comparisons**.
 Missing output, compilation errors, execution failures and mismatches fail
 the run. There is no failure allowlist. Use
 `make -C test differential DIFFERENTIAL="--show x86_64-O2:f_break"` to inspect
