@@ -137,6 +137,16 @@ function foldMachineInteger(
         ? unsigned
         : BigInt.asIntN(Number(count), unsigned);
       break;
+    case BinaryOperator.Ctz: {
+      const bits = count > width ? width : count;
+      let value = BigInt.asUintN(Number(bits), unsigned);
+      result = value ? 0n : bits;
+      while (value && !(value & 1n)) {
+        value >>= 1n;
+        result++;
+      }
+      break;
+    }
     case BinaryOperator.Clz: {
       const bits = count > 64n ? 64n : count;
       let value = BigInt.asUintN(Number(bits), unsigned);

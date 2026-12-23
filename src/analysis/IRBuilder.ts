@@ -17,6 +17,7 @@ import {
   markArm64TailBranch,
   markPrivateFrame,
 } from "../semantics/Arm64Frame.ts";
+import { liftBitScans } from "../semantics/BitScans.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
@@ -588,6 +589,7 @@ export class IRBuilder {
         ? null
         : signature,
     );
+    const declaredArgs = fn.args.length;
     const inferInputs = !go && signature?.reflowExactSignature !== true &&
       !interrupt && !fn.attributes.variadic;
     // A packet may consume a later argument while overwriting an earlier
@@ -1146,6 +1148,16 @@ export class IRBuilder {
       `Function ${name}: ${fn.basicBlocks.size} basic blocks, ${fn.args.length} args, ${fn.locals.length} locals`,
     );
 
+    if (
+      this.sourceLanguage === "c" && !managedInstructions && !go &&
+      !fn.attributes.interrupt && !fn.observableRegisters
+    ) {
+      liftBitScans(
+        fn,
+        this.arch,
+        inferInputs && !signature?.ret ? declaredArgs : undefined,
+      );
+    }
     // Post-process the IR to resolve memory references and control flow
     if (
       arm64 && !managedInstructions && !go && !fn.attributes.naked &&

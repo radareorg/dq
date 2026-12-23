@@ -33,6 +33,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { typeShape } from "../types/CTypeParser.ts";
+import { recoverBitCount } from "./BitCount.ts";
 import { recoverPermutation } from "./BitPermutation.ts";
 import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
@@ -292,7 +293,9 @@ export function simplifyIntegerLocals(
         return !!node.floating ||
           (!node.integer && ["/", "%", "~/", "~%"].includes(node.op));
       }
-      if (node instanceof UnaryExpr) return !["!", "~", "-"].includes(node.op);
+      if (node instanceof UnaryExpr) {
+        return !["!", "~", "-", "bitreverse", "popcnt"].includes(node.op);
+      }
       return !(node instanceof CastExpr || node instanceof ConditionalExpr ||
         node instanceof IfNode || node instanceof BlockNode ||
         node instanceof ReturnNode);
@@ -330,6 +333,7 @@ export function simplifyIntegerLocals(
   }
   rewriteExpressions(fn.body, recoverConstantDivision);
   rewriteExpressions(fn.body, recoverPermutation);
+  rewriteExpressions(fn.body, recoverBitCount);
   deduplicateIntegerExpressions(fn.body, types, modified);
 }
 

@@ -57,6 +57,7 @@ export enum BinaryOperator {
   RotL = "rol", // rotate left
   RotR = "ror", // rotate right
   SignExt = "signext", // sign-extend left operand from right-operand bit width
+  Ctz = "ctz",
   Clz = "clz", // count leading zeroes in the specified low bits
 }
 

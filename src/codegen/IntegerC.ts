@@ -243,6 +243,7 @@ export class IntegerC {
       "/": "div",
       "%": "mod",
       signext: "sext",
+      ctz: "ctz",
       clz: "clz",
     } as Record<string, string>)[op];
     if (!operation) return undefined;
@@ -320,7 +321,29 @@ export class IntegerC {
     }`;
     let body: string;
     const max = `((${u})-1)`;
-    if (operation === "clz") {
+    if (operation === "ctz" || operation === "clz") {
+      const count = this.constantNumber(expression.right);
+      if (
+        count !== undefined && [8, 16, 32, 64].includes(count) && count <= bits
+      ) {
+        const helper = "reflow_" + operation + "_u" + count;
+        const input = this.type(count);
+        const value = operation === "ctz"
+          ? "__builtin_ctzll(x)"
+          : count === 64
+          ? "__builtin_clzll(x)"
+          : `__builtin_clzll(x) - ${64 - count}`;
+        this.helpers.set(
+          helper,
+          `static inline ${input} ${helper}(${input} x) {\n    return x ? ${value} : ${count};\n}`,
+        );
+        return `${helper}(${left})`;
+      }
+    }
+    if (operation === "ctz") {
+      body =
+        `if (b > ${bits}) b = ${bits};\nif (!b) return 0;\nif (b < ${bits}) a &= ((${u})1 << b) - 1;\nreturn a ? __builtin_ctzll(a) : b;`;
+    } else if (operation === "clz") {
       body =
         "if (b > 64) b = 64;\nif (!b) return 0;\na <<= 64 - b;\nreturn a ? __builtin_clzll(a) : b;";
     } else if (operation === "shl" || operation === "shr") {
