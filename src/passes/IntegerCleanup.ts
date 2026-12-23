@@ -31,6 +31,7 @@ import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { typeShape } from "../types/CTypeParser.ts";
 import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
+import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
 function scalar(type?: TypeInfo) {
   if (type && /\bvolatile\b/.test(type.name)) return;
@@ -260,7 +261,9 @@ export function simplifyIntegerLocals(
         return false;
       }
       if (node instanceof AssignmentNode) {
-        if (!(node.target instanceof VarRefExpr)) return true;
+        if (node.indirectStore || !(node.target instanceof VarRefExpr)) {
+          return true;
+        }
         modified.add(node.target.name);
         return false;
       }
@@ -292,6 +295,7 @@ export function simplifyIntegerLocals(
     propagate(fn, types, modified, isRegister);
   }
   rewriteExpressions(fn.body, recoverConstantDivision);
+  deduplicateIntegerExpressions(fn.body, types, modified);
 }
 
 function propagate(

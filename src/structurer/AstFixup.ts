@@ -48,6 +48,7 @@ import {
   forEachStatementList,
   isStateBarrier,
   machineReads,
+  MAX_DUPLICATED_NODES,
   replaceVariableReads,
   rewriteExpressions,
   someAst,
@@ -236,6 +237,28 @@ export class AstFixup {
       }
     };
     let readNames: Set<string> | undefined;
+    // Count uses of each definition, not all reads of the register name.
+    // A later write ends the old value only in the views it fully covers.
+    const repeatedDefinitions = (list: AstNode[]) => {
+      const repeated = new Set<AstNode>();
+      const counts = new Map<string, number>();
+      for (let i = list.length - 1; i >= 0; i--) {
+        const stmt = list[i];
+        const write = variableWrite(stmt);
+        if (write && arch.isRegister(write.name)) {
+          let uses = 0;
+          forEachWrittenView(arch, write.name, (view) => {
+            uses += counts.get(view) ?? 0;
+            counts.delete(view);
+          });
+          if (uses > 1) repeated.add(stmt);
+        }
+        for (const name of machineReads(stmt, arch)) {
+          counts.set(name, (counts.get(name) ?? 0) + 1);
+        }
+      }
+      return repeated;
+    };
     // A join discards known values, but every path still reads the same
     // bits of the register that holds a materialized partial write.
     const storedViews = new Map<string, RegisterSlice>();
@@ -243,6 +266,7 @@ export class AstFixup {
       assignment: AssignmentNode,
       name: string,
       values: Map<string, ExprNode>,
+      repeated: (stmt: AstNode) => boolean,
     ) => {
       const aliases = [...arch.overlappingRegisters(name)];
       // A cached expression is only valid while every register it
@@ -255,14 +279,18 @@ export class AstFixup {
           values.delete(cachedName);
         }
       }
-      const reads = variableReadNames(assignment.value);
+      const source = assignment.value as ExprNode;
+      const reads = variableReadNames(source);
+      let size = 0;
       const unsafe = aliases.some((alias) => reads.has(alias)) ||
         someAst(
           assignment.value,
-          (node) => node instanceof MemExpr && !!node.hardwareRegister,
+          (node) =>
+            node instanceof MemExpr && !!node.hardwareRegister ||
+            ++size === MAX_DUPLICATED_NODES + 1 && !!source.integer &&
+              repeated(assignment),
         );
       const width = arch.registerBitWidth(name);
-      const source = assignment.value as ExprNode;
       const value = truncateInteger(source, width);
       const part =
         source instanceof ConstExpr && typeof source.value !== "string"
@@ -351,6 +379,9 @@ export class AstFixup {
       incoming = new Map<string, ExprNode>(),
     ) => {
       const values = new Map(incoming);
+      let multiple: Set<AstNode> | undefined;
+      const repeated = (stmt: AstNode) =>
+        (multiple ??= repeatedDefinitions(list)).has(stmt);
       const substitute = (node: AstNode) =>
         this.substituteRegisters(node, values, arch, storedViews);
 
@@ -369,7 +400,7 @@ export class AstFixup {
           if (assignment.target instanceof VarRefExpr) {
             const name = assignment.target.name;
             if (arch.isRegister(name)) {
-              recordWrite(assignment, name, values);
+              recordWrite(assignment, name, values, repeated);
             }
           } else {
             assignment.target = substitute(assignment.target);

@@ -415,6 +415,16 @@ export function countAst(
   return count;
 }
 
+// Bound expansion before typed cleanup can recognize idioms and share
+// subexpressions. Repeated in-place updates can double the tree every time.
+export const MAX_DUPLICATED_NODES = 64;
+
+export function exceedsInlineBudget(value: AstNode, uses: number): boolean {
+  if (uses <= 1) return false;
+  let size = 0;
+  return someAst(value, () => ++size * (uses - 1) > MAX_DUPLICATED_NODES);
+}
+
 export function containsCall(
   root: AstNode | readonly AstNode[] | undefined,
 ): boolean {

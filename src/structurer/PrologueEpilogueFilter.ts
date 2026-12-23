@@ -34,6 +34,7 @@ import {
   containsCall,
   containsObservableEffect,
   containsStateBarrier,
+  exceedsInlineBudget,
   forEachStatementList,
   localFacts,
   machineReads,
@@ -457,12 +458,14 @@ export class PrologueEpilogueFilter {
     ) {
       return undefined;
     }
-    const reads = [...variableReadNames(value)].filter((name) =>
+    const reads = variableReads(value).map((read) => read.name).filter((name) =>
       this.arch.sameRegister(name, register)
     );
-    if (reads.length === 0) return undefined;
+    if (!reads.length || exceedsInlineBudget(assignment.value, reads.length)) {
+      return undefined;
+    }
     let result: AstNode = value;
-    for (const name of reads) {
+    for (const name of new Set(reads)) {
       result = replaceVariableReads(result, name, () => assignment.value);
     }
     return result as ExprNode;

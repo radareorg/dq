@@ -89,7 +89,8 @@ These passes are called by `src/engine/Decompiler.ts`; they are not entries in
 | File | Purpose and activation |
 | --- | --- |
 | `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. It deliberately bails out for unsupported memory, calls, floating point, loops, unstructured entries, custom frames, and non-scalar values. It already contains some algebraic cleanup, so it should be considered before adding a duplicate AST simplifier. |
-| [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs at the end of scalar C cleanup. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
+| [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs after scalar propagation. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
+| [ExpressionDeduplication.ts](../src/passes/ExpressionDeduplication.ts) | **Local common subexpression elimination.** At the end of scalar C cleanup, shares repeated integer arithmetic through an existing local or a fresh fixed-width temporary. |
 | `src/passes/ByteSwapLoop.ts` | **Exact adjacent-byte swap-loop recovery.** Recognizes a specific post-test loop containing two adjacent byte loads, crossed stores, pointer advancement, and counter decrement. It checks register roles and that scratch values are dead on exit, then rewrites the loop with clearer byte-pointer/counter locals. It is not a general `bswap` recognizer. For C it runs only when `deadcode` is enabled and there are no unlifted instructions. |
 | `src/passes/MemoryInitializationPass.ts` | **Constant-memory initialization combining.** For C/C++, collects compatible constant stores and constant `memset` calls through non-volatile pointer parameters. Where doing so reduces statement count, it rewrites contiguous regions as a `memset` plus exceptional stores. It respects byte order, overwrites, aliases, and barriers and does not fill unwritten gaps. |
 | `src/passes/StridedMemoryLoopPass.ts` | **Repeated strided-statement folding.** For C/C++, fingerprints repeated statement groups whose memory addresses differ by a fixed byte stride and folds exact matches into an indexed `for` loop. It rejects volatile/hardware accesses and unsupported or varying operations. |
@@ -130,8 +131,8 @@ The relevant order in `decompileFunction`/`transformFunction` is:
 8. Remove unused proven-pure calls when `deadcode` is enabled.
 9. Invoke the optional `ast` hook and perform runtime/language recovery.
 10. Propagate types.
-11. Run eligible C scalar cleanup, including reverse strength reduction, then
-    byte-swap recovery.
+11. Run eligible C scalar cleanup, including reverse strength reduction and
+    expression deduplication in that order, then byte-swap recovery.
 12. For C/C++, run memory-initialization and strided-loop recovery, followed by
     typed memory-access rewriting.
 13. Recover guarded read-only tables, prepare renderer-specific output, and
@@ -302,19 +303,33 @@ focused rejection logging. Preserve instruction/source locations when cloning
 or replacing IR/AST nodes. This improves debugging even before adding new
 optimizations and complements `REFLOW_DEBUG`.
 
-### 2. Limit expression growth during recovery
+### 2. Expression deduplication
 
-Track use counts and expression cost when expanding register values. Keep a
-temporary when substituting a large pure expression would repeat it.
-`IntegerCleanup.ts` already limits initializer expansion. Look for duplication
-that occurs before that step, as in `f_udiv10`. Use local value numbering
-when distinct instructions actually compute the same value.
+The structurer limits duplication during register substitution. For large
+integer expressions, `AstFixup` counts reads of the particular definition,
+including overlapping register views. It keeps a producer with more than 64
+AST nodes when multiple consumers would expand it. In-place return updates
+also limit the number of nodes copied into repeated reads.
 
-Start within a basic block. Canonicalize commutative operands only when width,
-signedness, and floating-point behavior permit. Invalidate entries at calls,
-stores, flags, barriers, and uncertain effects. Cross-block CSE can come later
-using dominators and reaching definitions. For decompilation, prefer removing
-duplicate temporaries without duplicating large expressions into many use sites.
+After division recovery, local value numbering compares typed scalar
+expressions independently of their instruction addresses. It counts uses
+from the outside in, so sharing a large expression also removes duplicate
+uses of its children. A multiplication costs two units and other arithmetic
+costs one. Saving at least three units justifies a local.
+
+For example, the x86-64 `-O2` version of `f_mix64` previously printed the
+entire initializer twice. It now computes it once.
+
+```c
+uint64_t tmp0 = ((18397679294719823053 * ((arg1 >> 33) ^ arg1)) ^ arg2);
+return ((tmp0 >> 29) ^ tmp0);
+```
+
+Each write gives its destination a new value number, leaving expressions
+over unchanged inputs available. Each branch has its own temporaries.
+The pass skips conditional and short-circuit expressions and
+inherits scalar cleanup's exclusions for calls, memory, floating point and
+unstructured control flow. It preserves operand order, widths and signedness.
 
 ### 3. Scalar-first SROA — promising extension of MemLift
 

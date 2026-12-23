@@ -98,6 +98,7 @@ import {
 } from "../arch/Instructions.ts";
 import {
   containsCall,
+  exceedsInlineBudget,
   machineReads,
   replaceVariableReads,
   variableReadNames,
@@ -1088,6 +1089,7 @@ export class InstructionMapper {
       // A stale input may have forced the earlier producer to keep its
       // destination. Substituting it would repeat the final update.
       inner === undefined ||
+      exceedsInlineBudget(inner, selfReads.length) ||
       variableReads(inner).some((read) =>
         arch.registerViews(dstName).has(read.name)
       ) || containsCall(inner) &&
