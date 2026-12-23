@@ -165,17 +165,37 @@ export function fixedStorage(
     ref.address.absolute === undefined && ref.address.unit === "bytes";
 }
 
+/** Byte offsets relative to SP immediately before a returning call. */
+export interface PrivateFrame {
+  sp: string;
+  bits: number;
+  bytes: number;
+  reserved: number;
+  fp?: { name: string; offset: number };
+  pushesReturn: boolean;
+}
+
 export function privateSpill(
   ref: IRMemoryRef,
-  bytes: number | undefined,
+  frame: PrivateFrame | undefined,
+  arch: ArchModel,
 ): boolean {
   if (
-    !bytes || !fixedStorage(ref) || ref.base.name !== "sp" ||
-    ref.address.bits !== 64 ||
-    ref.offset < 0
+    !frame || !fixedStorage(ref) || ref.symbol ||
+    ref.indexSignedBits !== undefined ||
+    ref.base.size !== frame.bits || ref.address.bits !== frame.bits ||
+    ref.base.entry || ref.base.readAt !== undefined ||
+    storageOffset(ref) !== BigInt(ref.offset)
   ) return false;
-  const bits = storageBitWidth(ref);
-  return !!bits && ref.offset + bits / 8 <= bytes;
+  const base = arch.sameRegister(ref.base.name, frame.sp)
+    ? 0
+    : frame.fp && arch.sameRegister(ref.base.name, frame.fp.name)
+    ? frame.fp.offset
+    : undefined;
+  const width = storageBitWidth(ref);
+  if (base === undefined || !width) return false;
+  const start = base + ref.offset;
+  return start >= frame.reserved && start + width / 8 <= frame.bytes;
 }
 
 export function sameStorage(a: Storage, b: Storage, arch?: ArchModel): boolean {

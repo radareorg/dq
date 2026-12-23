@@ -106,7 +106,11 @@ function invalidateIf<K>(
 
 // A saved register keeps its bits, but rereading the underlying memory
 // after an unknown writer would observe a different point in time.
-function invalidateMemory(regs: Definitions, mem: Memory, frame?: number) {
+function invalidateMemory(
+  regs: Definitions,
+  mem: Memory,
+  keep?: (slot: Slot, value: Definition) => boolean,
+) {
   invalidateIf(
     regs,
     (expr) =>
@@ -114,7 +118,7 @@ function invalidateMemory(regs: Definitions, mem: Memory, frame?: number) {
       someIRExpression(expr, (node) => node instanceof MemoryExpression),
   );
   for (const [slot, value] of mem) {
-    if (!(value instanceof ConstantExpression && privateSpill(slot, frame))) {
+    if (!keep?.(slot, value)) {
       mem.set(slot, null);
     }
   }
@@ -548,6 +552,7 @@ export class ReachingDefsPass {
       return;
     }
     this.applyCallClobbers(inst, regs, mem);
+    if (inst.isCall() && inst.privateFrame?.pushesReturn) return;
     const select = inst.opcode === IROpcode.Cmov;
     const lifted = instructionExprs(inst);
     this.applyEffects(
@@ -725,7 +730,11 @@ export class ReachingDefsPass {
       invalidateMemory(
         regs,
         mem,
-        preserved("sp") ? inst.privateFrameBytes : undefined,
+        (slot, value) =>
+          preserved(slot.base.name) &&
+          privateSpill(slot, inst.privateFrame, this.arch) &&
+          (value instanceof ConstantExpression ||
+            value instanceof RegisterExpression && !!value.register.entry),
       );
     } else if (!this.callsPreserveRegisters) {
       const staleLoad = (expr: Definition) =>

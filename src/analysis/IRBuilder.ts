@@ -13,10 +13,8 @@ import {
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
-import {
-  markArm64TailBranch,
-  markPrivateFrame,
-} from "../semantics/Arm64Frame.ts";
+import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
+import { markPrivateFrame } from "../passes/PrivateFrame.ts";
 import { liftBitScans } from "../semantics/BitScans.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
@@ -1161,11 +1159,13 @@ export class IRBuilder {
     }
     // Post-process the IR to resolve memory references and control flow
     if (
-      arm64 && !managedInstructions && !go && !fn.attributes.naked &&
-      !fn.attributes.interrupt
+      !managedInstructions && !go && !fn.attributes.naked &&
+      !fn.attributes.interrupt && !fn.observableRegisters &&
+      !fn.callsPreserveRegisters
     ) {
       markPrivateFrame(
         fn.basicBlocks.get(fn.addr),
+        this.arch,
         (addr) => this.r2.getFunctionSignature?.(addr),
       );
     }

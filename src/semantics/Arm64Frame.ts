@@ -1,9 +1,6 @@
-import { fixedStorage } from "../ir/Storage.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
-  BinaryOpExpression,
-  ConstantExpression,
   instructionExprs,
   type IRBasicBlock,
   IRConstant,
@@ -11,7 +8,6 @@ import {
   IRMemoryRef,
   IROpcode,
   IRRegister,
-  memoryReference,
   RegisterExpression,
 } from "../ir/IR.ts";
 
@@ -163,89 +159,6 @@ export function markArm64TailBranch(
     ) {
       jump.tailCall = true;
       return;
-    }
-  }
-}
-
-// AAPCS64 has no mandatory home area. A fresh entry frame stays private
-// up to the first direct register-only call if no address was materialized.
-export function markPrivateFrame(
-  entry: IRBasicBlock | undefined,
-  signature: (
-    addr: number,
-  ) => import("../r2/RadareInterface.ts").AnalyzedSignature | null | undefined,
-) {
-  if (!entry || entry.predecessors.size) return;
-  const ops = entry.instructions;
-  const first = ops[0];
-  if (first?.mnemonic !== "sub" || first.unlifted?.length) return;
-  const [allocation, extra] = instructionExprs(first);
-  const stackPointer = (e: unknown) =>
-    e instanceof RegisterExpression && e.register.name === "sp" &&
-    e.register.size === 64 && !e.register.temporary;
-  if (
-    extra || !(allocation instanceof AssignExpression) ||
-    !stackPointer(allocation.dst) ||
-    !(allocation.src instanceof BinaryOpExpression) ||
-    allocation.src.op !== "-" ||
-    !stackPointer(allocation.src.left) ||
-    !(allocation.src.right instanceof ConstantExpression)
-  ) return;
-  const bytes = Number(allocation.src.right.constant.value);
-  if (
-    !Number.isSafeInteger(bytes) || bytes <= 0 || bytes % 16 || bytes > 4095
-  ) return;
-  let stored = false;
-  for (let i = 1; i < ops.length && i <= 32; i++) {
-    const inst = ops[i];
-    if (inst.unlifted?.length) return;
-    if (inst.isCall()) {
-      if (
-        inst.mnemonic !== "bl" || !stored || instructionExprs(inst).some((e) =>
-          !(e instanceof AssignExpression &&
-            e.dst instanceof RegisterExpression &&
-            e.src instanceof ConstantExpression &&
-            /^(?:lr|x30|pc)$/.test(e.dst.register.name))
-        ) ||
-        inst.callTargetAddr === undefined || inst.conditionalCall ||
-        inst.tailCall ||
-        inst.callSummary?.variadic !== false ||
-        inst.callSummary.attributes.interrupt
-      ) {
-        return;
-      }
-      const sig = signature(inst.callTargetAddr);
-      if (
-        sig?.reflowExactSignature && !sig.reflowInferredSignature &&
-        !sig.goSignature &&
-        sig.args && sig.argc === sig.args.length &&
-        sig.args.every((arg) =>
-          /^[xwds][0-7]$/.test(arg.cc ?? "")
-        ) &&
-        new Set(
-            sig.args.map((a) => a.cc?.replace(/^w/, "x").replace(/^s/, "d")),
-          ).size === sig.args.length
-      ) {
-        inst.privateFrameBytes = bytes;
-      }
-      return;
-    }
-    const effects = instructionExprs(inst);
-    if (!effects.length || inst.isJump() || inst.isReturn()) return;
-    for (const e of effects) {
-      if (
-        !(e instanceof AssignExpression) ||
-        !(e.src instanceof ConstantExpression ||
-          e.src instanceof RegisterExpression &&
-            !/^(?:w?sp|fp|[xw]29)$/.test(e.src.register.name))
-      ) return;
-      if (e.dst instanceof RegisterExpression) {
-        if (/^(?:w?sp|fp|[xw]29)$/.test(e.dst.register.name)) return;
-      } else {
-        const ref = memoryReference(e.dst);
-        if (!ref || !fixedStorage(ref) || ref.base.name !== "sp") return;
-        stored = true;
-      }
     }
   }
 }

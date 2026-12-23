@@ -92,6 +92,24 @@ branches under UBSan at three optimization levels.
 
 ## P1 — Readability and coverage
 
+All four items are implemented. The differential corpus remains at 203 of
+240 equivalent cases. All six builds of each of `f_popcnt`, `f_rot`,
+`f_minmax`, `f_clamp` and `f_absdiff` pass. These functions already passed
+before P1, so the output tests also check for the recovered operations.
+
+| Item | Implementation | What the pass verifies |
+| --- | --- | --- |
+| 5 | [PopcountLoop](src/passes/PopcountLoop.ts) | The loop clears exactly one set bit per iteration and returns the count, including zero on empty input. |
+| 6 | [Rotate](src/passes/Rotate.ts) | Both shifts use the same value and complementary counts at the same width. |
+| 7 | [IntegerSelection](src/passes/IntegerSelection.ts) | Typed comparisons agree with the selected values. Clamp keeps the original test order even when the bounds cross. |
+| 8 | [PrivateFrame](src/passes/PrivateFrame.ts) | A fixed allocation survives a direct call with known register arguments and reserved stack space. |
+
+The [frame tests](test/private-frame-test.ts) use synthetic 32-bit and 64-bit
+register profiles. The proof covers straight-line calls in the entry block.
+It requires an exact callee signature and known ABI layout. A missing layout,
+address escape or clobbered base stops the proof. Other blocks can still read
+the proven slots. Target-specific frame restoration remains in the adapters.
+
 5. **Popcount loops** (high benefit, low to medium difficulty). After scalar
    promotion recognize `c = 0` followed by `while (x) { x &= x - 1; c++; }`.
    Check pre-tests, guarded post-tests, zero entry, scratch values and exit

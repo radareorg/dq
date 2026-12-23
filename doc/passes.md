@@ -89,7 +89,7 @@ These passes are called by `src/engine/Decompiler.ts`; they are not entries in
 
 | File | Purpose and activation |
 | --- | --- |
-| `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. In functions with loops it only simplifies proven stack copies. It skips unsupported memory, calls, floating point, unstructured entries, custom frames, and non-scalar values. |
+| `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. It recognizes exact popcount loops, rotates and integer selections. Across calls it only removes proven immutable stack copies. It skips unsupported memory, floating point, unstructured entries, custom frames, and non-scalar values. |
 | [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs after scalar propagation. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
 | [ExpressionDeduplication.ts](../src/passes/ExpressionDeduplication.ts) | **Local common subexpression elimination.** At the end of scalar C cleanup, shares repeated integer arithmetic through an existing local or a fresh fixed-width temporary. |
 | `src/passes/ByteSwapLoop.ts` | **Exact adjacent-byte swap-loop recovery.** Recognizes a specific post-test loop containing two adjacent byte loads, crossed stores, pointer advancement, and counter decrement. It checks register roles and that scratch values are dead on exit, then rewrites the loop with clearer byte-pointer/counter locals. It is not a general `bswap` recognizer. For C it runs only when `deadcode` is enabled and there are no unlifted instructions. |
@@ -370,8 +370,17 @@ Compared with `0930cd0c`, 13 of the 240 differential outputs changed, saving
 passed the differential check. The corpus stayed at 187 equivalent cases
 and 53 known failures.
 
-The analysis skips calls, escaping addresses, unknown aliases, dynamic or
-custom frames, variadic functions, VM slots and incomplete lifts. Partial or
+[PrivateFrame](../src/passes/PrivateFrame.ts) tracks SP and FP relative to
+the incoming stack pointer. A slot can survive a direct call in the entry
+block when the callee has an exact register-only signature, the ABI preserves
+the bases and the entire slot lies above the outgoing argument area within
+the allocation. Reaching definitions can keep a constant or an entry value
+saved before the call. Forwarding a live register also requires the callee
+to preserve that register. Scalar cleanup only removes immutable copies
+across calls and keeps the call itself.
+
+The analysis skips escaping addresses, unknown aliases, dynamic or custom
+frames, variadic functions, VM slots and incomplete lifts. Partial or
 overlapping accesses disqualify the affected slots. Splitting aggregates
 into fields remains future work.
 
@@ -396,8 +405,18 @@ edge cases such as odd byte counts. A recognized operation still needs valid
 source-level semantics and typing. Do not invent an unavailable helper call just
 because CFabric has a hardware opcode for it.
 
-Use `f_popcnt`, `f_rot`, `f_bswap`, `f_clamp` and `f_minmax` from the corpus
-to judge whether another idiom improves the output.
+[PopcountLoop](../src/passes/PopcountLoop.ts) recognizes the bit-clearing
+loop above after scalar promotion. It checks the initial count, pre-test or
+zero guard, updates and return. [Rotate](../src/passes/Rotate.ts) recognizes
+32-bit and 64-bit rotates with constant or variable counts. The C helpers
+reduce both counts modulo the width so zero never shifts by the full width.
+
+[IntegerSelection](../src/passes/IntegerSelection.ts) recovers min, max,
+clamp, absolute value and absolute difference from typed selections and
+selected arithmetic masks. Unsigned arithmetic preserves the magnitude
+of the most negative integer. Clamp tests the lower bound first, which
+matters when the upper bound can be smaller. See the [P1 results](../PASSPLAN.md#p1--readability-and-coverage)
+for the differential and frame tests.
 
 ### 5. Worklist DCE — useful upgrade with strict safeguards
 

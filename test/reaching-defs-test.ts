@@ -1,4 +1,4 @@
-import { markPrivateFrame } from "../src/semantics/Arm64Frame.ts";
+import { markPrivateFrame } from "../src/passes/PrivateFrame.ts";
 import { MemoryLiftingPass } from "../src/passes/MemoryLiftingPass.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 // Reaching definitions preserve values from the program point where a copy
@@ -321,6 +321,7 @@ function snapshotAfter(insts: IRInstruction[], arch = nativeArch) {
     entry.instructions.push(call, load);
     markPrivateFrame(
       entry,
+      nativeArch,
       () => ({
         argc: 1,
         args: [{ cc: mode === "stack" ? "stack" : "x0" }],

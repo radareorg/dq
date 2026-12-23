@@ -1,7 +1,10 @@
 // src/arch/ArchUtils.ts
 // Centralize architecture-specific heuristics (register names, sizes, arg lists, aliases).
 import type { IRInstruction } from "../ir/IR.ts";
-import type { FunctionConvention } from "../r2/RadareInterface.ts";
+import type {
+  FunctionConvention,
+  SignatureArgument,
+} from "../r2/RadareInterface.ts";
 import {
   readRegisterProfile,
   type RegisterProfile,
@@ -442,6 +445,45 @@ export class ArchModel {
     return call.callStorage
       ? call.callStorage.registerVarargs
       : this.roles.registerVarargs;
+  }
+
+  /** Bytes reserved at SP for a call whose arguments all fit in registers.
+   * Without a known home area even a zero-argument call is inconclusive. */
+  registerCallReservedBytes(
+    call: IRInstruction,
+    args: readonly SignatureArgument[],
+  ) {
+    const layout = this.registerVarargs(call);
+    // Older hosts omit the AAPCS64 layout. Direct BL uses independent
+    // integer and floating banks and reserves no home area.
+    const aapcs = !layout && this.arm.aarch64 && call.mnemonic === "bl";
+    if (!layout && !aapcs) return;
+    const registers = call.callStorage?.argumentRegisters ??
+      this.getArgumentRegisters();
+    const seen: string[] = [];
+    for (const [i, arg] of args.entries()) {
+      const reg = arg.cc;
+      if (!reg || this.isStackBase(reg) || this.isProgramCounter(reg)) return;
+      if (aapcs) {
+        if (!/^[xwds][0-7]$/.test(reg)) return;
+        if (
+          call.callStorage && /^[xw]/.test(reg) &&
+          !this.includesRegister(registers, reg)
+        ) return;
+      } else if (layout?.sharedPositions) {
+        if (
+          !this.sameRegister(registers[i], reg) &&
+          !this.sameRegister(layout.floating[i], reg)
+        ) return;
+      } else if (
+        !this.includesRegister(registers, reg) &&
+        !this.includesRegister(layout?.floating, reg)
+      ) return;
+      const name = aapcs ? reg.replace(/^w/, "x").replace(/^s/, "d") : reg;
+      if (this.includesRegister(seen, name)) return;
+      seen.push(name);
+    }
+    return layout?.stackOffset ?? 0;
   }
 
   usesStackArguments(): boolean {

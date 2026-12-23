@@ -11,6 +11,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  ExprStmtNode,
   FunctionNode,
   IfNode,
   LoopNode,
@@ -271,7 +272,7 @@ export function simplifyIntegerLocals(
   slots: readonly ScalarSlot[] = [],
 ): void {
   if (fn.hasCustomFrame || !scalar(fn.signature.returnType)) return;
-  // No memory (including address-taking), unknown symbols, calls,
+  // No memory (including address-taking), unknown symbols,
   // floating-point or unstructured entries. Only plain integers
   // with local storage can be substituted or discarded here.
   const types = new Map<string, TypeInfo>();
@@ -280,10 +281,23 @@ export function simplifyIntegerLocals(
     types.set(p.name, p.type);
   }
   if (saturatingReturn(fn)) return;
+  const privateCopies = slots.filter((s) =>
+    s.acrossCall && s.copy === "invariant"
+  );
+  let calls = false;
   let loops = false;
   const modified = new Set<string>();
   if (
     someAst(fn.body, (node) => {
+      if (node instanceof CallExpr) {
+        // Only frozen entry copies cross calls. Never substitute a call
+        // itself, a mutable input or an expression whose address escapes.
+        calls = true;
+        return !privateCopies.length;
+      }
+      if (node instanceof ExprStmtNode && node.expr instanceof CallExpr) {
+        return false;
+      }
       if (node instanceof LoopNode) {
         loops = true;
         return !!node.iterationVariable || !!node.iterable;
@@ -344,6 +358,7 @@ export function simplifyIntegerLocals(
     }
     return value;
   };
+  if (calls) return promoteCopies(fn, privateCopies, modified, read);
   if (slots.length) promoteCopies(fn, slots, modified, read);
   // Only the entry copies above are proven invariant across back edges.
   if (loops) return recoverPopcountLoop(fn, types);
