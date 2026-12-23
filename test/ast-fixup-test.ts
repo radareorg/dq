@@ -1541,6 +1541,34 @@ assert(
       ]),
       arch,
     );
+  const element = (i: number) =>
+    new ArrayAccessExpr(r, local(), new ConstExpr(r, i));
+  const store = (i: number) =>
+    new AssignmentNode(r, element(i), new ConstExpr(r, 42));
+  const arrayReads = (...stmts: AstNode[]) =>
+    unassignedLocalReads(
+      new BlockNode(r, [
+        new VariableDeclNode(
+          r,
+          "value",
+          TypeInfo.array(TypeInfo.integer(32), 2),
+        ),
+        ...stmts,
+      ]),
+      arch,
+    );
+  assert(
+    "full array writes initialize the local",
+    !arrayReads(store(0), store(1), new ReturnNode(r, element(1))).size,
+  );
+  assert(
+    "duplicate stores leave an element uninitialized",
+    arrayReads(store(0), store(0), new ReturnNode(r, element(1))).has(4),
+  );
+  assert(
+    "the RHS reads the old element",
+    arrayReads(new AssignmentNode(r, element(0), element(0))).has(4),
+  );
   assert("one missing assignment reaches the read", check().has(4));
   assert(
     "both definitions and an exiting arm protect the read",

@@ -1,6 +1,7 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   AstKind,
   AstNode,
@@ -8,6 +9,7 @@ import {
   BlockNode,
   CallExpr,
   CompositeExpr,
+  ConstExpr,
   ExprNode,
   ExprStmtNode,
   GotoNode,
@@ -501,7 +503,10 @@ export function unassignedLocalReads(
 ): Set<number> {
   const sites = new Set<number>();
   let escaped: Set<string> | undefined;
+  const arrays = new Map<string, number>();
   const visit = (block: BlockNode, pending: Set<string>): Set<string> => {
+    // Only combine definite element writes along the same structured path.
+    const filled = new Map<string, Set<number>>();
     for (const stmt of block.statements) {
       if (
         block === body && stmt instanceof VariableDeclNode &&
@@ -510,6 +515,9 @@ export function unassignedLocalReads(
       ) {
         escaped ??= localFacts(body).addressTaken;
         if (!escaped.has(stmt.name)) pending.add(stmt.name);
+        if (stmt.typeInfo.isArray && stmt.typeInfo.arraySize) {
+          arrays.set(stmt.name, stmt.typeInfo.arraySize);
+        }
         continue;
       }
       if (!pending.size) continue;
@@ -525,13 +533,36 @@ export function unassignedLocalReads(
         pending.clear();
         continue;
       }
-      for (
-        const read of variableReads(
-          stmt instanceof IfNode ? stmt.condition : stmt,
-        )
-      ) {
+      // Indexing a local array for a store takes its address. Indexing
+      // through a pointer still reads that pointer. Check the index and
+      // RHS before crediting the write, including self-referential stores.
+      const target = stmt instanceof AssignmentNode &&
+          stmt.target instanceof ArrayAccessExpr &&
+          stmt.target.array instanceof VarRefExpr &&
+          arrays.has(stmt.target.array.name)
+        ? stmt.target
+        : undefined;
+      const reads = target && stmt instanceof AssignmentNode
+        ? [target.index, stmt.value]
+        : stmt instanceof IfNode
+        ? stmt.condition
+        : stmt;
+      for (const read of variableReads(reads)) {
         if (pending.has(read.name)) {
           sites.add(read.addrRange[0] || stmt.addrRange[0]);
+        }
+      }
+      if (
+        target?.array instanceof VarRefExpr && target.index instanceof ConstExpr
+      ) {
+        const name = target.array.name,
+          index = Number(target.index.value),
+          length = arrays.get(name)!;
+        if (Number.isInteger(index) && index >= 0 && index < length) {
+          const writes = filled.get(name) ?? new Set<number>();
+          writes.add(index);
+          filled.set(name, writes);
+          if (writes.size === length) pending.delete(name);
         }
       }
       if (stmt instanceof IfNode) {
