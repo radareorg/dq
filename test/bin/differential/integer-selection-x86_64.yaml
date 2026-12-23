@@ -1,0 +1,5 @@
+binary: x86_64-O2.so
+function: sym.f_clamp
+checks:
+  - has: "reflow_clamp32(arg1, -100, arg2)"
+  - has: "x < lo ? lo : x > hi ? hi : x"

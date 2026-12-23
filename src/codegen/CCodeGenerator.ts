@@ -995,6 +995,13 @@ ${pad}}`;
     }
     if (
       n.callKind === "pure-intrinsic" &&
+      ["__min", "__max", "__clamp", "__abs", "__absdiff"].includes(n.func)
+    ) {
+      const result = this.integerC.selection(n);
+      if (result) return result;
+    }
+    if (
+      n.callKind === "pure-intrinsic" &&
       (n.func === "__sat_add" || n.func === "__sat_sub")
     ) {
       const result = this.integerC.saturating(n);

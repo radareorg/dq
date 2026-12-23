@@ -95,17 +95,17 @@ export function integerLeaf(
         const test = resolve(s.condition, values);
         if (!test) return;
         const yes = new Map(values), no = new Map(values);
-        let a = run(s.thenBlock.statements, yes),
-          b = run(s.elseBlock?.statements ?? [], no);
-        if (a === undefined || b === undefined) return;
-        if (a || b) {
+        const arms = [s.thenBlock.statements, s.elseBlock?.statements ?? []];
+        if (arms.some((arm) => someAst(arm, (n) => n instanceof ReturnNode))) {
+          // A nested early return can still fall through both joins.
           const tail = list.slice(index + 1);
-          a ??= run(tail, yes);
-          b ??= run(tail, no);
+          const a = run([...arms[0], ...tail], yes);
+          const b = run([...arms[1], ...tail], no);
           return a && b
             ? new ConditionalExpr(s.addrRange, test, a, b)
             : undefined;
         }
+        if (run(arms[0], yes) !== null || run(arms[1], no) !== null) return;
         for (const name of new Set([...yes.keys(), ...no.keys()])) {
           const left = yes.get(name), right = no.get(name);
           if (!left || !right) values.delete(name);

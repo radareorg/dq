@@ -385,6 +385,40 @@ export class IntegerC {
     return `${name}(${left}, ${right})`;
   }
 
+  selection(call: CallExpr): string | undefined {
+    const type = call.integer;
+    if (!type || ![8, 16, 32, 64].includes(type.bits)) return;
+    const op = call.func.slice(2);
+    const magnitude = op === "abs" || op === "absdiff";
+    const arg = this.type(type.bits, magnitude || type.signed);
+    const result = this.type(type.bits, type.signed);
+    const name = `reflow_${
+      type.signed || magnitude ? "" : "u"
+    }${op}${type.bits}`;
+    const params = op === "clamp"
+      ? ["x", "lo", "hi"]
+      : op === "abs"
+      ? ["a"]
+      : ["a", "b"];
+    if (params.length !== call.args.length) return;
+    const body = op === "min"
+      ? "a < b ? a : b"
+      : op === "max"
+      ? "a > b ? a : b"
+      : op === "clamp"
+      ? "x < lo ? lo : x > hi ? hi : x"
+      : op === "abs"
+      ? `a < 0 ? 0u - (${result})a : (${result})a`
+      : `a > b ? (${result})a - (${result})b : (${result})b - (${result})a`;
+    this.helpers.set(
+      name,
+      `static inline ${result} ${name}(${
+        params.map((p) => arg + " " + p).join(", ")
+      }) {\n    return ${body};\n}`,
+    );
+    return name + "(" + call.args.map((x) => this.render(x)).join(", ") + ")";
+  }
+
   saturating(call: CallExpr): string | undefined {
     const bits = call.integer?.bits;
     if (!bits || ![8, 16, 32, 64].includes(bits) || call.args.length !== 2) {

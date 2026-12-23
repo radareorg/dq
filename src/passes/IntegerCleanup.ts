@@ -38,6 +38,7 @@ import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
 import { allOnes, literal, low, sameInput, scalar } from "./IntegerViews.ts";
+import { recoverIntegerSelection } from "./IntegerSelection.ts";
 import { recoverRotate, rotateValue } from "./Rotate.ts";
 import { recoverPopcountLoop } from "./PopcountLoop.ts";
 
@@ -353,6 +354,7 @@ export function simplifyIntegerLocals(
   if (propagate(fn, types, modified, isRegister, read)) {
     propagate(fn, types, modified, isRegister, read);
   }
+  if (recoverIntegerSelection(fn, types)) return;
   rewriteExpressions(fn.body, recoverConstantDivision);
   rewriteExpressions(fn.body, recoverPermutation);
   rewriteExpressions(fn.body, recoverBitCount);

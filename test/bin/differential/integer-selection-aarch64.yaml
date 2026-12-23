@@ -1,0 +1,6 @@
+binary: aarch64-O0.so
+function: sym.f_minmax
+checks:
+  - has: "reflow_min32(arg1, arg2) & 0xff"
+  - has: "reflow_max32(arg1, arg2) & 0xff"
+  - lacks: "var_"
