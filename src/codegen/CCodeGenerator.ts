@@ -988,6 +988,24 @@ ${pad}}`;
    * replace a language runtime call while inheriting every other C construct.
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
+    if (n.callKind === "unaligned-load" && n.args.length === 1) {
+      const match = /^reflow_load(16|32|64)(le|be)$/.exec(n.func);
+      if (match) {
+        const bytes = Number(match[1]) / 8, type = "uint" + match[1] + "_t";
+        // Byte accesses work even when host and target byte orders differ.
+        const terms = Array.from({ length: bytes }, (_, i) => {
+          const shift = 8 * (match[2] === "le" ? i : bytes - 1 - i);
+          return "((" + type + ")p[" + i + "] << " + shift + ")";
+        });
+        this.integerC.helpers.set(
+          n.func,
+          "static inline " + type + " " + n.func +
+            "(const uint8_t *p) {\n    return " + terms.join(" | ") + ";\n}",
+        );
+        return n.func + "(" + this.generateExpression(n.args[0], indentLevel) +
+          ")";
+      }
+    }
     if (n.callKind === "esil-math") {
       this.integerC.helpers.set("math.h", "#include <math.h>");
       const body = esilMathHelpers.get(n.func);

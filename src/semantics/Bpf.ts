@@ -1,13 +1,9 @@
-import { bitProjection } from "../passes/BitPermutation.ts";
+import { recoverByteAssemblies } from "../passes/ByteAssembly.ts";
 import {
-  ArrayAccessExpr,
   BinaryExpr,
   CallExpr,
   CastExpr,
-  ConstExpr,
-  ExprNode,
   FunctionNode,
-  MemExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -59,58 +55,23 @@ export function normalizeBpfIntegerWidths(fn: FunctionNode): void {
   });
 }
 
-/** Prove a full little-endian byte assembly before replacing it with a load. */
 export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
-  walkAst(fn.body, (node, parent, key) => {
-    if (
-      !(node instanceof BinaryExpr) || node.op !== "|" || !parent ||
-      key === undefined
-    ) return;
-    let base: VarRefExpr | undefined;
-    const integer = (expr: ExprNode): bigint | undefined => {
-      if (
-        !(expr instanceof ConstExpr) ||
-        !["number", "bigint"].includes(typeof expr.value)
-      ) return undefined;
-      try {
-        return BigInt(expr.value);
-      } catch {
-        return undefined;
-      }
-    };
-    const assembled = bitProjection(node, (expr) => {
-      let pointer: ExprNode | undefined, offset = 0;
-      if (expr instanceof MemExpr && expr.typeInfo?.size === 8) {
-        pointer = expr.expr;
-      } else if (expr instanceof ArrayAccessExpr && expr.typeInfo?.size === 8) {
-        const index = integer(expr.index);
-        if (index === undefined || index < 0n || index > 7n) return undefined;
-        pointer = expr.array;
-        offset = Number(index);
-      }
-      if (pointer) {
-        if (
-          !(pointer instanceof VarRefExpr) || base && base.name !== pointer.name
-        ) return undefined;
-        base = pointer;
-        return new Map(
-          Array.from({ length: 8 }, (_, bit) => [bit, offset * 8 + bit]),
-        );
-      }
-    });
-    if (
-      !base || assembled?.size !== 64 ||
-      [...assembled].some(([bit, value]) => bit !== value)
-    ) return;
-    const type = TypeInfo.integer(64, false);
-    const pointerType = new TypeInfo("const uint64_t *", 64, true);
+  recoverByteAssemblies(fn, (node, { base, bits, offset, order }) => {
+    if (offset !== 0) return;
+    const type = TypeInfo.integer(bits, false);
+    const pointerType = new TypeInfo("const uint" + bits + "_t *", 64, true);
     const load = new CallExpr(node.addrRange, "core::ptr::read_unaligned", [
       new CastExpr(node.addrRange, pointerType, base),
     ], type);
     load.callKind = "rust-unsafe-intrinsic";
-    const fromLe = new CallExpr(node.addrRange, "u64::from_le", [load], type);
-    fromLe.callKind = "rust-intrinsic";
-    Reflect.set(parent, key, fromLe);
+    const result = new CallExpr(
+      node.addrRange,
+      "u" + bits + "::from_" + order,
+      [load],
+      type,
+    );
+    result.callKind = "rust-intrinsic";
+    return result;
   });
 }
 

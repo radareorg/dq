@@ -14,6 +14,7 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { ordinaryMemory, recoverByteAssemblies } from "./ByteAssembly.ts";
 import { childStatementLists } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -40,12 +41,109 @@ export class MemoryInitializationPass {
     for (const parameter of fn.signature.parameters) {
       if (
         /\*/.test(parameter.type.name) &&
-        !/\bvolatile\b/.test(parameter.type.name)
+        !/\b(?:volatile|_Atomic)\b/.test(parameter.type.name)
       ) {
         pointers.add(parameter.name);
       }
     }
+    recoverByteAssemblies(fn, (node, { base, offset, bits, order }) => {
+      const ptr = this.pointer(base, offset, true);
+      const load = new CallExpr(node.addrRange, "reflow_load" + bits + order, [
+        ptr,
+      ], TypeInfo.integer(bits, false));
+      load.callKind = "unaligned-load";
+      return load;
+    });
     this.rewrite(fn.body, pointers);
+  }
+
+  private pointer(base: VarRefExpr, offset: number, read = false) {
+    const range = base.addrRange;
+    const cast = new CastExpr(
+      range,
+      new TypeInfo(
+        (read ? "const " : "") + "uint8_t *",
+        this.pointerBits,
+        true,
+      ),
+      base,
+    );
+    return offset === 0 ? cast : new BinaryExpr(
+      range,
+      BinaryOperator.Add,
+      cast,
+      new ConstExpr(range, offset),
+    );
+  }
+
+  // Distinct parameter names do not prove disjoint storage. With one
+  // base, compare the complete intervals before replacing ordered copies.
+  private copies(statements: AstNode[], pointers: Set<string>) {
+    const piece = (stmt: AstNode) => {
+      if (
+        !(stmt instanceof AssignmentNode && stmt.target instanceof MemExpr &&
+          stmt.value instanceof MemExpr) ||
+        !ordinaryMemory(stmt.target) || !ordinaryMemory(stmt.value)
+      ) return;
+      const type = stmt.target.typeInfo, shape = typeShape(type);
+      if (
+        !type || !shape?.scalar?.unsigned || shape.pointerDepth ||
+        shape.scalar.category !== "integer" ||
+        ![8, 16, 32, 64].includes(type.size) ||
+        type.name !== stmt.value.typeInfo?.name ||
+        type.size !== stmt.value.typeInfo.size
+      ) return;
+      const to = constantByteAddress(stmt.target.expr, this.pointerBits),
+        from = constantByteAddress(stmt.value.expr, this.pointerBits);
+      if (
+        !to || !from || to.base.name !== from.base.name ||
+        !pointers.has(to.base.name) ||
+        ![to.offset, from.offset].every((n) =>
+          Number.isSafeInteger(n) && n >= 0
+        )
+      ) return;
+      return {
+        base: to.base,
+        to: to.offset,
+        from: from.offset,
+        size: type.size / 8,
+      };
+    };
+    const out: AstNode[] = [];
+    for (let i = 0; i < statements.length;) {
+      const first = piece(statements[i]);
+      if (!first) {
+        out.push(statements[i++]);
+        continue;
+      }
+      let end = i + 1, size = first.size;
+      for (; end < statements.length; end++) {
+        const next = piece(statements[end]);
+        if (
+          !next || next.base.name !== first.base.name ||
+          next.from !== first.from + size || next.to !== first.to + size
+        ) break;
+        size += next.size;
+      }
+      if (
+        end > i + 1 && Math.abs(first.to - first.from) >= size &&
+        Number.isSafeInteger(Math.max(first.to, first.from) + size)
+      ) {
+        const range = statements[i].addrRange;
+        out.push(
+          new ExprStmtNode(
+            range,
+            new CallExpr(range, "memcpy", [
+              this.pointer(first.base, first.to),
+              this.pointer(first.base, first.from, true),
+              new ConstExpr(range, size),
+            ]),
+          ),
+        );
+      } else out.push(...statements.slice(i, end));
+      i = end;
+    }
+    return out;
   }
 
   private rewrite(block: BlockNode, pointers: Set<string>): void {
@@ -78,13 +176,12 @@ export class MemoryInitializationPass {
         : found;
       return pointers.has(resolved.base.name) ? resolved : undefined;
     };
-    for (const statement of block.statements) {
+    for (const statement of this.copies(block.statements, pointers)) {
       let write: Write | undefined;
       if (
         statement instanceof AssignmentNode &&
         statement.target instanceof MemExpr &&
-        !statement.target.hardwareRegister &&
-        !/volatile/.test(statement.target.typeInfo?.name || "")
+        ordinaryMemory(statement.target)
       ) {
         const location = address(statement.target.expr);
         const integer = value(statement.value);
@@ -224,9 +321,13 @@ export class MemoryInitializationPass {
         write.offset >= low && write.offset + write.bytes.length <= high
       );
       if (
+        (high - low >= 4 && stores.length >= 3 &&
+          offsets.slice(start, end).every((at) =>
+            bytes.get(at) === bytes.get(low)
+          )) ||
         high - low >= 8 &&
-        (stores.length >= 3 ||
-          stores.filter((store) => store.memset).length >= 2)
+          (stores.length >= 3 ||
+            stores.filter((store) => store.memset).length >= 2)
       ) {
         const counts = new Map<number, number>();
         for (let offset = low; offset < high; offset++) {

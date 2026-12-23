@@ -438,7 +438,7 @@ export class RustCodeGenerator implements CodeGenerator {
           : /^(?:rust-intrinsic|rust-unsafe-intrinsic)$/.test(
               n.callKind ?? "",
             ) &&
-              /^(?:core::ptr::read_unaligned|core::num::NonZero::new|u64::from_le)$/
+              /^(?:core::ptr::read_unaligned|core::num::NonZero::new|u(?:16|32|64)::from_(?:le|be))$/
                 .test(n.func)
           ? n.func
           : /^(?:print|println|eprint|eprintln)!$/.test(n.func)
