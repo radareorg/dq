@@ -1,3 +1,4 @@
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { variableReadNames } from "../ast/AstTraversal.ts";
 import {
   type AddrRange,
@@ -134,7 +135,39 @@ class WordBlock {
   private narrow(name: string) {
     return this.arm ? name.startsWith("w") : /^e|d$/.test(name);
   }
+  private shift(mode: string, x: ExprNode, n: number, type = word) {
+    const op = mode === "lsl" || mode === "shl"
+      ? Op.Shl
+      : mode === "lsr" || mode === "shr"
+      ? Op.Shr
+      : mode === "asr" || mode === "sar"
+      ? Op.Sar
+      : undefined;
+    requireLift(op && Number.isInteger(n) && n >= 0 && n < type.size);
+    return this.shiftExpr(op, x, this.num(n), type);
+  }
+  private shiftExpr(op: Op, x: ExprNode, n: ExprNode, type = word) {
+    const result = this.binary(op, x, n, type);
+    result.integer = integerSemantics(type.size, op === Op.Sar, type.size);
+    return result;
+  }
+  private pair(lo: ExprNode, hi: ExprNode) {
+    return this.binary(
+      Op.Or,
+      this.cast(wide, lo),
+      this.shift("lsl", this.cast(wide, hi), 32, wide),
+      wide,
+    );
+  }
   private read(o: Operand): ExprNode {
+    if (o?.shift) {
+      requireLift(o.shift.type && o.type === "reg" && this.narrow(reg(o)));
+      return this.shift(
+        o.shift.type,
+        this.read({ ...o, shift: undefined }),
+        Number(o.shift.value),
+      );
+    }
     requireLift(o && !o.shift);
     if (o.type === "imm") return this.num(imm(o));
     const name = reg(o);
@@ -184,6 +217,17 @@ class WordBlock {
     const [d, s, t] = ops, m = i.mnemonic;
     requireLift(s);
     const zeros = () => lanes.map(() => this.num(0));
+    if (m === "fmov" && /^d\d+$/.test(reg(s)) && !this.narrow(reg(d))) {
+      return this.write(d, this.pair(this.lane(s, 0), this.lane(s, 1)));
+    }
+    if (m === "ext" && d.vas === "16b") {
+      const offset = imm(ops[3]) / 4;
+      requireLift(Number.isInteger(offset) && offset >= 0 && offset < 4);
+      return this.put(
+        d,
+        [...this.words(s, i), ...this.words(t, i)].slice(offset, offset + 4),
+      );
+    }
     if (m === "movd" && !vector(d) || m === "fmov" && /^s\d+$/.test(reg(s))) {
       return this.write(d, this.lane(s, 0));
     }
@@ -213,14 +257,20 @@ class WordBlock {
       return this.put(d, zeros());
     }
     if (this.arm) {
-      requireLift(d.vas === (["add", "cmhi"].includes(m!) ? "4s" : "16b"));
+      requireLift(
+        (m === "eor" && d.vas === "8b") ||
+          d.vas === (["add", "cmhi", "cmeq"].includes(m!) ? "4s" : "16b"),
+      );
     }
     const a = this.words(this.arm ? s : d, i),
-      b = this.words(this.arm ? t : s, i);
+      b = m === "cmeq" && t?.type === "imm" && imm(t) === 0
+        ? zeros()
+        : this.words(this.arm ? t : s, i);
     const signed = TypeInfo.integer(32, true);
     this.put(
       d,
       lanes.map((j) => {
+        if (d.vas === "8b" && j >= 2) return this.num(0);
         const x = a[j], y = b[j];
         switch (m) {
           case "add":
@@ -231,6 +281,7 @@ class WordBlock {
             return this.binary(Op.Xor, x, y);
           case "por":
             return this.binary(Op.Or, x, y);
+          case "and":
           case "pand":
             return this.binary(Op.And, x, y);
           case "pandn":
@@ -240,6 +291,15 @@ class WordBlock {
               Op.Or,
               this.binary(Op.And, this.lane(d, j), this.invert(y)),
               this.binary(Op.And, x, y),
+            );
+          case "pcmpeqd":
+          case "cmeq":
+            return new ConditionalExpr(
+              this.r,
+              this.binary(Op.Eq, x, y),
+              this.num(0xffffffff),
+              this.num(0),
+              word,
             );
           case "pcmpgtd":
           case "cmhi": {
@@ -318,6 +378,62 @@ class WordBlock {
       this.write(d, this.num(imm(s)));
       this.pages.set(reg(d), imm(s));
       return;
+    }
+    if (m === "test" || m === "tst") {
+      this.compared = false;
+      const x = this.read(d);
+      this.flags = [
+        this.binary(
+          Op.And,
+          d.size === 1 ? this.cast(TypeInfo.integer(8, false), x) : x,
+          this.read(s),
+        ),
+        this.num(0),
+      ];
+      return;
+    }
+    if (m === "cmove" || m === "csel") {
+      const condition = this.condition(m === "cmove" ? "eq" : i.condCode);
+      requireLift(this.narrow(reg(d)));
+      return this.write(
+        d,
+        new ConditionalExpr(
+          this.r,
+          condition,
+          this.read(s),
+          this.read(m === "cmove" ? d : t),
+          word,
+        ),
+      );
+    }
+    if (m === "movk") {
+      requireLift(
+        this.narrow(reg(d)) && s?.shift?.type === "lsl" && s.shift.value === 16,
+      );
+      return this.write(
+        d,
+        this.binary(
+          Op.Or,
+          this.binary(Op.And, this.read(d), this.num(0xffff)),
+          this.num(imm(s) * 65536),
+        ),
+      );
+    }
+    if (m === "not" || m === "mvn") {
+      requireLift(this.narrow(reg(d)));
+      return this.write(d, this.invert(this.read(this.arm ? s : d)));
+    }
+    if (["shr", "shl", "sar", "lsr", "lsl", "asr"].includes(m)) {
+      if (!this.arm) this.flags = undefined;
+      return this.write(
+        d,
+        this.shift(
+          m,
+          this.read(this.arm ? s : d),
+          imm(this.arm ? t : s),
+          this.narrow(reg(d)) ? word : wide,
+        ),
+      );
     }
     if (m === "cmp") {
       this.compared = true;
