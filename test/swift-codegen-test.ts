@@ -372,3 +372,24 @@ assert(
   );
   assert("named call is not dereferenced", named.includes("puts()"));
 }
+
+{
+  const signed = new TypeInfo("Int", 64);
+  signed.signed = true;
+  const bound = new BinaryExpr(
+    r,
+    BinaryOperator.Lt,
+    new VarRefExpr(r, "n", signed),
+    new ConstExpr(r, 10),
+  );
+  bound.integer = { bits: 64, signed: false, overflow: "wrap" };
+  assert(
+    "negative Int values fail unsigned upper bounds",
+    g.generateExpression(bound) === "(n >= 0 && n < 10)",
+  );
+  bound.integer = { ...bound.integer, signed: true };
+  assert(
+    "signed comparisons retain negative inputs",
+    g.generateExpression(bound) === "(n < 10)",
+  );
+}

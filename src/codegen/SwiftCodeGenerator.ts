@@ -684,6 +684,22 @@ export class SwiftCodeGenerator implements CodeGenerator {
         ) {
           return (n.op === "==" ? "!" : "") + this.generateExpression(n.left);
         }
+        // The condition code can order a signed Swift Int as an unsigned
+        // word. Its negative half sorts above every positive signed bound.
+        if (
+          n.integer?.signed === false && !n.floatCompareBits &&
+          n.left instanceof VarRefExpr && n.left.typeInfo?.signed === true &&
+          /^Int(?:8|16|32|64)?$/.test(n.left.typeInfo.name) &&
+          n.left.typeInfo.size === n.integer.bits &&
+          n.right instanceof ConstExpr && typeof n.right.value === "number" &&
+          Number.isSafeInteger(n.right.value) && n.right.value >= 0 &&
+          n.right.value < 2 ** (n.integer.bits - 1) &&
+          ["<", "<=", ">", ">="].includes(n.op)
+        ) {
+          const left = this.generateExpression(n.left);
+          const guard = n.op.startsWith("<") ? ">= 0 &&" : "< 0 ||";
+          return `(${left} ${guard} ${left} ${n.op} ${n.right.value})`;
+        }
         const type = n.floatCompareBits === 64
           ? "double"
           : n.floatCompareBits === 32
