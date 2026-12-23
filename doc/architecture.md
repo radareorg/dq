@@ -131,7 +131,7 @@ flowchart TD
   [high-level AST](../src/ast/HighLevelAST.ts). The engine records incomplete
   lifts before structuring and checks residual jumps, unknown values and opaque
   effects after the final hook. See
-  [reading incomplete output](../README.md#reading-incomplete-output).
+  [reading incomplete output](commands.md#reading-incomplete-output).
 
 ## Scripts and hooks
 

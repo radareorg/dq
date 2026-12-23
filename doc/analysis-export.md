@@ -37,23 +37,28 @@ Run `pdq** main` to preview pending analysis commands without writing them.
 Lines beginning with `# conflict` identify incompatible evidence that live
 export skips. The preview excludes ordinary signature and comment writes.
 
+To fill gaps for one function, enable safe export for one decompilation,
+then switch it off and inspect the result.
+
 ```text
-pdqe.export=true
-pdqe.export.analysis=true
-pdq main
-pdq main
 pdq** main
-avgj
-tlj
-afvxj @ main
-ahj
+pdqe.export=safe
+pdq main
+pdqe.export=false
+pdq** main
+pdq main
 ```
+
+In the [quick start](../README.md#quick-start) example, the first preview
+can propose a frame size of eight bytes and a return value of zero. After
+export, look for those hints in `ahj`. Use `avgj`, `tlj` and `afvxj @ main`
+to inspect globals, type links and variable accesses.
 
 Ordinary export defaults to `false`. Use `preview` to print the same proposals
 as `pdq**` in place of source, or `safe` to apply missing analysis facts
 without renaming functions or replacing signatures, local types or comments.
 Only `force` (legacy `true`) requests these metadata replacements.
-`export.analysis=true` adds gap filling to forced export.
+`pdqe.export.analysis=true` adds gap filling to forced export.
 Scripts opt into metadata export separately.
 
 While the same binary remains loaded, the typed client remembers the names,
