@@ -89,3 +89,21 @@ assert(
   "by-ref value types pass a pointer",
   csharpTakesOneGeneralRegister({ type: "UnityEngine.Vector3", byRef: true }),
 );
+
+import { visitEntryReads } from "../src/analysis/EntryRegisters.ts";
+{
+  const fn = new IRFunction("capture", 0x1000);
+  const first = fn.createBlock(0x1000),
+    other = fn.createBlock(0x1010),
+    join = fn.createBlock(0x1020);
+  first.addSuccessor(other);
+  first.addSuccessor(join);
+  other.addSuccessor(join);
+  first.instructions.push(copy(0x1000, "x19", "x0"), copy(0x1004, "x0", "x1"));
+  join.instructions.push(call(0x1020));
+  const reaches = () =>
+    visitEntryReads(fn, arch, ["x0"], undefined, true).get(0x1020)?.has("x19");
+  assert("saved receiver reaches a join through both arms", !!reaches());
+  other.instructions.push(copy(0x1010, "x19", "x1"));
+  assert("one overwrite invalidates a saved receiver", !reaches());
+}

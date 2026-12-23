@@ -1072,6 +1072,14 @@ export class Structurer {
     // branch, loop and return recovery, including calls inside guarded arms.
     if (!customFrame && this.settings.elideArc) {
       removeRuntimeNoiseCalls(reduced);
+      // A projected State getter can leave a copy of the String's high
+      // word alive solely for a bridge release until this point.
+      if (
+        swift && selfLayout?.aliases && this.settings.deadCode &&
+        !hasJumps(reduced)
+      ) {
+        this.prologueFilter.eliminateDeadCode(reduced);
+      }
     }
     if (simplifyNative) {
       nameNativeLocals(fnNode, bufferNames, this.r2, {

@@ -1,5 +1,6 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
+  AssignExpression,
   ConditionalEffectExpression,
   instructionExprs,
   instructionHasStateBarrier,
@@ -7,7 +8,9 @@ import {
   type IRExpression,
   type IRFunction,
   type IRInstruction,
+  IROpcode,
   operandRegisterWrite,
+  RegisterExpression,
   someExpressionRegisterWrite,
 } from "../ir/IR.ts";
 
@@ -24,6 +27,7 @@ export function visitEntryReads(
     inst: IRInstruction,
     flag: boolean,
   ) => void,
+  trackCopies = false,
 ) {
   const inputs = new Map<IRBasicBlock, Set<string>>();
   // With no rewriting visitor, snapshot the live inputs before each instruction.
@@ -43,11 +47,28 @@ export function visitEntryReads(
         break;
       }
       if (rewrite && !visit) {
-        // Transfer only removes names, so equal sizes mean identical sets.
-        if (snapshot.size !== live.size) snapshot = new Set(live);
+        if (trackCopies || snapshot.size !== live.size) {
+          snapshot = new Set(live);
+        }
         liveAt.set(inst.addr, snapshot);
       }
       const effects = instructionExprs(inst);
+      // In receiver mode every name represents the same entry value.
+      // Only unguarded, full-width pointer copies introduce a new alias.
+      const copy = trackCopies && effects.length === 1 &&
+          inst.opcode === IROpcode.Assign &&
+          effects[0] instanceof AssignExpression
+        ? effects[0]
+        : undefined;
+      const alias = copy?.src instanceof RegisterExpression &&
+          copy.dst instanceof RegisterExpression &&
+          !copy.dst.register.temporary &&
+          live.has(copy.src.register.name) &&
+          copy.src.register.size === copy.dst.register.size &&
+          copy.dst.register.size ===
+            arch.pointerSizeForRegister(copy.dst.register.name) * 8
+        ? copy.dst.register.name
+        : undefined;
       for (const effect of effects) {
         // A guarded sequence may write a register before a later nested read.
         const guarded = effect instanceof ConditionalEffectExpression;
@@ -65,6 +86,7 @@ export function visitEntryReads(
       } else {
         const dst = operandRegisterWrite(inst);
         if (dst) kill(dst.name, live, arch);
+        if (alias) live.add(alias);
       }
       if (rewrite && inst.flagResult) {
         visit?.(inst.flagResult, live, inst, true);

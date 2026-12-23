@@ -1430,7 +1430,12 @@ export class ExprMapper {
     const layout = this.ctx.receiverLayout;
     if (!layout || !hasFixedBaseOffset(mr) || mr.hardwareRegister) return;
     const field = layout.fields.get(mr.offset);
-    if (!field || !this.isSelfBase(mr.base, layout.register)) return;
+    const at = mr.base.readAt ?? this.ctx.currentInstruction?.addr;
+    const captured = at !== undefined &&
+      layout.aliases?.get(at)?.has(mr.base.name);
+    if (!field || !(captured || this.isSelfBase(mr.base, layout.register))) {
+      return;
+    }
     return new MemberAccessExpr(
       range,
       new VarRefExpr(range, "self"),
