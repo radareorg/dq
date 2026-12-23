@@ -6,8 +6,13 @@ import {
   CastExpr,
   ConstExpr,
   type ExprNode,
+  type FunctionNode,
+  ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { rewriteExpressions, someAst } from "../ast/AstTraversal.ts";
+import { integerLeaf } from "./IntegerLeaf.ts";
+import { scalar } from "./IntegerViews.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator as Op } from "../ir/IRTypes.ts";
@@ -166,6 +171,32 @@ function signedDivision(e: BinaryExpr, bits: number) {
   if (divisor) return division(e, high.x, divisor, bits, Op.SDiv);
 }
 
+// A compiler may instead subtract the sign mask of the original
+// dividend from the arithmetic high half. The correction must refer to
+// the same signed word and discard exactly its non-sign bits.
+function subtractSign(e: BinaryExpr, bits: number) {
+  const sign = low(e.right, bits);
+  if (
+    !arithmetic(sign, Op.Sar, bits) ||
+    (sign.integer?.operandBits ?? sign.integer?.bits) !== bits ||
+    literal(sign.right) !== BigInt(bits - 1)
+  ) return;
+  const source = low(sign.left, bits);
+  if (!(source instanceof VarRefExpr) || source.integer?.bits !== bits) return;
+  let input = low(e.left, bits), count = 0n;
+  if (arithmetic(input, Op.Sar, bits)) {
+    if ((input.integer?.operandBits ?? input.integer?.bits) !== bits) return;
+    const n = literal(input.right);
+    if (n === undefined || n < 0n || n >= bits) return;
+    count = n;
+    input = input.left;
+  }
+  const high = signedHigh(input, bits);
+  if (!high || high.x.name !== source.name) return;
+  const d = reciprocalDivisor(bits, high.m, BigInt(bits) + count, true);
+  if (d) return division(e, high.x, d, bits, Op.SDiv);
+}
+
 // Recognize a small tree of scaled copies of one quotient. Address
 // arithmetic can lack an integer tag, so require a narrowing write and
 // only use identities valid modulo that width.
@@ -251,7 +282,8 @@ export function recoverConstantDivision(expr: ExprNode): ExprNode {
   if (!bits || ![8, 16, 32, 64].includes(bits)) return expr;
   const e = expr instanceof CastExpr ? expr.expr : expr;
   if (!arithmetic(e, Op.Add, bits) && !arithmetic(e, Op.Sub, bits)) return expr;
-  const result = (e.op === Op.Add && signedDivision(e, bits)) ||
+  const result =
+    (e.op === Op.Add ? signedDivision(e, bits) : subtractSign(e, bits)) ||
     remainder(e, bits);
   if (!result) return expr;
   if (expr instanceof CastExpr) {
@@ -259,4 +291,33 @@ export function recoverConstantDivision(expr: ExprNode): ExprNode {
     return expr;
   }
   return result;
+}
+
+// Follow typed local definitions before normal propagation. Only replace
+// the leaf if the entire returned expression reduces to a proven quotient
+// or remainder. integerLeaf retains the width of every intermediate write.
+export function recoverDivisionLeaf(
+  fn: FunctionNode,
+  types: ReadonlyMap<string, TypeInfo>,
+) {
+  if (
+    fn.body.statements.length < 2 ||
+    !someAst(fn.body, (e) => e instanceof BinaryExpr && e.op === Op.Mul)
+  ) return false;
+  const value = integerLeaf(fn, types);
+  const width = scalar(fn.signature.returnType)?.bits;
+  if (!value || !width) return false;
+  const result = rewriteExpressions(value, recoverConstantDivision);
+  if (!(result instanceof BinaryExpr || result instanceof CastExpr)) {
+    return false;
+  }
+  const q = low(result, width);
+  if (
+    !(q instanceof BinaryExpr) ||
+    ![Op.Div, Op.Mod, Op.SDiv, Op.SMod].includes(q.op as Op) ||
+    q.integer?.bits !== width || !(q.left instanceof VarRefExpr) ||
+    !(q.right instanceof ConstExpr)
+  ) return false;
+  fn.body.statements = [new ReturnNode(fn.body.addrRange, result)];
+  return true;
 }

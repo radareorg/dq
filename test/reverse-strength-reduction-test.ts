@@ -1,8 +1,12 @@
 import {
   BinaryExpr,
+  BlockNode,
   CastExpr,
   ConstExpr,
   type ExprNode,
+  FunctionNode,
+  ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { rewriteExpressions } from "../src/ast/AstTraversal.ts";
@@ -10,7 +14,10 @@ import { TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator as Op } from "../src/ir/IRTypes.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { reciprocalDivisor } from "../src/ir/Reciprocal.ts";
-import { recoverConstantDivision } from "../src/passes/ReverseStrengthReduction.ts";
+import {
+  recoverConstantDivision,
+  recoverDivisionLeaf,
+} from "../src/passes/ReverseStrengthReduction.ts";
 
 // Exhaust every accepted byte reciprocal and every input, including -128
 // and negative exact multiples. This also covers non-minimal shift counts.
@@ -122,3 +129,34 @@ for (
     ),
   ]
 ) check(e, e.toString());
+
+for (const signName of ["value", "unrelated"]) {
+  const high = op(
+    Op.Shr,
+    op(Op.Mul, op(Op.SignExt, variable(32), n(32)), n(0x55555556)),
+    n(32),
+  );
+  const sign = op(Op.Sar, variable(32, signName), n(31), 32);
+  const q = word(op(Op.Sub, word(high), sign, 32));
+  const result = rewriteExpressions(q, recoverConstantDivision);
+  if (result.toString().includes("~/ 3") !== (signName === "value")) {
+    throw Error("signed correction input");
+  }
+}
+for (const width of [32, 16]) {
+  const type = TypeInfo.integer(32, false),
+    slot = TypeInfo.integer(width, false);
+  const fn = new FunctionNode(
+    r,
+    "divide",
+    { name: "divide", parameters: [{ name: "value", type }], returnType: type },
+    new BlockNode(r, [
+      new VariableDeclNode(r, "top", slot, highHalf()),
+      new ReturnNode(r, op(Op.Shr, new VarRefExpr(r, "top"), n(3), 32)),
+    ]),
+  );
+  const ok = recoverDivisionLeaf(fn, new Map([["top", slot], ["value", type]]));
+  if (
+    ok !== (width === 32) || ok && !fn.body.toString().includes("value / 10")
+  ) throw Error("preserve high word through local " + width);
+}

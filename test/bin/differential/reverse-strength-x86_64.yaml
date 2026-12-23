@@ -8,3 +8,4 @@ checks:
   - has: " % 7"
   - lacks: "3435973837"
   - lacks: "reflow_sar"
+  - lacks: "arg3"

@@ -22,14 +22,12 @@
   "x86_64-O2:f_call": "uncompilable",
   "x86_64-O2:f_crc": "uncompilable (reported)",
   "x86_64-O2:f_fall": "uncompilable (reported)",
-  "x86_64-O2:f_sdiv7": "uncompilable",
   "x86_64-O2:f_stackarr": "uncompilable (reported)",
   "x86_64-O2:f_sumto": "uncompilable",
   "x86_64-Os:f_adc": "uncompilable (reported)",
   "x86_64-Os:f_break": "uncompilable",
   "x86_64-Os:f_call": "uncompilable",
   "x86_64-Os:f_fall": "uncompilable (reported)",
-  "x86_64-Os:f_sdiv7": "uncompilable",
   "x86_64-Os:f_stackarr": "uncompilable (reported)",
   "x86_64-Os:f_sumto": "uncompilable"
 }

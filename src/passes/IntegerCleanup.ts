@@ -35,7 +35,10 @@ import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { recoverBitCount } from "./BitCount.ts";
 import { recoverPermutation } from "./BitPermutation.ts";
-import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
+import {
+  recoverConstantDivision,
+  recoverDivisionLeaf,
+} from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
 import { allOnes, literal, low, sameInput, scalar } from "./IntegerViews.ts";
@@ -362,7 +365,7 @@ export function simplifyIntegerLocals(
   if (slots.length) promoteCopies(fn, slots, modified, read);
   // Only the entry copies above are proven invariant across back edges.
   if (loops) return recoverPopcountLoop(fn, types);
-  if (recoverRotate(fn, types)) return;
+  if (recoverRotate(fn, types) || recoverDivisionLeaf(fn, types)) return;
 
   // A disappearing branch or masked term may leave a formerly shared
   // spill with one reader. Recount once to expose adjacent cancellations.

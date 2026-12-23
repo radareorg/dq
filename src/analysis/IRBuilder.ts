@@ -15,6 +15,7 @@ import {
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
 import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
 import { markPrivateFrame } from "../passes/PrivateFrame.ts";
+import { discardProductScratch } from "../passes/ProductScratch.ts";
 import { liftBitScans } from "../semantics/BitScans.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
@@ -1151,6 +1152,9 @@ export class IRBuilder {
       this.sourceLanguage === "c" && !managedInstructions && !go &&
       !fn.attributes.interrupt && !fn.observableRegisters
     ) {
+      if (inferInputs && !signature?.ret && !signature?.returnType) {
+        discardProductScratch(fn, this.arch);
+      }
       liftBitScans(
         fn,
         this.arch,

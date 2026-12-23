@@ -41,6 +41,8 @@ export function integerLeaf(
       e instanceof BinaryExpr &&
       (![
         "+",
+        "*",
+        "signext",
         "-",
         "&",
         "|",
