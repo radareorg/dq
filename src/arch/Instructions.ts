@@ -210,7 +210,9 @@ export function cmnThreshold(
 ): IRConstant | undefined {
   const [lhs, rhs] = inst.operands;
   if (
-    inst.mnemonic !== "cmn" || !inst.setsFlags || inst.operands.length !== 2 ||
+    !inst.setsFlags ||
+    !(inst.mnemonic === "cmn" && inst.operands.length === 2 ||
+      inst.mnemonic === "ccmn" && inst.operands.length === 3) ||
     !(lhs instanceof IRRegister) || !(rhs instanceof IRConstant) ||
     !/^(?:eq|ne|lt|ge|gt|le)$/.test(code)
   ) return;

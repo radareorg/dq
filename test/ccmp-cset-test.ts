@@ -55,7 +55,12 @@ function op(
   return inst;
 }
 
-function materialize(nzcv: number, cc1: string, cc2: string): string {
+function materialize(
+  nzcv: number,
+  cc1: string,
+  cc2: string,
+  negative = false,
+): string {
   const cmp = op(
     0x1000,
     IROpcode.Cmp,
@@ -70,6 +75,14 @@ function materialize(nzcv: number, cc1: string, cc2: string): string {
     [reg("x0"), reg("x2"), new IRConstant(nzcv, 64)],
     `ccmp x0, x2, ${nzcv}, ${cc1}`,
   );
+  if (negative) {
+    cmp.mnemonic = "cmn";
+    cmp.setsFlags = true;
+    cmp.operands[1] = new IRConstant(5, 64);
+    ccmp.mnemonic = "ccmn";
+    ccmp.operands[1] = new IRConstant(7, 64);
+    ccmp.condCode = cc1;
+  }
   ccmp.setsFlags = true;
   const cset = op(
     0x1008,
@@ -275,3 +288,12 @@ assert(
   !ordered("d1", 8).includes("d0"),
 );
 console.log("ccmp-cset: all assertions passed");
+
+assert(
+  "conditional negative thresholds preserve the skipped predicate",
+  materialize(0, "lt", "ge", true) === "((x0 >= -5) || (x0 >= -7))",
+);
+assert(
+  "negative thresholds reject unsigned ordering",
+  !materialize(0, "lt", "lo", true).includes("-7"),
+);

@@ -679,7 +679,7 @@ export class ConditionRecovery {
     const index = this.insts.indexOf(consumer);
     const last = normalizeMnemonic(cmp.mnemonic ?? "");
     const floating = last === "fccmp";
-    if (!floating && last !== "ccmp") return;
+    if (!floating && last !== "ccmp" && last !== "ccmn") return;
     let code = this.conditionCode(consumer);
     if (!code) return;
     const block = this.blocks?.get(consumer.addr);
@@ -698,8 +698,13 @@ export class ConditionRecovery {
       ) return;
       const name = normalizeMnemonic(inst.mnemonic ?? "");
       const first = inst.opcode === IROpcode.Cmp &&
-        (floating ? name === "fcmp" : !name || name === "cmp");
-      if (!first && name !== last) {
+        (floating
+          ? name === "fcmp"
+          : !name || name === "cmp" || name === "cmn");
+      if (
+        !first && name !== last &&
+        (floating || !["ccmp", "ccmn"].includes(name))
+      ) {
         if (
           isConditionalCompare(inst) ||
           !preservesConditionFlags(inst, this.arch)
@@ -744,11 +749,16 @@ export class ConditionRecovery {
         ? floatConditionOperator(code)!
         : this.conditionOperator(code)!;
       const test = negate ? invertComparisonOperator(op)! : op;
+      const addition = name === "cmn" || name === "ccmn";
+      const threshold = addition ? cmnThreshold(inst, code) : undefined;
+      if (addition && !threshold) return;
       const pair = new BinaryExpr(
         range,
         test,
         this.mapOperandFn(left),
-        this.mapOperandFn(right),
+        threshold
+          ? new ConstExpr(range, threshold.value)
+          : this.mapOperandFn(right),
       );
       if (floating) pair.floatCompareBits = left.size;
       else if (test !== BinaryOperator.Eq && test !== BinaryOperator.Ne) {
