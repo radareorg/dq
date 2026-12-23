@@ -1017,6 +1017,7 @@ export class InstructionMapper {
     from: number,
     effectIdx: number,
     until: number,
+    slot?: IRMemoryRef,
   ): boolean {
     const arch = this.arch;
     let hardware = false, call = false, memory = false;
@@ -1029,6 +1030,7 @@ export class InstructionMapper {
         node instanceof VarRefExpr && !arch.isRegister(node.name)
       ) memory = true;
     }).filter((name) => arch.isRegister(name));
+    if (slot?.base) reads.push(slot.base.name);
     return hardware ||
       inputsChanged(
         insts,
@@ -1036,7 +1038,7 @@ export class InstructionMapper {
         from,
         until,
         reads,
-        memory || call,
+        !call && slot ? slot : memory || call,
         call,
         effectIdx,
       );
@@ -2089,6 +2091,15 @@ export class InstructionMapper {
         flagResultRegister(fact.cmp);
       // Conditional chains validate each input at its producer.
       if (isConditionalCompare(fact.cmp)) return fact.condition;
+      // Carry after ADDS is expressed in terms of the already-written
+      // sum. Replaying the producer would count its own write as a kill.
+      if (
+        fact.cmp.mnemonic === "adds" && fact.cmp.endAddr === branch.addr &&
+        /^(lo|cc|hs|cs)$/.test(code ?? "") && fact.cmpIdx + 1 === index &&
+        !fact.cmp.unlifted?.length && !instructionHasStateBarrier(fact.cmp) &&
+        this.ctx.instructionBlocks?.get(fact.cmp.addr) ===
+          this.ctx.instructionBlocks?.get(branch.addr)
+      ) return fact.condition;
       const producerStart = fact.cmpIdx;
       const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
@@ -2121,6 +2132,13 @@ export class InstructionMapper {
           fact.condition.right.value === 0;
       let condition: ExprNode = fact.condition;
       let producerEffect = -1;
+      const [memory, limit] = fact.cmp.operands;
+      const slot =
+        fact.cmp.mnemonic === "cmp" && memory instanceof IRMemoryRef &&
+          memory.base && arch.isStackBase(memory.base.name) && !memory.index &&
+          !memory.hardwareRegister && limit instanceof IRConstant
+          ? memory
+          : undefined;
       if (
         storedZeroTest && fact.cmp.expr instanceof AssignExpression &&
         fact.cmp.expr.dst instanceof RegisterExpression
@@ -2176,6 +2194,7 @@ export class InstructionMapper {
           producerStart,
           producerEffect,
           index,
+          slot,
         )
       ) {
         return condition;
