@@ -1,0 +1,5 @@
+binary: aarch64-O0.so
+function: sym.f_rot
+checks:
+  - has: "return reflow_rol32(arg1, arg2)"
+  - lacks: "if ("

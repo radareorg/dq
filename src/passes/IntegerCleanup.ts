@@ -38,6 +38,7 @@ import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
 import { allOnes, literal, low, sameInput, scalar } from "./IntegerViews.ts";
+import { recoverRotate, rotateValue } from "./Rotate.ts";
 import { recoverPopcountLoop } from "./PopcountLoop.ts";
 
 // x and x +/- odd have opposite parity, as do x and its complement.
@@ -345,6 +346,7 @@ export function simplifyIntegerLocals(
   if (slots.length) promoteCopies(fn, slots, modified, read);
   // Only the entry copies above are proven invariant across back edges.
   if (loops) return recoverPopcountLoop(fn, types);
+  if (recoverRotate(fn, types)) return;
 
   // A disappearing branch or masked term may leave a formerly shared
   // spill with one reader. Recount once to expose adjacent cancellations.
@@ -354,6 +356,13 @@ export function simplifyIntegerLocals(
   rewriteExpressions(fn.body, recoverConstantDivision);
   rewriteExpressions(fn.body, recoverPermutation);
   rewriteExpressions(fn.body, recoverBitCount);
+  rewriteExpressions(
+    fn.body,
+    (expr) =>
+      expr instanceof BinaryExpr && expr.op === "|" && expr.integer
+        ? rotateValue(expr, expr.integer.bits) ?? expr
+        : expr,
+  );
   deduplicateIntegerExpressions(fn.body, types, modified);
 }
 

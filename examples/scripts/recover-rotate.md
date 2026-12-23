@@ -28,7 +28,10 @@ pdq. examples/scripts/recover-rotate.js
 This is a custom AST pass using post-order `rewriteExpressions`. It replaces
 native rotate nodes, or complementary constant left/right shifts of the same
 plain variable, with a readable pseudo-intrinsic. It requires a known 32- or
-64-bit operand width and a constant count strictly between zero and that width.
+64-bit operand width. For typed rotates recovered by the core it also accepts
+a variable count. The helper must reduce that count modulo the width and
+return the input at zero. Constant counts must be strictly between zero
+and the width.
 The shift-pair form requires matching widths and counts whose sum is the width.
 It excludes volatile variables, arithmetic right shifts and repeated effectful
 operands such as calls or memory reads.

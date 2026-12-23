@@ -63,13 +63,19 @@ pdq.on("beforeRender", ({ ast }) => {
         }
       }
     }
-    const bits = (value instanceof VarRefExpr ? typeOf(value) : value.typeInfo)
-      ?.size;
+    // A recovered machine rotate carries its period even when parameters
+    // have been widened to the native register size.
+    const bits = direction && expr.op !== op.Or && expr.integer
+      ? expr.integer.operandBits ?? expr.integer.bits
+      : (value instanceof VarRefExpr ? typeOf(value) : value.typeInfo)?.size;
+    const variableCount = count instanceof VarRefExpr &&
+      expr.integer?.bits === bits &&
+      !/\bvolatile\b/.test(typeOf(count)?.name ?? "");
     if (
       !direction || (bits !== 32 && bits !== 64) ||
-      !(count instanceof ConstExpr) ||
-      typeof count.value !== "number" || !Number.isInteger(count.value) ||
-      count.value <= 0 || count.value >= bits
+      !variableCount && (!(count instanceof ConstExpr) ||
+          typeof count.value !== "number" || !Number.isInteger(count.value) ||
+          count.value <= 0 || count.value >= bits)
     ) return expr;
     const rotate = new CallExpr(expr.addrRange, `${direction}${bits}`, [
       value,
