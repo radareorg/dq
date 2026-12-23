@@ -452,6 +452,25 @@ export class InstructionMapper {
       // and keep low-level flag assignments artificially live.
       const branch = this.conditionalBranchAssignment(inst.expr);
       if (branch) {
+        // A conditional return transfers to the saved link only on the
+        // taken edge. The fallthrough may replace the return register.
+        if (
+          inst.opType === "cret" && inst.expr.whenTrue.length === 1 &&
+          !inst.expr.whenFalse.length &&
+          branch.src instanceof RegisterExpression &&
+          this.arch.isLinkRegister(branch.src.register.name)
+        ) {
+          const value = this.ctx.currentFunctionReturnsVoid
+            ? undefined
+            : this.findReturnExpr(bb, idx);
+          if (value || this.ctx.currentFunctionReturnsVoid) {
+            return new IfNode(
+              range,
+              this.ctx.exprMapper.mapExpr(inst.expr.condition),
+              new BlockNode(range, [new ReturnNode(range, value)]),
+            );
+          }
+        }
         const mapped = this.mapAssignment(inst, range, branch);
         if (mapped instanceof IfNode) return mapped;
       }
