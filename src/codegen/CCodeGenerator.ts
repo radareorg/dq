@@ -1062,6 +1062,14 @@ ${pad}}`;
       ? n.syscall?.numberHint
       : undefined;
     const args = n.args.map((a, index) => {
+      // Trap and syscall vectors are instruction immediates. A vector
+      // at the top of its range still denotes a number, not a type limit.
+      if (
+        n.callKind === "system-effect" && a instanceof ConstExpr &&
+        /_(?:trap|syscall)$/.test(n.func) && !a.integerFormat &&
+        (typeof a.value === "number" || typeof a.value === "bigint") &&
+        Number.isSafeInteger(Number(a.value))
+      ) return String(a.value);
       if (hint && index === 0) return String(hint.value);
       const argument = formatIndex === undefined
         ? undefined
