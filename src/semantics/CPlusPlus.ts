@@ -330,7 +330,11 @@ function foldConstructorCleanup(
   if (
     last?.value instanceof VarRefExpr && last.value.name === "x0" &&
     last.target instanceof VarRefExpr &&
-    /^x(19|2[0-8])$/.test(last.target.name) &&
+    // The verified save may be a stack spill named by the host. Require
+    // the same local at the throw site before consuming that definition.
+    (/^x(19|2[0-8])$/.test(last.target.name) ||
+      call.args[0] instanceof VarRefExpr &&
+        call.args[0].name === last.target.name) &&
     last.addrRange[0] === path.save
   ) start--;
   if (start < 0) return;
@@ -430,10 +434,10 @@ function typedScalar(
       : value;
     let wide = bits === 64;
     if (
-      bits === 32 && value instanceof BinaryExpr && value.op === "&" &&
-      value.right instanceof ConstExpr &&
-      Number(value.right.value) === 0xffffffff &&
-      value.left instanceof CastExpr && value.left.registerTruncation
+      bits === 32 && raw instanceof BinaryExpr && raw.op === "&" &&
+      raw.right instanceof ConstExpr &&
+      Number(raw.right.value) === 0xffffffff &&
+      raw.left instanceof CastExpr && raw.left.registerTruncation
     ) {
       // ESIL represents an immediate fmov to sN as a double before
       // the generic register truncation. Check its actual producer.
@@ -444,7 +448,7 @@ function typedScalar(
         !/^s\d+$/.test(String(move.operands[0])) ||
         String(move.operands[0]) !== String(write.operands[0])
       ) return;
-      raw = value.left.expr;
+      raw = raw.left.expr;
       wide = true;
     }
     if (!(raw instanceof ConstExpr) || typeof raw.value === "string") return;
