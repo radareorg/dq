@@ -1205,7 +1205,7 @@ export class IRBuilder {
       for (const block of fn.basicBlocks.values()) {
         const { instructions } = block;
         if (arm64) {
-          recoverArm64Remainders(instructions);
+          recoverArm64Remainders(instructions, this.arch, block.successors);
           markArm64TailBranch(
             block,
             this.arch,
@@ -1214,7 +1214,9 @@ export class IRBuilder {
               : undefined,
           );
         }
-        if (x86) recoverX86Remainders(instructions, this.arch);
+        if (x86) {
+          recoverX86Remainders(instructions, this.arch, block.successors);
+        }
       }
     }
     if (fn.attributes.thunk) {

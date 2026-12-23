@@ -1,8 +1,10 @@
+import { scratchDead } from "../ir/Scratch.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
+  type IRBasicBlock,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -19,55 +21,57 @@ function immediate(op: IROperand) {
   return op instanceof IRConstant ? Number(op.value) : undefined;
 }
 
-// Only discard the two temporaries if both and the arithmetic flags are
-// overwritten before use in this same block. Reject implicit register reads.
-function overwritten(
-  insts: IRInstruction[],
-  start: number,
-  regs: IRRegister[],
-  arch: ArchModel,
-) {
-  let flags = true;
-  for (let i = start; i < insts.length; i++) {
-    const inst = insts[i];
-    const [dst, src] = inst.operands;
-    if (
-      !(dst instanceof IRRegister) || dst.size < 32 ||
-      inst.operands.length !== 2
-    ) return false;
-    const live = (r?: IRRegister) =>
-      regs.some((tmp) => arch.sameRegister(tmp.name, r?.name));
-    switch (inst.mnemonic) {
-      case "mov":
-      case "movsxd":
-        if (
-          !(src instanceof IRConstant ||
-            src instanceof IRRegister && !live(src))
-        ) return false;
-        break;
-      case "lea":
-        if (
-          !(src instanceof IRMemoryRef) || live(src.base) || live(src.index)
-        ) return false;
-        break;
-      case "shl": {
-        const shift = immediate(src);
-        if (!shift || shift < 1 || shift >= dst.size || live(dst)) return false;
-        flags = false;
-        break;
-      }
-      default:
-        return false;
+// Some hosts supply only decoded operands. Describe only instructions
+// with known reads, writes and no implicit inputs.
+function decoded(inst: IRInstruction) {
+  const [dst, src] = inst.operands;
+  if (
+    inst.operandSource !== "opex" || !(dst instanceof IRRegister) ||
+    dst.size < 32 || inst.operands.length !== 2
+  ) return;
+  const reads = new Set<string>();
+  switch (inst.mnemonic) {
+    case "mov":
+    case "movsxd":
+      if (src instanceof IRRegister) reads.add(src.name);
+      else if (!(src instanceof IRConstant)) return;
+      break;
+    case "lea":
+      if (!(src instanceof IRMemoryRef)) return;
+      if (src.base) reads.add(src.base.name);
+      if (src.index) reads.add(src.index.name);
+      break;
+    case "shl": {
+      const shift = immediate(src);
+      if (!shift || shift < 1 || shift >= dst.size) return;
+      reads.add(dst.name);
+      break;
     }
-    regs = regs.filter((tmp) => !arch.sameRegister(dst.name, tmp.name));
-    if (!regs.length && !flags) return true;
+    default:
+      return;
+  }
+  return { reads, writes: [dst.name] };
+}
+
+// The removed subtraction also produced flags. Require a definite flag
+// overwrite before control flow or any instruction with implicit inputs.
+function flagsDead(list: IRInstruction[]) {
+  for (const inst of list) {
+    if (!decoded(inst) || inst.unlifted?.length || inst.sourceStatement) {
+      return false;
+    }
+    if (inst.mnemonic === "shl") return true;
   }
   return false;
 }
 
 // Signed 32-bit reciprocal division followed by x - q*(1 + scale).
 // Use decoded x86 operands before propagation obscures the 32/64-bit views.
-export function recoverX86Remainders(insts: IRInstruction[], arch: ArchModel) {
+export function recoverX86Remainders(
+  insts: IRInstruction[],
+  arch: ArchModel,
+  successors?: ReadonlySet<IRBasicBlock>,
+) {
   const pattern = ["movsxd", "imul", "shr", "mov", "sar", "sub", "lea", "sub"];
   for (let i = 0; i + pattern.length <= insts.length; i++) {
     if (insts[i].mnemonic !== pattern[0]) continue;
@@ -116,7 +120,14 @@ export function recoverX86Remainders(insts: IRInstruction[], arch: ArchModel) {
     if (
       !magic || !Number.isSafeInteger(magic) ||
       reciprocalDivisor(32, BigInt(magic), 32n, true) !== BigInt(d) ||
-      !overwritten(insts, i + pattern.length, [wide, sign], arch)
+      !flagsDead(insts.slice(i + pattern.length)) ||
+      !scratchDead(
+        arch,
+        [wide.name, sign.name],
+        insts.slice(i + pattern.length),
+        successors,
+        decoded,
+      )
     ) continue;
     const divisor = new IRConstant(d, 32);
     const mod = new BinaryOpExpression(

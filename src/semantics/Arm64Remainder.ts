@@ -1,8 +1,11 @@
+import { ArchModel } from "../arch/ArchUtils.ts";
+import { scratchDead } from "../ir/Scratch.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
   ConstantExpression,
   instructionExprs,
+  type IRBasicBlock,
   IRConstant,
   type IRExpression,
   IRInstruction,
@@ -27,10 +30,14 @@ function binary(e: IRExpression, op: string): e is BinaryOpExpression {
 
 // Recognize the signed high-half reciprocal, correction towards zero,
 // and subtraction of q * (1 + 2^k). Do this before W/X alias propagation.
-export function recoverArm64Remainders(insts: IRInstruction[]): void {
-  for (let i = 2; i + 6 < insts.length; i++) {
+export function recoverArm64Remainders(
+  insts: IRInstruction[],
+  arch = ArchModel.fromRegisterProfile(),
+  successors?: ReadonlySet<IRBasicBlock>,
+): void {
+  for (let i = 2; i + 5 < insts.length; i++) {
     if (insts[i].mnemonic !== "smull") continue;
-    const run = insts.slice(i - 2, i + 7);
+    const run = insts.slice(i - 2, i + 6);
     if (
       run[0].mnemonic !== "mov" || run[1].mnemonic !== "movk" ||
       run[3].mnemonic !== "lsr" || run[4].mnemonic !== "lsr" ||
@@ -42,7 +49,7 @@ export function recoverArm64Remainders(insts: IRInstruction[]): void {
       )
     ) continue;
     const effects = run.map((inst) => inst.expr as AssignExpression);
-    const [lo, hi, product, sign, high, correction, scale, sub, kill] = effects
+    const [lo, hi, product, sign, high, correction, scale, sub] = effects
       .map((e) => e.src);
     const q = reg(effects[1].dst), tmp = reg(effects[3].dst);
     if (!q || !/^w\d+$/.test(q) || !tmp || !/^x\d+$/.test(tmp)) continue;
@@ -74,15 +81,7 @@ export function recoverArm64Remainders(insts: IRInstruction[]): void {
     if (
       !x || !/^w\d+$/.test(x) || x === q || x === bit || reg(sub.left) !== x
     ) continue;
-    // The correction scratch must be dead even on all successor paths.
-    const independent = (e: IRExpression) =>
-      e instanceof ConstantExpression ||
-      e instanceof RegisterExpression && ![tmp, bit].includes(e.register.name);
-    if (
-      ![tmp, bit].includes(reg(effects[8].dst) ?? "") ||
-      !(independent(kill) ||
-        binary(kill, "+") && independent(kill.left) && independent(kill.right))
-    ) continue;
+    if (!scratchDead(arch, [tmp], insts.slice(i + 6), successors)) continue;
     const shift = imm(scale.right.right), magic = imm(hi);
     if (
       !Number.isInteger(shift) || !shift || shift < 1 || shift > 30 ||

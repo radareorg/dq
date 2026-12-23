@@ -1,11 +1,10 @@
+import { scratchDead } from "../ir/Scratch.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
-  collectRegisterReads,
   ConstantExpression,
   instructionExprs,
-  instructionHasStateBarrier,
   IRConstant,
   type IRFunction,
   type IRInstruction,
@@ -59,27 +58,13 @@ function discardScanScratch(
     !(gap && arch.registerWriteDefines(dst.name, ref)) &&
     !(fn.args.length > declared && arch.sameRegister(src.name, ref))
   ) return;
-  const reads = new Set<string>();
-  for (const inst of fn.entryBlock.instructions.slice(0, index + 1)) {
-    if (
-      inst.isCall() || inst.isJump() || inst.unlifted?.length ||
-      instructionHasStateBarrier(inst) || !instructionExprs(inst).length
-    ) return;
-    collectRegisterReads(inst, reads);
-    if (arch.includesRegister([...reads], ref)) return;
-    const effect = inst.expr;
-    if (
-      instructionExprs(inst).length === 1 &&
-      effect instanceof AssignExpression &&
-      effect.dst instanceof RegisterExpression &&
-      arch.registerWriteDefines(effect.dst.register.name, ref)
-    ) {
-      fn.args.pop();
-      fn.localVarFacts = fn.localVarFacts.filter((v) =>
-        v.name !== arg.name || v.kind !== "arg"
-      );
-      return;
-    }
+  if (
+    scratchDead(arch, [ref], fn.entryBlock.instructions.slice(0, index + 1))
+  ) {
+    fn.args.pop();
+    fn.localVarFacts = fn.localVarFacts.filter((v) =>
+      v.name !== arg.name || v.kind !== "arg"
+    );
   }
 }
 

@@ -1,3 +1,4 @@
+import { scratchDead } from "../ir/Scratch.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   ArrayAccessExpr,
@@ -14,17 +15,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { forEachStatementList, walkAst } from "../ast/AstTraversal.ts";
-import {
-  AssignExpression,
-  instructionExprs,
-  instructionHasStateBarrier,
-  type IRBasicBlock,
-  type IRFunction,
-  MemoryExpression,
-  RegisterExpression,
-  someIRExpression,
-  TypeInfo,
-} from "../ir/IR.ts";
+import { type IRBasicBlock, type IRFunction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { constantByteAddress } from "../semantics/MemoryAddress.ts";
 
@@ -36,40 +27,8 @@ function deadOnExit(
   arch: ArchModel,
 ): boolean {
   if (block.successors.size !== 2 || !block.successors.has(block)) return false;
-  let next = [...block.successors].find((b) => b !== block);
-  const seen = new Set([block]);
-  while (next && !seen.has(next)) {
-    seen.add(next);
-    for (const inst of next.instructions) {
-      const effects = instructionExprs(inst);
-      if (
-        inst.isCall() || inst.isJump() || inst.isReturn() ||
-        inst.unlifted?.length ||
-        instructionHasStateBarrier(inst) || !effects.length
-      ) return false;
-      for (const effect of effects) {
-        if (
-          !(effect instanceof AssignExpression &&
-            effect.dst instanceof RegisterExpression)
-        ) return false;
-        const reads = (reg?: string) =>
-          !!reg && names.some((n) => arch.sameRegister(n, reg));
-        const used = someIRExpression(
-          effect.src,
-          (expr) =>
-            expr instanceof RegisterExpression && reads(expr.register.name) ||
-            expr instanceof MemoryExpression &&
-              (reads(expr.memref.base?.name) || reads(expr.memref.index?.name)),
-        );
-        if (used) return false;
-        const dst = effect.dst.register.name;
-        names = names.filter((name) => !arch.registerWriteDefines(dst, name));
-        if (!names.length) return true;
-      }
-    }
-    next = next.successors.size === 1 ? [...next.successors][0] : undefined;
-  }
-  return false;
+  const exit = [...block.successors].find((b) => b !== block);
+  return !!exit && scratchDead(arch, names, exit.instructions, exit.successors);
 }
 
 function byteAt(n: AstNode, base: string, offset: number): boolean {
