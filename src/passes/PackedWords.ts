@@ -1,7 +1,13 @@
+import {
+  type FrameAccess,
+  type PackedFrame,
+  packedFrame,
+} from "./PackedFrame.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { variableReadNames } from "../ast/AstTraversal.ts";
 import {
   type AddrRange,
+  ArrayAccessExpr,
   AssignmentNode,
   type AstNode,
   BinaryExpr,
@@ -94,6 +100,7 @@ class WordBlock {
     private arm: boolean,
     private r2: Radare2Interface,
     private locals: Map<string, TypeInfo>,
+    private frame?: PackedFrame,
   ) {}
   private num(n: number) {
     return new ConstExpr(this.r, n, word);
@@ -112,6 +119,9 @@ class WordBlock {
     return new VarRefExpr(this.r, name, type);
   }
   private set(dst: VarRefExpr, value: ExprNode) {
+    if (value instanceof ConstExpr) {
+      this.constants.set(dst.name, Number(value.value));
+    } else this.constants.delete(dst.name);
     this.body.push(new AssignmentNode(this.r, dst, value));
     if (this.flags?.some((e) => variableReadNames(e).has(dst.name))) {
       this.flags = undefined;
@@ -185,6 +195,7 @@ class WordBlock {
     requireLift(vector(o) && i >= 0 && i < 4);
     return this.ref("lane" + reg(o).replace(/^\D+/, "") + "_" + i);
   }
+  private constants = new Map<string, number>();
   private put(dst: Operand, values: ExprNode[]) {
     // A shuffle reads all of its source lanes before overwriting any.
     const saved = values.map((v, i) => {
@@ -291,9 +302,74 @@ class WordBlock {
       m === "movi" && (d.vas === "4s" || d.vas === "2d" && imm(s) === 0)
     ) return this.put(d, lanes.map(() => this.read(s)));
     if (
-      m === "movdqa" || m === "ldr" && /^q\d+$/.test(reg(d)) ||
+      m === "movdqa" || m === "movaps" ||
+      m === "ldr" && /^q\d+$/.test(reg(d)) ||
       m === "mov" && d.vas === "16b"
     ) return this.put(d, this.words(s, i));
+    if ((m === "ushl" || m === "sshl") && d.vas === "4s") {
+      return this.put(
+        d,
+        lanes.map((j) => {
+          // NEON uses the signed low byte as a bidirectional shift count.
+          const raw = this.constants.get(this.lane(t, j).name);
+          requireLift(raw !== undefined);
+          const count = (raw << 24) >> 24;
+          requireLift(Math.abs(count) < 32);
+          return this.shift(
+            count >= 0 ? "lsl" : m === "ushl" ? "lsr" : "asr",
+            this.lane(s, j),
+            Math.abs(count),
+          );
+        }),
+      );
+    }
+    if (m === "pshuflw") {
+      const src = this.words(s, i);
+      const half = (j: number) => {
+        const at = (imm(t) >> (j * 2)) & 3;
+        const x = src[at >> 1];
+        return at & 1
+          ? this.shift("lsr", x, 16)
+          : this.binary(Op.And, x, this.num(65535));
+      };
+      const pair = (j: number) =>
+        this.binary(Op.Or, half(j), this.shift("lsl", half(j + 1), 16));
+      return this.put(d, [pair(0), pair(2), src[2], src[3]]);
+    }
+    if (m === "psrad" && vector(s)) {
+      // The entire low quadword supplies one saturating shift count.
+      const raw = this.pair(this.lane(s, 0), this.lane(s, 1));
+      const count = this.ref("shift_count");
+      this.set(
+        count,
+        new ConditionalExpr(
+          this.r,
+          this.binary(Op.Gt, raw, this.num(31)),
+          this.num(31),
+          this.lane(s, 0),
+          word,
+        ),
+      );
+      return this.put(
+        d,
+        lanes.map((j) => this.shiftExpr(Op.Sar, this.lane(d, j), count)),
+      );
+    }
+    if (m === "punpcklqdq" || m === "punpckhqdq") {
+      const k = m === "punpcklqdq" ? 0 : 2;
+      return this.put(d, [
+        this.lane(d, k),
+        this.lane(d, k + 1),
+        this.lane(s, k),
+        this.lane(s, k + 1),
+      ]);
+    }
+    if (m === "shufps") {
+      return this.put(
+        d,
+        lanes.map((j) => this.lane(j < 2 ? d : s, (imm(t) >> (j * 2)) & 3)),
+      );
+    }
     if (m === "pshufd") {
       const source = this.words(s, i);
       return this.put(d, lanes.map((j) => source[(imm(t) >> (j * 2)) & 3]));
@@ -327,6 +403,7 @@ class WordBlock {
           case "por":
             return this.binary(Op.Or, x, y);
           case "and":
+          case "andps":
           case "pand":
             return this.binary(Op.And, x, y);
           case "pandn":
@@ -380,6 +457,39 @@ class WordBlock {
     );
     return this.binary(op, ...this.flags);
   }
+  private array(kind: FrameAccess, ops: Operand[]) {
+    const [d, s, t] = ops;
+    const type = TypeInfo.array(word, this.frame!.length);
+    const at = (index: ExprNode) =>
+      new ArrayAccessExpr(this.r, this.ref("words", type), index, word);
+    const store = (index: ExprNode, x: ExprNode) =>
+      this.body.push(new AssignmentNode(this.r, at(index), x));
+    if (kind === "alias" || kind === "close") return;
+    if (kind === "open") {
+      [d, s].forEach((v, k) =>
+        lanes.forEach((j) => store(this.num(k * 4 + j), this.lane(v, j)))
+      );
+      return;
+    }
+    if (kind === "pair") {
+      const offset = (t.disp ?? 0) / 4;
+      this.write(d, at(this.num(offset)));
+      return this.write(s, at(this.num(offset + 1)));
+    }
+    const index = this.gpr(String(ops.find((o) => o.type === "mem")!.index));
+    if (kind === "fill") {
+      lanes.forEach((j) =>
+        store(this.binary(Op.Add, index, this.num(j), wide), this.lane(s, j))
+      );
+    } else if (kind === "store") {
+      store(index, this.read(this.arm ? d : s));
+    } else if (this.arm) {
+      this.write(d, at(this.shift("lsr", index, 2, wide)));
+    } else {
+      this.flags = undefined;
+      this.write(d, this.binary(Op.Add, this.read(d), at(index)));
+    }
+  }
   lift(i: IRInstruction) {
     this.r = [i.addr, i.endAddr];
     const m = i.mnemonic, ops = i.opex?.operands;
@@ -400,6 +510,8 @@ class WordBlock {
       );
       return;
     }
+    const access = this.frame?.accesses.get(i);
+    if (access) return this.array(access, ops);
     if (i.jump !== undefined) {
       requireLift(
         /^(?:b|jmp|beq|bne|bhs|je|jne|jb)$/.test(m) && imm(d) === i.jump,
@@ -501,6 +613,32 @@ class WordBlock {
       this.flags = [this.read(d), this.read(s)];
       return;
     }
+    if (
+      !this.arm && m === "lea" && s?.base && typeof s.index === "string" &&
+      !s.disp
+    ) {
+      const scaled = this.binary(
+        Op.Mul,
+        this.gpr(s.index),
+        this.num(Number(s.scale ?? 1)),
+        wide,
+      );
+      return this.write(d, this.binary(Op.Add, this.gpr(s.base), scaled, wide));
+    }
+    if (!this.arm && (m === "add" || m === "inc") && !this.narrow(reg(d))) {
+      this.write(
+        d,
+        this.binary(
+          Op.Add,
+          this.read(d),
+          m === "inc" ? this.num(1) : this.read(s),
+          wide,
+        ),
+      );
+      this.flags = [this.read(d), this.num(0)];
+      this.compared = false;
+      return;
+    }
     if (m === "lea" && s?.type === "mem" && s.base && !s.index) {
       return this.write(
         d,
@@ -568,10 +706,11 @@ export function recoverPackedWords(
   ) return false;
   try {
     const locals = new Map<string, TypeInfo>();
+    const frame = packedFrame(ir, arm);
     const blocks = new Map<IRBasicBlock, AstNode[]>();
     let hasResult = false;
     for (const b of ir.basicBlocks.values()) {
-      const lift = new WordBlock(arm, r2, locals);
+      const lift = new WordBlock(arm, r2, locals, frame);
       for (const i of b.instructions) lift.lift(i);
       hasResult ||= lift.writesResult;
       blocks.set(b, lift.finish());
@@ -581,6 +720,8 @@ export function recoverPackedWords(
       !/^(?:v|xmm)\d+$/.test(String(p.storage))
     );
     const live = liveInputs(blocks, entry);
+    // The verified fill covers the whole array before its first read.
+    if (frame) live.delete("words");
     const decls: AstNode[] = [];
     for (const [name, type] of locals) {
       const p = params.find((p) => name === "reg_" + p.storage);

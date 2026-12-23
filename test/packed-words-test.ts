@@ -47,3 +47,44 @@ check([zero], false, { getByteOrder: () => "big" });
 check([zero], false, {
   getFunctionSignature: () => ({ reflowExactSignature: true }),
 });
+
+// A pair of Q stores allocates 32 bytes. Reject an incorrect mask, a
+// shifted index without word scaling, and an unbalanced epilogue.
+import { packedFrame } from "../src/passes/PackedFrame.ts";
+import type { DecodedOperand } from "../src/r2/RadareInterface.ts";
+function frame(mask: number, scale: number, size: number) {
+  const ir = new IRFunction("bounded", 0), b = ir.createBlock(0);
+  function emit(m: string, ...operands: DecodedOperand[]) {
+    const at = b.instructions.length;
+    const i = new IRInstruction(
+      at,
+      at + 1,
+      IROpcode.Assign,
+      [],
+      undefined,
+      undefined,
+      m,
+    );
+    i.opex = { operands };
+    b.addInstruction(i);
+    return i;
+  }
+  const reg = (value: string) => ({ type: "reg", value }),
+    imm = (value: number) => ({ type: "imm", value });
+  emit("stp", reg("q1"), reg("q0"), { type: "mem", base: "sp", disp: -32 })
+    .disasm = "stp q1, q0, [sp, -32]!";
+  emit("mov", reg("x2"), reg("sp"));
+  emit("and", reg("w3"), reg("w0"), imm(mask));
+  emit("str", reg("w1"), {
+    type: "mem",
+    base: "x2",
+    index: "w3",
+    shift: { type: "lsl", value: scale },
+  });
+  emit("add", reg("sp"), reg("sp"), imm(size));
+  return packedFrame(ir, true);
+}
+if (
+  frame(7, 2, 32)?.length !== 8 || frame(15, 2, 32) || frame(7, 3, 32) ||
+  frame(7, 2, 16)
+) throw Error("incorrect packed array bound");
