@@ -1217,6 +1217,17 @@ export class Radare2Client implements Radare2Interface {
     }
   }
 
+  isProfileCounter(addr: number): boolean {
+    if (!isReadRange(addr, 8) || addr % 8) return false;
+    const sections = this.cmdJson("iSj");
+    return Array.isArray(sections) &&
+      sections.some((s) =>
+        /(?:^|\.)__llvm_prf_cnts$/.test(s.name) &&
+        isReadRange(s.vaddr, s.vsize ?? s.size) && addr >= s.vaddr &&
+        addr + 8 <= s.vaddr + (s.vsize ?? s.size)
+      );
+  }
+
   /** Static folding must never freeze mutable globals from the current IO image. */
   readReadOnlyBytes(addr: number, length: number): number[] | undefined {
     if (!isReadRange(addr, length)) return undefined;

@@ -267,7 +267,11 @@ export class Structurer {
             )
           )
         );
-    this.prologueFilter = new PrologueEpilogueFilter(arch, customFrame);
+    this.prologueFilter = new PrologueEpilogueFilter(
+      arch,
+      customFrame,
+      (addr) => this.r2?.isProfileCounter?.(addr) === true,
+    );
     this.currentFunctionReturnStorage = irf.returnRegister ??
       arch.returnValueRegisters()[0];
 

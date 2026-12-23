@@ -71,6 +71,7 @@ export class PrologueEpilogueFilter {
   constructor(
     private arch: ArchModel = ArchModel.fromRegisterProfile(),
     private preserveMachineState = false,
+    private profileCounter?: (addr: number) => boolean,
   ) {}
 
   /**
@@ -2323,6 +2324,10 @@ export class PrologueEpilogueFilter {
   ): { name: string; offset: number } | undefined {
     if (expr instanceof VarRefExpr) {
       const name = stripR2SymbolPrefix(expr.name);
+      const global = /^global\.(0x[0-9a-f]+)$/i.exec(name);
+      if (global && this.profileCounter?.(Number(global[1]))) {
+        return { name, offset: 0 };
+      }
       return /^_{2,3}profc_[^\s+]+$/.test(name)
         ? { name, offset: 0 }
         : undefined;

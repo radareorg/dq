@@ -589,6 +589,7 @@ export interface Radare2Interface {
   getGoTypeAt?(
     addr: number,
   ): import("../semantics/GoMetadata.ts").GoType | undefined;
+  isProfileCounter?(addr: number): boolean;
   readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
   getByteOrder?(): "little" | "big" | undefined;
