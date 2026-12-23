@@ -12,6 +12,7 @@ import {
   ExprNode,
   FunctionNode,
   IfNode,
+  LoopNode,
   ReturnNode,
   UnaryExpr,
   VariableDeclNode,
@@ -25,6 +26,8 @@ import {
   variableReads,
   walkAst,
 } from "../ast/AstTraversal.ts";
+import type { ScalarSlot } from "./ScalarSROA.ts";
+import { isAutoNamedSlot } from "../structurer/AstFixup.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
@@ -242,19 +245,25 @@ function stored(value: ExprNode, type: TypeInfo): ExprNode {
 export function simplifyIntegerLocals(
   fn: FunctionNode,
   isRegister: (name: string) => boolean,
+  slots: readonly ScalarSlot[] = [],
 ): void {
   if (fn.hasCustomFrame || !scalar(fn.signature.returnType)) return;
   // No memory (including address-taking), unknown symbols, calls,
-  // floating-point, loops or unstructured entries. Only plain integers
+  // floating-point or unstructured entries. Only plain integers
   // with local storage can be substituted or discarded here.
   const types = new Map<string, TypeInfo>();
   for (const p of fn.signature.parameters) {
     if (!scalar(p.type)) return;
     types.set(p.name, p.type);
   }
+  let loops = false;
   const modified = new Set<string>();
   if (
     someAst(fn.body, (node) => {
+      if (node instanceof LoopNode) {
+        loops = true;
+        return !slots.length || !!node.iterationVariable;
+      }
       if (node instanceof VariableDeclNode) {
         if (!scalar(node.typeInfo) || types.has(node.name)) return true;
         types.set(node.name, node.typeInfo);
@@ -289,27 +298,6 @@ export function simplifyIntegerLocals(
     })
   ) return;
 
-  // A disappearing branch or masked term may leave a formerly shared
-  // spill with one reader. Recount once to expose adjacent cancellations.
-  if (propagate(fn, types, modified, isRegister)) {
-    propagate(fn, types, modified, isRegister);
-  }
-  rewriteExpressions(fn.body, recoverConstantDivision);
-  deduplicateIntegerExpressions(fn.body, types, modified);
-}
-
-function propagate(
-  fn: FunctionNode,
-  types: ReadonlyMap<string, TypeInfo>,
-  modified: ReadonlySet<string>,
-  isRegister: (name: string) => boolean,
-): boolean {
-  let changed = false;
-  const uses = new Map<string, number>();
-  for (const ref of variableReads(fn.body)) {
-    uses.set(ref.name, (uses.get(ref.name) ?? 0) + 1);
-  }
-  const values = new Map<string, ExprNode>();
   // A byte or halfword load can read just part of a word spill. Keep
   // that view both when propagating an initializer and folding a return.
   const read = (ref: VarRefExpr, value: ExprNode, returning = false) => {
@@ -330,6 +318,125 @@ function propagate(
     }
     return value;
   };
+  if (slots.length) promoteCopies(fn, slots, modified, read);
+  // Only the entry copies above are proven invariant across back edges.
+  if (loops) return;
+
+  // A disappearing branch or masked term may leave a formerly shared
+  // spill with one reader. Recount once to expose adjacent cancellations.
+  if (propagate(fn, types, modified, isRegister, read)) {
+    propagate(fn, types, modified, isRegister, read);
+  }
+  rewriteExpressions(fn.body, recoverConstantDivision);
+  deduplicateIntegerExpressions(fn.body, types, modified);
+}
+
+type Read = (ref: VarRefExpr, value: ExprNode, returning?: boolean) => ExprNode;
+
+// In the typed tree a spill can disappear if its entry value reaches
+// every load and both ends of the copy have stable names. For a mutable
+// slot, fuse only a first straight-line update into the declaration.
+function promoteCopies(
+  fn: FunctionNode,
+  slots: readonly ScalarSlot[],
+  modified: ReadonlySet<string>,
+  read: Read,
+) {
+  const candidates = new Map(
+    slots.filter((s) => s.copy && isAutoNamedSlot(s.name)).map(
+      (s) => [s.name, s],
+    ),
+  );
+  if (!candidates.size) return;
+  const params = new Set(fn.signature.parameters.map((p) => p.name));
+  const values = new Map<string, ExprNode>();
+  const pending = new Map<
+    string,
+    { decl: VariableDeclNode; value: ExprNode }
+  >();
+  const remove = new Set<AstNode>();
+  const list = fn.body.statements;
+  for (let i = 0; i < list.length; i++) {
+    let stmt = list[i];
+    if (
+      stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr &&
+      stmt.value instanceof ExprNode
+    ) {
+      const name = stmt.target.name;
+      const initial = pending.get(name);
+      if (initial) {
+        const { decl, value } = initial;
+        // Keep the computation at its original point. Later reads,
+        // including the loop back edge, still see the updated local.
+        values.set(name, value);
+        remove.add(decl);
+        stmt = list[i] = new VariableDeclNode(
+          stmt.addrRange,
+          name,
+          decl.typeInfo,
+          cloneAst(stmt.value),
+        );
+      }
+    }
+    if (values.size) {
+      rewriteExpressions(stmt, (expr, parent, key) => {
+        if (
+          !(expr instanceof VarRefExpr) ||
+          parent instanceof AssignmentNode && key === "target"
+        ) return expr;
+        const value = values.get(expr.name);
+        return value
+          ? read(expr, cloneAst(value), parent instanceof ReturnNode)
+          : expr;
+      });
+    }
+    if (pending.size) {
+      if (stmt instanceof VariableDeclNode || stmt instanceof AssignmentNode) {
+        if (
+          stmt instanceof AssignmentNode && stmt.target instanceof VarRefExpr
+        ) pending.delete(stmt.target.name);
+        for (const ref of variableReads(stmt)) pending.delete(ref.name);
+      } else pending.clear();
+    }
+    if (!(stmt instanceof VariableDeclNode)) continue;
+    if (values.delete(stmt.name)) {
+      pending.delete(stmt.name);
+      continue;
+    }
+    const slot = candidates.get(stmt.name);
+    const value = stmt.initializer;
+    if (
+      !slot || scalar(stmt.typeInfo)?.bits !== slot.width ||
+      !(value instanceof ConstExpr ||
+        value instanceof VarRefExpr && params.has(value.name) &&
+          !modified.has(value.name))
+    ) continue;
+    if (slot.copy === "invariant" && !modified.has(stmt.name)) {
+      values.set(stmt.name, stored(value, stmt.typeInfo));
+      remove.add(stmt);
+    } else if (slot.copy === "initial" && modified.has(stmt.name)) {
+      pending.set(stmt.name, {
+        decl: stmt,
+        value: stored(value, stmt.typeInfo),
+      });
+    }
+  }
+  fn.body.statements = list.filter((s) => !remove.has(s));
+}
+
+function propagate(
+  fn: FunctionNode,
+  types: ReadonlyMap<string, TypeInfo>,
+  modified: ReadonlySet<string>,
+  isRegister: (name: string) => boolean,
+  read: Read,
+): boolean {
+  let changed = false;
+  const uses = new Map<string, number>();
+  for (const ref of variableReads(fn.body)) {
+    uses.set(ref.name, (uses.get(ref.name) ?? 0) + 1);
+  }
+  const values = new Map<string, ExprNode>();
   const fold = (node: AstNode) =>
     rewriteExpressions(node, (expr, parent, key) => {
       if (

@@ -38,7 +38,7 @@ users as `passes.ConstPropPass`, `passes.DeadCodeElimPass`, and
 | Configuration name | Implementation | Purpose and current limits |
 | --- | --- | --- |
 | `ConstProp` | `src/passes/ConstPropPass.ts` | **Constant propagation and folding.** Tracks known integer register constants independently in each basic block, substitutes matching-width values, and folds integer unary/binary expressions. It invalidates overlapping register aliases and respects calls, unlifted instructions, and state barriers. It also resolves conditional effects when their condition folds to a constant. It is not a whole-CFG constant-propagation analysis. |
-| `MemLift` | `src/passes/MemoryLiftingPass.ts` | **Exact stack store-to-load forwarding.** Replaces a later integer register load with a previously stored constant or register value when base, offset, width, and type agree. It invalidates facts on aliases, register changes, calls, control flow, and uncertain effects. Despite its name, it does not yet perform general stack-variable reconstruction or SROA, and it works within one basic block. |
+| `MemLift` | `src/passes/MemoryLiftingPass.ts` | **Exact stack store-to-load forwarding.** Replaces a later integer register load with a previously stored constant or register value when base, offset, width, and type agree. It invalidates facts on aliases, register changes, calls, control flow, and uncertain effects. It works within one basic block. Scalar stack promotion runs separately after reaching definitions. |
 | `DCE` | `src/passes/DeadCodeElimPass.ts` | **Conservative dead-instruction elimination.** Collects register reads and removes instructions whose register writes are unused and whose effects are fully modeled. It preserves control flow, calls, flags, memory operations, returns, unlifted instructions, and state barriers. Naked/interrupt functions and functions with observable registers are excluded. Calls, invalid instructions, unlifted operations, or opaque effects can make the pass abandon the function rather than risk removing hidden inputs. |
 
 The default is:
@@ -77,6 +77,7 @@ Both default to enabled.
 | File | Purpose |
 | --- | --- |
 | `src/passes/ReachingDefsPass.ts` | **Reaching-definitions/value data flow.** Iterates over the CFG to a fixed point and tracks general-purpose registers and simple stack-memory values. It models register aliases and widths, partial writes, merges, memory invalidation, and call clobbers. It produces per-instruction snapshots consumed by address, argument, return, Go, and other value recovery. Unknown states remain unknown rather than being guessed. |
+| [ScalarSROA.ts](../src/passes/ScalarSROA.ts) | **Scalar stack promotion.** Identifies private, fixed-width stack slots before C structuring. The structurer binds inferred slots to typed locals. Reaching definitions identify copies eligible for removal after type propagation. |
 | `src/passes/LoopRecoveryPass.ts` | **Natural-loop and iterator recovery.** Uses dominators to identify back edges, including rotated loops whose back edge points forward in address order. It collects loop members, entry/exit conditions, initializers, induction updates, pre-/post-test information, confidence, and missing facts for the structurer. It does not itself perform LICM or unrolling. |
 | `src/passes/SwitchRecoveryPass.ts` | **Switch/CFG recovery.** Validates radare2 switch information, reconstructs case targets and successors, and supplements incomplete dispatch information. `IRBuilder` invokes it while constructing the analysis CFG, before the configurable IR-pass pipeline. |
 | `src/passes/Arm64JumpTable.ts` | **ARM64 jump-table helper.** Recognizes ARM64 table-load/address patterns and decodes table entries for `SwitchRecoveryPass`. It is a helper, not an independently registered optimization pass. |
@@ -88,7 +89,7 @@ These passes are called by `src/engine/Decompiler.ts`; they are not entries in
 
 | File | Purpose and activation |
 | --- | --- |
-| `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. It deliberately bails out for unsupported memory, calls, floating point, loops, unstructured entries, custom frames, and non-scalar values. It already contains some algebraic cleanup, so it should be considered before adding a duplicate AST simplifier. |
+| `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. In functions with loops it only simplifies proven stack copies. It skips unsupported memory, calls, floating point, unstructured entries, custom frames, and non-scalar values. |
 | [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs after scalar propagation. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
 | [ExpressionDeduplication.ts](../src/passes/ExpressionDeduplication.ts) | **Local common subexpression elimination.** At the end of scalar C cleanup, shares repeated integer arithmetic through an existing local or a fresh fixed-width temporary. |
 | `src/passes/ByteSwapLoop.ts` | **Exact adjacent-byte swap-loop recovery.** Recognizes a specific post-test loop containing two adjacent byte loads, crossed stores, pointer advancement, and counter decrement. It checks register roles and that scratch values are dead on exit, then rewrites the loop with clearer byte-pointer/counter locals. It is not a general `bswap` recognizer. For C it runs only when `deadcode` is enabled and there are no unlifted instructions. |
@@ -127,12 +128,14 @@ The relevant order in `decompileFunction`/`transformFunction` is:
    analysis; recover address semantics from the resulting snapshots.
 5. Perform applicable JVM/CIL stack recovery.
 6. Run loop recovery when enabled.
-7. Structure the IR into a high-level `FunctionNode` AST.
+7. Identify private C stack slots and structure the IR into a high-level
+   `FunctionNode` AST.
 8. Remove unused proven-pure calls when `deadcode` is enabled.
 9. Invoke the optional `ast` hook and perform runtime/language recovery.
 10. Propagate types.
-11. Run eligible C scalar cleanup, including reverse strength reduction and
-    expression deduplication in that order, then byte-swap recovery.
+11. Simplify proven stack copies in C. For eligible loop-free functions, run
+    scalar propagation, reverse strength reduction and expression deduplication.
+    Byte-swap recovery follows scalar cleanup.
 12. For C/C++, run memory-initialization and strided-loop recovery, followed by
     typed memory-access rewriting.
 13. Recover guarded read-only tables, prepare renderer-specific output, and
@@ -331,17 +334,46 @@ The pass skips conditional and short-circuit expressions and
 inherits scalar cleanup's exclusions for calls, memory, floating point and
 unstructured control flow. It preserves operand order, widths and signedness.
 
-### 3. Scalar-first SROA — promising extension of MemLift
+### 3. Scalar SROA
 
-Extend `MemoryLiftingPass` to turn proven non-escaping stack storage into
-source variables. Use reaching definitions to follow copies across blocks.
+With `pdqe.deadcode=true`, C recovery now promotes private integer stack
+slots to typed locals. The analysis uses the architecture's stack and frame
+register roles. It compares byte ranges relative to the incoming stack
+pointer, including saved registers. A candidate needs a complete entry-block
+store and a later read, with a consistent width of 8, 16, 32 or 64 bits.
+Existing local names take precedence. The structurer assigns unnamed slots
+a collision-free name such as `var_sp_ch`.
 
-Start with scalar, fixed-offset, type-consistent slots. Require escape and access
-proofs. Reject address-taken or ambiguously aliased storage, dynamic frames,
-varargs, custom frames, unsupported partial/overlapping accesses, and VM semantic
-slots. Aggregate/field promotion and register-pressure heuristics can follow only
-after scalar promotion is well tested. CFabric's flip-flop pressure budgets are
-not directly applicable to readable decompiler output.
+This runs after reaching definitions, independently of the optional
+`MemLift` pass. Keeping the original memory operations lets loop and ABI
+recovery inspect them. After type propagation, an auto-named copy of a
+constant or unchanged parameter can disappear when its definition reaches
+every read. A mutable local can absorb its first straight-line update at
+the update's original location. Later writes, branch joins and loop-carried
+values stay explicit. The replacement preserves the storage conversion.
+
+For example, AArch64 `-O0` [f_popcnt](../test/bin/differential/differential.c)
+used to spill both inputs and then assign `var_ch = (var_ch ^ var_8h)`.
+The default C output now starts the loop with
+
+```c
+int32_t var_4h = 0;
+int32_t var_ch = (arg1 ^ arg2);
+while ((var_ch != 0)) {
+    var_ch = (var_ch & (var_ch - 1));
+    var_4h = (var_4h + 1);
+}
+```
+
+Compared with `0930cd0c`, 13 of the 240 differential outputs changed, saving
+24 lines. All were `-O0` builds, six on x86-64 and seven on AArch64. All 13
+passed the differential check. The corpus stayed at 187 equivalent cases
+and 53 known failures.
+
+The analysis skips calls, escaping addresses, unknown aliases, dynamic or
+custom frames, variadic functions, VM slots and incomplete lifts. Partial or
+overlapping accesses disqualify the affected slots. Splitting aggregates
+into fields remains future work.
 
 ### 4. Exact idiom recognizers — consistent with the existing design
 

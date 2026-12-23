@@ -1,0 +1,8 @@
+binary: x86_64-O0.so
+function: sym.f_popcnt
+checks:
+  - has: "arg2 ^ arg1"
+  - lacks: "var_8h"
+  - has: "while ((var_4h != 0))"
+  - has: "(var_4h - 1) & var_4h"
+  - has: "return var_ch"

@@ -1,3 +1,4 @@
+import type { ScalarSlot } from "../passes/ScalarSROA.ts";
 import { bindPairedSelect } from "../structurer/PairedSelect.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
 import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
@@ -112,6 +113,7 @@ export interface MultiRegisterReturnSemantics {
 }
 
 export interface StructurerOptions {
+  scalarSlots?: readonly ScalarSlot[];
   analysis?: AnalysisOptions;
   multiRegisterReturn?: MultiRegisterReturnSemantics;
   sourceLanguage?: string;
@@ -363,6 +365,17 @@ export class Structurer {
       irf,
       this.arch,
     );
+    if (!customFrame) {
+      for (const slot of this.options.scalarSlots ?? []) {
+        if (
+          !slot.inferred || sig.parameters.some((p) => p.name === slot.name)
+        ) continue;
+        this.localVarMap.setSlot(slot, slot.name);
+        fnNode.body.statements.push(
+          new VariableDeclNode([0, 0], slot.name, slot.type),
+        );
+      }
+    }
     const functionFacts = buildFunctionFacts(
       irf,
       loops || [],

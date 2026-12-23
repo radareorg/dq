@@ -1,0 +1,8 @@
+binary: aarch64-O0.so
+function: sym.f_sumto
+checks:
+  - has: "var_0h < (arg1 & 0x3f)"
+  - has: "var_0h ^ arg2"
+  - lacks: "var_ch"
+  - lacks: "var_8h"
+  - has: "return var_4h"

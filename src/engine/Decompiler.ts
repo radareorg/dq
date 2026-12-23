@@ -4,6 +4,7 @@ import { unassignedLocalReads, walkAst } from "../ast/AstTraversal.ts";
 import { CallExpr, GotoNode } from "../ast/HighLevelAST.ts";
 import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
+import { stackScalars } from "../passes/ScalarSROA.ts";
 import { simplifyIntegerLocals } from "../passes/IntegerCleanup.ts";
 import { recoverCheckedCallResults } from "../semantics/CheckedCallResult.ts";
 import { eliminateUnusedPureCalls } from "../analysis/CallEffects.ts";
@@ -215,11 +216,16 @@ function transformFunction(
       unlifted.add(inst.addr);
     }
   }
+  const scalarSlots = lang === "c" && options.deadCode && !unlifted.size &&
+      !rewrites(hooks, "ir") && !rewrites(hooks, "ast")
+    ? stackScalars(irFn, arch, snapshots)
+    : [];
   const jumps = gotoStrategy(lang, options.gotos);
   const structurer = new Structurer(r2Client, {
     analysis: options,
     sourceLanguage: lang,
     structureJumps: !!jumps,
+    scalarSlots,
     multiRegisterReturn: lang === "swift" ? swiftStringReturn : undefined,
   });
   const swift = lang === "swift"
@@ -317,7 +323,11 @@ function transformFunction(
     lang === "c" && !unlifted.size &&
     options.deadCode
   ) {
-    simplifyIntegerLocals(astFn, (name) => structurer.isRegister(name));
+    simplifyIntegerLocals(
+      astFn,
+      (name) => structurer.isRegister(name),
+      scalarSlots,
+    );
     recoverByteSwapLoops(astFn, irFn, arch);
   }
   // With types known, rewrite raw pointer derefs into struct-field/array
