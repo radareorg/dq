@@ -3201,9 +3201,30 @@ export class Radare2Client implements Radare2Interface {
     }
     const forward = summary?.forwardTarget;
     if (forward) {
-      return forward.address === undefined
-        ? callableSignature(this.getFunctionType(forward.name))
-        : this.getCallableSignature(forward.name, forward.address);
+      if (forward.address !== undefined) {
+        return this.getCallableSignature(forward.name, forward.address);
+      }
+      const declared = callableSignature(this.getFunctionType(forward.name));
+      if (declared || forward.name !== name) return declared;
+      // A PLT entry has no argument reads of its own. Use the same
+      // image's definition as arity evidence, keeping the call interposable.
+      if (
+        summary?.name === "sym.plt." + name &&
+        /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
+      ) {
+        const symbol = "sym." + name;
+        const at = this.resolveAddress(symbol);
+        const body = at && at !== address ? this.getFunctionAt(at) : undefined;
+        if (
+          body && body.addr === at && body.name === symbol &&
+          !body.attributes?.thunk && !body.attributes?.variadic &&
+          body.callconv === this.getFunctionAt(summary.address)?.callconv
+        ) {
+          const prototype = this.rawFunctionSignature(body.addr);
+          if (prototype?.args?.length) return callableSignature(prototype);
+        }
+      }
+      return null;
     }
     if (address !== undefined) {
       const swift = swiftCallableSignature(
