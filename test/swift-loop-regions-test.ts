@@ -73,6 +73,25 @@ if (
   )
 ) throw Error(rendered ?? "missing forward join");
 
+// Both the update and the test have an external entry.
+blocks.clear();
+for (const node of nodes) {
+  node.predecessors.clear();
+  node.successors.clear();
+}
+block(0, "shortInput", 1, 2);
+block(1, "accumulate", 2);
+block(2, "remaining", 1, 3);
+block(3, "exit");
+const remainder = structureLoopRegions(0, blocks, [])?.map((n) => n.toString())
+  .join(" ");
+if (
+  !remainder ||
+  !/shortInput.*remaining.*do .*accumulate.*while .*remaining.*return 3/s.test(
+    remainder,
+  )
+) throw Error(remainder ?? "missing scalar remainder");
+
 // The depth of each diamond is one even in a function with hundreds of
 // blocks. Reverse the layout so physical adjacency cannot supply a join.
 blocks.clear();

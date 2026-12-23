@@ -689,6 +689,46 @@ export function structureLoopRegions(
   ) {
     if (!collapse(graph, header, members, transfers === "portable")) return;
   }
+  // A scalar remainder may have two entries. One path goes directly
+  // to the body and another checks the count first. Neither dominates
+  // the other. Keep the external test and repeat it after the body.
+  const joins = new Set(
+    Array.from(blocks.keys()).filter((b) => b.predecessors.size > 1).map((b) =>
+      b.addr
+    ),
+  );
+  for (const [id, guard] of graph) {
+    if (
+      !joins.has(id) || !guard.test || guard.body.length ||
+      guard.edges.length !== 2
+    ) continue;
+    for (const [side, target] of guard.edges.entries()) {
+      const body = graph.get(target);
+      if (
+        !joins.has(target) || !body || body.edges.length !== 1 ||
+        body.edges[0] !== id || body.dispatch ||
+        body.body.some((s) => s instanceof VariableDeclNode) ||
+        guard.edges[1 - side] === id
+      ) continue;
+      const test = cloneAst(side ? negateExpression(guard.test) : guard.test);
+      const range: [number, number] = [
+        Math.min(target, id),
+        Math.max(test.addrRange[1], body.body.at(-1)?.addrRange[1] ?? target),
+      ];
+      body.body = [
+        new LoopNode(
+          range,
+          LoopType.DoWhile,
+          undefined,
+          test,
+          undefined,
+          new BlockNode(range, body.body),
+        ),
+      ];
+      body.edges = [guard.edges[1 - side]];
+      break;
+    }
+  }
   const structured = emit(graph, entry);
   if (structured || !transfers || !groups.size) return structured;
 
