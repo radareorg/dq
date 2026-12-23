@@ -1,0 +1,417 @@
+import { variableReadNames } from "../ast/AstTraversal.ts";
+import {
+  type AddrRange,
+  AssignmentNode,
+  type AstNode,
+  BinaryExpr,
+  BlockNode,
+  CastExpr,
+  ConditionalExpr,
+  ConstExpr,
+  type ExprNode,
+  type FunctionNode,
+  GotoNode,
+  IfNode,
+  ReturnNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../ast/HighLevelAST.ts";
+import {
+  type IRBasicBlock,
+  type IRFunction,
+  type IRInstruction,
+  TypeInfo,
+} from "../ir/IR.ts";
+import { BinaryOperator as Op, UnaryOperator } from "../ir/IRTypes.ts";
+import type {
+  DecodedOperand as Operand,
+  Radare2Interface,
+} from "../r2/RadareInterface.ts";
+import {
+  simplifyRegionLoops,
+  structureLoopRegions,
+} from "../structurer/LoopRegions.ts";
+import type { LoopInfo } from "./LoopRecoveryPass.ts";
+
+const word = TypeInfo.integer(32, false), wide = TypeInfo.integer(64, false);
+const lanes = [0, 1, 2, 3];
+const unsupported = Symbol("unsupported packed integer operation");
+function requireLift(test: unknown): asserts test {
+  if (!test) throw unsupported;
+}
+function reg(o?: Operand) {
+  requireLift(o?.type === "reg" && typeof o.value === "string");
+  return o.value;
+}
+function imm(o?: Operand) {
+  requireLift(o?.type === "imm" && Number.isSafeInteger(o.value));
+  return Number(o.value);
+}
+function vector(o?: Operand) {
+  return o?.type === "reg" && /^(?:xmm|[vqsd])\d+$/.test(String(o.value));
+}
+
+// Work backwards over the actual edges. A use reaching entry must be an
+// integer argument. In particular a loop-carried lane needs a first value.
+function liveInputs(blocks: Map<IRBasicBlock, AstNode[]>, entry: IRBasicBlock) {
+  const inputs = new Map<IRBasicBlock, Set<string>>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [b, stmts] of blocks) {
+      const live = new Set<string>();
+      for (const next of b.successors) {
+        for (const name of inputs.get(next) ?? []) {
+          live.add(name);
+        }
+      }
+      for (let i = stmts.length - 1; i >= 0; i--) {
+        const s = stmts[i];
+        if (s instanceof AssignmentNode && s.target instanceof VarRefExpr) {
+          live.delete(s.target.name);
+        }
+        for (const name of variableReadNames(s)) live.add(name);
+      }
+      if (live.size !== inputs.get(b)?.size) changed = true;
+      inputs.set(b, live);
+    }
+  }
+  return inputs.get(entry)!;
+}
+
+// Build a fresh typed body for a closed integer leaf. No mutation of the
+// structured function until every operation, input and CFG edge is covered.
+class WordBlock {
+  readonly body: AstNode[] = [];
+  private r: AddrRange = [0, 0];
+  private pages = new Map<string, number>();
+  private flags?: [ExprNode, ExprNode];
+  private compared = false;
+  writesResult = false;
+  constructor(
+    private arm: boolean,
+    private r2: Radare2Interface,
+    private locals: Map<string, TypeInfo>,
+  ) {}
+  private num(n: number) {
+    return new ConstExpr(this.r, n, word);
+  }
+  private binary(op: Op, l: ExprNode, r: ExprNode, type = word) {
+    return new BinaryExpr(this.r, op, l, r, type);
+  }
+  private cast(type: TypeInfo, x: ExprNode) {
+    return new CastExpr(this.r, type, x);
+  }
+  private invert(x: ExprNode) {
+    return new UnaryExpr(this.r, UnaryOperator.BitwiseNot, x, word);
+  }
+  private ref(name: string, type = word) {
+    this.locals.set(name, type);
+    return new VarRefExpr(this.r, name, type);
+  }
+  private set(dst: VarRefExpr, value: ExprNode) {
+    this.body.push(new AssignmentNode(this.r, dst, value));
+    if (this.flags?.some((e) => variableReadNames(e).has(dst.name))) {
+      this.flags = undefined;
+    }
+  }
+  private gpr(name: string) {
+    if (this.arm) {
+      requireLift(/^[wx]\d+$/.test(name));
+      return this.ref("reg_x" + name.slice(1), wide);
+    }
+    requireLift(/^(?:[er](?:[abcd]x|[sd]i)|r\d+d?|dil|sil)$/.test(name));
+    return this.ref(
+      "reg_" +
+        name.replace(/^e/, "r").replace(/^([ds]i)l$/, "r$1").replace(
+          /(\d)d$/,
+          "$1",
+        ),
+      wide,
+    );
+  }
+  private narrow(name: string) {
+    return this.arm ? name.startsWith("w") : /^e|d$/.test(name);
+  }
+  private read(o: Operand): ExprNode {
+    requireLift(o && !o.shift);
+    if (o.type === "imm") return this.num(imm(o));
+    const name = reg(o);
+    if (this.arm && /^(?:x|w)zr$/.test(name)) return this.num(0);
+    const value = this.gpr(name);
+    return this.narrow(name) ? this.cast(word, value) : value;
+  }
+  private write(dst: Operand, x: ExprNode) {
+    const name = reg(dst);
+    if (name === (this.arm ? "w0" : "eax")) this.writesResult = true;
+    this.pages.delete(name.replace(/^w/, "x"));
+    this.set(this.gpr(name), this.narrow(name) ? this.cast(word, x) : x);
+  }
+  private lane(o: Operand, i: number) {
+    requireLift(vector(o) && i >= 0 && i < 4);
+    return this.ref("lane" + reg(o).replace(/^\D+/, "") + "_" + i);
+  }
+  private put(dst: Operand, values: ExprNode[]) {
+    // A shuffle reads all of its source lanes before overwriting any.
+    const saved = values.map((v, i) => {
+      if (
+        !lanes.slice(0, i).some((j) =>
+          variableReadNames(v).has(this.lane(dst, j).name)
+        )
+      ) return v;
+      const tmp = this.ref("shuffle" + i);
+      this.set(tmp, v);
+      return tmp;
+    });
+    saved.forEach((v, i) => this.set(this.lane(dst, i), v));
+  }
+  private words(o: Operand, i: IRInstruction) {
+    if (vector(o)) return lanes.map((j) => this.lane(o, j));
+    requireLift(o?.type === "mem" && !o.index && !o.segment && o.base);
+    const base = this.arm
+      ? this.pages.get(o.base)
+      : o.base === "rip"
+      ? i.endAddr
+      : undefined;
+    requireLift(base !== undefined);
+    const bytes = this.r2.readReadOnlyBytes?.(base + (o.disp ?? 0), 16);
+    requireLift(bytes?.length === 16);
+    const view = new DataView(Uint8Array.from(bytes).buffer);
+    return lanes.map((j) => this.num(view.getUint32(j * 4, true)));
+  }
+  private packed(i: IRInstruction, ops: Operand[]) {
+    const [d, s, t] = ops, m = i.mnemonic;
+    requireLift(s);
+    const zeros = () => lanes.map(() => this.num(0));
+    if (m === "movd" && !vector(d) || m === "fmov" && /^s\d+$/.test(reg(s))) {
+      return this.write(d, this.lane(s, 0));
+    }
+    if (m === "movd") return this.put(d, [this.read(s), ...zeros().slice(1)]);
+    if (m === "addv" && s.vas === "4s") {
+      return this.put(d, [
+        this.words(s, i).reduce<ExprNode>(
+          (a, b) => this.binary(Op.Add, a, b),
+          this.num(0),
+        ),
+        ...zeros().slice(1),
+      ]);
+    }
+    if (
+      m === "dup" && d.vas === "4s" ||
+      m === "movi" && (d.vas === "4s" || d.vas === "2d" && imm(s) === 0)
+    ) return this.put(d, lanes.map(() => this.read(s)));
+    if (
+      m === "movdqa" || m === "ldr" && /^q\d+$/.test(reg(d)) ||
+      m === "mov" && d.vas === "16b"
+    ) return this.put(d, this.words(s, i));
+    if (m === "pshufd") {
+      const source = this.words(s, i);
+      return this.put(d, lanes.map((j) => source[(imm(t) >> (j * 2)) & 3]));
+    }
+    if (m === "pxor" && s.type === "reg" && reg(d) === reg(s)) {
+      return this.put(d, zeros());
+    }
+    if (this.arm) {
+      requireLift(d.vas === (["add", "cmhi"].includes(m!) ? "4s" : "16b"));
+    }
+    const a = this.words(this.arm ? s : d, i),
+      b = this.words(this.arm ? t : s, i);
+    const signed = TypeInfo.integer(32, true);
+    this.put(
+      d,
+      lanes.map((j) => {
+        const x = a[j], y = b[j];
+        switch (m) {
+          case "add":
+          case "paddd":
+            return this.binary(Op.Add, x, y);
+          case "pxor":
+          case "eor":
+            return this.binary(Op.Xor, x, y);
+          case "por":
+            return this.binary(Op.Or, x, y);
+          case "pand":
+            return this.binary(Op.And, x, y);
+          case "pandn":
+            return this.binary(Op.And, this.invert(x), y);
+          case "bit":
+            return this.binary(
+              Op.Or,
+              this.binary(Op.And, this.lane(d, j), this.invert(y)),
+              this.binary(Op.And, x, y),
+            );
+          case "pcmpgtd":
+          case "cmhi": {
+            const test = m === "cmhi"
+              ? this.binary(Op.Gt, x, y)
+              : this.binary(Op.Gt, this.cast(signed, x), this.cast(signed, y));
+            return new ConditionalExpr(
+              this.r,
+              test,
+              this.num(0xffffffff),
+              this.num(0),
+              word,
+            );
+          }
+          default:
+            throw unsupported;
+        }
+      }),
+    );
+  }
+  private condition(code?: string) {
+    const op = code === "eq"
+      ? Op.Eq
+      : code === "ne"
+      ? Op.Ne
+      : code === "hs"
+      ? Op.Ge
+      : code === "lo"
+      ? Op.Lt
+      : undefined;
+    requireLift(
+      this.flags && op && (this.compared || code === "eq" || code === "ne"),
+    );
+    return this.binary(op, ...this.flags);
+  }
+  lift(i: IRInstruction) {
+    this.r = [i.addr, i.endAddr];
+    const m = i.mnemonic, ops = i.opex?.operands;
+    requireLift(
+      m && ops && !i.isCall() && (m === "nop" || m === "ret" || ops.length),
+    );
+    const [d, s, t] = ops;
+    if (
+      m === "nop" ||
+      !this.arm && (m === "push" || m === "pop") && reg(d) === "rbp"
+    ) return;
+    if (m === "ret" && !d) {
+      this.body.push(
+        new ReturnNode(
+          this.r,
+          this.cast(word, this.gpr(this.arm ? "x0" : "rax")),
+        ),
+      );
+      return;
+    }
+    if (i.jump !== undefined) {
+      requireLift(
+        /^(?:b|jmp|beq|bne|bhs|je|jne|jb)$/.test(m) && imm(d) === i.jump,
+      );
+      const go = new GotoNode(this.r, i.jump);
+      this.body.push(
+        m === "jmp" || m === "b" ? go : new IfNode(
+          this.r,
+          this.condition(i.condCode),
+          new BlockNode(this.r, [go]),
+        ),
+      );
+      return;
+    }
+    if (ops.some(vector)) return this.packed(i, ops);
+    if (m === "mov" && !this.arm && d.value === "rbp" && s?.value === "rsp") {
+      return;
+    }
+    if (m === "mov") return this.write(d, this.read(s));
+    if (m === "adrp") {
+      this.write(d, this.num(imm(s)));
+      this.pages.set(reg(d), imm(s));
+      return;
+    }
+    if (m === "cmp") {
+      this.compared = true;
+      this.flags = [this.read(d), this.read(s)];
+      return;
+    }
+    if (m === "lea" && s?.type === "mem" && s.base && !s.index) {
+      return this.write(
+        d,
+        this.binary(Op.Add, this.gpr(s.base), this.num(s.disp ?? 0), wide),
+      );
+    }
+    const op = ({
+      ands: Op.And,
+      and: Op.And,
+      add: Op.Add,
+      sub: Op.Sub,
+      subs: Op.Sub,
+      xor: Op.Xor,
+      eor: Op.Xor,
+      dec: Op.Sub,
+    } as Record<string, Op>)[m];
+    requireLift(op && this.narrow(reg(d)));
+    const left = this.arm ? s : d, right = this.arm ? t : s;
+    this.write(
+      d,
+      m === "xor" && d.value === s?.value ? this.num(0) : this.binary(
+        op,
+        this.read(left),
+        m === "dec" ? this.num(1) : this.read(right),
+      ),
+    );
+    if (!this.arm || m === "ands" || m === "subs") {
+      this.compared = false;
+      this.flags = [this.read(d), this.num(0)];
+    }
+  }
+}
+
+export function recoverPackedWords(
+  fn: FunctionNode,
+  ir: IRFunction,
+  loops: LoopInfo[],
+  arm: boolean,
+  r2: Radare2Interface,
+) {
+  const entry = ir.basicBlocks.get(ir.addr);
+  const insts = [...ir.basicBlocks.values()].flatMap((b) => b.instructions);
+  if (
+    !entry || ir.basicBlocks.size > 40 || insts.length > 160 ||
+    !insts.some((i) => i.opex?.operands?.some(vector)) ||
+    r2.getFunctionSignature?.(ir.addr)?.reflowExactSignature ||
+    r2.getByteOrder?.() === "big"
+  ) return false;
+  try {
+    const locals = new Map<string, TypeInfo>();
+    const blocks = new Map<IRBasicBlock, AstNode[]>();
+    let hasResult = false;
+    for (const b of ir.basicBlocks.values()) {
+      const lift = new WordBlock(arm, r2, locals);
+      for (const i of b.instructions) lift.lift(i);
+      hasResult ||= lift.writesResult;
+      blocks.set(b, lift.body);
+    }
+    requireLift(hasResult);
+    const params = fn.signature.parameters.filter((p) =>
+      !/^(?:v|xmm)\d+$/.test(String(p.storage))
+    );
+    const live = liveInputs(blocks, entry);
+    const decls: AstNode[] = [];
+    for (const [name, type] of locals) {
+      const p = params.find((p) => name === "reg_" + p.storage);
+      requireLift(!live.has(name) || p && !p.type.isPointer && !p.type.isArray);
+      requireLift(!params.some((p) => p.name === name));
+      decls.push(
+        new VariableDeclNode(
+          fn.body.addrRange,
+          name,
+          type,
+          p && live.has(name)
+            ? new VarRefExpr(fn.body.addrRange, p.name, p.type)
+            : undefined,
+        ),
+      );
+    }
+    const result = structureLoopRegions(ir.addr, blocks, loops);
+    requireLift(result);
+    simplifyRegionLoops(result);
+    fn.body.statements = [...decls, ...result];
+    fn.signature.returnType = word;
+    fn.signature.parameters = params;
+    return true;
+  } catch (error) {
+    if (error !== unsupported) throw error;
+    return false;
+  }
+}

@@ -1,3 +1,4 @@
+import { recoverPackedWords } from "../passes/PackedWords.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { recoverStringPointerTables } from "../passes/StringPointerTable.ts";
 import { outputResidue } from "../analysis/OutputCheck.ts";
@@ -247,6 +248,9 @@ function transformFunction(
     stackRecovered: true,
   });
   const pointerBits = structurer.pointerBitWidth();
+  const scalarResult = /^(?:u?int32_t|int)$/.test(
+    astFn.signature.returnType.name,
+  );
   swift?.afterStructure(astFn);
   if (irFn.samples?.length) {
     annotateObservations(irFn, arch, snapshots, astFn.body, r2Client);
@@ -346,6 +350,12 @@ function transformFunction(
   if (lang === "c" && options.recompile && !rewrites(hooks, "ast")) {
     recoverIndexedStackArray(astFn, irFn);
   }
+  if (
+    lang === "c" && options.recompile && scalarResult && pointerBits === 64 &&
+    (arch.arm.aarch64 || arch.isRegister("rax")) && !rewrites(hooks, "ir") &&
+    !rewrites(hooks, "ast") &&
+    recoverPackedWords(astFn, irFn, loops, arch.arm.aarch64, r2Client)
+  ) unlifted.clear();
   const layouts = r2Client.getStructLayouts?.() ??
     structLayoutsFrom(r2Client.getStructsJson?.());
   rewriteTypedMemoryAccess(

@@ -163,6 +163,9 @@ export interface DisassemblyLine {
 
 /** Structured operand facts reported in an instruction's opex payload. */
 export interface DecodedOperand {
+  /** SIMD vector arrangement and optional indexed element. */
+  vas?: string;
+  vector_index?: number;
   type?: string;
   kind?: string;
   address?: number;
