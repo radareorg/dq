@@ -10,7 +10,8 @@ import type { DecodedOperand as Operand } from "../r2/RadareInterface.ts";
 export function decodePacked(inst: IRInstruction, arch: ArchModel) {
   const ops = inst.opex?.operands;
   if (
-    !inst.mnemonic || !Array.isArray(ops) || ops.length < 2 || ops.length > 4 ||
+    !inst.mnemonic || inst.disasm?.includes("!") || !Array.isArray(ops) ||
+    ops.length < 2 || ops.length > 4 ||
     !ops.some((o) =>
       o?.type === "reg" && /^(?:xmm|[vqsd])\d+$/.test(String(o.value))
     ) ||

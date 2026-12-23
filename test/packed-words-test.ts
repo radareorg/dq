@@ -1,3 +1,4 @@
+import { x86Packed } from "../src/semantics/Packed.ts";
 import { BlockNode, FunctionNode } from "../src/ast/HighLevelAST.ts";
 import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
 import { recoverPackedWords } from "../src/passes/PackedWords.ts";
@@ -19,7 +20,13 @@ function check(ops: string[][], expected: boolean, host = {}) {
       undefined,
       m,
     );
-    i.opex = { operands: args.map((value) => ({ type: "reg", value })) };
+    const operands = args.map((value) => ({
+      type: "reg",
+      value,
+      size: value.startsWith("xmm") ? 16 : 4,
+    }));
+    i.opex = { operands };
+    i.packed = x86Packed(m, operands, i.endAddr);
     b.addInstruction(i);
   }
   const fn = new FunctionNode([0, b.endAddr], "packed", {
