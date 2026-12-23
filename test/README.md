@@ -160,20 +160,13 @@ host compiler and compares each function with its source on 4000 inputs. It
 answers whether the recovered C computes the right value, which golden files
 cannot.
 
-`known.json` lists the samples that still fail and how. The run fails when any
-result changes, also for the better, so the list stays exact. `(reported)` means
-that the output carries a `reflow:` warning. The entries without it are the
-serious ones: nothing tells the reader that the code is wrong.
+Every selected function must compile and match the reference on every input.
+The default run checks 240 cases. The compiler treats uninitialized reads as
+errors. Use `--audit` to group failures by diagnostic and decompiler warning.
 
     make differential DIFFERENTIAL=x86_64-O2:f_gcd
     make differential DIFFERENTIAL=--audit
     deno run -A scripts/check-differential.ts --show f_gcd    # print the C too
-    deno run -A scripts/check-differential.ts --update        # accept results
-
-The audit groups the first errors by warning status. If the generated
-signature adds an unused third parameter, a second driver supplies zero and
-checks for uninitialized reads. That rerun leaves the original failure in
-the totals. See the [audit findings](../PASSPLAN.md#p25--differential-correctness-audit).
 
 Add a function to `differential.c` and run `make` there to extend the corpus.
 Give it a result for every input, without undefined behaviour.

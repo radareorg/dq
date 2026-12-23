@@ -3,21 +3,22 @@
 // original source on thousands of inputs. A golden file only shows that the
 // output did not change. This shows whether it computes the same value.
 //
-//   check-differential.ts [--update | --audit] [--show] [filter...]
+//   check-differential.ts [--audit] [--show] [filter...]
 //
 // A filter is a substring of <object>:<function>, such as x86_64-O2:f_gcd.
-// Failures listed in known.json do not fail the run. New ones and wrong
-// entries do, so run with --update after fixing or accepting a change.
+// Every selected case must compile and match the reference on all inputs.
 
 const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
 const corpus = new URL("../bin/differential/", import.meta.url).pathname;
-const knownPath = `${corpus}known.json`;
 const flags = new Set(Deno.args.filter((arg) => arg.startsWith("--")));
 const filters = Deno.args.filter((arg) => !arg.startsWith("--"));
-const update = flags.has("--update");
 const show = flags.has("--show");
 const audit = flags.has("--audit");
-if (audit && update) throw Error("--audit cannot update the baseline");
+for (const flag of flags) {
+  if (flag !== "--show" && flag !== "--audit") {
+    throw Error("unknown flag " + flag);
+  }
+}
 const r2 = Deno.env.get("R2") || "r2";
 const cc = Deno.env.get("CC") || "cc";
 const decoder = new TextDecoder();
@@ -33,7 +34,6 @@ interface Outcome {
   key: string;
   status: string;
   detail: string;
-  probe?: string;
 }
 
 const C_TYPES: Record<string, string> = {
@@ -57,6 +57,18 @@ for await (const entry of Deno.readDir(corpus)) {
   if (entry.name.endsWith(".so")) objects.push(entry.name.slice(0, -3));
 }
 objects.sort();
+for (const arch of ["aarch64", "x86_64"]) {
+  for (const level of ["O0", "O2", "Os"]) {
+    const name = arch + "-" + level;
+    if (!objects.includes(name)) {
+      throw Error("missing differential object " + name);
+    }
+  }
+}
+if (
+  samples.length !== source.match(/^N \w+ f_\w+\(/gm)?.length ||
+  samples.some((s) => !s.left || !s.right || !s.result)
+) throw Error("unsupported differential signature");
 const selected = (key: string) =>
   !filters.length || filters.some((filter) => key.includes(filter));
 
@@ -141,7 +153,6 @@ const PRELUDE = `#include <stdbool.h>
 /** Edge values in every combination first, then values of random magnitude. */
 function driver(
   { name, result, left, right }: Sample,
-  extraArgument = false,
 ): string {
   const id = name.slice(2);
   return `
@@ -165,7 +176,7 @@ int main(void) {
     }
     ${result} want = ref_${id}((${left})a, (${right})b);
     /* The upper half of a register with a 32-bit argument is undefined. */
-    ${result} got = (${result})dec_${id}(a, b${extraArgument ? ", 0" : ""});
+    ${result} got = (${result})dec_${id}(a, b);
     if (want != got) {
       printf("a=%lld b=%lld want=%lld got=%lld", (long long)a, (long long)b,
         (long long)want, (long long)got);
@@ -204,7 +215,7 @@ async function check(
   const compile = [
     "-std=gnu11",
     "-O1",
-    "-w",
+    "-Werror=uninitialized",
     "-fwrapv",
     "-fno-strict-aliasing",
     "-Werror=implicit-function-declaration",
@@ -220,32 +231,10 @@ async function check(
         /^.*?error: /,
         "",
       ) ?? "link failed";
-    let probe: string | undefined;
-    // Keep the decompiled body and primary result intact. If a third
-    // inferred parameter is unused, supply a dummy argument in a second
-    // driver to expose problems hidden by the signature mismatch.
-    const extra = new RegExp(
-      `\\bdec_${own}\\([^,()]+,[^,()]+,[^,()]+\\barg3\\s*\\)\\s*\\{`,
-    );
-    if (audit && extra.test(body) && body.match(/\barg3\b/g)?.length === 1) {
-      await Deno.writeTextFile(`${path}.c`, program + driver(sample, true));
-      const builtAgain = await run(cc, [
-        ...compile.filter((flag) => flag !== "-w"),
-        "-Werror=uninitialized",
-      ]);
-      if (!builtAgain.success) probe = firstError(builtAgain.err);
-      else {
-        const trial = await run(path, [], 10000);
-        probe = trial.success
-          ? "matched 4000 inputs"
-          : trial.out || trial.signal || "execution failed";
-      }
-    }
     return {
       key,
       status: "uncompilable" + told,
       detail: firstError(built.err),
-      probe,
     };
   }
   const result = await run(path, [], 10000);
@@ -258,8 +247,7 @@ async function check(
 function printAudit(outcomes: Outcome[]) {
   for (const reported of [false, true]) {
     const groups = new Map<string, string[]>();
-    const probes: string[] = [];
-    for (const { key, status, detail, probe } of outcomes) {
+    for (const { key, status, detail } of outcomes) {
       if (status === "ok" || status.endsWith("(reported)") !== reported) {
         continue;
       }
@@ -267,7 +255,6 @@ function printAudit(outcomes: Outcome[]) {
       const group = groups.get(reason) ?? [];
       group.push(key);
       groups.set(reason, group);
-      if (probe) probes.push(key + " — " + probe);
     }
     console.log(
       reported ? "With a decompiler warning" : "Without a decompiler warning",
@@ -278,12 +265,6 @@ function printAudit(outcomes: Outcome[]) {
       )
     ) {
       console.log(`  ${keys.length} × ${reason}\n    ${keys.join(", ")}`);
-    }
-    if (probes.length) {
-      console.log(
-        "  Diagnostic reruns with unused arg3 set to zero\n    " +
-          probes.join("\n    "),
-      );
     }
   }
 }
@@ -297,7 +278,7 @@ try {
   const reference = await run(cc, [
     "-std=gnu11",
     "-O1",
-    "-w",
+    "-Werror=uninitialized",
     "-fwrapv",
     "-c",
     `${directory}/ref.c`,
@@ -306,9 +287,6 @@ try {
   ]);
   if (!reference.success) throw Error(reference.err);
 
-  const known: Record<string, string> = JSON.parse(
-    await Deno.readTextFile(knownPath).catch(() => "{}"),
-  );
   const outputs = new Map(
     await pool(objects, async (object) => {
       const names = samples.map((s) => s.name).filter((name) =>
@@ -334,42 +312,20 @@ try {
   );
 
   for (const { key, status, detail } of outcomes) {
-    const expected = known[key] ?? "ok";
-    if (status === expected && !(show && status !== "ok")) continue;
-    const text = `${key}: ${status}${detail ? ` (${detail})` : ""}`;
-    if (status === expected) console.log(`KNOWN ${text}`);
-    else if (update) console.log(`UPDATE ${text}, was ${expected}`);
-    else {
-      failed = true;
-      console.log(`FAIL ${text}, expected ${expected}`);
-    }
+    if (status === "ok") continue;
+    failed = true;
+    console.log(`FAIL ${key}: ${status}${detail ? ` (${detail})` : ""}`);
   }
-  if (audit) printAudit(outcomes);
-  if (update) {
-    for (const { key, status } of outcomes) {
-      if (status === "ok") delete known[key];
-      else known[key] = status;
-    }
-    const sorted = Object.fromEntries(Object.entries(known).sort());
-    await Deno.writeTextFile(knownPath, JSON.stringify(sorted, null, 2) + "\n");
-  }
+  if (audit && failed) printAudit(outcomes);
   const count = (test: (status: string) => boolean) =>
     outcomes.filter((outcome) => test(outcome.status)).length;
   const good = count((status) => status === "ok");
-  const silent = count((status) =>
-    status !== "ok" && !status.endsWith("(reported)")
-  );
   console.log(
-    `differential: ${good} of ${outcomes.length} equivalent, ` +
-      `${outcomes.length - good} known or new failures, ` +
-      `${silent} of them without a warning in the output`,
+    `differential: ${good} of ${outcomes.length} equivalent, ${
+      outcomes.length - good
+    } failures`,
   );
 } finally {
   await Deno.remove(directory, { recursive: true });
 }
-if (failed) {
-  console.error(
-    "differential: results changed, see FAIL lines (--update accepts them)",
-  );
-  Deno.exit(1);
-}
+if (failed) Deno.exit(1);

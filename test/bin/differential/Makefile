@@ -1,5 +1,4 @@
-# Rebuilds the committed objects. Not part of `make test`: the expectations in
-# known.json belong to these exact bytes.
+# The test suite uses the committed objects without rebuilding them.
 ZIG ?= zig
 CFLAGS = -shared -fPIC -nostdlib -fno-stack-protector -fno-sanitize=all -Wl,-s
 LEVELS = O0 O2 Os
