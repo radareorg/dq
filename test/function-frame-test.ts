@@ -1,3 +1,4 @@
+import { markWrapperTail } from "../src/passes/WrapperTail.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { markArm64TailBranch } from "../src/semantics/Arm64Frame.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
@@ -212,7 +213,7 @@ assert(
     "b",
   );
   const check = () =>
-    markArm64TailBranch(
+    markWrapperTail(
       block,
       ArchModel.fromRegisterProfile(),
       (addr) => ({ addr, name: "callee" }),

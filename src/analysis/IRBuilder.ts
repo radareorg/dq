@@ -13,6 +13,7 @@ import {
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
+import { markWrapperTail } from "../passes/WrapperTail.ts";
 import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
 import { markPrivateFrame } from "../passes/PrivateFrame.ts";
 import { discardProductScratch } from "../passes/ProductScratch.ts";
@@ -1210,12 +1211,19 @@ export class IRBuilder {
         const { instructions } = block;
         if (arm64) {
           recoverArm64Remainders(instructions, this.arch, block.successors);
-          markArm64TailBranch(
+          markArm64TailBranch(block, this.arch);
+        }
+        if (
+          fn.basicBlocks.size === 1 && !managedInstructions && !go &&
+          !fn.attributes.interrupt && !fn.attributes.variadic &&
+          !fn.summary?.variadic && !fn.observableRegisters &&
+          !fn.args.some(isVariadicParameter)
+        ) {
+          markWrapperTail(
             block,
             this.arch,
-            fn.basicBlocks.size === 1
-              ? (addr) => this.r2.getFunctionAt?.(addr)
-              : undefined,
+            (addr) => this.r2.getFunctionAt?.(addr),
+            info.callconv,
           );
         }
         if (x86) {
@@ -1250,7 +1258,7 @@ export class IRBuilder {
           ? fn.summary
           : this.r2.getFunctionSummary?.(forward.address);
       } else if (
-        last?.expr instanceof AssignExpression &&
+        !last?.tailCall && last?.expr instanceof AssignExpression &&
         last.expr.dst instanceof RegisterExpression &&
         this.arch.isProgramCounter(last.expr.dst.register.name)
       ) {

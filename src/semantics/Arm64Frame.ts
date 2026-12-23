@@ -1,14 +1,11 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
-  AssignExpression,
-  instructionExprs,
   type IRBasicBlock,
   IRConstant,
   type IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
-  RegisterExpression,
 } from "../ir/IR.ts";
 
 // Only elide the contiguous save area when every pair, including FP/LR,
@@ -96,12 +93,10 @@ export function arm64Frame(
   };
 }
 
-// A frame restore proves a register tail branch. A frameless shuffle
-// additionally needs a resolved function entry outside the wrapper.
+// ARM64 register dispatch after a paired restore.
 export function markArm64TailBranch(
   block: IRBasicBlock,
   arch: ArchModel,
-  lookup?: (addr: number) => { addr: number; name: string } | undefined,
 ): void {
   const ops = block.instructions;
   const jump = ops.at(-1), release = ops.at(-2);
@@ -110,27 +105,6 @@ export function markArm64TailBranch(
     block.successors.size || block.switchOp ||
     jump.unlifted?.length || jump.conditionalCall
   ) return;
-  if (jump.mnemonic === "b" && jump.jump !== undefined && lookup && release) {
-    const scratch = (e: unknown) =>
-      e instanceof RegisterExpression && e.register.size === 64 &&
-      /^x(?:[0-9]|1[0-7])$/.test(e.register.name);
-    if (
-      ops.some((i) => i.addr === jump.jump) ||
-      !ops.slice(0, -1).every((i) =>
-        i.mnemonic === "mov" && !i.unlifted?.length &&
-        instructionExprs(i).length === 1 &&
-        i.expr instanceof AssignExpression && scratch(i.expr.dst) &&
-        scratch(i.expr.src)
-      )
-    ) return;
-    const target = lookup(jump.jump);
-    if (target?.addr === jump.jump && target.name) {
-      jump.tailCall = true;
-      jump.callTarget = target.name;
-      jump.callTargetAddr = target.addr;
-    }
-    return;
-  }
   if (
     jump.mnemonic !== "br" || jump.jump !== undefined ||
     !(jump.operands[0] instanceof IRRegister) ||
