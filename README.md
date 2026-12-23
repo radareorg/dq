@@ -1,5 +1,7 @@
 # r2dq
 
+![dqlogo.png](dqlogo.png)
+
 The ESIL-based decompiler for radare2
 
 **NOTE** this is currently an experimental plugin, consider it broken and
