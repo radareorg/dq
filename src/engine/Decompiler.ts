@@ -347,8 +347,11 @@ function transformFunction(
     );
     new StridedMemoryLoopPass(pointerBits).apply(astFn);
   }
-  if (lang === "c" && options.recompile && !rewrites(hooks, "ast")) {
-    recoverIndexedStackArray(astFn, irFn);
+  if (
+    lang === "c" && options.recompile && !rewrites(hooks, "ir") &&
+    !rewrites(hooks, "ast")
+  ) {
+    recoverIndexedStackArray(astFn, irFn, arch);
   }
   if (
     lang === "c" && options.recompile && scalarResult && pointerBits === 64 &&

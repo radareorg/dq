@@ -1,3 +1,4 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { countAst, rewriteExpressions, walkAst } from "../ast/AstTraversal.ts";
 import {
   ArrayAccessExpr,
@@ -70,7 +71,11 @@ function bounds(stmts: AstNode[]) {
 
 // A masked subscript and a counted traversal (or a full set of fixed
 // initializers) must agree on one contiguous region of the frame.
-export function recoverIndexedStackArray(fn: FunctionNode, ir: IRFunction) {
+export function recoverIndexedStackArray(
+  fn: FunctionNode,
+  ir: IRFunction,
+  arch: Pick<ArchModel, "isStackPointer">,
+) {
   const slots = ir.localVarFacts.flatMap(({ name, storage: s, kind }) =>
     s.kind === "stack" && kind === "local" ? [{ name, ...s }] : []
   );
@@ -104,6 +109,7 @@ export function recoverIndexedStackArray(fn: FunctionNode, ir: IRFunction) {
       ? slots.find((s) => s.name === String(base.operand))
       : undefined;
     if (!match) return;
+    if (n.hardwareRegister || n.symbol) conflict = true;
     if (slot && slot !== match) conflict = true;
     slot = match;
     bases.add(base);
@@ -128,7 +134,12 @@ export function recoverIndexedStackArray(fn: FunctionNode, ir: IRFunction) {
   }
   if (!masked) return;
   const end = offset + length * 4;
-  if (offset < 0 && end > 0) return;
+  if (
+    offset < 0 && end > 0 ||
+    offset >= 0 && !slots.some((s) => s.base === base && s.offset >= end)
+  ) return;
+  if (fn.signature.parameters.some((p) => p.name === name)) return;
+  const byAddress = [...bases].every((b) => b instanceof UnaryExpr);
   const members = new Map<string, number>();
   for (const s of slots) {
     if (
@@ -138,19 +149,25 @@ export function recoverIndexedStackArray(fn: FunctionNode, ir: IRFunction) {
     const index = (s.offset - offset) / 4;
     if (
       !Number.isInteger(index) || index < 0 ||
-      (s.width !== 32 &&
-        !(s.name === name && bases.size &&
-          [...bases].every((b) => b instanceof UnaryExpr)))
+      members.has(s.name) || [...members.values()].includes(index) ||
+      (s.width !== 32 && !(byAddress && s.name === name && s.width === 64))
     ) return;
     members.set(s.name, index);
   }
   const initialized = new Set<number>();
   let frame: VariableDeclNode | undefined;
   walkAst(stmts, (n, parent) => {
+    if (n instanceof VariableDeclNode && n.name === base) {
+      if (
+        n.weakType && n.initializer instanceof VarRefExpr &&
+        arch.isStackPointer(n.initializer.name)
+      ) frame = n;
+      else conflict = true;
+    }
     if (
-      n instanceof VariableDeclNode && n.name === base &&
-      n.initializer instanceof VarRefExpr && n.weakType
-    ) frame = n;
+      n instanceof MemExpr && uses.has(n) && !loop &&
+      initialized.size !== length
+    ) conflict = true;
     if (n instanceof VariableDeclNode && members.has(n.name)) {
       if (
         !n.weakType || !stmts.includes(n) || n.typeInfo.isArray ||
