@@ -1,3 +1,4 @@
+import { recoverStringPointerTables } from "../passes/StringPointerTable.ts";
 import { outputResidue } from "../analysis/OutputCheck.ts";
 import { annotateObservations } from "../analysis/ExternalFacts.ts";
 import { unassignedLocalReads, walkAst } from "../ast/AstTraversal.ts";
@@ -165,6 +166,9 @@ function transformFunction(
   }
 
   // Conditionally run analysis passes based on config
+  if (lang === "c" && options.reachingDefs && !rewrites(hooks, "ir")) {
+    recoverStringPointerTables(irFn, arch, r2Client);
+  }
   if (lang === "go") recoverGoValues(irFn, r2Client, arch);
   let snapshots = new Map<number, Snapshot>();
   if (options.reachingDefs) {
