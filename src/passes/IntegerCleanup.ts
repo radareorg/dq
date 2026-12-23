@@ -33,6 +33,7 @@ import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { typeShape } from "../types/CTypeParser.ts";
+import { recoverPermutation } from "./BitPermutation.ts";
 import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 import { deduplicateIntegerExpressions } from "./ExpressionDeduplication.ts";
 
@@ -328,6 +329,7 @@ export function simplifyIntegerLocals(
     propagate(fn, types, modified, isRegister, read);
   }
   rewriteExpressions(fn.body, recoverConstantDivision);
+  rewriteExpressions(fn.body, recoverPermutation);
   deduplicateIntegerExpressions(fn.body, types, modified);
 }
 

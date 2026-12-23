@@ -1051,9 +1051,17 @@ export class EsilParser {
         if (!dst || !val) {
           throw new Error(`ESIL parse error: ${tk} requires 2 operands`);
         }
+        // The temporary on the stack is its current value. Update the
+        // binding instead of assigning to that value as an lvalue.
+        const name = tokens[i - 1];
         const binExpr = this.integerBinary(op, dst as IRExpression, val);
         this.lastResult = binExpr;
         this.lastResultUnknown = false;
+        if (name.startsWith("tmp") && this.esilTemps.get(name) === dst) {
+          this.esilTemps.set(name, binExpr);
+          i++;
+          continue;
+        }
         this.capturePendingValues(stack);
         stack.push(new AssignExpression(dst as any, binExpr));
         i++;
@@ -1223,7 +1231,8 @@ export class EsilParser {
         if (this.unknownTemps.has(tk)) {
           this.unliftedTokens.push(`conditional-temp:${tk}`);
         }
-        const temp = this.esilTemps.get(tk);
+        const write = tokens[i + 1] === "=" || tokens[i + 1] === ":=";
+        const temp = write ? undefined : this.esilTemps.get(tk);
         stack.push(temp ?? this.makeReg(tk));
         i++;
         continue;

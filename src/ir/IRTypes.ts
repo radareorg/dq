@@ -10,6 +10,8 @@ import type { VariableReference } from "../r2/RadareInterface.ts";
 import type { BitSize, TypeInfo } from "./IR.ts";
 
 export enum UnaryOperator {
+  ByteSwap = "bswap",
+  BitReverse = "bitreverse",
   PopCount = "popcnt",
   Neg = "-", // arithmetic negation
   BitwiseNot = "~", // bitwise not

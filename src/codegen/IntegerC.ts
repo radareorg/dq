@@ -119,6 +119,22 @@ export class IntegerC {
   unary(expression: UnaryExpr): string | undefined {
     const type = expression.integer;
     if (!type) return undefined;
+    if (expression.op === "bswap") {
+      return `__builtin_bswap${type.bits}(${this.render(expression.operand)})`;
+    }
+    if (expression.op === "bitreverse") {
+      const t = this.type(type.bits), name = `reflow_bitreverse${type.bits}`;
+      this.helpers.set(
+        name,
+        `static inline ${t} ${name}(${t} x) {
+    ${t} r = 0;
+    for (unsigned i = 0; i < ${type.bits}; ++i, x >>= 1) r = (r << 1) | (x & 1);
+    return r;
+}
+`,
+      );
+      return `${name}(${this.render(expression.operand)})`;
+    }
     if (expression.op === "popcnt") {
       return `__builtin_popcountll(${this.unsigned(expression.operand, 64)})`;
     }

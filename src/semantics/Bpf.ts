@@ -1,3 +1,4 @@
+import { bitProjection } from "../passes/BitPermutation.ts";
 import {
   ArrayAccessExpr,
   BinaryExpr,
@@ -58,8 +59,6 @@ export function normalizeBpfIntegerWidths(fn: FunctionNode): void {
   });
 }
 
-type Bits = Map<number, number>;
-
 /** Prove a full little-endian byte assembly before replacing it with a load. */
 export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
   walkAst(fn.body, (node, parent, key) => {
@@ -79,7 +78,7 @@ export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
         return undefined;
       }
     };
-    const bits = (expr: ExprNode): Bits | undefined => {
+    const assembled = bitProjection(node, (expr) => {
       let pointer: ExprNode | undefined, offset = 0;
       if (expr instanceof MemExpr && expr.typeInfo?.size === 8) {
         pointer = expr.expr;
@@ -98,42 +97,7 @@ export function recoverBpfUnalignedLoads(fn: FunctionNode): void {
           Array.from({ length: 8 }, (_, bit) => [bit, offset * 8 + bit]),
         );
       }
-      if (!(expr instanceof BinaryExpr)) return undefined;
-      if (expr.op === "<<") {
-        const shift = integer(expr.right), source = bits(expr.left);
-        if (shift === undefined || shift < 0n || shift >= 64n || !source) {
-          return undefined;
-        }
-        return new Map(
-          [...source].map(([bit, value]) =>
-            [bit + Number(shift), value] as [number, number]
-          ).filter(([bit]) => bit < 64),
-        );
-      }
-      if (expr.op === "&") {
-        const left = integer(expr.left), right = integer(expr.right);
-        const mask = left ?? right;
-        const source = left !== undefined
-          ? bits(expr.right)
-          : right !== undefined
-          ? bits(expr.left)
-          : undefined;
-        return mask === undefined || !source ? undefined : new Map(
-          [...source].filter(([bit]) => (mask & (1n << BigInt(bit))) !== 0n),
-        );
-      }
-      if (expr.op === "|") {
-        const left = bits(expr.left), right = bits(expr.right);
-        if (!left || !right) return undefined;
-        for (const [bit, value] of right) {
-          if (left.has(bit) && left.get(bit) !== value) return undefined;
-          left.set(bit, value);
-        }
-        return left;
-      }
-      return undefined;
-    };
-    const assembled = bits(node);
+    });
     if (
       !base || assembled?.size !== 64 ||
       [...assembled].some(([bit, value]) => bit !== value)
