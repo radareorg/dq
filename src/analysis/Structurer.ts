@@ -451,17 +451,22 @@ export class Structurer {
     const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
     const nativeRegions = native &&
       layout.length <= 64 &&
-      loops?.some(({ blocks, headerReloadsIterator, spilledCounter }) => {
-        if (headerReloadsIterator || spilledCounter) return true;
-        const exits = new Set<number>();
-        for (const block of layout) {
-          if (!blocks.has(block.addr)) continue;
-          for (const edge of block.successors) {
-            if (!blocks.has(edge.addr)) exits.add(edge.addr);
+      loops?.some(
+        ({ header, blocks, headerReloadsIterator, spilledCounter }) => {
+          // A rotated loop may put the latch before the real entry. Flattening
+          // by address executes the increment before the first iteration.
+          if ([...blocks].some((addr) => addr < header)) return true;
+          if (headerReloadsIterator || spilledCounter) return true;
+          const exits = new Set<number>();
+          for (const block of layout) {
+            if (!blocks.has(block.addr)) continue;
+            for (const edge of block.successors) {
+              if (!blocks.has(edge.addr)) exits.add(edge.addr);
+            }
           }
-        }
-        return exits.size > 1;
-      });
+          return exits.size > 1;
+        },
+      );
     // A three-way join can end multiple nested arms at once. Use the CFG
     // when execution continues past it. Keep terminal joins on the normal
     // path so return-tail inlining can expose distinct per-arm results.

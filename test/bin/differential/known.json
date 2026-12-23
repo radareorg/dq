@@ -8,7 +8,6 @@
   "aarch64-Os:f_sumto": "uncompilable (reported)",
   "x86_64-O0:f_fall": "uncompilable (reported)",
   "x86_64-O0:f_stackarr": "uncompilable (reported)",
-  "x86_64-O2:f_break": "uncompilable",
   "x86_64-O2:f_crc": "uncompilable (reported)",
   "x86_64-O2:f_fall": "uncompilable (reported)",
   "x86_64-O2:f_stackarr": "uncompilable (reported)",

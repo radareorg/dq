@@ -353,6 +353,29 @@ function collapse(
   }
 
   const range: [number, number] = [header, Math.max(...members)];
+  // If a side exit goes straight to the normal continuation, emit its
+  // break before computing postdominators. Otherwise each early exit
+  // duplicates the remaining iterations of an unrolled loop.
+  if (
+    latch?.test && latch.edges.includes(normal) &&
+    ![...inner.values()].some((r) => r.dispatch)
+  ) {
+    for (const [id, r] of inner) {
+      if (r === latch || !r.test || !r.edges.includes(normal)) continue;
+      const test = r.edges[0] === normal ? r.test : negateExpression(r.test);
+      inner.set(id, {
+        body: [
+          ...r.body,
+          new IfNode(
+            test.addrRange,
+            test,
+            new BlockNode(test.addrRange, [new BreakNode(test.addrRange)]),
+          ),
+        ],
+        edges: r.edges.filter((e) => e !== normal),
+      });
+    }
+  }
   const postTest = latch?.test && latch.edges.includes(normal) &&
     ![...inner.values()].some((r) => r !== latch && r.edges.includes(normal));
   let condition: ExprNode;
