@@ -1215,7 +1215,10 @@ export class IRBuilder {
         }
         if (
           fn.basicBlocks.size === 1 && !managedInstructions && !go &&
-          !fn.attributes.interrupt && !fn.attributes.variadic &&
+          // A transparent thunk needs an exact signature to forward
+          // untouched entry registers and stack arguments (handled below).
+          !fn.attributes.thunk && !fn.attributes.interrupt &&
+          !fn.attributes.variadic &&
           !fn.summary?.variadic && !fn.observableRegisters &&
           !fn.args.some(isVariadicParameter)
         ) {
