@@ -19,6 +19,7 @@ import type {
   InstructionInfo,
 } from "../r2/RadareInterface.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
+import { decodePacked } from "../semantics/Packed.ts";
 import {
   implicitUnitStep,
   isAddressCalculation,
@@ -154,6 +155,10 @@ export class DisassemblyParser {
     inst.operandSource = useStructured ? "opex" : "text";
     if (opJson.opex) {
       inst.opex = opJson.opex;
+      if (!packet && !opJson.opex.simt) {
+        const packed = decodePacked(inst, this.arch);
+        if (packed) inst.packed = packed;
+      }
     }
     const condCode = this.directBranchConditionCode(mnemonic) ||
       this.conditionCode(opJson);
