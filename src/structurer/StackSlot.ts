@@ -56,10 +56,18 @@ export class OutgoingStackSlots {
     if (
       inst.isCall() || inst.isJump() || inst.isReturn() ||
       inst.unlifted?.length ||
-      inst.opcode === IROpcode.Invalid || instructionHasStateBarrier(inst) ||
+      instructionHasStateBarrier(inst) ||
       someRegisterWrite(inst, (name) => this.arch.isStackPointer(name))
     ) return;
     const effects = instructionExprs(inst);
+    // Paired stores may have no single IR opcode. Accept only fully
+    // lifted stores, leaving writeback and unknown effects as barriers.
+    if (
+      inst.opcode === IROpcode.Invalid && (effects.length < 2 ||
+        effects.some((e) =>
+          !(e instanceof AssignExpression && memoryReference(e.dst))
+        ))
+    ) return;
     if (!effects.length) {
       const store = storeFromOperands(inst);
       return store ? [store] : inst.opType === "store" ? undefined : [];

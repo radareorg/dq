@@ -232,3 +232,30 @@ assert(
     !slots.effects(unknown),
   );
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "sp" }],
+    reg_info: [{ name: "sp", size: 64, offset: 0, type_str: "gpr" }],
+  });
+  const slots = new OutgoingStackSlots(arch, new Set());
+  const pair = new IRInstruction(4, 8, IROpcode.Invalid);
+  const sp = new IRRegister("sp", 64);
+  pair.exprs = [0, 8].map((n) =>
+    new AssignExpression(
+      new MemoryExpression(new IRMemoryRef(sp, n, undefined, 1, 64)),
+      new ConstantExpression(new IRConstant(n, 64)),
+    )
+  );
+  assert(
+    "fully lifted paired stores supply both outgoing arguments",
+    slots.effects(pair)?.length === 2,
+  );
+  pair.exprs.push(
+    new AssignExpression(
+      new RegisterExpression(sp),
+      new ConstantExpression(new IRConstant(16, 64)),
+    ),
+  );
+  assert("writeback stops the search", !slots.effects(pair));
+}
