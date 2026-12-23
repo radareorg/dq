@@ -83,9 +83,10 @@ function deadInArms(
   arch: ArchModel,
   block: IRBasicBlock,
   names: string[],
+  starts = block.successors,
 ) {
   const result = fn.returnRegister ?? arch.returnValueRegisters()[0];
-  for (const start of block.successors) {
+  for (const start of starts) {
     let live = names;
     const path = new Set<IRBasicBlock>();
     let arm: IRBasicBlock | undefined = start;
@@ -211,12 +212,17 @@ export function verifyRelativeTables(
       return mask !== undefined && mask >= 0n && mask < 1n << BigInt(key.size);
     };
     if (cmp.opcode === IROpcode.Cmp && arch.sameRegister(key.name, index)) {
+      let mask = pred.instructions.at(-3);
+      // A flag-neutral result preload can separate the mask from CMP.
+      const preload = assignment(mask);
       if (
-        key.size !== mem.index.size && (!masked(pred.instructions.at(-3)) ||
-          !arch.registerWriteDefines(
-            assignment(pred.instructions.at(-3))?.name,
-            index,
-          ))
+        preload?.value instanceof ConstantExpression &&
+        !arch.sameRegister(preload.name, index) && !mask?.unlifted?.length &&
+        !mask?.sourceStatement
+      ) mask = pred.instructions.at(-4);
+      if (
+        key.size !== mem.index.size && (!masked(mask) ||
+          !arch.registerWriteDefines(assignment(mask)?.name, index))
       ) continue;
       // A compiler may preload a result for a case that jumps to the join.
       // Preserve the copy. It can execute on default only if overwritten there.
@@ -229,8 +235,15 @@ export function verifyRelativeTables(
         if (
           !copy || !(copy.value instanceof RegisterExpression) ||
           arch.sameRegister(copy.name, index) ||
-          !overwrite || overwrite.name !== copy.name ||
-          !(overwrite.value instanceof ConstantExpression)
+          (!(overwrite?.name === copy.name &&
+            overwrite.value instanceof ConstantExpression) &&
+            !deadInArms(
+              fn,
+              arch,
+              block,
+              [copy.name],
+              new Set([fn.basicBlocks.get(guard.jump)!]),
+            ))
         ) continue;
       }
     } else if (cmp.opcode === IROpcode.Sub && before.length === 1) {

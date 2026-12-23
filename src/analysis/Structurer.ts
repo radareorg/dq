@@ -402,7 +402,10 @@ export class Structurer {
       new Set(loops.map((l) => l.header)).size < loops.length;
     const regionSwitches = decisions.length > 0 ||
       functionFacts.switches.some((f) =>
-        f.requiresRegions && !!f.switchOp.checkedIndex
+        !!f.switchOp.checkedIndex && (f.requiresRegions ||
+          [...f.caseBlocks.values()].some((b) =>
+            [...b.successors].some((s) => f.block.successors.has(s))
+          ))
       ) ||
       (swift && hasSwitch) || sharedHeader;
     const ternaryDecls = regionSwitches
