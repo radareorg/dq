@@ -620,7 +620,50 @@ export class IRBuilder {
         ...fn.args.filter((arg) => typeof arg.ref === "object"),
       ];
     } else if (inferInputs) {
-      this.extendArgsFromEsilInputs(fn, addr, rawCfg);
+      this.extendArgsFromEsilInputs(fn, addr, cfg);
+      // A host-generated register list may contain scratch registers read
+      // through a different alias, or duplicate a later argument. Only
+      // replace guesses in scalar leaves with a complete ABI input prefix.
+      const registers = this.arch.getArgumentRegisters();
+      if (
+        this.sourceLanguage === "c" && signature?.ret == null &&
+        fn.args.length &&
+        !this.arch.usesStackArguments() &&
+        fn.args.every((a) =>
+          typeof a.ref === "string" && registers.includes(a.ref) &&
+          /^arg\d+$/.test(a.name) &&
+          (!a.type || /^u?int(?:32|64)_t$/.test(a.type.name))
+        ) &&
+        cfg.blocks.every((b) =>
+          b.ops.every((o) =>
+            !o.type?.includes("call") && !o.opex?.packet && !o.opex?.simt
+          )
+        ) &&
+        cfg.blocks.some((b) => b.ops.at(-1)?.type === "ret")
+      ) {
+        const observed = registerInputFacts(cfg, addr, this.arch);
+        const prefix = inputRegisterPrefix(registers, observed.inputs);
+        const written = this.r2.getEsilFunctionAccess?.(addr)?.W ?? [];
+        if (
+          prefix.length && prefix.length === observed.inputs.size &&
+          prefix.length <= fn.args.length &&
+          fn.args.every((a) =>
+            prefix.includes(String(a.ref)) ||
+            !observed.possible.has(String(a.ref)) &&
+              this.arch.includesRegister(written, String(a.ref))
+          ) &&
+          (prefix.length !== fn.args.length ||
+            prefix.some((r, i) => r !== fn.args[i].ref))
+        ) {
+          const args = fn.args;
+          fn.args = prefix.map((ref, i) => ({
+            name: "arg" + (i + 1),
+            ref,
+            type: args.find((a) => a.ref === ref)?.type ??
+              TypeInfo.integer(this.arch.registerBitWidth(ref)),
+          }));
+        }
+      }
     }
     if (
       this.sourceLanguage === "swift" && !fn.swiftResume &&

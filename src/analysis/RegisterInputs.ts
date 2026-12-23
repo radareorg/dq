@@ -116,6 +116,15 @@ export function registerInputFacts(
             if (reg && arch.registerWriteDefines(name, reg)) writes.add(reg);
           }
         }
+        // A compare can leave its operands solely in the sampled flag
+        // result, even when none of the emitted flag writes mention them.
+        if (lift?.flagResult && !writes.size) {
+          someRegisterRead(lift.flagResult, (input) => {
+            const reg = canonical(input.name);
+            if (reg) reads.add(reg);
+            return false;
+          }, (node) => !!cancelledRegisterBits(node, arch));
+        }
         const loop = xtensa && !op.opex?.packet && xtensaLoop(op);
         if (loop) {
           const source = canonical(loop.source);
