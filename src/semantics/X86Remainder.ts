@@ -13,6 +13,7 @@ import {
 } from "../ir/IR.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { reciprocalDivisor } from "../ir/Reciprocal.ts";
 
 function immediate(op: IROperand) {
   return op instanceof IRConstant ? Number(op.value) : undefined;
@@ -112,9 +113,9 @@ export function recoverX86Remainders(insts: IRInstruction[], arch: ArchModel) {
       !is(dst, x) || !is(subtract, q)
     ) continue;
     const d = 1 + addr.scale, magic = immediate(mul[2]);
-    // Bound the reciprocal error for all int32 values, including INT_MIN.
     if (
-      !magic || magic * d <= 2 ** 32 || magic * d > 2 ** 32 + 2 ||
+      !magic || !Number.isSafeInteger(magic) ||
+      reciprocalDivisor(32, BigInt(magic), 32n, true) !== BigInt(d) ||
       !overwritten(insts, i + pattern.length, [wide, sign], arch)
     ) continue;
     const divisor = new IRConstant(d, 32);

@@ -86,7 +86,7 @@ assert(
   shiftCode,
 );
 
-// A non-power-of-two modulo keeps its safe helper.
+// A representable positive divisor needs no zero guard.
 const oddMod = new BinaryOpExpression(
   "%",
   reg("x25", 64),
@@ -95,7 +95,28 @@ const oddMod = new BinaryOpExpression(
 );
 const oddCode = gen(oddMod);
 assert(
-  "modulo by a non-power-of-two keeps the helper",
-  oddCode.includes("reflow_mod64"),
+  "modulo by ten renders directly",
+  oddCode.includes("% 10") && !oddCode.includes("reflow_mod64"),
   oddCode,
 );
+
+for (
+  const [operator, divisor] of [["/", 0], ["%", 256], ["~/", -1], [
+    "~%",
+    128,
+  ]] as const
+) {
+  const code = gen(
+    new BinaryOpExpression(
+      operator,
+      reg("value", 8),
+      konst(divisor, 64),
+      integerSemantics(8, operator.startsWith("~")),
+    ),
+  );
+  assert(
+    "preserve helper for " + operator + " " + divisor,
+    code.includes("reflow_"),
+    code,
+  );
+}

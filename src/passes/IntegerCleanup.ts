@@ -30,8 +30,10 @@ import { TypeInfo } from "../ir/IR.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { typeShape } from "../types/CTypeParser.ts";
+import { recoverConstantDivision } from "./ReverseStrengthReduction.ts";
 
 function scalar(type?: TypeInfo) {
+  if (type && /\bvolatile\b/.test(type.name)) return;
   const shape = typeShape(type);
   if (
     !shape || shape.pointerDepth || shape.arraySuffix ||
@@ -289,6 +291,7 @@ export function simplifyIntegerLocals(
   if (propagate(fn, types, modified, isRegister)) {
     propagate(fn, types, modified, isRegister);
   }
+  rewriteExpressions(fn.body, recoverConstantDivision);
 }
 
 function propagate(

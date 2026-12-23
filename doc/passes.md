@@ -89,6 +89,7 @@ These passes are called by `src/engine/Decompiler.ts`; they are not entries in
 | File | Purpose and activation |
 | --- | --- |
 | `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. It deliberately bails out for unsupported memory, calls, floating point, loops, unstructured entries, custom frames, and non-scalar values. It already contains some algebraic cleanup, so it should be considered before adding a duplicate AST simplifier. |
+| [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs at the end of scalar C cleanup. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
 | `src/passes/ByteSwapLoop.ts` | **Exact adjacent-byte swap-loop recovery.** Recognizes a specific post-test loop containing two adjacent byte loads, crossed stores, pointer advancement, and counter decrement. It checks register roles and that scratch values are dead on exit, then rewrites the loop with clearer byte-pointer/counter locals. It is not a general `bswap` recognizer. For C it runs only when `deadcode` is enabled and there are no unlifted instructions. |
 | `src/passes/MemoryInitializationPass.ts` | **Constant-memory initialization combining.** For C/C++, collects compatible constant stores and constant `memset` calls through non-volatile pointer parameters. Where doing so reduces statement count, it rewrites contiguous regions as a `memset` plus exceptional stores. It respects byte order, overwrites, aliases, and barriers and does not fill unwritten gaps. |
 | `src/passes/StridedMemoryLoopPass.ts` | **Repeated strided-statement folding.** For C/C++, fingerprints repeated statement groups whose memory addresses differ by a fixed byte stride and folds exact matches into an indexed `for` loop. It rejects volatile/hardware accesses and unsupported or varying operations. |
@@ -129,7 +130,8 @@ The relevant order in `decompileFunction`/`transformFunction` is:
 8. Remove unused proven-pure calls when `deadcode` is enabled.
 9. Invoke the optional `ast` hook and perform runtime/language recovery.
 10. Propagate types.
-11. Run eligible C scalar cleanup and byte-swap recovery.
+11. Run eligible C scalar cleanup, including reverse strength reduction, then
+    byte-swap recovery.
 12. For C/C++, run memory-initialization and strided-loop recovery, followed by
     typed memory-access rewriting.
 13. Recover guarded read-only tables, prepare renderer-specific output, and
@@ -212,7 +214,86 @@ is implemented inside the inlining support instead.
 - IR validation runs before and after optimization, and counters record constant
   folds, DSP fusions, dead pruning, and live-node counts.
 
-## 8. Best ideas to adopt in r2dq
+## 8. What changed on the differential corpus
+
+At `dd2f9099`, before reverse strength reduction, we compared the C output for
+all 40 functions in [differential.c](../test/bin/differential/differential.c)
+across the six checked-in binaries. Each cell counts function bodies or
+signatures that differed from the default `ConstProp` output. Each row covers
+40 functions. The last column counts functions with at least one explicit
+`goto` in the default output.
+
+| Target | Add MemLift | Add DCE | Add MemLift, DCE | With goto |
+| --- | ---: | ---: | ---: | ---: |
+| x86-64 -O0 | 1 | 0 | 1 | 1 |
+| x86-64 -O2 | 0 | 0 | 0 | 2 |
+| x86-64 -Os | 0 | 0 | 0 | 1 |
+| AArch64 -O0 | 16 | 0 | 16 | 2 |
+| AArch64 -O2 | 0 | 0 | 0 | 1 |
+| AArch64 -Os | 0 | 0 | 0 | 0 |
+| **Total out of 240** | **17** | **0** | **17** | **7** |
+
+All 17 changes came from `MemLift` at `-O0`. For example, AArch64 `f_popcnt`
+initialized its working variable directly from `arg1 ^ arg2`, saving two
+argument copies. Adding `DCE` produced exactly the same text as `MemLift`
+alone. This comparison cannot tell whether an IR pass changed instructions
+that later cleanup already hides, or whether the output computes the right
+answer. These small integer functions also say little about goto frequency in
+larger programs.
+
+To repeat the comparison, build the plugin and open each
+`test/bin/differential/*.so` with `r2 -NN -e scr.color=0 -i ./r2dq.r2.js`.
+Run `aa`, set `pdqe.lang=c`, leave recompilation off and compare the trimmed
+output of `pdq @ sym.<name>` for each `f_*` symbol. Set `pdqe.passes` to
+`ConstProp`, `ConstProp,MemLift`, `ConstProp,DCE` and
+`ConstProp,MemLift,DCE` in turn. The original run used radare2 6.2.7 +41289.
+
+### Recovering division and remainder
+
+The source of `f_udiv10` is `return a / 10 + b % 10;` for two unsigned
+32-bit inputs. In the x86-64 `-O2` binary, the compiler computes the quotient
+of `b` once. The old output repeated `(arg2 * 3435973837) >> 35` four times
+while expanding additions and a scaled address. IR common subexpression
+elimination alone would miss this duplication.
+
+Try the same function with and without scalar cleanup.
+
+```sh
+r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+  -qc 'aa;pdq @ sym.f_udiv10;pdqe.deadcode=false;pdq @ sym.f_udiv10' \
+  test/bin/differential/x86_64-O2.so
+```
+
+With cleanup enabled, the recovered expression preserves the input widths
+even when the inferred parameters are wider.
+
+```c
+return (((uint32_t)arg1 / 10) + ((uint32_t)arg2 % 10));
+```
+
+The shared matcher runs after scalar propagation, when register names and
+instruction selection no longer determine the shape of the match. For an
+unsigned `n`-bit input it requires a wide product and a logical shift.
+It derives a candidate divisor `d` from the multiplier `m` and shift `s`,
+then checks `0 <= m*d - 2^s <= 2^(s-n)` using exact integers. For example,
+`3435973837 * 10 - 2^35 = 2`, within the bound of 8. Signed recovery also
+requires the sign extension, high-half adjustment when needed and correction
+towards zero. A remainder requires the same dividend and a quotient scaled
+by the proven divisor. A similar multiplier by itself is insufficient.
+
+The matcher accepts 8-, 16-, 32- and 64-bit inputs. It also recognizes a
+multiply-high followed by a separate logical shift when the intermediate
+write preserves every bit of the high half. This recovered `/ 10` in a
+MIPS32 test. The pass needs the full expression and reliable width evidence.
+In separate RISC-V and PowerPC trials, consecutive register assignments
+and an incorrectly lifted constant respectively prevented a match.
+
+The earlier [ARM64](../src/semantics/Arm64Remainder.ts) and
+[x86](../src/semantics/X86Remainder.ts) recognizers share the divisor proof.
+They still check instruction-specific scratch registers and flags before
+discarding instructions. The shared AST rewrite leaves those effects alone.
+
+## 9. Priorities after the comparison
 
 ### 1. Pass diagnostics and bisection — easy, high-value infrastructure
 
@@ -221,24 +302,13 @@ focused rejection logging. Preserve instruction/source locations when cloning
 or replacing IR/AST nodes. This improves debugging even before adding new
 optimizations and complements `REFLOW_DEBUG`.
 
-### 2. CFG peephole cleanup — high value, relatively contained
+### 2. Limit expression growth during recovery
 
-CFabric's jump threading, unreachable-code pruning, and fallthrough cleanup could
-reduce residual gotos and simplify structuring. r2dq has AST/goto and unreachable
-return cleanup, but no equivalent general IR CFG-peephole pass in
-`src/passes/`.
-
-A port must preserve indirect-branch targets, computed gotos, exception edges,
-delay slots, and CFG provenance. Run it before reaching-definitions/loop recovery,
-or explicitly rebuild all dependent facts.
-
-### 3. Local pure CSE and broader algebraic cleanup — high value
-
-CFabric's local value numbering is a useful model for eliminating repeated pure
-expressions. r2dq has constant folding and exact stack-load forwarding, but no
-general IR expression-CSE pass. `IntegerCleanup.ts` already performs selected
-AST algebraic simplifications, so new work should target the actual IR gap rather
-than duplicate that file.
+Track use counts and expression cost when expanding register values. Keep a
+temporary when substituting a large pure expression would repeat it.
+`IntegerCleanup.ts` already limits initializer expansion. Look for duplication
+that occurs before that step, as in `f_udiv10`. Use local value numbering
+when distinct instructions actually compute the same value.
 
 Start within a basic block. Canonicalize commutative operands only when width,
 signedness, and floating-point behavior permit. Invalidate entries at calls,
@@ -246,7 +316,31 @@ stores, flags, barriers, and uncertain effects. Cross-block CSE can come later
 using dominators and reaching definitions. For decompilation, prefer removing
 duplicate temporaries without duplicating large expressions into many use sites.
 
-### 4. Worklist DCE — useful upgrade with strict safeguards
+### 3. Scalar-first SROA — promising extension of MemLift
+
+Extend `MemoryLiftingPass` to turn proven non-escaping stack storage into
+source variables. Use reaching definitions to follow copies across blocks.
+
+Start with scalar, fixed-offset, type-consistent slots. Require escape and access
+proofs. Reject address-taken or ambiguously aliased storage, dynamic frames,
+varargs, custom frames, unsupported partial/overlapping accesses, and VM semantic
+slots. Aggregate/field promotion and register-pressure heuristics can follow only
+after scalar promotion is well tested. CFabric's flip-flop pressure budgets are
+not directly applicable to readable decompiler output.
+
+### 4. Exact idiom recognizers — consistent with the existing design
+
+CFabric's popcount recognizer resembles r2dq's byte-swap, memory-initialization,
+strided-loop, and read-only-table recoveries. Additional recognizers should match
+complete patterns, prove counter/scratch lifetimes and exit behavior, and preserve
+edge cases such as odd byte counts. A recognized operation still needs valid
+source-level semantics and typing. Do not invent an unavailable helper call just
+because CFabric has a hardware opcode for it.
+
+Use `f_popcnt`, `f_rot`, `f_bswap`, `f_clamp` and `f_minmax` from the corpus
+to judge whether another idiom improves the output.
+
+### 5. Worklist DCE — useful upgrade with strict safeguards
 
 CFabric's side-effect-root/worklist approach naturally removes dead dependency
 chains. r2dq's current DCE uses a fixed read set and conservatively abandons
@@ -256,29 +350,18 @@ A richer liveness implementation could remove more dead chains, but it must keep
 r2dq's protections for custom ABIs, hidden register inputs, observable registers,
 naked/interrupt functions, flags, implicit returns, memory effects, unlifted
 operations, and opaque state. Dead-store elimination additionally needs alias
-and may-write analysis; register liveness alone is insufficient.
+and may-write analysis. Register liveness alone is insufficient.
 
-### 5. Scalar-first SROA — promising extension of MemLift
+Measure how often DCE bails out and which dead chains survive into the
+rendered output before expanding its scope.
 
-CFabric's SROA is the natural longer-term extension of `MemoryLiftingPass`:
-turn proven non-escaping stack storage into source variables instead of only
-forwarding individual loads in one block.
+### 6. CFG cleanup for demonstrated structuring problems
 
-Start with scalar, fixed-offset, type-consistent slots. Require escape and access
-proofs; reject address-taken or ambiguously aliased storage, dynamic frames,
-varargs, custom frames, unsupported partial/overlapping accesses, and VM semantic
-slots. Aggregate/field promotion and register-pressure heuristics can follow only
-after scalar promotion is well tested. CFabric's flip-flop pressure budgets are
-not directly applicable to readable decompiler output.
-
-### 6. Exact idiom recognizers — consistent with the existing design
-
-CFabric's popcount recognizer resembles r2dq's byte-swap, memory-initialization,
-strided-loop, and read-only-table recoveries. Additional recognizers should match
-complete patterns, prove counter/scratch lifetimes and exit behavior, and preserve
-edge cases such as odd byte counts. A recognized operation still needs valid
-source-level semantics and typing; do not invent an unavailable helper call just
-because CFabric has a hardware opcode for it.
+[GotoLabeler.ts](../src/structurer/GotoLabeler.ts) already redirects unresolved
+jumps through jump-only blocks after loop recovery. Check residual cases such
+as x86-64 `-O2` `f_sumto` and larger functions before adding a general IR
+peephole pass. Preserve indirect targets, exception edges, delay slots and
+provenance. Recompute dependent analyses if edges change.
 
 ### 7. Later possibilities
 
@@ -290,7 +373,7 @@ because CFabric has a hardware opcode for it.
 - **Inlining guards:** r2dq already has opt-in `CallInlining.ts`. Borrow
   CFabric's size/call-site/recursion guards rather than building another inliner.
 
-## 9. Lower-priority CFabric transformations
+## 10. Lower-priority CFabric transformations
 
 Do not initially port DSP/FMA fusion, branchless if-conversion, constant-division
 machine lowering, loop unrolling/peeling, global-address hoisting, cold-exit
@@ -302,19 +385,17 @@ CFabric is most useful to r2dq as a source of **analysis techniques, conservativ
 validity checks, fixed-point/worklist implementations, and debugging
 infrastructure**, not as a pass list to reproduce literally.
 
-## 10. Suggested implementation order
+## 11. Evaluating a new pass
 
-1. Add pass skipping, timing/change statistics, and focused diagnostics.
-2. Add conservative CFG peephole cleanup with analysis invalidation tests.
-3. Add local pure-expression CSE and only the algebraic rules not already covered
-   by `IntegerCleanup.ts`.
-4. Extend DCE with worklist liveness while retaining unknown-effect safeguards.
-5. Add scalar SROA/stack-variable promotion with escape and alias proofs.
-6. Add exact, high-value idiom recognizers.
-7. Consider loop, range, and null fact propagation only after the foundations
-   above are reliable.
+Compare the rendered output with the transformation enabled and disabled.
+Count duplicated expressions, temporaries and gotos alongside output size.
+Inspect the changed functions against their source. A shorter rendering can
+still lose a cast, side effect or branch.
 
-Every new transformation should have positive and negative tests, especially for
-aliases, partial register writes, calls, unknown effects, indirect control flow,
-and loop back edges. For readability passes, compare decompiled output with
-optimization disabled as well as checking semantic preservation.
+Keep positive and negative tests for widths, aliases, calls, unknown effects,
+indirect control flow and loop back edges as applicable. Run
+`make -C test differential` separately to compare recompiled C against the
+source on 4,000 inputs per compilable sample. Inspect changes to the
+[known failures](../test/bin/differential/known.json) individually. For
+example, x86-64 `-O2` `f_sdiv7` can recover the arithmetic while an inferred
+four-parameter signature still prevents the two-argument driver from compiling.

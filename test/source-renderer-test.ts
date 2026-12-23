@@ -3,7 +3,6 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
-  ConstExpr,
   ExprStmtNode,
   FunctionNode,
   ReturnNode,
@@ -52,7 +51,7 @@ function sample(name: string, call?: string) {
       range,
       BinaryOperator.SDiv,
       new VarRefExpr(range, "x"),
-      new ConstExpr(range, 2),
+      new VarRefExpr(range, "x"), // A variable divisor needs the zero guard.
     );
     value.integer = integerSemantics(32, true);
     fn.body.statements.push(new ReturnNode(range, value));

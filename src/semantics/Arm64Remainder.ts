@@ -11,6 +11,7 @@ import {
 } from "../ir/IR.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { reciprocalDivisor } from "../ir/Reciprocal.ts";
 
 function reg(e: IRExpression) {
   return e instanceof RegisterExpression ? e.register.name : undefined;
@@ -84,14 +85,12 @@ export function recoverArm64Remainders(insts: IRInstruction[]): void {
     ) continue;
     const shift = imm(scale.right.right), magic = imm(hi);
     if (
-      !shift || shift < 1 || shift > 30 || !magic || magic < 1 ||
+      !Number.isInteger(shift) || !shift || shift < 1 || shift > 30 ||
+      !Number.isInteger(magic) || !magic || magic < 1 ||
       magic >= 2 ** 31
     ) continue;
     const d = 1 + 2 ** shift;
-    // 0 < m*d - 2^32 <= 2 bounds the reciprocal error by 1/d
-    // over the entire signed 32-bit domain (including INT_MIN).
-    const error = magic * d - 2 ** 32;
-    if (error <= 0 || error > 2) continue;
+    if (reciprocalDivisor(32, BigInt(magic), 32n, true) !== BigInt(d)) continue;
     const divisor = new IRConstant(d, 32);
     const expr = new BinaryOpExpression(
       BinaryOperator.SMod,

@@ -1,0 +1,10 @@
+binary: aarch64-O2.so
+command: pdql
+targets: [sym.f_udiv10, sym.f_sdiv7]
+checks:
+  - has: " / 10"
+  - has: " % 10"
+  - has: " / 7"
+  - has: " % 7"
+  - lacks: "3435973837"
+  - lacks: "reflow_sar"

@@ -250,21 +250,13 @@ export class IntegerC {
         );
       }
     }
-    // A positive signed divisor cannot trap on zero or INT_MIN / -1.
-    if (
-      operation === "smod" && period === bits &&
-      [8, 16, 32, 64].includes(bits) &&
-      expression.right instanceof ConstExpr
-    ) {
-      const divisor = this.constantNumber(expression.right);
-      if (divisor !== undefined && divisor > 0 && divisor < 2 ** (bits - 1)) {
-        return this.cast(u, "(" + this.cast(s, left) + " % " + divisor + ")");
-      }
-    }
     // Unsigned modulo by a power-of-two constant is a bitmask.
     if (operation === "mod") {
       const width = this.constantNumber(expression.right);
-      if (width !== undefined && width > 1 && (width & (width - 1)) === 0) {
+      if (
+        width !== undefined && width > 1 && width < 2 ** bits &&
+        (BigInt(width) & (BigInt(width) - 1n)) === 0n
+      ) {
         const mask = new ConstExpr(expression.addrRange, width - 1);
         const and = new BinaryExpr(
           expression.addrRange,
@@ -274,6 +266,37 @@ export class IntegerC {
         );
         and.integer = expression.integer;
         return this.render(and);
+      }
+    }
+    // A representable positive divisor cannot trap on zero or INT_MIN / -1.
+    if (
+      ["div", "mod", "sdiv", "smod"].includes(operation) && period === bits &&
+      [8, 16, 32, 64].includes(bits) && expression.right instanceof ConstExpr
+    ) {
+      const signed = operation.startsWith("s");
+      const divisor = this.constantNumber(expression.right);
+      if (
+        divisor !== undefined && divisor > 0 &&
+        divisor < 2 ** (bits - Number(signed))
+      ) {
+        const view = signed ? s : u;
+        let value = signed ? this.cast(s, left) : left;
+        if (!this.showCasts()) {
+          const input = expression.left;
+          const storage = input instanceof VarRefExpr
+            ? typeShape(this.storage?.(input) ?? input.typeInfo)?.scalar
+            : undefined;
+          if (
+            !storage || storage.bits !== bits ||
+            Boolean(storage.unsigned) === signed
+          ) {
+            value = `(${view})${value}`;
+          }
+        }
+        return this.cast(
+          u,
+          `(${value} ${operation.endsWith("div") ? "/" : "%"} ${divisor})`,
+        );
       }
     }
     const name = `reflow_${operation}${bits}${
