@@ -4,4 +4,4 @@ binary: sample.dex
 function: 0xc5c
 lang: kotlin
 checks:
-  - matches: '^fun maybeLength\((\w+): String\?\): Int = \1\?\.length \?: -1'
+  - matches: '^fun maybeLength\((\w+): String\?\): Int = (?:\(\1\?\.length\)|\1\?\.length) \?: -1'

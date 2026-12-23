@@ -8,7 +8,7 @@ checks:
   - lacks: "unimplemented!"
   - has: "loop {"
   - has: "r0 = step(r0);"
-  - has: "r7 = (r7).wrapping_add(1);"
+  - has: "r7 = r7.wrapping_add(1);"
   - any:
       - matches: "r7.*<.*arg1"
       - all:

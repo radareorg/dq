@@ -5,4 +5,4 @@ checks:
   - has: "fn negative("
   - lacks: "unknown_effect"
   - lacks: "unimplemented!"
-  - has: "18446744073709551615"
+  - has: "return u64::MAX;"

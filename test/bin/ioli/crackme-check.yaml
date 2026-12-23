@@ -15,7 +15,8 @@ checks:
   - any:
       - matches: 'var_dh\s*=\s*s\[var_ch\]'
       - matches: 'var_dh\s*=\s*\*\(\(uint8_t\s*\*\)\((?:\(uintptr_t\))?var_ch\s*\+\s*(?:\(uintptr_t\))?s\)\)'
-  - matches: sscanf\(&var_dh,\s*"%d",\s*&var_4h\)
+      - matches: 'local_s\s*=\s*\*\(\(uint8_t\s*\*\)\((?:\(uintptr_t\))?var_ch\s*\+\s*(?:\(uintptr_t\))?s\)\)'
+  - matches: '(var_dh|local_s)\s*=[^;]*;\s*sscanf\(&\1,\s*"%d",\s*&var_4h\)'
   - matches: var_8h\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?var_8h\s*\+\s*(?:\(uint64_t\)\(uint32_t\))?var_4h\)
   - matches: if\s*\(\(var_8h\s*==\s*16\)\)
   - matches: parell\(s\)
