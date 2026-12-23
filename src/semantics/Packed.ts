@@ -7,7 +7,11 @@ import type {
 } from "../ir/Packed.ts";
 import type { DecodedOperand as Operand } from "../r2/RadareInterface.ts";
 
-export function decodePacked(inst: IRInstruction, arch: ArchModel) {
+export function decodePacked(
+  inst: IRInstruction,
+  arch: ArchModel,
+  mnemonicRaw: string,
+) {
   const ops = inst.opex?.operands;
   if (
     !inst.mnemonic || inst.disasm?.includes("!") || !Array.isArray(ops) ||
@@ -20,6 +24,13 @@ export function decodePacked(inst: IRInstruction, arch: ArchModel) {
   if (arch.arm.aarch64) return armPacked(inst.mnemonic, ops);
   if (arch.isRegister("rax")) {
     return x86Packed(inst.mnemonic, ops, inst.endAddr);
+  }
+  if (arch.isRegister("ctr") && arch.isRegister("xer")) {
+    // A dotted compare also writes CR6. Normalization removes that suffix.
+    if (mnemonicRaw.includes(".") || /^\s*\S+\./.test(inst.disasm ?? "")) {
+      return;
+    }
+    return altivecPacked(inst.mnemonic, ops, arch);
   }
 }
 
@@ -49,6 +60,44 @@ function binary(
     right.kind === "register" && left.name === right.name
   ) return { kind: "copy", dst, source: zero };
   return { kind: "binary", dst, operation, left, right, words };
+}
+
+const altivecOps = new Map<string, PackedBinary>([
+  ["vadduwm", "add"],
+  ["vsubuwm", "subtract"],
+  ["vand", "and"],
+  ["vandc", "andNot"],
+  ["vor", "or"],
+  ["vxor", "xor"],
+  ["vcmpequw", "equal"],
+  ["vcmpgtsw", "greaterSigned"],
+  ["vcmpgtuw", "greaterUnsigned"],
+]);
+
+// These operations are independent per word in either byte order.
+function altivecPacked(
+  m: string,
+  ops: Operand[],
+  arch: ArchModel,
+): IRPackedOperation | undefined {
+  const names: string[] = [];
+  for (const o of ops) {
+    const name = reg(o);
+    if (
+      !name || !/^v(?:[12]?\d|3[01])$/.test(name) ||
+      !arch.isRegister(name) || arch.registerBitWidth(name) !== 128 ||
+      o.shift || o.writeback || o.vas || o.vector_index !== undefined
+    ) return;
+    names.push(name);
+  }
+  const [dst, a, b] = names;
+  if (m === "vmr" && names.length === 2) {
+    return { kind: "copy", dst, source: register(a) };
+  }
+  const op = altivecOps.get(m);
+  if (op && names.length === 3) {
+    return binary(dst, op, register(a), register(b));
+  }
 }
 
 const x86Ops = new Map<string, PackedBinary>([

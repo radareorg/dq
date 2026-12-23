@@ -156,7 +156,7 @@ export class DisassemblyParser {
     if (opJson.opex) {
       inst.opex = opJson.opex;
       if (!packet && !opJson.opex.simt) {
-        const packed = decodePacked(inst, this.arch);
+        const packed = decodePacked(inst, this.arch, mnemonicRaw);
         if (packed) inst.packed = packed;
       }
     }
