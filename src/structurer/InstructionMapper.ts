@@ -28,6 +28,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
   OpaqueValueExpression,
   operandLiteral,
@@ -67,6 +68,7 @@ import {
   ReturnNode,
   ThrowNode,
   UnaryExpr,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -76,7 +78,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
-import { sameRegisterRead } from "../ir/Storage.ts";
+import { fixedStorage, sameRegisterRead, sameStorage } from "../ir/Storage.ts";
 
 import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -1238,6 +1240,76 @@ export class InstructionMapper {
         arm(select.whenFalse),
       ),
     );
+  }
+
+  // Keep the flag test at its producer when a spill or address calculation
+  // separates a comparison from its consumer in the same loop block.
+  captureLoopTest(
+    bb: IRBasicBlock,
+    index: number,
+    consumed: ReadonlySet<number>,
+  ) {
+    const ops = bb.instructions,
+      cmp = ops[index],
+      gap = ops[index + 1],
+      use = ops[index + 2];
+    const result = cmp.flagResult;
+    if (
+      cmp.opcode !== IROpcode.Cmp || !(result instanceof BinaryOpExpression) ||
+      result.op !== "-" || result.floating || !use ||
+      ![IROpcode.Cmov, IROpcode.CJmp].includes(use.opcode) ||
+      use.sourceCondition || use.branchPredicate ||
+      [cmp, gap, use].some((i) =>
+        consumed.has(i.addr) || i.sourceStatement !== undefined ||
+        i.unlifted?.length || instructionHasStateBarrier(i)
+      ) ||
+      gap.opcode !== IROpcode.Assign ||
+      !preservesConditionFlags(gap, this.arch) ||
+      !(use.expr instanceof ConditionalEffectExpression)
+    ) return;
+    const c = use.expr.condition;
+    const inverse = c instanceof UnaryOpExpression && c.op === "!";
+    const flag = inverse ? c.operand : c;
+    if (!(flag instanceof RegisterExpression) || flag.register.name !== "zf") {
+      return;
+    }
+    const [lhs, rhs] = cmp.operands;
+    if (
+      !(rhs instanceof IRConstant) ||
+      !(lhs instanceof IRRegister ||
+        lhs instanceof IRMemoryRef && lhs.base &&
+          this.arch.isStackBase(lhs.base.name))
+    ) return;
+    if (lhs instanceof IRMemoryRef) {
+      if (
+        !fixedStorage(lhs) || !(result.left instanceof MemoryExpression) ||
+        !sameStorage(lhs, result.left.memref, this.arch)
+      ) return;
+    } else if (!this.writesRegisterView(gap, lhs.name)) return;
+    const bits = lhs instanceof IRMemoryRef ? memoryBitWidth(lhs) : lhs.size;
+    if (!bits || ![8, 16, 32, 64].includes(bits)) return;
+    const range: AddrRange = [cmp.addr, cmp.endAddr];
+    const cast = (e: IRExpression) =>
+      new CastExpr(
+        range,
+        TypeInfo.integer(bits, false),
+        this.ctx.exprMapper.mapExpr(e),
+      );
+    const predicate = new BinaryExpr(
+      range,
+      inverse ? BinaryOperator.Ne : BinaryOperator.Eq,
+      cast(result.left),
+      cast(result.right),
+    );
+    const name = "predicate_" + cmp.addr.toString(16);
+    const type = TypeInfo.boolean();
+    use.sourceCondition = new BinaryExpr(
+      range,
+      BinaryOperator.Ne,
+      new VarRefExpr(range, name, type),
+      new ConstExpr(range, 0),
+    );
+    return new VariableDeclNode(range, name, type, predicate);
   }
 
   /** A loop can advance its counter after CMP but before the back edge.

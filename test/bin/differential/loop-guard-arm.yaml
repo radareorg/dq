@@ -1,0 +1,6 @@
+binary: aarch64-O0.so
+function: sym.f_collatz
+checks:
+  - has: "while (1)"
+  - has: "break;"
+  - lacks: "for ("

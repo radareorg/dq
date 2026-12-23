@@ -1916,3 +1916,38 @@ for (const shared of [false, true]) {
         first.thenBlock.statements[1] instanceof ContinueNode,
   );
 }
+
+// A scratch register holding the bound in the preheader and the counter
+// in the latch does not itself carry the induction value around the loop.
+for (const offset of [8, 12]) {
+  const fn = new IRFunction("spilled", 0);
+  const pre = fn.createBlock(0),
+    head = fn.createBlock(4),
+    tail = fn.createBlock(8),
+    exit = fn.createBlock(24);
+  const slot = (n: number) =>
+    new MemoryExpression(new IRMemoryRef(reg("sp"), n, undefined, 1, 32));
+  pre.addInstruction(assign(0, regExpr("t"), numExpr(17)));
+  pre.addSuccessor(head);
+  head.addInstruction(cjmp(4, "eq", 24, 8));
+  head.addSuccessor(tail);
+  head.addSuccessor(exit);
+  tail.addInstruction(assign(8, regExpr("t"), slot(8)));
+  tail.addInstruction(
+    assign(
+      12,
+      regExpr("t"),
+      new BinaryOpExpression("+", regExpr("t"), numExpr(1)),
+    ),
+  );
+  tail.addInstruction(assign(16, slot(offset), regExpr("t")));
+  tail.addInstruction(jmp(20, 4));
+  tail.addSuccessor(head);
+  const [loop] = new LoopRecoveryPass().analyze(fn);
+  assert(
+    "match only the reloaded counter slot " + offset,
+    offset === 8
+      ? loop.spilledCounter?.offset === 8 && !loop.iterInst && !loop.initInst
+      : !loop.spilledCounter,
+  );
+}

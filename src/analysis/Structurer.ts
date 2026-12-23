@@ -447,8 +447,8 @@ export class Structurer {
     const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
     const nativeRegions = native &&
       layout.length <= 64 &&
-      loops?.some(({ blocks, headerReloadsIterator }) => {
-        if (headerReloadsIterator) return true;
+      loops?.some(({ blocks, headerReloadsIterator, spilledCounter }) => {
+        if (headerReloadsIterator || spilledCounter) return true;
         const exits = new Set<number>();
         for (const block of layout) {
           if (!blocks.has(block.addr)) continue;
@@ -493,6 +493,20 @@ export class Structurer {
             }
           }
           continue;
+        }
+        if (
+          native && inst.opcode === IROpcode.Cmp &&
+          loops?.some((l) =>
+            l.blocks.has(bb.addr) && l.condInst !== bb.instructions[i + 2] &&
+            !l.extraCondInsts?.some((t) => t.inst === bb.instructions[i + 2])
+          )
+        ) {
+          const saved = this.instMapper.captureLoopTest(
+            bb,
+            i,
+            ternaryConsumedAddrs,
+          );
+          if (saved) fnNode.body.statements.push(saved);
         }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
         const next = bb.instructions[i + 1];

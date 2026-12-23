@@ -28,6 +28,7 @@ import {
   mayAlias,
   sameStorage,
   type Storage,
+  storageBitWidth,
   storageOf,
 } from "../ir/Storage.ts";
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
@@ -86,6 +87,8 @@ export type LoopInfo = NaturalLoop & {
   headerHasEffects?: boolean;
   /** A header reload overwrites the apparent induction register on every visit. */
   headerReloadsIterator?: boolean;
+  /** Latch reads, advances and writes this slot through a scratch register. */
+  spilledCounter?: IRMemoryRef;
   /**
    * Candidates for a short-circuit pre-test. They share the primary exit
    * and have no preceding observable effect. A post-test loop must still
@@ -181,6 +184,8 @@ export class LoopRecoveryPass {
       // No value in that register survives across the backedge.
       const first = entry.instructions[0];
       const reload = first?.expr;
+      const spilledCounter = candidateIter &&
+        this.spilledCounter(bbByAddr.get(tail)!, candidateIter.inst);
       const headerReloadsIterator = !!candidateIter && !!first &&
         reload instanceof AssignExpression &&
         reload.dst instanceof RegisterExpression &&
@@ -188,7 +193,9 @@ export class LoopRecoveryPass {
         candidateIter.counter instanceof IRRegister &&
         sameStorage(candidateIter.counter, reload.dst.register, this.arch) &&
         !this.registerReads(first).has(reload.dst.register.name);
-      const iter = headerReloadsIterator ? undefined : candidateIter;
+      const iter = headerReloadsIterator || spilledCounter
+        ? undefined
+        : candidateIter;
       let iterInst = iter?.inst;
       let counter = iter?.counter;
 
@@ -253,6 +260,7 @@ export class LoopRecoveryPass {
         headerTested,
         headerFeedsCondition: headerFeedsCondition || undefined,
         headerHasEffects: headerHasEffects || undefined,
+        spilledCounter,
         headerReloadsIterator: headerReloadsIterator || undefined,
         extraCondInsts: extraCondInsts.length ? extraCondInsts : undefined,
         absorbedShortcutBackedge,
@@ -662,6 +670,43 @@ export class LoopRecoveryPass {
     if (store) return writes(store);
     return inst.opcode === IROpcode.Assign &&
       changed(storageOf(inst.operands[0]));
+  }
+
+  // A load / update / spill in the latch advances the slot. The register
+  // is scratch and may independently hold every predicate in the header.
+  private spilledCounter(tail: IRBasicBlock, step: IRInstruction) {
+    const ops = tail.instructions, i = ops.indexOf(step);
+    if (i <= 0 || i + 1 >= ops.length) return;
+    const load = ops[i - 1].expr, store = ops[i + 1].expr;
+    if (
+      !(load instanceof AssignExpression && store instanceof AssignExpression &&
+        load.dst instanceof RegisterExpression &&
+        load.src instanceof MemoryExpression &&
+        store.src instanceof RegisterExpression &&
+        step.expr instanceof AssignExpression &&
+        step.expr.dst instanceof RegisterExpression)
+    ) return;
+    const base = constantAdjustment(step.expr.src)?.base;
+    if (
+      !(base instanceof RegisterExpression) ||
+      base.register.name !== step.expr.dst.register.name ||
+      ops.slice(i - 1, i + 2).some((op) =>
+        op.unlifted?.length || instructionExprs(op).length !== 1 ||
+        op.opcode === IROpcode.Cmov
+      )
+    ) return;
+    const slot = load.src.memref,
+      other = storageOf(store.dst),
+      reg = step.expr.dst.register;
+    if (
+      !hasFixedBaseOffset(slot) || !this.arch.isStackBase(slot.base.name) ||
+      !(other instanceof IRMemoryRef) || !sameStorage(slot, other, this.arch) ||
+      storageBitWidth(slot) !== reg.size ||
+      storageBitWidth(other) !== reg.size ||
+      !this.arch.registerWriteCovers(load.dst.register.name, reg.name) ||
+      store.src.register.name !== reg.name
+    ) return;
+    return slot;
   }
 
   private findIterator(

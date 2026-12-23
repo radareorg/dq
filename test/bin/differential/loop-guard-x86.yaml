@@ -1,0 +1,7 @@
+binary: x86_64-O2.so
+function: sym.f_collatz
+checks:
+  - has: "do {"
+  - has: "break;"
+  - has: "bool predicate_"
+  - lacks: "zf"
