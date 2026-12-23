@@ -154,17 +154,23 @@ order in `targets` so their definitions appear before `main`.
 
 ## Differential check
 
-`make differential` decompiles the functions of `bin/differential/` from x86-64
-and AArch64 objects at three optimization levels, compiles the output with the
-host compiler and compares each function with its source on 4000 inputs. It
-answers whether the recovered C computes the right value, which golden files
-cannot.
+`make differential` decompiles each fixture, compiles the recovered C with
+the host compiler and compares it with the source on 4,000 inputs. Every
+selected function must compile and match on every input.
 
-Every selected function must compile and match the reference on every input.
-The default run checks 240 cases. The compiler treats uninitialized reads as
+| Corpus | Targets | Levels | Cases |
+| --- | --- | --- | ---: |
+| [40 functions](bin/differential/differential.c) | x86-64, AArch64 | O0, O2, Os | 240 |
+| [10 word operations](bin/differential/word/word.c) | RV32, MIPS32 little-endian, PowerPC32 big-endian | O2, Os | 60 |
+
+The default run checks 300 cases. The new objects were built with Zig 0.17.1.
+Use current radare2 git with the MIPS operand fixes (`3536174b9a`) and RISC-V
+input and shift fixes (`c1de1744b3`, `3e42a72c9d`).
+The compiler treats uninitialized reads as
 errors. Use `--audit` to group failures by diagnostic and decompiler warning.
 
     make differential DIFFERENTIAL=x86_64-O2:f_gcd
+    make differential DIFFERENTIAL=f_word
     make differential DIFFERENTIAL=--audit
     deno run -A scripts/check-differential.ts --show f_gcd    # print the C too
 

@@ -43,32 +43,73 @@ const C_TYPES: Record<string, string> = {
   u64: "uint64_t",
 };
 
-const source = await Deno.readTextFile(`${corpus}differential.c`);
-const samples: Sample[] = [
-  ...source.matchAll(/^N (\w+) (f_\w+)\((\w+) a,\s*(\w+) b\)/gm),
-].map(([, result, name, left, right]) => ({
-  name,
-  result: C_TYPES[result],
-  left: C_TYPES[left],
-  right: C_TYPES[right],
-}));
-const objects: string[] = [];
-for await (const entry of Deno.readDir(corpus)) {
-  if (entry.name.endsWith(".so")) objects.push(entry.name.slice(0, -3));
+interface Fixture {
+  object: string;
+  path: string;
+  samples: Sample[];
 }
-objects.sort();
-for (const arch of ["aarch64", "x86_64"]) {
-  for (const level of ["O0", "O2", "Os"]) {
-    const name = arch + "-" + level;
-    if (!objects.includes(name)) {
-      throw Error("missing differential object " + name);
+
+async function loadSuite(
+  folder: string,
+  file: string,
+  archs: string[],
+  levels: string[],
+) {
+  const source = await Deno.readTextFile(folder + file);
+  const samples: Sample[] = [
+    ...source.matchAll(/^N (\w+) (f_\w+)\((\w+) a,\s*(\w+) b\)/gm),
+  ].map(([, result, name, left, right]) => ({
+    name,
+    result: C_TYPES[result],
+    left: C_TYPES[left],
+    right: C_TYPES[right],
+  }));
+  if (
+    !samples.length ||
+    samples.length !== source.match(/^N \w+ f_\w+\(/gm)?.length ||
+    samples.some((s) => !s.left || !s.right || !s.result)
+  ) throw Error("unsupported differential signature in " + file);
+  const fixtures: Fixture[] = [];
+  for await (const entry of Deno.readDir(folder)) {
+    if (entry.name.endsWith(".so")) {
+      fixtures.push({
+        object: entry.name.slice(0, -3),
+        path: folder + entry.name,
+        samples,
+      });
     }
   }
+  for (const arch of archs) {
+    for (const level of levels) {
+      const name = arch + "-" + level;
+      if (!fixtures.some((f) => f.object === name)) {
+        throw Error("missing differential object " + name);
+      }
+    }
+  }
+  return { source, fixtures, samples };
 }
-if (
-  samples.length !== source.match(/^N \w+ f_\w+\(/gm)?.length ||
-  samples.some((s) => !s.left || !s.right || !s.result)
-) throw Error("unsupported differential signature");
+const suites = await Promise.all([
+  loadSuite(corpus, "differential.c", ["aarch64", "x86_64"], [
+    "O0",
+    "O2",
+    "Os",
+  ]),
+  loadSuite(corpus + "word/", "word.c", ["riscv32", "mipsel", "powerpc"], [
+    "O2",
+    "Os",
+  ]),
+]);
+const fixtures = suites.flatMap((s) => s.fixtures).sort((a, b) =>
+  a.object.localeCompare(b.object)
+);
+if (new Set(fixtures.map((f) => f.object)).size !== fixtures.length) {
+  throw Error("duplicate differential object name");
+}
+const samples = suites.flatMap((s) => s.samples);
+const source = suites.map((s) =>
+  s.source.replace(/^.*\b_start\b.*$/m, "") + "\n#undef N\n"
+).join("");
 const selected = (key: string) =>
   !filters.length || filters.some((filter) => key.includes(filter));
 
@@ -110,7 +151,7 @@ async function pool<T, R>(
 }
 
 async function decompile(
-  object: string,
+  { object, path }: Fixture,
   names: string[],
 ): Promise<Map<string, string>> {
   const script = `${directory}/${object}.r2`;
@@ -132,8 +173,11 @@ async function decompile(
     plugin,
     "-c",
     `. ${script}`,
-    `${corpus}${object}.so`,
+    path,
   ], 90000);
+  if (!result.success) {
+    throw Error(`decompiling ${object} failed: ${result.signal ?? result.err}`);
+  }
   const code = new Map<string, string>();
   for (const part of result.out.split("SAMPLE=").slice(1)) {
     const end = part.indexOf("\n");
@@ -273,7 +317,7 @@ let failed = false;
 try {
   await Deno.writeTextFile(
     `${directory}/ref.c`,
-    source.replace(/\bf_/g, "ref_").replace(/^.*\b_start\b.*$/m, ""),
+    source.replace(/\bf_/g, "ref_"),
   );
   const reference = await run(cc, [
     "-std=gnu11",
@@ -288,17 +332,18 @@ try {
   if (!reference.success) throw Error(reference.err);
 
   const outputs = new Map(
-    await pool(objects, async (object) => {
+    await pool(fixtures, async (fixture) => {
+      const { object, samples } = fixture;
       const names = samples.map((s) => s.name).filter((name) =>
         selected(`${object}:${name}`)
       );
       return [
         object,
-        names.length ? await decompile(object, names) : new Map(),
+        names.length ? await decompile(fixture, names) : new Map(),
       ] as const;
     }),
   );
-  const jobs = objects.flatMap((object) =>
+  const jobs = fixtures.flatMap(({ object, samples }) =>
     samples.filter((s) => selected(`${object}:${s.name}`)).map((sample) => ({
       object,
       sample,
