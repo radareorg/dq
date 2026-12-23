@@ -131,6 +131,20 @@ the proven slots. Target-specific frame restoration remains in the adapters.
 
 ## P2 — Structural work
 
+All five items are implemented. The differential corpus improved from 203 to
+209 equivalent builds. All six builds of `f_collatz` and all six builds of
+`f_sdiv7` now match the source on 4,000 inputs each.
+
+| Item | Implementation | Scope and evidence |
+| --- | --- | --- |
+| 9 | [Scratch](src/ir/Scratch.ts) | Check each incoming register independently on every successor path. Overlapping reads, partial writes, calls and cycles without a full overwrite keep the value live. |
+| 11 | [LoopRecoveryPass](src/passes/LoopRecoveryPass.ts) and [InstructionMapper](src/structurer/InstructionMapper.ts) | A load, update and spill to the same slot in the latch keeps the scratch register out of the loop initializer. Structure the original CFG and capture a zero test before a spill or an overwrite. Fixed four builds. |
+| 13 | [ReverseStrengthReduction](src/passes/ReverseStrengthReduction.ts) and [ProductScratch](src/passes/ProductScratch.ts) | Follow bounded local definitions and check signed high-half corrections. Two optimized x86-64 builds already had the right arithmetic but listed product registers as extra parameters. Removing those inferred parameters fixed both. |
+| 10 | [ByteAssembly](src/passes/ByteAssembly.ts) and [MemoryInitializationPass](src/passes/MemoryInitializationPass.ts) | Prove complete 16-, 32- and 64-bit loads in either byte order. Combine adjacent copies only for disjoint ranges of one base. Keep volatile accesses and gaps. |
+| 12 | [WrapperTail](src/passes/WrapperTail.ts) | Require a single block, a direct jump to a known function entry, balanced stack adjustments and exact register restores. Synthetic x86-64 and AArch64 argument shuffles both produced `return sink(b)`. |
+
+### Original scope
+
 9. Share scratch-register liveness checks across remainder, byte-swap and
    idiom recovery. Include overlapping registers and all successor paths.
 10. Extend BPF byte assembly and memory initialization to endian-aware
@@ -141,6 +155,42 @@ the proven slots. Target-specific frame restoration remains in the adapters.
     identified callees and preserved ABI state.
 13. Generalize remaining ARM64 and x86 reciprocal sequences across intermediate
     definitions, reusing the shared constant-division proof.
+
+## P2.5 — Differential correctness audit
+
+Run `make -C test differential DIFFERENTIAL=--audit` to group failures by
+compiler diagnostic and decompiler warning. Add `--show` to inspect generated
+C. The audit never updates [known.json](test/bin/differential/known.json).
+
+Of the original 37 failures, P2 fixed six, including three without a warning.
+All **31 remaining failures** stopped at compilation on Apple Clang 21.
+The first compiler error gives a starting point. Further errors or incorrect
+results can remain behind it.
+
+### Ten cases without a decompiler warning
+
+| Priority | Builds | First problem and next check |
+| --- | --- | --- |
+| 1 | `f_break` x86-64 O2 | The inferred third argument is unused. Supplying it exposes a read of uninitialized `rdx` before the loop increment. Check the first iteration and the edge that skips the addition. |
+| 2 | `f_call` AArch64 and x86-64 O2 and Os | All four emit `f_clamp()` with no arguments. Trace the untouched first argument and masked second argument through the PLT call. Check the second call separately. |
+| 3 | `f_adc` x86-64 O0 and `f_break` x86-64 Os | Both add an unused third parameter. Both bodies matched 4,000 inputs when the diagnostic driver supplied zero. Prove the extra register is scratch before removing the parameter. |
+| 4 | `f_sumto` x86-64 O2 and Os | Both use an undeclared `xmm2_lane1` and infer a floating-point parameter. Check vector initialization and lane extraction together. |
+| 5 | `f_stackarr` AArch64 O0 | The code indexes a scalar `var_18h`. Prove the eight-element array's range and index scale before changing its type. |
+
+The diagnostic driver supplies a third argument only when it appears once
+in the generated C, in the parameter list. It treats uninitialized reads
+as compiler errors. Results from that driver never count as passes.
+
+### Twenty-one cases with a decompiler warning
+
+| First compiler error | Builds | Functions |
+| --- | ---: | --- |
+| Missing flag names | 5 | `f_andor` (2), `f_dowhile` (2), `f_fall` (1) |
+| Missing integer type names | 4 | `f_sumto` (2), `f_dowhile` (1), `f_stackarr` (1) |
+| Missing stack or frame register names | 3 | `f_stackarr` (3) |
+| Missing scalar or vector register names | 4 | `f_adc` (2), `f_crc` (2) |
+| Unknown effect | 3 | `f_adc`, `f_stackarr`, `f_crc` |
+| Unresolved indirect jump | 2 | `f_fall` (2) |
 
 ## Delivery and validation
 

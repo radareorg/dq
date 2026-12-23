@@ -90,10 +90,13 @@ These passes are called by `src/engine/Decompiler.ts`; they are not entries in
 | File | Purpose and activation |
 | --- | --- |
 | `src/passes/IntegerCleanup.ts` | **Restrictive scalar-C simplification.** After type propagation, propagates eligible local values, folds constants and constant branches, removes redundant casts/masks and selected inverse/complementary bit operations, simplifies zero identities, and removes unused locals or redundant return assignments. It recognizes exact popcount loops, rotates and integer selections. Across calls it only removes proven immutable stack copies. It skips unsupported memory, floating point, unstructured entries, custom frames, and non-scalar values. |
-| [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Runs after scalar propagation. Matches typed expressions across architectures and uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
+| [ReverseStrengthReduction.ts](../src/passes/ReverseStrengthReduction.ts) | **Constant division and remainder recovery.** Follows typed local definitions in small integer functions and matches expression trees after propagation. It uses [Reciprocal.ts](../src/ir/Reciprocal.ts) to prove the divisor. See the [worked example](#recovering-division-and-remainder). |
 | [ExpressionDeduplication.ts](../src/passes/ExpressionDeduplication.ts) | **Local common subexpression elimination.** At the end of scalar C cleanup, shares repeated integer arithmetic through an existing local or a fresh fixed-width temporary. |
 | `src/passes/ByteSwapLoop.ts` | **Exact adjacent-byte swap-loop recovery.** Recognizes a specific post-test loop containing two adjacent byte loads, crossed stores, pointer advancement, and counter decrement. It checks register roles and that scratch values are dead on exit, then rewrites the loop with clearer byte-pointer/counter locals. It is not a general `bswap` recognizer. For C it runs only when `deadcode` is enabled and there are no unlifted instructions. |
-| `src/passes/MemoryInitializationPass.ts` | **Constant-memory initialization combining.** For C/C++, collects compatible constant stores and constant `memset` calls through non-volatile pointer parameters. Where doing so reduces statement count, it rewrites contiguous regions as a `memset` plus exceptional stores. It respects byte order, overwrites, aliases, and barriers and does not fill unwritten gaps. |
+| [ByteAssembly.ts](../src/passes/ByteAssembly.ts) | **Unaligned byte loads.** Checks that each output byte comes from the correct address in one buffer. C and C++ emit byte-wise helpers for 16-, 32- and 64-bit loads. BPF Rust uses an unaligned read and an explicit byte order at offset zero. |
+| [WrapperTail.ts](../src/passes/WrapperTail.ts) | **Direct tail calls.** Checks single-block wrappers for balanced stack adjustments, full-width saved registers and an identified external callee. |
+| [Scratch.ts](../src/ir/Scratch.ts) | **Scratch-register liveness.** Remainder, bit-scan and byte-swap recovery check for overlapping reads and require a full overwrite on every path. |
+| `src/passes/MemoryInitializationPass.ts` | **Copies and fills.** Combines consecutive loads and stores into `memcpy` when their byte ranges share a base and cannot overlap. For C/C++, collects compatible constant stores and constant `memset` calls through non-volatile pointer parameters. Where doing so reduces statement count, it rewrites contiguous regions as a `memset` plus exceptional stores. It respects byte order, overwrites, aliases, and barriers and does not fill unwritten gaps. |
 | `src/passes/StridedMemoryLoopPass.ts` | **Repeated strided-statement folding.** For C/C++, fingerprints repeated statement groups whose memory addresses differ by a fixed byte stride and folds exact matches into an indexed `for` loop. It rejects volatile/hardware accesses and unsupported or varying operations. |
 | `src/passes/ReadOnlyTablePass.ts` | **Read-only lookup-table to switch recovery.** Recognizes a bounded, guarded immutable table lookup that returns constants. After validating index signedness/width, base, stride, and result width, it reads the read-only bytes using target byte order and reconstructs a `switch` with a default path. |
 
@@ -417,6 +420,11 @@ selected arithmetic masks. Unsigned arithmetic preserves the magnitude
 of the most negative integer. Clamp tests the lower bound first, which
 matters when the upper bound can be smaller. See the [P1 results](../PASSPLAN.md#p1--readability-and-coverage)
 for the differential and frame tests.
+
+The [P2 results](../PASSPLAN.md#p2--structural-work) cover stack counters,
+loop exits, multi-instruction reciprocal division and wrapper tail calls.
+The [differential audit](../PASSPLAN.md#p25--differential-correctness-audit)
+groups the remaining failures by compiler error and warning status.
 
 ### 5. Worklist DCE — useful upgrade with strict safeguards
 

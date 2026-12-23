@@ -166,8 +166,14 @@ that the output carries a `reflow:` warning. The entries without it are the
 serious ones: nothing tells the reader that the code is wrong.
 
     make differential DIFFERENTIAL=x86_64-O2:f_gcd
+    make differential DIFFERENTIAL=--audit
     deno run -A scripts/check-differential.ts --show f_gcd    # print the C too
     deno run -A scripts/check-differential.ts --update        # accept results
+
+The audit groups the first errors by warning status. If the generated
+signature adds an unused third parameter, a second driver supplies zero and
+checks for uninitialized reads. That rerun leaves the original failure in
+the totals. See the [audit findings](../PASSPLAN.md#p25--differential-correctness-audit).
 
 Add a function to `differential.c` and run `make` there to extend the corpus.
 Give it a result for every input, without undefined behaviour.
