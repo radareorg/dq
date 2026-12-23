@@ -1,14 +1,11 @@
 {
   "aarch64-O0:f_adc": "uncompilable (reported)",
-  "aarch64-O0:f_stackarr": "uncompilable",
   "aarch64-O2:f_crc": "uncompilable (reported)",
   "aarch64-O2:f_stackarr": "uncompilable (reported)",
   "aarch64-O2:f_sumto": "uncompilable (reported)",
   "aarch64-Os:f_stackarr": "uncompilable (reported)",
   "aarch64-Os:f_sumto": "uncompilable (reported)",
-  "x86_64-O0:f_stackarr": "uncompilable (reported)",
   "x86_64-O2:f_crc": "uncompilable (reported)",
-  "x86_64-O2:f_stackarr": "uncompilable (reported)",
   "x86_64-O2:f_sumto": "uncompilable",
   "x86_64-Os:f_stackarr": "uncompilable (reported)",
   "x86_64-Os:f_sumto": "uncompilable"

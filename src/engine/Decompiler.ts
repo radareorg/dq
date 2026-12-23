@@ -1,3 +1,4 @@
+import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { recoverStringPointerTables } from "../passes/StringPointerTable.ts";
 import { outputResidue } from "../analysis/OutputCheck.ts";
 import { annotateObservations } from "../analysis/ExternalFacts.ts";
@@ -341,6 +342,9 @@ function transformFunction(
       astFn,
     );
     new StridedMemoryLoopPass(pointerBits).apply(astFn);
+  }
+  if (lang === "c" && options.recompile && !rewrites(hooks, "ast")) {
+    recoverIndexedStackArray(astFn, irFn);
   }
   const layouts = r2Client.getStructLayouts?.() ??
     structLayoutsFrom(r2Client.getStructsJson?.());
