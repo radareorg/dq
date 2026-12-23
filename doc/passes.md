@@ -370,8 +370,9 @@ while ((var_ch != 0)) {
 
 Compared with `0930cd0c`, 13 of the 240 differential outputs changed, saving
 24 lines. All were `-O0` builds, six on x86-64 and seven on AArch64. All 13
-passed the differential check. The corpus stayed at 187 equivalent cases
-and 53 known failures.
+passed the differential check. At this stage 187 builds matched the reference.
+The [subsequent work](../PASSPLAN.md#p3--closing-the-audit) fixed the other
+53 cases across P0 through P3.
 
 [PrivateFrame](../src/passes/PrivateFrame.ts) tracks SP and FP relative to
 the incoming stack pointer. A slot can survive a direct call in the entry
@@ -423,8 +424,25 @@ for the differential and frame tests.
 
 The [P2 results](../PASSPLAN.md#p2--structural-work) cover stack counters,
 loop exits, multi-instruction reciprocal division and wrapper tail calls.
-The [differential audit](../PASSPLAN.md#p25--differential-correctness-audit)
-groups the remaining failures by compiler error and warning status.
+The [follow-up audit](../PASSPLAN.md#p3--closing-the-audit) brought the
+corpus from 209 to 240 equivalent builds. Two lessons matter for future
+passes.
+
+* Signature and control-flow recovery must agree. On x86-64 `-O2` `f_break`,
+  removing a spurious parameter exposed an uninitialized loop input. The
+  remaining fix preserved the first iteration and the edge that skips the
+  addition. The differential driver now promotes uninitialized reads to
+  compiler errors.
+* For C recompilation, [PackedWords](../src/passes/PackedWords.ts) models
+  supported integer operations as 32-bit lanes. It checks which values are
+  needed on entry, reads constant vectors from immutable storage and saves
+  source lanes before an overlapping shuffle. In `f_crc`, shifting a
+  zero-extended word as a 64-bit signed value produced a wrong mask on
+  input `(1, 0)`. The shift needs the original 32-bit operand width.
+  [PackedFrame](../src/passes/PackedFrame.ts) and
+  [IndexedStackArray](../src/structurer/IndexedStackArray.ts) check frame
+  bounds and index scales before merging fixed and indexed accesses.
+  These recoveries are automatic in C recompilation mode.
 
 ### 5. Worklist DCE — useful upgrade with strict safeguards
 
@@ -481,7 +499,8 @@ still lose a cast, side effect or branch.
 Keep positive and negative tests for widths, aliases, calls, unknown effects,
 indirect control flow and loop back edges as applicable. Run
 `make -C test differential` separately to compare recompiled C against the
-source on 4,000 inputs per compilable sample. Inspect changes to the
-[known failures](../test/bin/differential/known.json) individually. For
-example, x86-64 `-O2` `f_sdiv7` can recover the arithmetic while an inferred
-four-parameter signature still prevents the two-argument driver from compiling.
+source on 4,000 inputs per sample. All six builds of every function must
+compile and match. Use `DIFFERENTIAL=--audit` to group any failures by
+compiler diagnostic and decompiler warning. A successful run covers the
+sampled inputs and the checked-in objects. It cannot prove equivalence for
+all inputs or compiler versions.

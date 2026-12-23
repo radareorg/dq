@@ -1,5 +1,10 @@
 # Cross-architecture recovery plan
 
+**Status** All 13 planned items and the follow-up audit are complete.
+All 240 differential cases compile and match the reference on 4,000 inputs
+each. See [P3](#p3--closing-the-audit) for the fixes. Counts in earlier
+sections describe the results at each milestone.
+
 ## Approach
 
 Keep instruction decoding, delay slots, register windows, flag definitions and
@@ -14,7 +19,7 @@ instruction lifting -> typed IR -> shared facts -> exact idioms
 ```
 
 At `a2d8b91f` the [differential corpus](test/bin/differential/differential.c)
-has 187 equivalent results and 53 [known failures](test/bin/differential/known.json)
+had 187 equivalent results and 53 failures
 across 40 functions, two architectures and three optimization levels. The
 following counts identify targets for investigation. Several failures can have
 more than one cause.
@@ -32,10 +37,10 @@ more than one cause.
 
 ## P0 — Correctness
 
-All four items are implemented. The differential run now matches 203 of
+All four items are implemented. The P0 differential run matched 203 of
 240 cases, up from 187. Each of the four targeted functions passes all
-six builds on x86-64 and AArch64. The 37 remaining failures include 13
-cases where the generated output gives no warning.
+six builds on x86-64 and AArch64. The 37 failures at that point included 13
+cases where the generated output gave no warning.
 
 | Item | Shared implementation | Cases fixed | Equivalent after change |
 | --- | --- | ---: | ---: |
@@ -92,7 +97,7 @@ branches under UBSan at three optimization levels.
 
 ## P1 — Readability and coverage
 
-All four items are implemented. The differential corpus remains at 203 of
+All four items are implemented. The P1 differential run stayed at 203 of
 240 equivalent cases. All six builds of each of `f_popcnt`, `f_rot`,
 `f_minmax`, `f_clamp` and `f_absdiff` pass. These functions already passed
 before P1, so the output tests also check for the recovered operations.
@@ -160,14 +165,14 @@ All five items are implemented. The differential corpus improved from 203 to
 
 Run `make -C test differential DIFFERENTIAL=--audit` to group failures by
 compiler diagnostic and decompiler warning. Add `--show` to inspect generated
-C. The audit never updates [known.json](test/bin/differential/known.json).
+C. Both modes apply the same checks.
 
 Of the original 37 failures, P2 fixed six, including three without a warning.
-All **31 remaining failures** stopped at compilation on Apple Clang 21.
+At the end of P2, **31 cases** stopped at compilation on Apple Clang 21.
 The first compiler error gives a starting point. Further errors or incorrect
 results can remain behind it.
 
-### Ten cases without a decompiler warning
+### Original ten cases without a decompiler warning
 
 | Priority | Builds | First problem and next check |
 | --- | --- | --- |
@@ -177,11 +182,11 @@ results can remain behind it.
 | 4 | `f_sumto` x86-64 O2 and Os | Both use an undeclared `xmm2_lane1` and infer a floating-point parameter. Check vector initialization and lane extraction together. |
 | 5 | `f_stackarr` AArch64 O0 | The code indexes a scalar `var_18h`. Prove the eight-element array's range and index scale before changing its type. |
 
-The diagnostic driver supplies a third argument only when it appears once
-in the generated C, in the parameter list. It treats uninitialized reads
-as compiler errors. Results from that driver never count as passes.
+The audit used a temporary third argument to isolate signature problems.
+The final runner always calls the generated function with the two original
+arguments. It treats compiler diagnostics for uninitialized reads as errors.
 
-### Twenty-one cases with a decompiler warning
+### Original twenty-one cases with a decompiler warning
 
 | First compiler error | Builds | Functions |
 | --- | ---: | --- |
@@ -192,18 +197,40 @@ as compiler errors. Results from that driver never count as passes.
 | Unknown effect | 3 | `f_adc`, `f_stackarr`, `f_crc` |
 | Unresolved indirect jump | 2 | `f_fall` (2) |
 
+## P3 — Closing the audit
+
+All 31 cases above now compile and match the reference. These counts group
+each build once, even when it needed more than one correction.
+
+| Functions | Builds fixed | Evidence used for recovery |
+| --- | ---: | --- |
+| `f_call` | 4 | Resolve the local PLT destination and use its signature to forward untouched arguments and masked values. |
+| `f_andor`, `f_dowhile` | 5 | Recover signed conditional comparisons and keep the loop condition across disjoint stack stores. |
+| `f_break`, `f_adc`, `f_crc` | 6 | Check register reads over the full CFG before changing inferred arguments. Enter rotated loops at the correct header and keep skip and exit paths separate. |
+| `f_fall` | 3 | Verify the relative jump table, preserve independent initial values and keep the shared suffix of falling-through cases. |
+| `f_stackarr` | 3 | [IndexedStackArray](src/structurer/IndexedStackArray.ts) checks that the mask, element scale and loop bound or fixed stores agree. |
+| `f_sumto` | 4 | [PackedWords](src/passes/PackedWords.ts) checks incoming lane definitions over the CFG. A scalar remainder may enter at either its test or its update. |
+| `f_crc`, `f_adc` | 3 | Preserve signed shift widths, compare masks, high products and both halves of a spilled vector. |
+| `f_stackarr` | 3 | [PackedFrame](src/passes/PackedFrame.ts) verifies the frame extent and indexed traversals before combining vector stores and scalar accesses. |
+
+The packed lowering runs for C recompilation of supported little-endian
+AArch64 and x86-64 integer leaves. It keeps the original body when an
+instruction, incoming value, memory access or control-flow edge cannot be
+accounted for. The output uses scalar lane operations. This corpus does
+not establish support for arbitrary SIMD code.
+
+All 249 integration checks passed, including paired variadic stores, string pointer
+tables, LLVM counters, C++ virtual calls and Swift receiver recovery. Updated
+syntax checks still verify the returned value or the local passed to the
+call. The 63 roundtrip tests passed in 342 executions of rebuilt programs.
+Runtime checks also exercise firmware vectors and thunk signatures.
+
 ## Delivery and validation
 
-The original suggested sequence was ESIL temporaries, byte permutations,
-bit counting, popcount loops, rotates, jump tables, overflow and carry,
-min/max/clamp, private frames, then loop recovery. The first five share
-bit-operation tests and address nine existing failures. For this delivery,
-finish P0 first, grouping the parser repair with byte permutations and
-committing each P0 item independently.
-
-For each item add positive and near-miss tests, including architecture-neutral
-inputs. Compare generated code with the source, run focused fixtures and
-`make -C test differential` (4,000 inputs per compilable case). Only remove
-verified fixes from the known failures. Run `make fmt`, `make` and `make test`.
-Keep the checked-in binaries unchanged. Extend coverage to other targets with
-synthetic IR and available fixtures before broadening a match.
+Run `make fmt`, `make` and `make test`. The [differential runner](test/scripts/check-differential.ts)
+checks the six committed objects against the source in **960,000 comparisons**.
+Missing output, compilation errors, execution failures and mismatches fail
+the run. There is no failure allowlist. Use
+`make -C test differential DIFFERENTIAL="--show x86_64-O2:f_break"` to inspect
+a single case. Keep the fixture binaries unchanged and cover near misses
+with synthetic tests.
