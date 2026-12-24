@@ -58,6 +58,13 @@ export type JavaMethodResolver = JvmMethodResolver;
 
 export class JavaCodeGenerator extends JvmCodeGenerator {
   private returnType = "void";
+  private nestedLocals: string[] = [];
+
+  private methodBody(body: BlockNode): string {
+    this.nestedLocals = [];
+    const code = this.generateBlock(body, 1);
+    return this.nestedLocals.join("") + code;
+  }
 
   prepareFunction(fn: FunctionNode) {
     recoverJvmLoops(fn, fn.signature.parameters.map((p) => p.name), "java");
@@ -122,12 +129,12 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     if (isClassInit) {
       this.returnType = "void";
       out += "static {\n";
-      out += this.generateBlock(fn.body, 1);
+      out += this.methodBody(fn.body);
       out += "}\n";
       return out;
     }
     out += `${modifiers}${returnPrefix}${name}(${params.join(", ")}) {\n`;
-    out += this.generateBlock(fn.body, 1);
+    out += this.methodBody(fn.body);
     out += "}\n";
     return out;
   }
@@ -540,12 +547,14 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const sourceName = this.aliases.get(rawName);
     const canRedeclare = /^[vp]\d+$/i.test(rawName) &&
       type !== undefined && type !== "void" && sourceName !== "this";
-    if (!sourceName && canRedeclare) {
-      const name = this.declareVariable(rawName, type!);
-      return `${pad}${type} ${name} = ${value};`;
-    }
-    if (canRedeclare && current && current !== type) {
-      const name = this.declareVariable(rawName, type!, true);
+    if (canRedeclare && (!sourceName || (current && current !== type))) {
+      const name = this.declareVariable(rawName, type!, !!sourceName);
+      // A register first assigned in a branch can be read after the join.
+      // Keep the assignment in place and let javac check definite assignment.
+      if (this.recompile && indentLevel > 1) {
+        this.nestedLocals.push(`${this.pad(1)}${type} ${name};\n`);
+        return `${pad}${name} = ${value};`;
+      }
       return `${pad}${type} ${name} = ${value};`;
     }
     return `${pad}${sourceName ?? javaIdentifier(rawName)} = ${value};`;
@@ -558,9 +567,28 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const kind = String(call.callKind || "").toLowerCase();
     const isConstructor = method.name === "<init>";
     const { receiver, args: logical } = logicalArgs(call, method);
-    const args = logical.map((arg) => this.generateExpression(arg)).join(
-      ", ",
-    );
+    const args = logical.map((arg, index) => {
+      const value = this.generateExpression(arg);
+      if (!this.recompile) return value;
+      // Dalvik represents narrow arguments as integers. Restore the selected
+      // overload (e.g. StringBuilder.append(char) versus append(int)).
+      const type = method.parameterTypes[index];
+      if (["char", "byte", "short"].includes(type)) {
+        return `(${type}) (${value})`;
+      }
+      return value;
+    }).join(", ");
+    if (
+      this.recompile && !receiver &&
+      method.owner === "kotlin.jvm.internal.Intrinsics" &&
+      ["checkNotNullParameter", "checkNotNullExpressionValue"].includes(
+        method.name,
+      ) &&
+      method.parameterDescriptors.join("") ===
+        "Ljava/lang/Object;Ljava/lang/String;"
+    ) {
+      return `java.util.Objects.requireNonNull(${args})`;
+    }
 
     if (isConstructor) {
       const receiverText = receiver
@@ -585,6 +613,14 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
 
   protected override symbolReference(raw: string): string {
     return this.aliases.get(raw) ?? super.symbolReference(raw);
+  }
+
+  protected override valueType(node: AstNode | undefined): string | undefined {
+    if (this.recompile && node?.kind === AstKind.VarRef) {
+      const known = this.current.get((node as VarRefExpr).name)?.type;
+      if (known) return known;
+    }
+    return super.valueType(node);
   }
 
   private assignmentValue(type: string, expr: ExprNode): string {
