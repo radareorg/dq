@@ -615,6 +615,8 @@ export function branchTarget(inst: IRInstruction): Addr | undefined {
 //  BASIC BLOCKS & FUNCTION
 // -----------------------------------------------------------------------------
 export class IRBasicBlock {
+  /** Direct transfers removed when all paths meet at the next block. */
+  bypassedJumps?: IRInstruction[];
   instructions: IRInstruction[] = [];
   successors: Set<IRBasicBlock> = new Set();
   predecessors: Set<IRBasicBlock> = new Set();

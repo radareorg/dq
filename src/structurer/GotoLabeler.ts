@@ -1,3 +1,5 @@
+import { directBranch } from "../analysis/DirectBranch.ts";
+import { ArchModel } from "../arch/ArchUtils.ts";
 import { type IRBasicBlock, IROpcode } from "../ir/IR.ts";
 import {
   AstKind,
@@ -28,6 +30,7 @@ export class GotoLabeler {
   threadJumps(
     stmts: AstNode[],
     blocks: ReadonlyMap<number, IRBasicBlock>,
+    arch = new ArchModel(),
   ): void {
     const next = (addr: number): number | undefined => {
       const block = blocks.get(addr);
@@ -35,11 +38,10 @@ export class GotoLabeler {
       if (
         !block || !jump || block.instructions.length !== 1 ||
         block.successors.size !== 1 || jump.opcode !== IROpcode.Jmp ||
-        jump.unlifted?.length ||
-        jump.sourceStatement !== undefined
+        !directBranch(block, arch)
       ) return;
       const [successor] = block.successors;
-      return successor.addr;
+      if (blocks.get(successor.addr) === successor) return successor.addr;
     };
     const sites = gotoSites(stmts);
     const present = new Set(sites.map(({ jump }) => jump.addrRange[0]));
@@ -49,7 +51,10 @@ export class GotoLabeler {
       const seen = new Set([jump.target]);
       let target = jump.target;
       for (let to = next(target); to !== undefined; to = next(target)) {
-        if (seen.has(to)) break;
+        if (seen.has(to)) {
+          target = jump.target;
+          break;
+        }
         seen.add(target = to);
       }
       if (target === jump.target) continue;

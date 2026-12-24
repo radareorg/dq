@@ -59,8 +59,8 @@ reported and skipped. A pass exception is reported in the function diagnostics.
 ### `DCE` and `pdqe.deadcode` are different controls
 
 Selecting `DCE` in `pdqe.passes` runs `DeadCodeElimPass` on the IR.
-`pdqe.deadcode` separately controls additional structurer and AST cleanup,
-including unused-pure-call removal and the restrictive scalar C cleanup. It
+`pdqe.deadcode` separately controls direct branch cleanup before dataflow,
+unused-pure-call removal and the restrictive scalar C cleanup. It
 defaults to enabled and does **not** select the IR `DCE` pass.
 
 Reaching-definitions and loop analyses have their own switches:
@@ -76,6 +76,7 @@ Both default to enabled.
 
 | File | Purpose |
 | --- | --- |
+| [DirectBranchCleanup.ts](../src/passes/DirectBranchCleanup.ts) | **Redundant direct transfers.** With `pdqe.deadcode=true`, C and C++ recovery can merge private forward destinations and empty branch arms before dataflow. Forced gotos and IR rewriting hooks disable this step. |
 | `src/passes/ReachingDefsPass.ts` | **Reaching-definitions/value data flow.** Iterates over the CFG to a fixed point and tracks general-purpose registers and simple stack-memory values. It models register aliases and widths, partial writes, merges, memory invalidation, and call clobbers. It produces per-instruction snapshots consumed by address, argument, return, Go, and other value recovery. Unknown states remain unknown rather than being guessed. |
 | [ScalarSROA.ts](../src/passes/ScalarSROA.ts) | **Scalar stack promotion.** Identifies private, fixed-width stack slots before C structuring. The structurer binds inferred slots to typed locals. Reaching definitions identify copies eligible for removal after type propagation. |
 | `src/passes/LoopRecoveryPass.ts` | **Natural-loop and iterator recovery.** Uses dominators to identify back edges, including rotated loops whose back edge points forward in address order. It collects loop members, entry/exit conditions, initializers, induction updates, pre-/post-test information, confidence, and missing facts for the structurer. It does not itself perform LICM or unrolling. |
@@ -458,6 +459,14 @@ disappear on MIPS and RISC-V. On PowerPC a conditional return needed the
 value before the fallthrough assignment. Check radare2's input registers,
 ESIL and branch type against the instructions before adding a rewrite.
 
+The [integer runtime tests](../test/scripts/check-integer-semantics.ts)
+exercise carry and borrow across basic blocks on x86-64 and AArch64.
+At a join, every incoming path must still carry the same flag definition.
+The `branch_array` example needs a different check. The two arms write
+different values, but every continuing path initializes each cell that
+the masked index can select. Recovering that array before dead-store
+cleanup keeps the writes visible to the indexed read.
+
 ### 5. Worklist DCE
 
 The optional [DCE pass](../src/passes/DeadCodeElimPass.ts) starts with
@@ -478,11 +487,20 @@ still reaches the result. The pass remains opt-in.
 
 ### 6. CFG cleanup for demonstrated structuring problems
 
-[GotoLabeler.ts](../src/structurer/GotoLabeler.ts) already redirects unresolved
-jumps through jump-only blocks after loop recovery. Check residual cases such
-as x86-64 `-O2` `f_sumto` and larger functions before adding a general IR
-peephole pass. Preserve indirect targets, exception edges, delay slots and
-provenance. Recompute dependent analyses if edges change.
+In the x86-64 `empty_diamond` example, both arms jump to the same addition.
+The structurer used to emit the return three times. With dead-code cleanup
+enabled, [DirectBranchCleanup](../src/passes/DirectBranchCleanup.ts) merges
+the common destination before reaching definitions and loop discovery.
+The runtime test checks for one return and verifies the sum under UBSan.
+
+The early pass handles C and C++ functions with forward edges only. Each
+removed transfer must write only the program counter, agree with the CFG
+and have a side-effect-free condition. A destination with another entry
+stays separate. Indirect jumps, switches, delay slots, back edges and
+exception regions disable the pass. Surviving instructions keep their
+addresses and the merged block records each bypassed jump.
+[GotoLabeler](../src/structurer/GotoLabeler.ts) uses the same direct-target
+check when redirecting unresolved gotos after structuring.
 
 ### 7. Later possibilities
 

@@ -1031,7 +1031,7 @@ export class Structurer {
     this.astFixup.pruneUnusedDeclarations(reduced);
     this.trace("pruneUnusedDeclarations", reduced);
     if (/^(?:c|cpp)$/.test(outputLanguage) && !irf.exceptionHandlers.length) {
-      this.gotoLabeler.threadJumps(reduced, irf.basicBlocks);
+      this.gotoLabeler.threadJumps(reduced, irf.basicBlocks, arch);
     }
     this.gotoLabeler.labelGotos(
       new BlockNode(fnNode.body.addrRange, reduced),

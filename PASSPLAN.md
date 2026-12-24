@@ -1,7 +1,7 @@
 # Cross-architecture recovery plan
 
-**Status** The 13 original items and the follow-up audit are complete.
-P4.1 and P4.6 are also complete. All 300 differential cases match the reference
+**Status** The 13 original items, the follow-up audit and all six P4 items
+are complete. All 300 differential cases match the reference
 on 4,000 inputs each. See [P3](#p3--closing-the-audit) for the original
 fixes. Counts in earlier sections describe the results at each milestone.
 
@@ -243,14 +243,14 @@ operations to IR consumers. Dotted comparisons also update CR6 and stay
 outside this representation. radare2 `1c44ba91f1` adds AltiVec word ESIL
 and tests both 32-bit little-endian and 64-bit big-endian operation.
 
-### 2–5. Further candidates
+### 2–5. Cross-block recovery and cleanup
 
-| Item | Next proof to establish |
+| Item | Implementation and limits |
 | --- | --- |
 | 2. Carry chains across blocks (complete) | [IntegerPredicates](src/semantics/IntegerPredicates.ts) saves carry or borrow across direct edges when every path agrees on the producer. Calls, competing definitions and unproved loop inputs block capture. |
 | 3. Stack objects across branches (complete) | [IndexedStackArray](src/structurer/IndexedStackArray.ts) intersects initialized cells on continuing paths before cleanup, with checks for frame changes, widths, masks and escapes. |
 | 4. Worklist dead-code elimination (complete) | [DCE](src/passes/DeadCodeElimPass.ts) follows register dependencies from observable effects, including overlapping views, control inputs and implicit ABI results. See the [measurements](doc/passes.md#5-worklist-dce). |
-| 5. CFG cleanup | Identify remaining jump-only blocks and preserve indirect targets, exception edges and delay slots. |
+| 5. CFG cleanup (complete) | [DirectBranchCleanup](src/passes/DirectBranchCleanup.ts) merges private forward destinations and empty arms before dataflow. It retains instruction addresses and bypassed jumps and skips indirect transfers, delay slots, loops and exception regions. |
 
 ### 6. Differential coverage on three more targets — complete
 

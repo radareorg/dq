@@ -37,6 +37,7 @@ interface Sample {
   bytes?: string;
   recompile?: boolean;
   dce?: boolean;
+  singleReturn?: boolean;
   arch?: "arm";
   esil?: string;
   operandBits?: number;
@@ -145,6 +146,15 @@ const samples: Sample[] = [
     args: "uint32_t a, uint32_t b",
     expected:
       "(int64_t)(int32_t)a - (int32_t)b < INT32_MIN || (int64_t)(int32_t)a - (int32_t)b > INT32_MAX",
+  },
+  {
+    name: "empty_diamond",
+    // The branch and both jumps converge without changing the result.
+    singleReturn: true,
+    bytes: "89f885ff7402eb04eb02909001f0c3",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: "a+b",
   },
   {
     name: "dead_copy_chain",
@@ -410,6 +420,9 @@ try {
           };afs ${signature};pdq`,
           "malloc://128",
         ]);
+      if (sample.singleReturn && code.match(/\breturn\b/g)?.length !== 1) {
+        throw Error(`expected one common return in ${sample.name}\n${code}`);
+      }
       await Deno.writeTextFile(
         `${directory}/${sample.name}.c`,
         `

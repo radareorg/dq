@@ -18,7 +18,16 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
-import { IRBasicBlock, IRInstruction, IROpcode } from "../src/ir/IR.ts";
+import {
+  AssignExpression,
+  ConstantExpression,
+  IRBasicBlock,
+  IRConstant,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+} from "../src/ir/IR.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { GotoLabeler } from "../src/structurer/GotoLabeler.ts";
 
@@ -274,11 +283,23 @@ assert(
     insts.forEach((inst) => result.addInstruction(inst));
     return result;
   };
-  const jump = (addr: number) =>
-    new IRInstruction(addr, addr + 4, IROpcode.Jmp, []);
+  const jump = (addr: number, target = 0x30) => {
+    const inst = new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Jmp,
+      [],
+      new AssignExpression(
+        new RegisterExpression(new IRRegister("pc", 32)),
+        new ConstantExpression(new IRConstant(target, 32)),
+      ),
+    );
+    inst.jump = target;
+    return inst;
+  };
   const middle = block(0x20, jump(0x20));
-  const last = block(0x30, new IRInstruction(0x30, 0x34, IROpcode.Return, []));
-  middle.successors.add(last);
+  const last = block(0x30, new IRInstruction(0x30, 0x34, IROpcode.Ret, []));
+  middle.addSuccessor(last);
   const blocks = new Map([[0x20, middle], [0x30, last]]);
   const site = new GotoNode([0x10, 0x14], 0x20);
   new GotoLabeler().threadJumps([site], blocks);
@@ -290,9 +311,29 @@ assert(
   const middleJump = new GotoNode([0x20, 0x24], 0x30);
   new GotoLabeler().threadJumps([kept, middleJump], blocks);
   assert("a jump that still has its statement stays", kept.target === 0x20);
-  const self = block(0x40, jump(0x40));
-  self.successors.add(self);
+  for (const kind of ["delay", "indirect", "opaque"]) {
+    const inst = jump(0x20);
+    if (kind === "delay") inst.delaySlots = 1;
+    if (kind === "indirect") inst.opType = "ujmp";
+    if (kind === "opaque") inst.unlifted = ["?"];
+    middle.instructions = [inst];
+    const site = new GotoNode([0x10, 0x14], 0x20);
+    new GotoLabeler().threadJumps([site], blocks);
+    assert("keep " + kind + " transfer", site.target === 0x20);
+  }
+  const self = block(0x40, jump(0x40, 0x40));
+  self.addSuccessor(self);
   const spin = new GotoNode([0x10, 0x14], 0x40);
   new GotoLabeler().threadJumps([spin], new Map([[0x40, self]]));
   assert("an empty infinite loop keeps its target", spin.target === 0x40);
+  const first = block(0x50, jump(0x50, 0x60));
+  const second = block(0x60, jump(0x60, 0x50));
+  first.addSuccessor(second);
+  second.addSuccessor(first);
+  const cycle = new GotoNode([0x10, 0x14], 0x50);
+  new GotoLabeler().threadJumps(
+    [cycle],
+    new Map([[0x50, first], [0x60, second]]),
+  );
+  assert("a cycle preserves its entry point", cycle.target === 0x50);
 }

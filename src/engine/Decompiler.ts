@@ -1,3 +1,4 @@
+import { simplifyDirectBranches } from "../passes/DirectBranchCleanup.ts";
 import { recoverPackedWords } from "../passes/PackedWords.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { recoverStringPointerTables } from "../passes/StringPointerTable.ts";
@@ -165,6 +166,14 @@ function transformFunction(
         `/* reflow: ${name} pass failed; output may be incorrect */`,
       );
     }
+  }
+
+  if (
+    (lang === "c" || lang === "cpp") && options.deadCode &&
+    options.gotos !== "true" &&
+    !rewrites(hooks, "ir")
+  ) {
+    simplifyDirectBranches(irFn, arch);
   }
 
   // Conditionally run analysis passes based on config
