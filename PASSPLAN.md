@@ -249,7 +249,7 @@ and tests both 32-bit little-endian and 64-bit big-endian operation.
 | --- | --- |
 | 2. Carry chains across blocks (complete) | [IntegerPredicates](src/semantics/IntegerPredicates.ts) saves carry or borrow across direct edges when every path agrees on the producer. Calls, competing definitions and unproved loop inputs block capture. |
 | 3. Stack objects across branches (complete) | [IndexedStackArray](src/structurer/IndexedStackArray.ts) intersects initialized cells on continuing paths before cleanup, with checks for frame changes, widths, masks and escapes. |
-| 4. Worklist dead-code elimination | Measure surviving dead chains and preserve implicit reads, ABI outputs and unknown effects. |
+| 4. Worklist dead-code elimination (complete) | [DCE](src/passes/DeadCodeElimPass.ts) follows register dependencies from observable effects, including overlapping views, control inputs and implicit ABI results. See the [measurements](doc/passes.md#5-worklist-dce). |
 | 5. CFG cleanup | Identify remaining jump-only blocks and preserve indirect targets, exception edges and delay slots. |
 
 ### 6. Differential coverage on three more targets — complete

@@ -3,7 +3,7 @@
 // original source on thousands of inputs. A golden file only shows that the
 // output did not change. This shows whether it computes the same value.
 //
-//   check-differential.ts [--audit] [--show] [filter...]
+//   check-differential.ts [--audit] [--show] [--dce] [filter...]
 //
 // A filter is a substring of <object>:<function>, such as x86_64-O2:f_gcd.
 // Every selected case must compile and match the reference on all inputs.
@@ -15,7 +15,7 @@ const filters = Deno.args.filter((arg) => !arg.startsWith("--"));
 const show = flags.has("--show");
 const audit = flags.has("--audit");
 for (const flag of flags) {
-  if (flag !== "--show" && flag !== "--audit") {
+  if (flag !== "--show" && flag !== "--audit" && flag !== "--dce") {
     throw Error("unknown flag " + flag);
   }
 }
@@ -161,6 +161,7 @@ async function decompile(
       "aa",
       "pdqe.lang=c",
       "pdqe.recompile=true",
+      ...(flags.has("--dce") ? ["pdqe.passes=ConstProp,DCE"] : []),
       ...names.flatMap((name) => [`?e SAMPLE=${name}`, `pdq @ sym.${name}`]),
     ].join("\n") + "\n",
   );

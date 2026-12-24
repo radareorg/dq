@@ -3,6 +3,7 @@
 import { OptimizationPass } from "./OptimizationPass.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   collectRegisterReads,
   instructionExprs,
   instructionHasStateBarrier,
@@ -13,6 +14,8 @@ import {
   IRRegister,
   isPlainValue,
   RegisterExpression,
+  someIRExpression,
+  SourceValueExpression,
   SystemEffectExpression,
   UnknownEffectExpression,
   walkIR,
@@ -35,12 +38,16 @@ export class DeadCodeElimPass implements OptimizationPass {
       visitInstruction: (inst) => {
         if (
           inst.opcode === IROpcode.Call || inst.opcode === IROpcode.Invalid ||
-          inst.unlifted?.length
+          inst.unlifted?.length || inst.sourceStatement !== undefined ||
+          inst.sourceCondition || inst.sourceReturn !== undefined ||
+          inst.sourceCall ||
+          inst.sourceSwitch || inst.sourceThrow || inst.explicitCallArgs?.length
         ) observesUnmodeledRegisters = true;
       },
       visitExpression: (expr) => {
         if (
           expr instanceof UnknownEffectExpression ||
+          expr instanceof SourceValueExpression ||
           expr instanceof SystemEffectExpression && expr.clobbers === "all"
         ) {
           observesUnmodeledRegisters = true;
@@ -50,12 +57,32 @@ export class DeadCodeElimPass implements OptimizationPass {
 
     // Calls can use custom conventions or hidden inputs beyond default ABI
     // arguments. Opaque/partially modeled effects can observe arbitrary state.
-    if (observesUnmodeledRegisters) return;
+    if (observesUnmodeledRegisters) {
+      this.log.debug("Skip DCE for unknown inputs");
+      return;
+    }
+    const live = new Set<IRInstruction>();
+    const definitions = new Map<string, IRInstruction[]>();
     const reads = new Set<string>();
     for (const block of fn.basicBlocks.values()) {
       for (const inst of block.instructions) {
         const effects = instructionExprs(inst);
+        const writes = this.removableWrites(inst);
+        if (writes) {
+          // Index each definition under every view that can read it.
+          // Keep all possible producers across joins and partial writes.
+          for (const dst of writes) {
+            for (const name of this.arch.registerViews(dst)) {
+              const defs = definitions.get(name);
+              if (defs) defs.push(inst);
+              else definitions.set(name, [inst]);
+            }
+          }
+          continue;
+        }
+        live.add(inst);
         collectRegisterReads(inst, reads);
+        if (inst.branchPredicate) reads.add(inst.branchPredicate.name);
         // A throwing function can return an error even with a void result.
         if (inst.isReturn()) {
           const error = this.arch.errorRegisterName();
@@ -77,7 +104,10 @@ export class DeadCodeElimPass implements OptimizationPass {
           if (
             !inst.operands.length && !fn.returnRegister &&
             !this.arch.returnStorageForType(fn.returnType)
-          ) return;
+          ) {
+            this.log.debug("Skip DCE for unknown return");
+            return;
+          }
           for (const name of this.arch.returnRegisterAliases()) {
             reads.add(name);
           }
@@ -95,7 +125,8 @@ export class DeadCodeElimPass implements OptimizationPass {
         // With no modeled effects (or implicit flags), every operand may be
         // an input; do not infer a write-only operand position from its name.
         if (
-          effects.length === 0 || inst.setsFlags ||
+          effects.length === 0 || inst.setsFlags || inst.packed ||
+          inst.flagResult ||
           [
             IROpcode.Ret,
             IROpcode.Call,
@@ -116,37 +147,50 @@ export class DeadCodeElimPass implements OptimizationPass {
       }
     }
 
-    // The read set is fixed, so filtering it again cannot remove more code.
+    // Set iteration includes newly discovered names. Only live instructions
+    // contribute reads, so a dead chain or cycle cannot keep itself alive.
+    for (const name of reads) {
+      for (const inst of definitions.get(name) ?? []) {
+        if (live.has(inst)) continue;
+        live.add(inst);
+        collectRegisterReads(inst, reads);
+      }
+    }
     for (const block of fn.basicBlocks.values()) {
       block.instructions = block.instructions.filter((inst) => {
-        const used = this.isUsed(inst, reads);
-        if (!used) {
-          this.log.debug(
-            `Removed dead instruction at ${inst.addr.toString(16)}`,
-          );
-        }
-        return used;
+        if (live.has(inst)) return true;
+        this.log.debug(`Removed dead instruction at ${inst.addr.toString(16)}`);
+        return false;
       });
     }
   }
 
-  private isUsed(inst: IRInstruction, reads: Set<string>): boolean {
+  private removableWrites(inst: IRInstruction): Set<string> | undefined {
     if (
-      inst.opcode === IROpcode.Ret || inst.opcode === IROpcode.Jmp ||
-      inst.opcode === IROpcode.CJmp || inst.opcode === IROpcode.Call ||
-      inst.setsFlags || inst.flagResult || inst.unlifted?.length ||
-      instructionHasStateBarrier(inst)
-    ) {
-      return true; // Control flow
-    }
-    const effects = instructionExprs(inst);
-    return effects.length === 0 || effects.some((effect) => {
+      inst.isReturn() || inst.isJump() || inst.isCall() ||
+      inst.opcode === IROpcode.Trap || inst.opcode === IROpcode.Cmp ||
+      inst.setsFlags || inst.flagResult || inst.packed ||
+      inst.hardwareLoopLatch || inst.delaySlots || inst.branchPredicate ||
+      inst.sampledCallee || inst.conditionalCall ||
+      inst.foldedInto !== undefined || instructionHasStateBarrier(inst)
+    ) return;
+    const writes = new Set<string>();
+    for (const effect of instructionExprs(inst)) {
       if (
         !(effect instanceof AssignExpression) ||
-        !(effect.dst instanceof RegisterExpression)
-      ) return true;
-      return this.arch.isRead(effect.dst.register.name, reads) ||
-        !isPlainValue(effect.src);
-    });
+        !(effect.dst instanceof RegisterExpression) ||
+        !isPlainValue(effect.src, false) ||
+        someIRExpression(effect.src, (n) =>
+          n instanceof BinaryOpExpression &&
+          ["/", "%", "~/", "~%"].includes(n.op))
+      ) return;
+      const name = effect.dst.register.name;
+      if (
+        this.arch.isProgramCounter(name) || this.arch.isStackBase(name) ||
+        this.arch.isLinkRegister(name) || this.arch.isFlagRegister(name)
+      ) return;
+      writes.add(name);
+    }
+    return writes.size ? writes : undefined;
   }
 }

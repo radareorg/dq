@@ -39,7 +39,7 @@ users as `passes.ConstPropPass`, `passes.DeadCodeElimPass`, and
 | --- | --- | --- |
 | `ConstProp` | `src/passes/ConstPropPass.ts` | **Constant propagation and folding.** Tracks known integer register constants independently in each basic block, substitutes matching-width values, and folds integer unary/binary expressions. It invalidates overlapping register aliases and respects calls, unlifted instructions, and state barriers. It also resolves conditional effects when their condition folds to a constant. It is not a whole-CFG constant-propagation analysis. |
 | `MemLift` | `src/passes/MemoryLiftingPass.ts` | **Exact stack store-to-load forwarding.** Replaces a later integer register load with a previously stored constant or register value when base, offset, width, and type agree. It invalidates facts on aliases, register changes, calls, control flow, and uncertain effects. It works within one basic block. Scalar stack promotion runs separately after reaching definitions. |
-| `DCE` | `src/passes/DeadCodeElimPass.ts` | **Conservative dead-instruction elimination.** Collects register reads and removes instructions whose register writes are unused and whose effects are fully modeled. It preserves control flow, calls, flags, memory operations, returns, unlifted instructions, and state barriers. Naked/interrupt functions and functions with observable registers are excluded. Calls, invalid instructions, unlifted operations, or opaque effects can make the pass abandon the function rather than risk removing hidden inputs. |
+| `DCE` | `src/passes/DeadCodeElimPass.ts` | **Conservative dead-instruction elimination.** Marks observable instructions and follows their register dependencies to a fixed point. Removes unused chains of pure assignments. It preserves control flow, calls, flags, memory operations, returns, unlifted instructions, and state barriers. Naked/interrupt functions and functions with observable registers are excluded. Calls, invalid instructions, unlifted operations, or opaque effects can make the pass abandon the function rather than risk removing hidden inputs. |
 
 The default is:
 
@@ -458,20 +458,23 @@ disappear on MIPS and RISC-V. On PowerPC a conditional return needed the
 value before the fallthrough assignment. Check radare2's input registers,
 ESIL and branch type against the instructions before adding a rewrite.
 
-### 5. Worklist DCE — useful upgrade with strict safeguards
+### 5. Worklist DCE
 
-CFabric's side-effect-root/worklist approach naturally removes dead dependency
-chains. r2dq's current DCE uses a fixed read set and conservatively abandons
-functions with calls or unknown effects.
+The optional [DCE pass](../src/passes/DeadCodeElimPass.ts) starts with
+observable instructions and implicit ABI reads. Each newly live register
+keeps all definitions of overlapping views, including alternatives at joins.
+Marking a definition adds its inputs to the worklist. Dead chains and cycles
+therefore disappear in one sweep. This analysis preserves memory accesses,
+possible arithmetic traps, flag writes, stack state and control flow. It
+does not distinguish overwritten definitions of the same live register.
 
-A richer liveness implementation could remove more dead chains, but it must keep
-r2dq's protections for custom ABIs, hidden register inputs, observable registers,
-naked/interrupt functions, flags, implicit returns, memory effects, unlifted
-operations, and opaque state. Dead-store elimination additionally needs alias
-and may-write analysis. Register liveness alone is insufficient.
-
-Measure how often DCE bails out and which dead chains survive into the
-rendered output before expanding its scope.
+Run `make -C test differential DIFFERENTIAL="--dce --audit"` to check
+`ConstProp,DCE`. All 300 cases matched. With the local radare2 build,
+93 were excluded by the function guards and 197 more had possible hidden
+inputs. Neither the old nor the new pass removed instructions from the ten
+remaining cases. The separate AArch64 `dead_copy_chain` fixture exercises
+the difference. Both copies into W9 and W10 disappear and the original W1
+still reaches the result. The pass remains opt-in.
 
 ### 6. CFG cleanup for demonstrated structuring problems
 

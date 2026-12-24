@@ -1,6 +1,7 @@
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
+  BinaryOpExpression,
   ConditionalEffectExpression,
   ConstantExpression,
   ConversionExpression,
@@ -382,5 +383,74 @@ assert(
     expressionHasStateBarrier(
       definition("r1", new UnknownEffectExpression("unsupported")),
     ),
+  );
+}
+
+{
+  const chain = Array.from(
+    { length: 2048 },
+    (_, i) =>
+      instruction(i * 4, [
+        definition("tmp" + i, i ? reg("tmp" + (i - 1)) : constant(1)),
+      ]),
+  );
+  assert("the whole dead chain disappears", eliminate(chain).length === 0);
+  const ret = new IRInstruction(
+    0x3000,
+    0x3004,
+    IROpcode.Ret,
+    [],
+    reg("tmp2047"),
+  );
+  assert(
+    "one live end keeps every input without recursion",
+    eliminate([...chain, ret]).length === chain.length + 1,
+  );
+  const cycle = [
+    instruction(4, [definition("a", reg("b"))]),
+    instruction(8, [definition("b", reg("a"))]),
+  ];
+  assert(
+    "an unobserved dependency cycle has no roots",
+    eliminate(cycle).length === 0,
+  );
+}
+{
+  const fn = new IRFunction("join", 0);
+  const a = fn.createBlock(0), b = fn.createBlock(8), join = fn.createBlock(16);
+  a.addSuccessor(b);
+  a.addSuccessor(join);
+  b.addSuccessor(join);
+  a.addInstruction(instruction(0, [definition("r9", constant(1))]));
+  a.addInstruction(instruction(4, [definition("rax", reg("r9"))]));
+  b.addInstruction(instruction(8, [definition("eax", constant(2))]));
+  b.addInstruction(instruction(12, [definition("tmp", reg("rdi"))]));
+  join.addInstruction(
+    new IRInstruction(16, 20, IROpcode.Ret, [], reg("ah", 8)),
+  );
+  new DeadCodeElimPass(arch).apply(fn);
+  assert(
+    "an overlapping return roots both possible producers and their dependencies",
+    a.instructions.length === 2 && b.instructions.length === 1 &&
+      b.instructions[0].addr === 8,
+  );
+}
+{
+  const div = instruction(8, [
+    definition("tmp", new BinaryOpExpression("/", constant(1), reg("r9"))),
+  ]);
+  assert(
+    "an unused load can still fault",
+    eliminate([memoryBase, memoryIndex, load], arch).length === 3,
+  );
+  assert(
+    "a possible trap retains the divisor",
+    eliminate([unrelated, div], arch).length === 2,
+  );
+  const hidden = instruction(8, [definition("tmp", constant(1))]);
+  hidden.branchPredicate = new IRRegister("r9", 1);
+  assert(
+    "a delayed predicate retains its input",
+    eliminate([unrelated, hidden], arch).length === 2,
   );
 }

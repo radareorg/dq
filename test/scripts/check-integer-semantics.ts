@@ -36,6 +36,7 @@ interface Sample {
   name: string;
   bytes?: string;
   recompile?: boolean;
+  dce?: boolean;
   arch?: "arm";
   esil?: string;
   operandBits?: number;
@@ -144,6 +145,16 @@ const samples: Sample[] = [
     args: "uint32_t a, uint32_t b",
     expected:
       "(int64_t)(int32_t)a - (int32_t)b < INT32_MIN || (int64_t)(int32_t)a - (int32_t)b > INT32_MAX",
+  },
+  {
+    name: "dead_copy_chain",
+    // The W1 -> W9 -> W10 chain is dead. W1 still contributes to W0.
+    arch: "arm",
+    bytes: "ff4300d1e903012aea03092a0000010bff430091c0035fd6",
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: "a+b",
+    dce: true,
   },
   {
     name: "branch_array",
@@ -391,6 +402,7 @@ try {
           plugin,
           "-c",
           "pdqe.casts=true > /dev/null" +
+          (sample.dce ? ";pdqe.passes=ConstProp,DCE > /dev/null" : "") +
           (sample.recompile ? ";pdqe.recompile=true > /dev/null" : ""),
           "-qc",
           `wx ${sample.bytes};af;afc ${
