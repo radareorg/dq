@@ -37,7 +37,10 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { storeAddressExpression } from "../ast/AstTraversal.ts";
+import {
+  statementTerminates,
+  storeAddressExpression,
+} from "../ast/AstTraversal.ts";
 import { recoverJvmLoops } from "../semantics/JvmLoops.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { isBooleanShaped } from "../ast/Condition.ts";
@@ -249,11 +252,11 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
         let result = `${pad}if (${
           this.condition(n.condition as ExprNode)
         }) {\n`;
-        result += this.generateBlock(n.thenBlock, indentLevel + 1);
+        result += this.branch(n.thenBlock, indentLevel + 1);
         result += `${pad}}`;
         if (n.elseBlock) {
           result += ` else {\n${
-            this.generateBlock(n.elseBlock, indentLevel + 1)
+            this.branch(n.elseBlock, indentLevel + 1)
           }${pad}}`;
         }
         return result;
@@ -273,6 +276,20 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       default:
         return `${pad}// Unsupported statement: ${AstKind[node.kind]}`;
     }
+  }
+
+  // A register reused for a return value on an exiting path still holds
+  // its previous value on the path that continues past the conditional.
+  private branch(block: BlockNode, level: number): string {
+    if (!this.recompile || !statementTerminates(block)) {
+      return this.generateBlock(block, level);
+    }
+    const aliases = new Map(this.aliases);
+    const current = new Map(this.current);
+    const body = this.generateBlock(block, level);
+    this.aliases = aliases;
+    this.current = current;
+    return body;
   }
 
   private generateTry(n: TryNode, indentLevel: number): string {
@@ -548,7 +565,11 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
     const canRedeclare = /^[vp]\d+$/i.test(rawName) &&
       type !== undefined && type !== "void" && sourceName !== "this";
     if (canRedeclare && (!sourceName || (current && current !== type))) {
-      const name = this.declareVariable(rawName, type!, !!sourceName);
+      const name = this.declareVariable(
+        rawName,
+        type!,
+        this.families.has(rawName),
+      );
       // A register first assigned in a branch can be read after the join.
       // Keep the assignment in place and let javac check definite assignment.
       if (this.recompile && indentLevel > 1) {
