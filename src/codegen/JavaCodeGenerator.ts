@@ -86,6 +86,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       parameterRegisters,
     } = jvmFunctionLayout(fn, rawMethod);
     this.currentOwner = method?.owner || "";
+    this.classInitializer = isClassInit;
     this.referencedTypes.clear();
 
     this.aliases.clear();
@@ -144,6 +145,12 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       ) + "\n";
     });
     for (const stmt of block.statements) {
+      if (
+        this.recompile && this.classInitializer &&
+        stmt.kind === AstKind.Return &&
+        !((stmt as ReturnNode).expr) && stmt === block.statements.at(-1) &&
+        indentLevel === 1
+      ) continue;
       if (!pending.consume(stmt)) {
         out += this.generateStatement(stmt, indentLevel) + "\n";
       }

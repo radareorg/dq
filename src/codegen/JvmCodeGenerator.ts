@@ -25,6 +25,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { astChildren, variableWrite } from "../ast/AstTraversal.ts";
 import {
+  hasMethodFlag,
   javaIdentifier,
   type JavaMethodDescriptor,
   javaQualifiedName,
@@ -75,33 +76,29 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   constructor(
     protected humanizeSymbols = true,
     protected methodResolver?: JvmMethodResolver,
+    readonly recompile = false,
   ) {}
 
-  protected jvmPreamble(fn: FunctionNode, terminator: string): string {
+  sourceOwner(fn: FunctionNode) {
     const owner = this.currentOwner || methodOwnerFromFlag(fn.name);
-    const packageName = javaQualifiedName(owner).split(".").slice(0, -1)
-      .map(this.identifier).join(".");
-    const imports = new Map<string, string>();
-    for (const type of this.referencedTypes) {
-      const qualified = type.replace(/(?:\[\])+$/, "");
-      const dot = qualified.lastIndexOf(".");
-      if (dot < 1 || /[\r\n]/.test(qualified)) continue;
-      const name = qualified.slice(dot + 1);
-      // Two different types with the same simple name cannot both be imported.
-      if (!imports.has(name)) imports.set(name, qualified);
-      else if (imports.get(name) !== qualified) imports.set(name, "");
-    }
-    const lines: string[] = [];
-    for (const qualified of [...imports.values()].sort()) {
-      if (!qualified) continue;
-      const pkg = qualified.slice(0, qualified.lastIndexOf("."));
-      if (pkg === packageName || pkg === "java.lang") continue;
-      lines.push(`import ${qualified}${terminator}`);
-    }
-    return [
-      packageName ? `package ${packageName}${terminator}` : "",
-      lines.join("\n"),
-    ].filter(Boolean).join("\n\n");
+    const parts = javaQualifiedName(owner).split(".");
+    const name = this.identifier(parts.pop()!);
+    return {
+      name,
+      packageName: parts.map(this.identifier).join("."),
+      types: this.referencedTypes,
+      staticMember: hasMethodFlag(fn.name, "static") || this.classInitializer,
+    };
+  }
+
+  protected classInitializer = false;
+
+  protected jvmPreamble(fn: FunctionNode, terminator: string): string {
+    return jvmPreamble(
+      this.sourceOwner(fn).packageName,
+      this.referencedTypes,
+      terminator,
+    );
   }
 
   abstract generateFunction(fn: FunctionNode): string;
@@ -711,4 +708,32 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   protected pad(indentLevel: number): string {
     return " ".repeat(indentLevel * this.indentSize);
   }
+}
+
+export function jvmPreamble(
+  packageName: string,
+  types: Set<string>,
+  terminator: string,
+): string {
+  const imports = new Map<string, string>();
+  for (const type of types) {
+    const qualified = type.replace(/(?:\[\])+$/, "");
+    const dot = qualified.lastIndexOf(".");
+    if (dot < 1 || /[\r\n]/.test(qualified)) continue;
+    const name = qualified.slice(dot + 1);
+    // Two different types with the same simple name cannot both be imported.
+    if (!imports.has(name)) imports.set(name, qualified);
+    else if (imports.get(name) !== qualified) imports.set(name, "");
+  }
+  const lines: string[] = [];
+  for (const qualified of [...imports.values()].sort()) {
+    if (!qualified) continue;
+    const pkg = qualified.slice(0, qualified.lastIndexOf("."));
+    if (pkg === packageName || pkg === "java.lang") continue;
+    lines.push(`import ${qualified}${terminator}`);
+  }
+  return [
+    packageName ? `package ${packageName}${terminator}` : "",
+    lines.join("\n"),
+  ].filter(Boolean).join("\n\n");
 }

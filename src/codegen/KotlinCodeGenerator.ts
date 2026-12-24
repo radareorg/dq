@@ -161,6 +161,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     this.ranges = jvmRanges(fn);
     this.returnsNull = facts.returnsNull;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
+    this.classInitializer = isClassInit;
     this.referencedTypes.clear();
     this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
 
@@ -2176,7 +2177,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
       : parts[parts.length - 1];
   }
 
-  private isFileFacade(owner: string): boolean {
+  isFileFacade(owner: string): boolean {
     return /Kt$/.test(owner.split(".").pop() || "");
   }
 

@@ -1,4 +1,6 @@
 import { type RenderOptions, SourceRenderer } from "./codegen/Renderers.ts";
+import { JvmCodeGenerator } from "./codegen/JvmCodeGenerator.ts";
+import { JvmSourceFile } from "./codegen/JvmSourceFile.ts";
 import { GoCodeGenerator, GoSourceFile } from "./codegen/GoCodeGenerator.ts";
 import type { RenderedSource } from "./codegen/codegen.ts";
 import type { R2Pipe } from "./r2pipe.ts";
@@ -69,6 +71,12 @@ function runDecompiler(
       (options.targetAddrs?.length ?? 0) > 1
     ? new GoSourceFile()
     : undefined;
+  const jvmFile = !options.analysisOutput && !options.useJsonFormat &&
+      !options.showOffset && !options.showAssembly &&
+      ["java", "kotlin", "kt"].includes(sourceLanguage) &&
+      GlobalConfig.getBoolean("recompile") && options.targetAddrs?.length !== 1
+    ? new JvmSourceFile()
+    : undefined;
   // Export can rename a Mach-O helper (sym._foo -> foo). Resolve the
   // selected C callers against the same names as their definitions.
   // Unbounded pdql still streams one function at a time.
@@ -78,9 +86,10 @@ function runDecompiler(
       ? [...results]
       : results;
   for (const result of batch) {
-    decompileOne(result, r2Client, options, output, goFile);
+    decompileOne(result, r2Client, options, output, goFile, jvmFile);
   }
   if (goFile) r2.log(goFile.render());
+  if (jvmFile) r2.log(jvmFile.render(options.includes).code);
 }
 
 /** Render and optionally export a completed engine result. */
@@ -90,6 +99,7 @@ function decompileOne(
   options: DecompilerOptions,
   output: SourceRenderer,
   goFile?: GoSourceFile,
+  jvmFile?: JvmSourceFile,
 ): void {
   const {
     ir: irFn,
@@ -111,6 +121,11 @@ function decompileOne(
     : lang !== "json" && lang !== "sexp";
   if (sourceOutput && !options.useJsonFormat) {
     for (const diagnostic of diagnostics) r2.log(diagnostic);
+  }
+  if (!custom && jvmFile && codegen instanceof JvmCodeGenerator) {
+    jvmFile.append(codegen, astFn);
+    exportIfEnabled(result, r2Client, mode);
+    return;
   }
   if (goFile && codegen instanceof GoCodeGenerator) {
     goFile.append(codegen, astFn);
@@ -351,7 +366,7 @@ export function pdq(arg: string): boolean {
           "pdqe.includes=true : show includes, imports and package declarations (default off)",
         );
         r2.log(
-          "pdqe.recompile=true : prepare C, C++, Swift or Go for recompilation (default off)",
+          "pdqe.recompile=true : prepare C, C++, Swift, Go, Java or Kotlin for recompilation (default off)",
         );
         r2.log(
           "pdqe.inline=true : expand calls marked with afia+ inline (default off)",
@@ -410,7 +425,7 @@ function handleConfigCommand(expr: string): void {
       "pdqe.includes=true : show includes, imports and package declarations (default off)",
     );
     r2.log(
-      "pdqe.recompile=true : prepare C, C++, Swift or Go for recompilation (default off)",
+      "pdqe.recompile=true : prepare C, C++, Swift, Go, Java or Kotlin for recompilation (default off)",
     );
     return;
   }

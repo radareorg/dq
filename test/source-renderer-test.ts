@@ -8,6 +8,9 @@ import {
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
+import { JvmSourceFile } from "../src/codegen/JvmSourceFile.ts";
 import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import {
   GoCodeGenerator,
@@ -274,6 +277,34 @@ for (
     sample("sample"),
   );
   if (!code.startsWith(first)) throw Error(`Wrong ${language} header\n${code}`);
+}
+{
+  const staticFn = sample("method.public.static.run");
+  const resolve = () => "Ldemo/Worker.method.run()V";
+  const java = new JavaCodeGenerator(true, resolve, true);
+  const source = new SourceRenderer().render(java, staticFn, true);
+  if (
+    !source.code.startsWith(
+      "package demo;\n\nclass Worker {\n    public static void run()",
+    ) ||
+    source.headerLines !== 3 || source.addrs?.[3] !== range[0] ||
+    source.addrs?.length !== source.code.trimEnd().split("\n").length ||
+    source.addrs.at(-1) !== undefined
+  ) throw Error(source.code);
+  const file = new JvmSourceFile();
+  file.append(new KotlinCodeGenerator(true, resolve, true), staticFn);
+  file.append(
+    new KotlinCodeGenerator(true, () => "Ldemo/Worker.method.stop()V", true),
+    sample("method.public.final.stop"),
+  );
+  const { code } = file.render();
+  if (
+    !code.startsWith("package demo\n\nopen class Worker {\n    fun stop()") ||
+    !code.includes(
+      "    companion object {\n        @JvmStatic\n        fun run()",
+    ) ||
+    code.split("class Worker").length !== 2
+  ) throw Error(code);
 }
 console.log(
   "PASS language-specific includes, imports, packages and line origins",

@@ -6,6 +6,8 @@ import { PythonCodeGenerator } from "./PythonCodeGenerator.ts";
 import { SwiftCodeGenerator } from "./SwiftCodeGenerator.ts";
 import { RustCodeGenerator } from "./RustCodeGenerator.ts";
 import { DartCodeGenerator } from "./DartCodeGenerator.ts";
+import { JvmCodeGenerator } from "./JvmCodeGenerator.ts";
+import { JvmSourceFile } from "./JvmSourceFile.ts";
 import { JavaCodeGenerator } from "./JavaCodeGenerator.ts";
 import { KotlinCodeGenerator } from "./KotlinCodeGenerator.ts";
 import { CSharpCodeGenerator } from "./CSharpCodeGenerator.ts";
@@ -58,6 +60,11 @@ export class SourceRenderer {
       : locations
       ? generateLocatedFunction(generator, fn)
       : { code: generator.generateFunction(fn) };
+    if (generator instanceof JvmCodeGenerator && generator.recompile) {
+      const file = new JvmSourceFile();
+      file.append(generator, fn, source);
+      return file.render(includes);
+    }
     if (!includes) return source;
     const preamble = generator.generatePreamble?.(fn) ?? "";
     const layouts = generator instanceof CCodeGenerator && generator.recompile
@@ -144,10 +151,18 @@ const RENDERERS: Record<
       (addr) => client.getDartFunctionSignature(addr),
       options.dartSmi,
     ),
-  java: (humanize, client) =>
-    new JavaCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
-  kotlin: (humanize, client) =>
-    new KotlinCodeGenerator(humanize, (addr) => client.getJavaMethodAt(addr)),
+  java: (humanize, client, options) =>
+    new JavaCodeGenerator(
+      humanize,
+      (addr) => client.getJavaMethodAt(addr),
+      options.recompile,
+    ),
+  kotlin: (humanize, client, options) =>
+    new KotlinCodeGenerator(
+      humanize,
+      (addr) => client.getJavaMethodAt(addr),
+      options.recompile,
+    ),
   javascript: (humanize) => new JavaScriptCodeGenerator(humanize),
   csharp: (humanize, client) =>
     new CSharpCodeGenerator(
