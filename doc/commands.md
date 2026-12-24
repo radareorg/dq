@@ -84,7 +84,7 @@ a function with debugger, r2frida and trace samples. For firmware,
 | `pdqe.lift.callables=false` | Keep native code and context arguments. |
 | `pdqe.trycatch=false` | Disable exception region recovery. |
 | `pdqe.syscalls=false` | Disable [inline system call recovery](syscalls.md). |
-| `pdqe.recompile=true` | [Prepare C, C++, Swift or Go for recompilation](recompile.md). |
+| `pdqe.recompile=true` | [Prepare C, C++, Swift, Go, Java or Kotlin for recompilation](recompile.md). |
 
 Other keys include `debug`, `passes`, `humanize`, `analysis.reachingdefs`,
 `analysis.loops`, `analysis.facts` and `output.format`. Use `pdqe.key=?` to

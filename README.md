@@ -73,7 +73,7 @@ and build custom reports.
   `pdqe.export=safe` before the next `pdq` to fill gaps, or save the commands
   from `pdq* main` for [replay in another session](doc/analysis-export.md).
 - **[Recompile recovered code](doc/recompile.md).** Set `pdqe.recompile=true`
-  for C, C++, Swift or Go. The [round-trip tests](test/README.md#recompilation-roundtrips)
+  for C, C++, Swift, Go, Java or Kotlin. The [round-trip tests](test/README.md#recompilation-roundtrips)
   rebuild examples and check their behavior. Other programs may need
   declarations, globals or libraries from the original project.
 - **[Verify behavior with a solver](doc/contracts.md#run-inside-radare2).**

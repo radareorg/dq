@@ -19,8 +19,16 @@ The suite includes three kinds of tests.
 
 Run `make test-roundtrip` from the repository root to build the plugin and run
 just these tests. Use `make test-roundtrip ROUNDTRIP="cpp swift"` to select
-languages (`c`, `cpp`, `swift`, `go`). The default runs all four. Override
+languages. The default runs `c`, `cpp`, `swift` and `go`. Override
 `CC`, `CXX`, `SWIFTC` or `GO` to choose compilers.
+
+Run `make test-roundtrip ROUNDTRIP="java kotlin"` to include only the JVM
+tests. Each language can also run separately. Both need a JDK (`JAVAC` and
+`JAVA`), and Kotlin also needs `KOTLINC`. The tests compile redirected
+`pdq` and `pdql` output from the committed DEX examples and a fresh Java
+class. The same Java callers check both versions with assertions enabled.
+See [Java and Kotlin recompilation](../doc/recompile.md#java-and-kotlin).
+
 After building the plugin you can also run `make roundtrip` from `test/`.
 
 [check-roundtrip.ts](scripts/check-roundtrip.ts) redirects the output of

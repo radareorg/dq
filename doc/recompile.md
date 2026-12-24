@@ -1,6 +1,6 @@
 # Recompiling recovered code
 
-Use `pdqe.recompile=true` to prepare C, C++, Swift or Go for a compiler.
+Use `pdqe.recompile=true` to prepare C, C++, Swift, Go, Java or Kotlin for a compiler.
 Check [diagnostics](commands.md#reading-incomplete-output) and review the
 source before running it. Only run code from inputs you trust.
 
@@ -46,3 +46,37 @@ Select the language before setting `pdqe.recompile=true`.
 - For **[Go](go.md)**, run `aaa` and `i:go apply`, then set `pdqe.lang=go`.
   Use `pdq main.main` or list functions from one package with `pdql`.
   Run `make test-roundtrip ROUNDTRIP=go` for the [Go tests](go.md#reproducible-checks).
+
+## Java and Kotlin
+
+Use `pdq` for one method or `pdql` for a group of methods from a JVM class
+or DEX file. These examples rebuild six functions from
+[Sample.kt](../test/bin/kotlin/Sample.kt) using the committed DEX file.
+
+```sh
+methods='pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c'
+r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+  -qc "aaa;pdqe.lang=java > /dev/null;pdqe.recompile=true > /dev/null;$methods" \
+  test/bin/kotlin/sample.dex > Sample.java
+javac -d classes Sample.java
+
+r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+  -qc "aaa;pdqe.lang=kotlin > /dev/null;pdqe.recompile=true > /dev/null;$methods" \
+  test/bin/kotlin/sample.dex > Sample.kt
+kotlinc Sample.kt -d sample.jar
+```
+
+Java emits package-private classes so several owners can share a file.
+Kotlin puts static methods in companion objects and renders functions from
+`*Kt` file facades at top level. Use the original Kotlin filename to preserve
+the JVM facade name (`Sample.kt` produces `SampleKt`). Each package needs
+a separate file. Select one package at a time when working with a DEX file.
+
+For a single `.class` file, `pdql` without arguments collects all analyzed
+methods and skips import stubs. Review the class before compiling. Fields,
+superclasses, interfaces, Android APIs and other dependencies may need to
+be supplied separately. Java uses `Objects.requireNonNull` for common Kotlin
+null checks, so exception messages can differ from the original.
+
+Run `make test-roundtrip ROUNDTRIP="java kotlin"` with a JDK and `kotlinc`
+to compile both versions and check their behavior.
