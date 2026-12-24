@@ -86,6 +86,11 @@ function runDecompiler(
       ? [...results]
       : results;
   for (const result of batch) {
+    // Whole-class analysis also lists external JVM imports as functions.
+    // They have no bytecode body to emit. Honor explicit targets as usual.
+    if (
+      jvmFile && !options.targetAddrs && result.ir.name.startsWith("sym.imp.")
+    ) continue;
     decompileOne(result, r2Client, options, output, goFile, jvmFile);
   }
   if (goFile) r2.log(goFile.render());

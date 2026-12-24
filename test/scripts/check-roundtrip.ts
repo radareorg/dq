@@ -358,11 +358,18 @@ for (const lang of ["java", "kotlin"]) {
   if (!languages.includes(lang)) continue;
   const dir = `${out}/${lang}`;
   await Deno.mkdir(dir, { recursive: true });
+  const javac = Deno.env.get("JAVAC") || "javac";
+  await run(javac, ["-d", dir, `${root}scripts/jvm/Arithmetic.java`]);
   const sources: string[] = [];
   for (
     const [binary, name, command] of [
-      ["sample", "Sample", "pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c"],
-      ["more", "Widget", "pdq 0x1bc0"],
+      [
+        `${root}bin/kotlin/sample.dex`,
+        "Sample",
+        "pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c",
+      ],
+      [`${root}bin/kotlin/more.dex`, "Widget", "pdq 0x1bc0"],
+      [`${dir}/com/example/more/Arithmetic.class`, "Arithmetic", "pdql"],
     ]
   ) {
     const source = `${dir}/${name}.${lang === "java" ? "java" : "kt"}`;
@@ -374,21 +381,22 @@ for (const lang of ["java", "kotlin"]) {
       plugin,
       "-qc",
       `aaa;pdqe.export=false > /dev/null;pdqe.lang=${lang} > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
-      `${root}bin/kotlin/${binary}.dex`,
+      binary,
     ]);
     await Deno.writeFile(source, result.stdout);
     sources.push(source);
   }
-  const javac = Deno.env.get("JAVAC") || "javac";
   const classes = await Deno.makeTempDir({ dir });
   const cp = lang === "java" ? classes : `${classes}/sample.jar`;
   if (lang === "java") await run(javac, ["-d", classes, ...sources]);
-  else {await run(
+  else {
+    await run(
       Deno.env.get("KOTLINC") || "kotlinc",
       [...sources, "-include-runtime", "-d", cp],
       false,
       120000,
-    );}
+    );
+  }
   await run(javac, [
     "-cp",
     cp,
@@ -407,7 +415,7 @@ for (const lang of ["java", "kotlin"]) {
     executions++;
   }
   programs++;
-  console.log(`PASS ${lang} DEX static and instance methods`);
+  console.log(`PASS ${lang} DEX and JVM class methods`);
 }
 for (const fixture of languages.includes("c") ? fixtures : []) {
   const { name, binary, tailCalls } = fixture;
