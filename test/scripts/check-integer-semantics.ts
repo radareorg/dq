@@ -111,6 +111,23 @@ const samples: Sample[] = [
     args: "uint32_t a, uint32_t b",
     expected: "(uint32_t)a - (uint32_t)b - ((uint32_t)a < (uint32_t)b)",
   },
+  // Jump over two bytes on x86 or one instruction on ARM. The carry
+  // consumer starts a separate basic block in each case.
+  ...[
+    ["cross_add", "89f801f7eb02909011f0c3"],
+    ["cross_sub", "89f829f7eb02909019f0c3"],
+    ["arm_cross_add", "0200012b020000141f2003d50000011ac0035fd6"],
+    ["arm_cross_sub", "0200016b020000141f2003d50000015ac0035fd6"],
+  ].map(([name, bytes]): Sample => ({
+    name,
+    bytes,
+    arch: name.startsWith("arm") ? "arm" : undefined,
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: name.endsWith("sub")
+      ? "(uint32_t)a - (uint32_t)b - ((uint32_t)a < (uint32_t)b)"
+      : "(uint32_t)a + (uint32_t)b + (((uint64_t)(uint32_t)a + (uint32_t)b) >> 32)",
+  })),
   {
     name: "overflow_branch",
     bytes: "01f7700331c0c3b801000000c3",

@@ -18,6 +18,7 @@ import {
   ConstantExpression,
   instructionExprs,
   instructionHasStateBarrier,
+  type IRBasicBlock,
   type IRInstruction,
   IROpcode,
   IRRegister,
@@ -30,6 +31,7 @@ import {
 import { BinaryOperator as Op } from "../ir/IRTypes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
+import { directBranch } from "../analysis/DirectBranch.ts";
 import { flagPolarity } from "../arch/Instructions.ts";
 
 // Mark the synthetic operation at its producer. A real call with the same
@@ -102,16 +104,87 @@ function flagRead(use: IRInstruction) {
   return { flag: reg.register.name, invert, chain };
 }
 
-/** Freeze the predicate before a destructive write. Adjacency also
- * excludes calls, partial flag updates and alternative reaching definitions. */
+// A saved predicate can cross a join only if every incoming path carries
+// the same producer. A missing predecessor fact (including a back edge)
+// invalidates the proof. Only forward uses can see the saved declaration.
+export function carryConsumers(
+  blocks: readonly IRBasicBlock[],
+  arch: ArchModel,
+  consumed: ReadonlySet<number>,
+) {
+  const exits = new Map<IRBasicBlock, IRInstruction>();
+  const pairs = new Map<IRInstruction, IRInstruction>();
+  const multiple = new Set<IRInstruction>();
+  for (const block of blocks) {
+    const incoming = [...block.predecessors];
+    let flag = block === blocks[0] ? undefined : exits.get(incoming[0]);
+    if (
+      flag &&
+      incoming.some((p) => exits.get(p) !== flag || !p.successors.has(block))
+    ) flag = undefined;
+    for (const inst of block.instructions) {
+      if (
+        consumed.has(inst.addr) || inst.unlifted?.length || inst.delaySlots ||
+        inst.sourceStatement !== undefined || inst.foldedInto !== undefined ||
+        instructionHasStateBarrier(inst)
+      ) {
+        flag = undefined;
+        continue;
+      }
+      const read = flag && flagRead(inst);
+      if (
+        flag && read && !read.chain && flag.endAddr === inst.addr &&
+        flagPolarity(arch, flag, read.flag) !== undefined
+      ) {
+        // Leave an existing adjacent flag capture intact.
+        flag = undefined;
+      }
+      if (flag && read?.chain) {
+        if (pairs.has(flag)) multiple.add(flag);
+        pairs.set(flag, inst);
+      }
+      if (inst.setsFlags) {
+        flag = flagPolarity(arch, inst, "cf") === undefined ? undefined : inst;
+      } else if (flag) {
+        const effect = inst.expr;
+        const copy = !inst.flagResult && inst.opcode === IROpcode.Assign &&
+          instructionExprs(inst).length === 1 &&
+          effect instanceof AssignExpression &&
+          effect.dst instanceof RegisterExpression &&
+          arch.isGeneralPurposeRegister(effect.dst.register.name) &&
+          (effect.src instanceof RegisterExpression ||
+            effect.src instanceof ConstantExpression);
+        if (
+          !copy &&
+          !(inst === block.instructions.at(-1) && directBranch(block, arch))
+        ) flag = undefined;
+      }
+    }
+    const last = block.instructions.at(-1);
+    if (
+      flag && last && !block.switchOp && (last.isJump() ||
+        block.successors.size === 1 &&
+          [...block.successors][0].addr === last.endAddr)
+    ) {
+      exits.set(block, flag);
+    }
+  }
+  for (const producer of multiple) pairs.delete(producer);
+  return pairs;
+}
+
+/** Freeze the predicate before a destructive write. Nonadjacent uses
+ * require a unique reaching producer and a verified carry input. */
 export function captureIntegerFlag(
   arch: ArchModel,
   producer: IRInstruction,
   use: IRInstruction,
   stmts: AstNode[],
+  chains?: ReadonlyMap<IRInstruction, IRInstruction>,
 ) {
   if (
-    !producer.setsFlags || producer.endAddr !== use.addr ||
+    !producer.setsFlags ||
+    (producer.endAddr !== use.addr && chains?.get(producer) !== use) ||
     use.sourceCondition || use.branchPredicate ||
     [producer, use].some((i) =>
       i.sourceStatement !== undefined || i.unlifted?.length ||

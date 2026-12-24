@@ -13,6 +13,10 @@ import {
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
+  ConstantExpression,
+  IRBasicBlock,
+  IRConstant,
   IRInstruction,
   IROpcode,
   IRRegister,
@@ -25,6 +29,7 @@ import { BinaryOperator as Op } from "../src/ir/IRTypes.ts";
 import { simplifyIntegerLocals } from "../src/passes/IntegerCleanup.ts";
 import {
   captureIntegerFlag,
+  carryConsumers,
   overflowExpression,
 } from "../src/semantics/IntegerPredicates.ts";
 
@@ -137,3 +142,71 @@ check(!saturation(Op.Add, 31, "a"), "different operand");
 check(!saturation(Op.Add, 31, "b", false), "ordinary call named __overflow");
 check(!saturation(Op.Add, 31, "b", true, 64), "shift observes wrong sign bit");
 check(!saturation(Op.Add, 31, "b", true, 32, 16), "narrowed limit");
+
+// Both sides reach the same carry consumer. A definition on just one
+// side, a back edge or an unmodelled effect invalidates that fact.
+{
+  const entry = new IRBasicBlock(4),
+    arm = new IRBasicBlock(12),
+    join = new IRBasicBlock(16);
+  const add = sample("cf").add;
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 32));
+  const branch = new IRInstruction(
+    8,
+    12,
+    IROpcode.CJmp,
+    [],
+    new ConditionalEffectExpression(reg("r1"), [
+      new AssignExpression(
+        reg("pc"),
+        new ConstantExpression(new IRConstant(16, 32)),
+      ),
+    ]),
+  );
+  branch.jump = 16;
+  branch.fail = 12;
+  entry.addInstruction(add);
+  entry.addInstruction(branch);
+  entry.addSuccessor(arm);
+  entry.addSuccessor(join);
+  const copy = new IRInstruction(
+    12,
+    16,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(reg("r3"), reg("r2")),
+  );
+  arm.addInstruction(copy);
+  arm.addSuccessor(join);
+  const use = new IRInstruction(
+    16,
+    20,
+    IROpcode.Add,
+    [],
+    new AssignExpression(
+      reg("r2"),
+      new BinaryOpExpression(
+        "+",
+        reg("r2"),
+        new BinaryOpExpression("+", reg("r3"), reg("cf")),
+      ),
+    ),
+  );
+  join.addInstruction(use);
+  const verify = () =>
+    carryConsumers([entry, arm, join], new ArchModel(), new Set()).get(add) ===
+      use;
+  check(verify(), "same carry along both edges");
+  copy.setsFlags = true;
+  check(!verify(), "one path clobbers flags");
+  copy.setsFlags = false;
+  copy.opcode = IROpcode.Call;
+  check(!verify(), "unknown call clobbers carry");
+  copy.opcode = IROpcode.Assign;
+  branch.delaySlots = 1;
+  check(!verify(), "delayed transfer");
+  branch.delaySlots = undefined;
+  join.addSuccessor(join);
+  check(!verify(), "unproved loop input");
+}

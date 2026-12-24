@@ -96,6 +96,7 @@ export class DisassemblyParser {
       mnemonic,
     );
     inst.opType = this.operationType(opJson);
+    if (opJson.delay) inst.delaySlots = opJson.delay;
     if (
       !useStructured && (implicitUnitStep(inst) ||
         displayOperands.length === 2 &&

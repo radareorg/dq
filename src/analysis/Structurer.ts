@@ -60,7 +60,10 @@ import {
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { captureIntegerFlag } from "../semantics/IntegerPredicates.ts";
+import {
+  captureIntegerFlag,
+  carryConsumers,
+} from "../semantics/IntegerPredicates.ts";
 import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import type { FunctionType } from "../ir/IRTypes.ts";
@@ -488,6 +491,9 @@ export class Structurer {
         !ternaryConsumedAddrs.size && !functionFacts.switches.length)
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
+    const chains = native && !irf.exceptionHandlers.length
+      ? carryConsumers(layout, this.arch, ternaryConsumedAddrs)
+      : undefined;
     const firstStatement = fnNode.body.statements.length;
     const offsets: number[] = [];
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
@@ -521,14 +527,14 @@ export class Structurer {
           if (saved) fnNode.body.statements.push(saved);
         }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
-        const next = bb.instructions[i + 1];
+        const next = chains?.get(inst) ?? bb.instructions[i + 1];
         if (
           native && inst.setsFlags && next &&
           !ternaryConsumedAddrs.has(next.addr) &&
           !(next.opcode === IROpcode.CJmp &&
             loops?.some((l) => l.header === bb.addr || l.tail === bb.addr))
         ) {
-          const flag = captureIntegerFlag(this.arch, inst, next, stmts);
+          const flag = captureIntegerFlag(this.arch, inst, next, stmts, chains);
           if (flag) fnNode.body.statements.push(flag);
         }
         if (

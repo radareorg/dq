@@ -457,6 +457,7 @@ export class IRInstruction {
   variableAccess?: import("../r2/RadareInterface.ts").VariableAccess;
   /** The architecture's implicit counted latch; body updates are not its iterator. */
   hardwareLoopLatch?: boolean;
+  delaySlots?: number;
   sourceResultNames?: readonly string[];
   esil?: string;
   disasm?: string;
