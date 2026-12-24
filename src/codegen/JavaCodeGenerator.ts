@@ -96,8 +96,7 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       parameterRegisters,
     } = jvmFunctionLayout(fn, rawMethod);
     this.currentOwner = method?.owner || "";
-    this.classInitializer = isClassInit;
-    this.referencedTypes.clear();
+    this.beginMethod(receiverRegister, isClassInit);
 
     this.aliases.clear();
     this.families.clear();

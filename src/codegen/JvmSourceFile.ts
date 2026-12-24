@@ -3,7 +3,19 @@ import type { RenderedSource } from "./codegen.ts";
 import { type JvmCodeGenerator, jvmPreamble } from "./JvmCodeGenerator.ts";
 import { KotlinCodeGenerator } from "./KotlinCodeGenerator.ts";
 
+const kotlinDefaults = new Map([
+  ["Boolean", "false"],
+  ["Char", "'\\u0000'"],
+  ["Byte", "0"],
+  ["Short", "0"],
+  ["Int", "0"],
+  ["Long", "0L"],
+  ["Float", "0f"],
+  ["Double", "0.0"],
+]);
+
 interface Owner {
+  fields: Map<string, string>;
   members: RenderedSource[];
   companion: RenderedSource[];
   facade: boolean;
@@ -24,9 +36,10 @@ export class JvmSourceFile {
     fn: FunctionNode,
     source: RenderedSource = { code: generator.generateFunction(fn) },
   ) {
-    const { name, packageName, types, staticMember } = generator.sourceOwner(
-      fn,
-    );
+    const { name, packageName, types, fields, staticMember } = generator
+      .sourceOwner(
+        fn,
+      );
     const kotlin = generator instanceof KotlinCodeGenerator;
     this.kotlin = kotlin;
     let pkg = this.packages.get(packageName);
@@ -38,11 +51,15 @@ export class JvmSourceFile {
     let owner = pkg.owners.get(name);
     if (!owner) {
       owner = {
+        fields: new Map(),
         members: [],
         companion: [],
         facade: kotlin && generator.isFileFacade(name),
       };
       pkg.owners.set(name, owner);
+    }
+    for (const [field, type] of fields) {
+      if (!kotlin || kotlinDefaults.has(type)) owner.fields.set(field, type);
     }
     if (!staticMember) owner.facade = false;
     (kotlin && staticMember ? owner.companion : owner.members).push(source);
@@ -84,6 +101,16 @@ export class JvmSourceFile {
           continue;
         }
         line(`${this.kotlin ? "open " : ""}class ${name} {`);
+        for (const [field, type] of owner.fields) {
+          line(
+            this.kotlin
+              ? `    private var ${field}: ${type} = ${
+                kotlinDefaults.get(type)
+              }`
+              : `    private ${type} ${field};`,
+          );
+        }
+        if (owner.fields.size) line("");
         methods(owner.members, "    ");
         if (owner.companion.length) {
           if (owner.members.length) line("");

@@ -161,8 +161,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     this.ranges = jvmRanges(fn);
     this.returnsNull = facts.returnsNull;
     this.currentOwner = method?.owner || methodOwnerFromFlag(fn.name);
-    this.classInitializer = isClassInit;
-    this.referencedTypes.clear();
+    this.beginMethod(receiverRegister, isClassInit);
     this.currentOwnerDescriptor = `L${this.currentOwner.replace(/\./g, "/")};`;
 
     this.aliases.clear();
@@ -1413,6 +1412,7 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
   }
 
   protected override generateMemberAccess(n: MemberAccessExpr): string {
+    this.recordField(n);
     const member = kotlinIdentifier(n.member);
     const objectText = this.generateExpression(n.object);
     const safe = n.safeCall ? "?." : ".";

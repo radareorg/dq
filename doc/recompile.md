@@ -73,9 +73,10 @@ the JVM facade name (`Sample.kt` produces `SampleKt`). Each package needs
 a separate file. Select one package at a time when working with a DEX file.
 
 For a single `.class` file, `pdql` without arguments collects all analyzed
-methods and skips import stubs. Review the class before compiling. Fields,
-superclasses, interfaces, Android APIs and other dependencies may need to
-be supplied separately. Java uses `Objects.requireNonNull` for common Kotlin
+methods and skips import stubs. Typed accesses on the instance receiver
+supply private field declarations in Java and primitive fields in Kotlin.
+Review the class before compiling. Other fields, superclasses, interfaces,
+Android APIs and dependencies may need to be supplied separately. Java uses `Objects.requireNonNull` for common Kotlin
 null checks, so exception messages can differ from the original.
 
 Run `make test-roundtrip ROUNDTRIP="java kotlin"` with a JDK and `kotlinc`

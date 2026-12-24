@@ -87,11 +87,38 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
       name,
       packageName: parts.map(this.identifier).join("."),
       types: this.referencedTypes,
+      fields: this.instanceFields,
       staticMember: hasMethodFlag(fn.name, "static") || this.classInitializer,
     };
   }
 
   protected classInitializer = false;
+  private instanceFields = new Map<string, string>();
+  private receiverRegister?: string;
+
+  protected beginMethod(
+    receiver: string | undefined,
+    classInitializer: boolean,
+  ) {
+    this.classInitializer = classInitializer;
+    this.receiverRegister = receiver;
+    this.instanceFields.clear();
+    this.referencedTypes.clear();
+  }
+
+  // Only a typed access on the actual dispatch receiver proves this class
+  // needs storage. An extension receiver can also render as "this".
+  protected recordField(n: MemberAccessExpr) {
+    if (
+      !this.recompile || !n.javaType || n.staticField || n.propertyAccess ||
+      !(n.object instanceof VarRefExpr) ||
+      n.object.name !== this.receiverRegister
+    ) return;
+    this.instanceFields.set(
+      this.identifier(n.member),
+      this.sourceType(n.javaType),
+    );
+  }
 
   protected jvmPreamble(fn: FunctionNode, terminator: string): string {
     return jvmPreamble(
@@ -574,6 +601,7 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   }
 
   protected generateMemberAccess(n: MemberAccessExpr): string {
+    this.recordField(n);
     return `${this.generateExpression(n.object)}.${this.identifier(n.member)}`;
   }
 

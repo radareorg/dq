@@ -366,7 +366,7 @@ for (const lang of ["java", "kotlin"]) {
       [
         `${root}bin/kotlin/sample.dex`,
         "Sample",
-        "pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c",
+        "pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c 0x858 0x7d8 0x7f0 0x898",
       ],
       [`${root}bin/kotlin/more.dex`, "Widget", "pdq 0x1bc0"],
       [`${dir}/com/example/more/Arithmetic.class`, "Arithmetic", "pdql"],

@@ -2,6 +2,11 @@ package com.example.sample;
 
 class SampleTest {
     public static void main(String[] args) {
+        Counter counter = new Counter(4);
+        assert counter.inc() == 5;
+        assert counter.getCount() == 5;
+        counter.setCount(-1);
+        assert counter.inc() == 0;
         assert SampleKt.countTo(-1) == 0;
         assert SampleKt.countTo(6) == 9;
         assert SampleKt.maybeLength(null) == -1;
