@@ -1,4 +1,5 @@
 import type { ScalarSlot } from "../passes/ScalarSROA.ts";
+import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { bindPairedSelect } from "../structurer/PairedSelect.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
 import { removeRuntimeNoiseCalls } from "../semantics/RuntimeCalls.ts";
@@ -1005,6 +1006,10 @@ export class Structurer {
           true,
           joinAddrs,
         );
+      }
+      // Fixed stores can look dead until the indexed read names the same array.
+      if (recompile && !customFrame && !hasJumps(reduced)) {
+        recoverIndexedStackArray(fnNode, irf, arch, reduced);
       }
       this.prologueFilter.eliminateDeadCode(reduced);
       if (inlineReturns()) {

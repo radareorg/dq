@@ -35,6 +35,7 @@ async function run(command: string, args: string[]): Promise<string> {
 interface Sample {
   name: string;
   bytes?: string;
+  recompile?: boolean;
   arch?: "arm";
   esil?: string;
   operandBits?: number;
@@ -143,6 +144,15 @@ const samples: Sample[] = [
     args: "uint32_t a, uint32_t b",
     expected:
       "(int64_t)(int32_t)a - (int32_t)b < INT32_MIN || (int64_t)(int32_t)a - (int32_t)b > INT32_MAX",
+  },
+  {
+    name: "branch_array",
+    // The two arms store {b, i} and {i, b}. Both return array[i].
+    bytes: "554889e583e70185f67408897df88975fceb068975f8897dfc8b44bdf85dc3",
+    recompile: true,
+    bits: 32,
+    args: "uint32_t a, uint32_t b",
+    expected: "(uint32_t)b ? (a & 1 ? b : 0) : (a & 1)",
   },
   {
     name: "signed_spill",
@@ -380,7 +390,8 @@ try {
           "-i",
           plugin,
           "-c",
-          "pdqe.casts=true > /dev/null",
+          "pdqe.casts=true > /dev/null" +
+          (sample.recompile ? ";pdqe.recompile=true > /dev/null" : ""),
           "-qc",
           `wx ${sample.bytes};af;afc ${
             sample.arch ? "arm64" : "amd64"

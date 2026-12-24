@@ -248,7 +248,7 @@ and tests both 32-bit little-endian and 64-bit big-endian operation.
 | Item | Next proof to establish |
 | --- | --- |
 | 2. Carry chains across blocks (complete) | [IntegerPredicates](src/semantics/IntegerPredicates.ts) saves carry or borrow across direct edges when every path agrees on the producer. Calls, competing definitions and unproved loop inputs block capture. |
-| 3. Stack objects across branches | Require consistent frame bounds, offsets and access widths at joins. |
+| 3. Stack objects across branches (complete) | [IndexedStackArray](src/structurer/IndexedStackArray.ts) intersects initialized cells on continuing paths before cleanup, with checks for frame changes, widths, masks and escapes. |
 | 4. Worklist dead-code elimination | Measure surviving dead chains and preserve implicit reads, ABI outputs and unknown effects. |
 | 5. CFG cleanup | Identify remaining jump-only blocks and preserve indirect targets, exception edges and delay slots. |
 
