@@ -372,8 +372,7 @@ while ((var_ch != 0)) {
 Compared with `0930cd0c`, 13 of the 240 differential outputs changed, saving
 24 lines. All were `-O0` builds, six on x86-64 and seven on AArch64. All 13
 passed the differential check. At this stage 187 builds matched the reference.
-The [subsequent work](../PASSPLAN.md#p3--closing-the-audit) fixed the other
-53 cases across P0 through P3.
+Subsequent work fixed the remaining 53 cases.
 
 [PrivateFrame](../src/passes/PrivateFrame.ts) tracks SP and FP relative to
 the incoming stack pointer. A slot can survive a direct call in the entry
@@ -400,8 +399,7 @@ uses before replacing instruction-specific ESIL.
 [IntegerPredicates](../src/semantics/IntegerPredicates.ts) saves overflow,
 carry and borrow before destructive writes. A signed saturating return
 can become `reflow_sat_add32(a, b)` when the test, wrapped sum and sign
-mask agree. See the [P0 results](../PASSPLAN.md#p0--correctness) for the
-cross-architecture tests and relative jump-table recovery.
+mask agree.
 
 CFabric's popcount recognizer resembles r2dq's byte-swap, memory-initialization,
 strided-loop, and read-only-table recoveries. Additional recognizers should match
@@ -420,14 +418,12 @@ reduce both counts modulo the width so zero never shifts by the full width.
 clamp, absolute value and absolute difference from typed selections and
 selected arithmetic masks. Unsigned arithmetic preserves the magnitude
 of the most negative integer. Clamp tests the lower bound first, which
-matters when the upper bound can be smaller. See the [P1 results](../PASSPLAN.md#p1--readability-and-coverage)
-for the differential and frame tests.
+matters when the upper bound can be smaller.
 
-The [P2 results](../PASSPLAN.md#p2--structural-work) cover stack counters,
-loop exits, multi-instruction reciprocal division and wrapper tail calls.
-The [follow-up audit](../PASSPLAN.md#p3--closing-the-audit) brought the
-corpus from 209 to 240 equivalent builds. Two lessons matter for future
-passes.
+Further work covered stack counters, loop exits, multi-instruction
+reciprocal division and wrapper tail calls. A follow-up audit brought
+the corpus from 209 to 240 equivalent builds. Two lessons matter for
+future passes.
 
 * Signature and control-flow recovery must agree. On x86-64 `-O2` `f_break`,
   removing a spurious parameter exposed an uninitialized loop input. The
