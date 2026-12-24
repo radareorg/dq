@@ -163,9 +163,10 @@ function crackmeRuns(language: "c" | "swift"): Run[] {
   ];
 }
 
-const supported = ["c", "cpp", "swift", "go"] as const;
-type Language = typeof supported[number];
-const languages: readonly string[] = Deno.args.length ? Deno.args : supported;
+const defaults = ["c", "cpp", "swift", "go"] as const;
+const supported = [...defaults, "java", "kotlin"] as const;
+type Language = typeof defaults[number];
+const languages: readonly string[] = Deno.args.length ? Deno.args : defaults;
 for (const language of languages) {
   if (!supported.some((item) => item === language)) {
     throw Error(`Unknown language ${language}`);
@@ -351,6 +352,63 @@ async function roundtrip(
 }
 
 await Deno.mkdir(out, { recursive: true });
+// Use the same Java callers for both languages. Compile the redirected
+// files independently of the drivers so missing declarations fail the test.
+for (const lang of ["java", "kotlin"]) {
+  if (!languages.includes(lang)) continue;
+  const dir = `${out}/${lang}`;
+  await Deno.mkdir(dir, { recursive: true });
+  const sources: string[] = [];
+  for (
+    const [binary, name, command] of [
+      ["sample", "Sample", "pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c"],
+      ["more", "Widget", "pdq 0x1bc0"],
+    ]
+  ) {
+    const source = `${dir}/${name}.${lang === "java" ? "java" : "kt"}`;
+    const result = await run(r2, [
+      "-NN",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      `aaa;pdqe.export=false > /dev/null;pdqe.lang=${lang} > /dev/null;pdqe.recompile=true > /dev/null;${command}`,
+      `${root}bin/kotlin/${binary}.dex`,
+    ]);
+    await Deno.writeFile(source, result.stdout);
+    sources.push(source);
+  }
+  const javac = Deno.env.get("JAVAC") || "javac";
+  const classes = await Deno.makeTempDir({ dir });
+  const cp = lang === "java" ? classes : `${classes}/sample.jar`;
+  if (lang === "java") await run(javac, ["-d", classes, ...sources]);
+  else {await run(
+      Deno.env.get("KOTLINC") || "kotlinc",
+      [...sources, "-include-runtime", "-d", cp],
+      false,
+      120000,
+    );}
+  await run(javac, [
+    "-cp",
+    cp,
+    "-d",
+    classes,
+    `${root}scripts/jvm/SampleTest.java`,
+    `${root}scripts/jvm/WidgetTest.java`,
+  ]);
+  for (const driver of ["sample.SampleTest", "more.WidgetTest"]) {
+    await run(Deno.env.get("JAVA") || "java", [
+      "-ea",
+      "-cp",
+      `${classes}:${cp}`,
+      `com.example.${driver}`,
+    ]);
+    executions++;
+  }
+  programs++;
+  console.log(`PASS ${lang} DEX static and instance methods`);
+}
 for (const fixture of languages.includes("c") ? fixtures : []) {
   const { name, binary, tailCalls } = fixture;
   const prefix = `${root}bin/${name}/${binary}`;
