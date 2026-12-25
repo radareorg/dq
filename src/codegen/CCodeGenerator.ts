@@ -886,6 +886,15 @@ ${pad}}`;
         : value;
     }
     if (targetName && target?.pointerDepth && node instanceof ExprNode) {
+      // A word-aligned stack buffer can be passed to a byte-oriented API.
+      if (
+        this.showCasts() && target.pointerDepth === 1 &&
+        target.scalar?.bits === 8 &&
+        target.scalar.category === "integer" && source?.arraySuffix &&
+        !source.pointerDepth && source.constFreeBase !== target.constFreeBase
+      ) {
+        return `(${targetName})${this.generateExpression(node, indent)}`;
+      }
       // Plain char, signed char and unsigned char are distinct pointee
       // types even where the target gives them the same representation.
       if (
