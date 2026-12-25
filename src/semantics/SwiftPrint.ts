@@ -155,15 +155,29 @@ export function recoverSwiftLiteralPrint(
         "_ContiguousArrayStorage"
     ) continue;
 
-    const metadata = stmts[i + 1];
+    let j = i + 1;
+    // ARC cleanup may leave an unused copy of the allocation.
+    const copy = stmts[j];
+    if (
+      copy instanceof VariableDeclNode &&
+      copy.initializer instanceof VarRefExpr &&
+      copy.initializer.name === array.name &&
+      !someAst(
+        stmts.slice(j + 1),
+        (n) => n instanceof VarRefExpr && n.name === copy.name,
+      )
+    ) j++;
+    const metadata = stmts[j++];
     if (
       !(metadata instanceof VariableDeclNode) ||
       !(metadata.initializer instanceof MemExpr) ||
       !(metadata.initializer.expr instanceof VarRefExpr) ||
-      !/\btype_metadata_for_Swift\.String$/.test(metadata.initializer.expr.name)
+      !/(?:\btype_metadata_for_Swift\.String|(?:^|\.)_?\$sSSN)$/.test(
+        metadata.initializer.expr.name,
+      )
     ) continue;
     const stores = new Map<number, AssignmentNode>();
-    let j = i + 2;
+
     for (; j < stmts.length; j++) {
       const store = stmts[j];
       if (
