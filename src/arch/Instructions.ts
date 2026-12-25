@@ -864,8 +864,14 @@ export function stackLiteral(
   if (value === undefined) return;
 
   const operand = first.operands[0], target = second.operands[0];
+  if (operand instanceof IRConstant) {
+    const immediate = exactInteger(operand.value);
+    if (
+      immediate === undefined ||
+      BigInt.asUintN(bits, immediate) !== BigInt.asUintN(bits, value)
+    ) return;
+  }
   if (
-    operand instanceof IRConstant && exactInteger(operand.value) !== value ||
     target instanceof IRRegister && !sameRegisterRead(dst, target, arch)
   ) return;
   return { balanced, slot, bits, result, value };

@@ -1305,6 +1305,20 @@ const localLoad = new AssignmentNode(
     body.includes(localLoad),
   );
 }
+{
+  const body = [
+    localLoad,
+    new ReturnNode([4, 5], new VarRefExpr([4, 5], "eax")),
+  ];
+  new PrologueEpilogueFilter(x86Arch).removeUnpairedSlotRestores(
+    body,
+    (name) => name === "parsed",
+  );
+  assert(
+    "a return-register load is not a callee-saved restore",
+    body.includes(localLoad),
+  );
+}
 const localLoadLoop = new LoopNode(
   [3, 8],
   LoopType.For,

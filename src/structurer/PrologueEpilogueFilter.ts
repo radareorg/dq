@@ -662,6 +662,26 @@ export class PrologueEpilogueFilter {
 
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
+      // A register exchange may leave a single-use result feeding a tail call.
+      const next = stmts[i + 1];
+      if (
+        s instanceof AssignmentNode && s.target instanceof VarRefExpr &&
+        this.arch.isGeneralPurposeRegister(s.target.name) &&
+        s.value instanceof CallExpr &&
+        s.value.callKind === "call" && !s.value.doesNotReturn &&
+        next instanceof ReturnNode && next.expr instanceof CallExpr &&
+        !next.expr.callee && !next.expr.receiver &&
+        next.expr.callKind === "jmp" &&
+        !next.expr.syscall && next.expr.args.length === 1 &&
+        next.expr.args[0] instanceof VarRefExpr &&
+        next.expr.args[0].name === s.target.name &&
+        !this.isJoinTarget(next) && !this.managedCalls &&
+        !this.otherStatementReadsRegister(stmts, i, i + 1, s.target.name)
+      ) {
+        next.expr.args[0] = s.value;
+        stmts.splice(i--, 1);
+        continue;
+      }
       if (s.kind !== AstKind.ExprStmt) continue;
 
       const expr = (s as ExprStmtNode).expr;
@@ -1598,7 +1618,7 @@ export class PrologueEpilogueFilter {
         }
         if (!epilogue) continue;
         const target = variableWrite(stmt)?.name;
-        if (!target || !this.arch.isRegister(target)) continue;
+        if (!target || !this.arch.isPreservedAcrossCalls(target)) continue;
         const src = stmt.value;
         // An escaped slot can have been filled through a pointer.
         if (
@@ -1606,8 +1626,7 @@ export class PrologueEpilogueFilter {
             !assigned.has(src.name) && !addressTaken.has(src.name) &&
             !declarations.get(src.name)?.initializer ||
           src instanceof MemExpr && !src.hardwareRegister &&
-            this.isStackTopAddress(src.expr) &&
-            this.arch.isPreservedAcrossCalls(target)
+            this.isStackTopAddress(src.expr)
         ) list.splice(i, 1);
       }
     });

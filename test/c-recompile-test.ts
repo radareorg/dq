@@ -154,6 +154,8 @@ for (
   ] as const
 ) {
   const { fn, block, arch, save, take } = pair(bytes, input, pointer);
+  // The host can report a signed operand and an unsigned ESIL constant.
+  save.operands = [new IRConstant(Number(expected), bytes * 8)];
   block.addInstruction(
     new IRInstruction(block.endAddr, block.endAddr + 2, IROpcode.Ret),
   );
