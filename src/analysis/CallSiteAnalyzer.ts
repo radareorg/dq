@@ -449,6 +449,7 @@ export class CallSiteAnalyzer {
       vptrLoad.idx,
     );
     if (reload === null) return;
+    let receiverStore: number | undefined;
     if (reload && reload.src instanceof MemoryExpression) {
       const mem = reload.src.memref;
       const slot = stackSlotFromMemoryRef(mem, arch);
@@ -459,16 +460,27 @@ export class CallSiteAnalyzer {
           undefined
       ) return;
       receiverRegister = store.src.register.name;
+      receiverStore = store.idx;
     }
     const parameter = functionParameterForRegister(
       this.ctx.currentFunctionParams,
       receiverRegister,
       arch,
     );
-    if (
-      reload && (!parameter || !(args[0] instanceof VarRefExpr) ||
-        args[0].name !== parameter.name)
-    ) return;
+    if (reload) {
+      const arg = args[0];
+      if (!parameter || !(arg instanceof VarRefExpr)) return;
+      if (arg.name !== parameter.name) {
+        // GCC reloads the receiver separately for the vptr and the call.
+        if (receiverStore === undefined || !arch.isRegister(arg.name)) return;
+        const actual = this.previousRegisterDefinition(arg.name, callIndex);
+        if (
+          !(actual?.src instanceof MemoryExpression) ||
+          this.previousStackStore(actual.src.memref, actual.idx)?.idx !==
+            receiverStore
+        ) return;
+      }
+    }
     const parameterType = parameter?.type?.name ?? "";
     const owner = parameterType
       .replace(/\b(?:const|volatile|class|struct)\b/g, "")

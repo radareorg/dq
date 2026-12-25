@@ -286,6 +286,7 @@ function transformFunction(
       cPlusPlusResolver,
       irFn,
       diagnostics,
+      (addr) => r2Client.getNameAt(addr),
     );
     splitCatchSelectorDispatch(astFn.body);
   }

@@ -124,6 +124,7 @@ export function recoverCPlusPlusRuntimeSemantics(
   resolve: CPlusPlusFunctionResolver,
   ir?: IRFunction,
   diagnostics?: string[],
+  nameAt?: (addr: number) => string | null,
 ): void {
   if (
     ir?.exceptionHandlers?.length && recoverCPlusPlusCatch(body, ir, resolve)
@@ -234,6 +235,7 @@ export function recoverCPlusPlusRuntimeSemantics(
             index,
             outer,
             before,
+            nameAt,
           )) !==
             false
         ) {
@@ -390,7 +392,11 @@ const scalarTypeInfo = new Map([
 // The second __cxa_throw argument identifies the dynamic exception type.
 // Follow a split relocation through its register setup, never a nearby
 // typeinfo belonging to another throw.
-function exceptionType(arg: AstNode | undefined, setup: StatementSlot[]) {
+function exceptionType(
+  arg: AstNode | undefined,
+  setup: StatementSlot[],
+  nameAt?: (addr: number) => string | null,
+) {
   if (!arg) return;
   const refs = new Set<string>();
   const collect = (node: AstNode) =>
@@ -398,6 +404,13 @@ function exceptionType(arg: AstNode | undefined, setup: StatementSlot[]) {
       if (n instanceof VarRefExpr) refs.add(n.name);
     });
   collect(arg);
+  if (arg instanceof ConstExpr && nameAt && typeof arg.value !== "string") {
+    const address = Number(arg.value);
+    if (Number.isSafeInteger(address) && address > 0) {
+      const name = nameAt(address);
+      if (name) refs.add(name);
+    }
+  }
   for (const slot of setup) {
     const d = definition(slot.list[slot.index]);
     if (d?.target instanceof VarRefExpr && refs.delete(d.target.name)) {
@@ -405,12 +418,12 @@ function exceptionType(arg: AstNode | undefined, setup: StatementSlot[]) {
     }
   }
   const types = [...refs].filter((n) =>
-    /^reloc\.(?:typeinfo_for_|_+ZTI)/.test(n)
-  );
+    /^(?:reloc|obj|global)\.(?:typeinfo_for_|_+ZTI)/.test(n)
+  ).map((n) => n.slice(n.indexOf(".") + 1));
   if (types.length === 1) {
-    const raw = /^reloc\._+ZTI(.+)$/.exec(types[0]);
+    const raw = /^_+ZTI(.+)$/.exec(types[0]);
     if (raw) return scalarTypeInfo.get(raw[1]) ?? raw[0];
-    const type = types[0].slice("reloc.typeinfo_for_".length);
+    const type = types[0].slice("typeinfo_for_".length);
     return /^(?:unsigned|signed|long)_/.test(type)
       ? type.replace(/_/g, " ")
       : type;
@@ -500,6 +513,7 @@ function foldScalarThrow(
   throwIndex: number,
   context: StatementSlot[],
   before: Map<number, IRInstruction>,
+  nameAt?: (addr: number) => string | null,
 ): number | false {
   const throwStatement = statements[throwIndex];
   const throwCall = expressionCall(throwStatement);
@@ -551,7 +565,7 @@ function foldScalarThrow(
             throwCall.args[0] instanceof VarRefExpr &&
             throwCall.args[0].name !== storeBase
           ) return false;
-          type = exceptionType(throwCall.args[1], consumed);
+          type = exceptionType(throwCall.args[1], consumed, nameAt);
           storeValue = assignment.value;
           consumed.push(slot);
           continue;

@@ -593,7 +593,7 @@ assert(
 // integer is not an int. A different store width or pointer is a mismatch.
 {
   const diagnostics: string[] = [];
-  function scalar(type: string, object = "x0") {
+  function scalar(type: string | number, object = "x0") {
     const pointer = new VarRefExpr(range, "x0");
     const body = new BlockNode(range, [
       new VariableDeclNode(
@@ -613,12 +613,20 @@ assert(
         range,
         new CallExpr(range, "__cxa_throw", [
           new VarRefExpr(range, object),
-          new VarRefExpr(range, type),
+          typeof type === "number"
+            ? new ConstExpr(range, type)
+            : new VarRefExpr(range, type),
           new ConstExpr(range, 0),
         ]),
       ),
     ]);
-    recoverCPlusPlusRuntimeSemantics(body, resolve, undefined, diagnostics);
+    recoverCPlusPlusRuntimeSemantics(
+      body,
+      resolve,
+      undefined,
+      diagnostics,
+      (addr) => addr === 0x3000 ? "obj.typeinfo_for_bool" : null,
+    );
     return body.statements;
   }
   const unknown = scalar("x1");
@@ -630,6 +638,10 @@ assert(
       unknown[2] instanceof ExprStmtNode &&
       unknown[2].expr instanceof CallExpr &&
       unknown[2].expr.func === "__cxa_throw",
+  );
+  assert(
+    "only exact typeinfo addresses identify scalar exceptions",
+    scalar(0x3000)[0] instanceof ThrowNode && scalar(0x3001).length === 3,
   );
   const bool = scalar("reloc._ZTIb");
   assert(
