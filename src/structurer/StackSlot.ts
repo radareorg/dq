@@ -25,21 +25,13 @@ import {
   sameStorage,
   storageBitWidth,
 } from "../ir/Storage.ts";
+import { ArchModel, isStackBase } from "../arch/ArchUtils.ts";
 import {
-  ArchModel,
-  canonicalFrameBase,
-  isFrameBaseName,
-  isStackBase,
-} from "../arch/ArchUtils.ts";
-
-export type StackSlotBaseRole = "stack" | "frame";
-
-export interface StackSlotId {
-  base: string;
-  baseRole: StackSlotBaseRole;
-  offset: number;
-  width?: number;
-}
+  stackSlotFromBaseOffset,
+  stackSlotFromMemoryRef,
+  type StackSlotId,
+} from "../ir/StackSlotId.ts";
+export * from "../ir/StackSlotId.ts";
 
 /** Walk outgoing writes from the call backwards. Each candidate must
  * cover the argument width with no later overlapping write. */
@@ -186,19 +178,6 @@ export function stackSlotFromRef(
   return stackSlotFromBaseOffset(ref.base, ref.offset, width, arch);
 }
 
-export function stackSlotFromMemoryRef(
-  ref: IRMemoryRef,
-  arch?: ArchModel,
-): StackSlotId | undefined {
-  if (!hasFixedBaseOffset(ref)) return undefined;
-  return stackSlotFromBaseOffset(
-    ref.base.name,
-    ref.offset,
-    storageBitWidth(ref),
-    arch,
-  );
-}
-
 /** A backward scan cannot use older slots across a possible overwrite.
  * Check every effect because consuming a store removes the whole instruction. */
 export function hasDynamicStackStore(
@@ -241,27 +220,4 @@ export function stackStoreSlotFromInstruction(
     .filter((op): op is IRMemoryRef => op instanceof IRMemoryRef)
     .map((op) => stackSlotFromMemoryRef(op, arch))
     .find((slot): slot is StackSlotId => !!slot);
-}
-
-export function stackSlotFromBaseOffset(
-  base: string,
-  offset: number,
-  width?: number,
-  arch?: ArchModel,
-): StackSlotId | undefined {
-  if (!(arch ? arch.isStackBase(base) : isStackBase(base))) return undefined;
-  if (!Number.isSafeInteger(offset)) return;
-  const canonicalBase = arch?.stackBaseName(base) ?? canonicalFrameBase(base);
-  return {
-    base: canonicalBase,
-    baseRole: arch
-      ? (arch.isFramePointer(base) ? "frame" : "stack")
-      : stackSlotBaseRole(canonicalBase),
-    offset,
-    width,
-  };
-}
-
-function stackSlotBaseRole(base: string): StackSlotBaseRole {
-  return isFrameBaseName(base) ? "frame" : "stack";
 }

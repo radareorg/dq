@@ -1,6 +1,7 @@
 import { readFactDocument } from "./FactDocument.ts";
 import { entryViews, type ExternalFacts } from "../analysis/ExternalFacts.ts";
-import { hasInstructionBytes, isAddress, isReadRange } from "./AddressRange.ts";
+import { isAddress, isReadRange } from "./AddressRange.ts";
+import { hasInstructionBytes } from "./InstructionBytes.ts";
 import {
   ConventionDatabase,
   isDynamicConvention,

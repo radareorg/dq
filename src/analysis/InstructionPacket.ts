@@ -1,4 +1,4 @@
-import { hasInstructionBytes } from "../r2/AddressRange.ts";
+import { hasInstructionBytes } from "../r2/InstructionBytes.ts";
 import type { InstructionInfo } from "../r2/RadareInterface.ts";
 
 /** Only complete packet ESIL is safe to consume as one instruction. */

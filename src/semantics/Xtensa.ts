@@ -17,7 +17,7 @@ import type {
   InstructionInfo,
   Radare2Interface,
 } from "../r2/RadareInterface.ts";
-import { readLiteralWord } from "../r2/AddressRange.ts";
+import { readLiteralWord } from "../r2/InstructionBytes.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 
 export function isXtensa(arch: ArchModel): boolean {

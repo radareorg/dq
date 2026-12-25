@@ -53,7 +53,7 @@ import {
   liftStm8Instruction,
   liftStm8Multiply,
 } from "../semantics/Stm8.ts";
-import { readLiteralWord } from "../r2/AddressRange.ts";
+import { readLiteralWord } from "../r2/InstructionBytes.ts";
 import {
   branchRegister,
   flagComparison,

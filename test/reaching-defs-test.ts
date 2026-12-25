@@ -32,6 +32,9 @@ import {
   snapshotWords,
 } from "../src/passes/DefinitionState.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { Logger } from "../src/utils/Logger.ts";
+
+Logger.setLevel("ERROR");
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);

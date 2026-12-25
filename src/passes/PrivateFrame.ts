@@ -34,10 +34,7 @@ import {
   storageOf,
   storageOffset,
 } from "../ir/Storage.ts";
-import {
-  stackSlotFromMemoryRef,
-  type StackSlotId,
-} from "../structurer/StackSlot.ts";
+import { stackSlotFromMemoryRef, type StackSlotId } from "../ir/StackSlotId.ts";
 import type { AnalyzedSignature } from "../r2/RadareInterface.ts";
 import { typeShape } from "../types/CTypeParser.ts";
 
@@ -65,7 +62,7 @@ export function integerSlotType(type: TypeInfo | undefined, width: number) {
 // Express SP and FP offsets relative to the incoming stack pointer. Keep
 // tracking rejected ranges too, since they can overlap an eligible slot.
 export class PrivateFrameAnalysis {
-  privateStart = -Infinity;
+  privateStart = Number.NEGATIVE_INFINITY;
   spName?: string;
   fpName?: string;
   sp = 0;

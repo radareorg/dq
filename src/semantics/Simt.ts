@@ -16,7 +16,8 @@ import {
 } from "../ir/IR.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
-import { hasInstructionBytes, isAddress } from "../r2/AddressRange.ts";
+import { isAddress } from "../r2/AddressRange.ts";
+import { hasInstructionBytes } from "../r2/InstructionBytes.ts";
 import type {
   DecodedOperandDetails,
   InstructionInfo,

@@ -1,4 +1,5 @@
-import { hasInstructionBytes, isAddress } from "../r2/AddressRange.ts";
+import { isAddress } from "../r2/AddressRange.ts";
+import { hasInstructionBytes } from "../r2/InstructionBytes.ts";
 import type { FunctionCFG } from "../r2/RadareInterface.ts";
 import { integerFromBytes, integerSemantics } from "../ir/IntegerSemantics.ts";
 

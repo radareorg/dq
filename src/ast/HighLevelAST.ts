@@ -663,7 +663,7 @@ export class ConstExpr extends ExprNode {
   get doubleLiteral(): string | undefined {
     const value = this.doubleValue;
     if (value === undefined) return;
-    if (Object.is(value, -0)) return "-0.0";
+    if (value === 0 && 1 / value < 0) return "-0.0";
     const text = String(value);
     return /[.e]/i.test(text) ? text : text + ".0";
   }
