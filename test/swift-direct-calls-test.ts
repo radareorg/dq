@@ -57,11 +57,26 @@ function fixture() {
   return { fn, emit, produce, symbols };
 }
 
+const changes = [
+  "",
+  "mask",
+  "bad-mask",
+  "w2",
+  "x1",
+  "call",
+  "alias",
+  "override",
+];
 for (const tail of [false, true]) {
-  for (const change of ["", "w2", "x1", "call", "alias", "override"]) {
+  for (const change of changes) {
     const { fn, emit, produce, symbols } = fixture();
     const block = fn.addr;
     produce(block);
+    if (change === "mask" || change === "bad-mask") {
+      const tag = new IRRegister("w2", 32);
+      const mask = new IRConstant(change === "mask" ? 1 : 2, 32);
+      emit(block, IROpcode.And, "and", tag, tag, mask);
+    }
     if (change === "call") {
       emit(block, IROpcode.Call, "bl").callTargetAddr = 0x4000;
     }
@@ -85,7 +100,9 @@ for (const tail of [false, true]) {
       getFunctionSignature: () =>
         change === "override" ? { reflowExactSignature: true } as any : null,
     }, []);
-    if (ok !== !change) throw Error("wrong proof: " + change);
+    if (ok !== (!change || change === "mask")) {
+      throw Error("wrong proof: " + change);
+    }
     if (!ok) {
       if (
         fn.createBlock(block).instructions.some((i) =>

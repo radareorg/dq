@@ -302,17 +302,29 @@ export function recoverSwiftDirectCalls(
     if (!layout || layout.fields.length < 2) {
       return false;
     }
-    if (fn.attributes.thunk) {
-      // Only a single, verified direct branch may forward the incoming
-      // registers. A thunk attribute alone also covers adjusting wrappers.
+    // A one-bit optional tag can be normalized after a call or before
+    // forwarding. Still require a complete producer for the unmasked value.
+    const last = setup.at(-1);
+    const [dst, src, mask] = last?.operands ?? [];
+    const masked = layout.tag && last?.mnemonic === "and" &&
+      last.operands.length === 3 && dst instanceof IRRegister &&
+      src instanceof IRRegister && dst.name === src.name &&
+      dst.name === layout.tag.replace(/^x/, "w") &&
+      mask instanceof IRConstant && Number(mask.value) === 1;
+    const forwardsTag = masked && param && block.instructions.length === 2 &&
+      block.instructions[0] === last;
+    if (fn.attributes.thunk || forwardsTag) {
+      // Require a direct branch with matching signatures. A thunk
+      // attribute alone also covers adjusting wrappers.
       if (
         !callee || fn.basicBlocks.size !== 1 ||
-        block.instructions.length !== 1 ||
+        (!forwardsTag && block.instructions.length !== 1) ||
         exit.opcode !== IROpcode.Jmp ||
         !(exit.operands[0] instanceof IRConstant) ||
         Number(exit.operands[0].value) !== callee.addr ||
-        fn.summary?.forwardTarget?.address !== callee.addr ||
-        fn.summary.variadic ||
+        ((fn.attributes.thunk || fn.summary?.forwardTarget) &&
+          fn.summary?.forwardTarget?.address !== callee.addr) ||
+        fn.summary?.variadic ||
         callee.info.result !== info.result ||
         callee.info.params.length !== info.params.length ||
         !info.params.every((t, i) => callee.info.params[i] === t)
@@ -342,13 +354,18 @@ export function recoverSwiftDirectCalls(
         value = incoming(fn, info, symbols, block, [exit], layout);
       }
       if (!value) return false;
+      if (forwardsTag) {
+        last.sourceStatement = new BlockNode([last.addr, last.endAddr]);
+        last.forwardsEntryArguments = true;
+      }
       exit.forwardsEntryArguments = true;
       exit.sourceStatement = new ReturnNode(range, value);
       return true;
     }
     if (!param && !exit.isReturn()) return false;
-    const value = setup.length
-      ? incoming(fn, info, symbols, block, setup, layout)
+    const inputs = masked ? setup.slice(0, -1) : setup;
+    const value = inputs.length
+      ? incoming(fn, info, symbols, block, inputs, layout)
       : mergeIncoming(fn, info, symbols, block, layout, edits);
     if (!value) {
       fn.diagnostics.push(
