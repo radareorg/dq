@@ -1,5 +1,7 @@
 <img src="dqlogo.png" alt="dq logo" width="120" align="right">
 
+[![CI](https://github.com/radareorg/dq/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/radareorg/dq/actions/workflows/ci.yml)
+
 **dq is a decompiler for radare2.** Run `pdq` to turn the current function
 into readable source, or `pdqa` to see the assembly alongside it. dq uses
 radare2's instruction descriptions (ESIL) and your analysis to recover
