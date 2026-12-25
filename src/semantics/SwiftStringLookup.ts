@@ -77,8 +77,14 @@ export function swiftStringLookup(
   if (tags) {
     // Only the spare tag immediately after the final case is nil.
     // An in-range fallback constructs that case even on a failed lookup.
-    const fallback = at(i)?.match(/^mov w8, (0x[\da-f]+|\d+)$/);
-    const cmp = at(i + 1)?.match(/^cmp (x\d+), (0x[\da-f]+|\d+)$/);
+    // MOV does not change flags and can be scheduled on either side of CMP.
+    const cmpFirst = at(i)?.startsWith("cmp ");
+    const fallback = at(cmpFirst ? i + 1 : i)?.match(
+      /^mov w8, (0x[\da-f]+|\d+)$/,
+    );
+    const cmp = at(cmpFirst ? i : i + 1)?.match(
+      /^cmp (x\d+), (0x[\da-f]+|\d+)$/,
+    );
     if (
       !fallback || Number(fallback[1]) > tags.length || !cmp || cmp[1] !== lo ||
       Number(cmp[2]) !== tags.length ||
