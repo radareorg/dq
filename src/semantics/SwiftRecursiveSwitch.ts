@@ -26,10 +26,19 @@ import { swiftDirectCall } from "./SwiftDirectCalls.ts";
 import { compareSwiftTag } from "./SwiftEnumSwitch.ts";
 import type { PayloadArm, PayloadLayout } from "./SwiftPayloadLayout.ts";
 
-type Word = ExprNode | "input" | "box" | "tagByte" | "tag" | "factor" | {
-  field: BoxField;
-  tag: boolean;
-} | { product: ExprNode; factorFirst: boolean };
+type Word =
+  | ExprNode
+  | "input"
+  | "box"
+  | "tagByte"
+  | "tag"
+  | "factor"
+  | {
+    field: BoxField;
+    tag: boolean;
+  }
+  | { pointer: BoxField }
+  | { product: ExprNode; factorFirst: boolean };
 type KnownCall = (
   i: IRInstruction,
   values: Map<string, ExprNode>,
@@ -73,6 +82,10 @@ export function traceSwiftBox(
   }
   const regs = new Map<string, Word>();
   const setup: VariableDeclNode[] = [];
+  const retained = new Set<BoxField>();
+  const type = info.paramNominals?.[0]?.name;
+  const retain = packed ? "swift_retain" : type + ".outlinedCopy";
+  const release = packed ? "swift_release" : type + ".outlinedConsume";
   const called = new Set<BoxField>();
   const children = arm.box?.filter((f) => f.child) ?? [];
   const seen = new Set<IRBasicBlock>();
@@ -119,6 +132,11 @@ export function traceSwiftBox(
       new VarRefExpr([i.addr, i.endAddr], f.name),
     ], int);
   }
+  function clobber() {
+    for (const reg of regs.keys()) {
+      if (!frame?.saved.has(reg)) regs.delete(reg);
+    }
+  }
   function call(i: IRInstruction) {
     const available = new Map<string, ExprNode>();
     for (const [name, v] of regs) {
@@ -127,7 +145,7 @@ export function traceSwiftBox(
     return external(i, available);
   }
   function finish(i: IRInstruction, expr: ExprNode) {
-    if (called.size !== children.length) return;
+    if (retained.size || called.size !== children.length) return;
     const result = new ReturnNode([i.addr, i.endAddr], expr);
     const reads = variableReadNames([...setup, result]);
     if (setup.some((s) => !reads.has(s.name))) return;
@@ -176,9 +194,12 @@ export function traceSwiftBox(
           let take: boolean | undefined;
           if (name === "tbz" || name === "tbnz") {
             if (
-              !packed || layout.arms.length !== 2 ||
-              !(a instanceof IRRegister) || regs.get(a.name) !== "input" ||
-              !(b instanceof IRConstant) || Number(b.value) !== shift
+              layout.arms.length !== 2 || !(a instanceof IRRegister) ||
+              (packed
+                ? regs.get(a.name) !== "input"
+                : regs.get(wide(a.name)) !== "tagByte") ||
+              !(b instanceof IRConstant) ||
+              Number(b.value) !== (packed ? shift : 0)
             ) return;
             take = (arm.tag === 0) === (name === "tbz");
           } else if (name === "cbz" || name === "cbnz") {
@@ -241,6 +262,23 @@ export function traceSwiftBox(
           !(a instanceof IRConstant) ||
           Number(a.value) !== i.callTargetAddr
         ) return;
+        // Match balanced ARC calls on the same child around its recursive
+        // use. Split enums pass both words to type-specific copy helpers.
+        if (i.callTarget === retain || i.callTarget === release) {
+          const arg = regs.get("x0");
+          const f = !packed
+            ? child()
+            : arg && typeof arg === "object" && "pointer" in arg
+            ? arg.pointer
+            : undefined;
+          if (!f) return;
+          if (i.callTarget === retain) {
+            if (retained.has(f) || called.has(f)) return;
+            retained.add(f);
+          } else if (!called.has(f) || !retained.delete(f)) return;
+          clobber();
+          continue;
+        }
         const expr = i.callTargetAddr === fn.addr ? recurse(i) : call(i);
         if (!expr) return;
         // Materialize each call in machine order, even when the arithmetic
@@ -249,9 +287,7 @@ export function traceSwiftBox(
         const decl = new VariableDeclNode(range, local, int, expr);
         decl.immutable = true;
         setup.push(decl);
-        for (const reg of regs.keys()) {
-          if (!frame.saved.has(reg)) regs.delete(reg);
-        }
+        clobber();
         regs.set("x0", new VarRefExpr(range, local, int));
         continue;
       }
@@ -291,18 +327,25 @@ export function traceSwiftBox(
       ) {
         regs.set(dst, "tag");
       } else if (
-        name === "and" && c instanceof IRConstant && b instanceof IRRegister
+        (name === "and" || name === "ands") && c instanceof IRConstant &&
+        b instanceof IRRegister
       ) {
         if (
-          packed && a.name === dst && left === "input" &&
+          packed && name === "and" && a.name === dst &&
           typeof c.value === "bigint" && c.value === (1n << BigInt(shift)) - 1n
         ) {
-          regs.set(dst, "box");
+          if (left === "input") regs.set(dst, "box");
+          else if (
+            left && typeof left === "object" && "field" in left && !left.tag
+          ) {
+            regs.set(dst, { pointer: left.field });
+          } else return;
         } else if (
           !packed && regs.get(wide(b.name)) === "tagByte" &&
           Number(c.value) === 255
         ) {
           regs.set(dst, "tag");
+          if (name === "ands") limit = 0;
         } else return;
       } else if (name === "ldp" || name === "ldr" || name === "ldrb") {
         const mem = name === "ldp" ? c : b;
