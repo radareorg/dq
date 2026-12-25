@@ -139,8 +139,8 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Install Vala compiler and GLib bindings
-        run: brew install vala
+      - name: Install Go, Vala and GLib bindings
+        run: brew install vala go
 
       - name: Build plugin
         run: make all
