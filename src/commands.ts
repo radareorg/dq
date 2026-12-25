@@ -13,6 +13,7 @@ import { GlobalConfig } from "./utils/Config.ts";
 import { type Decompilation, Decompiler } from "./engine/Decompiler.ts";
 import { verifyCommand } from "./verify/Plugin.ts";
 import { ScriptSession } from "./api/Script.ts";
+import { VERSION } from "./version.ts";
 const log = new Logger("main");
 declare var r2: R2Pipe;
 declare function b64(text: string): string;
@@ -273,6 +274,13 @@ export function pdq(arg: string): boolean {
       case "v":
         verifyCommand(r2, arg.slice(1));
         break;
+      case "-":
+        if (target === "v") r2.log(`r2dq ${VERSION}`);
+        else {
+          r2.log(`Unknown subcommand: ${arg[0]}${arg[1] ?? ""}`);
+          r2.log("Use pdq? for help");
+        }
+        break;
       case "i":
         const numInstructions = parseInt(target) || 1;
         r2.log(
@@ -329,12 +337,13 @@ export function pdq(arg: string): boolean {
         break;
       case "?":
         r2.log(
-          "Usage: pdq[?*acojlev] - r2dq, the ESIL-based decompiler for radare2",
+          `Usage: pdq[?*acojlev] - r2dq ${VERSION}, the ESIL-based decompiler for radare2`,
         );
         r2.log(
           "pdq** [target] : preview pending analysis writes and conflicts",
         );
         r2.log("pdq            : decompile current function");
+        r2.log("pdq-v          : show the r2dq version");
         r2.log(
           "pdq* [target]  : print analysis commands for replay without exporting",
         );

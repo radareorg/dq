@@ -22,6 +22,20 @@ from the user plugin directory. Use `make user-uninstall` to remove both.
 
 See the [test suite](../test/README.md) for test dependencies and the
 [solver setup](contracts.md#build-and-select-radius2) for optional verification.
+Run `pdq-v` to print the version embedded in the loaded bundle.
+
+## Releases
+
+Set `VERSION` in `src/version.ts`, commit that change, and push a matching tag:
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The release workflow checks that the tag matches `VERSION`, builds and tests
+`r2dq.r2.js`, and attaches it to the GitHub release. The artifact reports the
+same version through `pdq-v`.
 
 ## Hybrid CFabric plugin
 

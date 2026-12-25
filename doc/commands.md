@@ -20,6 +20,7 @@ Omit `[target]` to use the current function. Run `pdq?` for help.
 | `pdq** [target]` | Preview of missing analysis facts and conflicts. |
 | `pdq. script.js` | Run a [script](scripting.md) on the current function. |
 | `pdqv?` | Help for [verification and SMT queries](contracts.md#run-inside-radare2). |
+| `pdq-v` | Print the r2dq version embedded in the loaded plugin. |
 
 Use `pdqa main` to see which instructions contributed to each statement.
 Instructions absorbed by decompilation remain visible on assembly-only rows.

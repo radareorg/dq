@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish r2dq.r2.js
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install radare2
+        uses: radareorg/github-actions@v3
+        with:
+          version: master
+          from-git: true
+
+      - name: Install r2frida
+        run: r2pm -Uci r2frida
+
+      - name: Install Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Check the tag and embedded version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$GITHUB_REF_NAME" = "v$version"
+          grep -Fx "export const VERSION = \"$version\";" src/version.ts
+          make test-version
+
+      - name: Publish the plugin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${GITHUB_REF_NAME}" r2dq.r2.js
+          --title "${GITHUB_REF_NAME}" --generate-notes
