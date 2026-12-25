@@ -59,6 +59,7 @@ import {
   flagComparison,
   isBreakpointMnemonic,
   literalPoolAddress,
+  mipsRiscV32Esil,
 } from "../arch/Instructions.ts";
 import { isInlineSyscall } from "../arch/Syscalls.ts";
 import { XtensaHardwareLoops } from "../semantics/XtensaLoops.ts";
@@ -175,6 +176,7 @@ export class IRBuilder {
   /** True for DEX input: Dalvik facts override ESIL where ESIL misleads. */
   private isDalvik = false;
   private isStm8 = false;
+  private isMipsOrRiscV32 = false;
   private isAmdUcode = false;
   private facts: ExternalFacts = { entries: [], errors: [] };
 
@@ -201,6 +203,8 @@ export class IRBuilder {
       ) => ({ register, value, source: "host" })),
       errors: [],
     };
+    this.isMipsOrRiscV32 = (target === "riscv" || target === "mips") &&
+      profile.registerBitWidth("a0") === 32;
     this.isStm8 = isStm8(profile);
     const sizes = profile.getRegisterSizes();
     this.isAmdUcode = sizes.has("rom") && sizes.has("done") &&
@@ -498,6 +502,16 @@ export class IRBuilder {
       : undefined;
     const cfg = xtensaLoops?.cfg ?? normalizedCfg;
 
+    // Fill gaps before input analysis so it sees the same reads as the lifter.
+    if (this.isMipsOrRiscV32) {
+      for (const block of cfg.blocks) {
+        for (const op of block.ops) {
+          const esil = mipsRiscV32Esil(op, this.arch);
+          if (esil) op.esil = esil;
+        }
+      }
+    }
+
     // 2) Fetch comments
     const commentMap = this.r2.getFunctionCommentMap?.(addr) ??
       this.r2.getCommentMap?.() ?? new Map(
@@ -627,7 +641,7 @@ export class IRBuilder {
       const registers = this.arch.getArgumentRegisters();
       if (
         this.sourceLanguage === "c" && signature?.ret == null &&
-        fn.args.length &&
+        (fn.args.length || this.isMipsOrRiscV32) &&
         !this.arch.usesStackArguments() &&
         fn.args.every((a) =>
           typeof a.ref === "string" && registers.includes(a.ref) &&
@@ -639,14 +653,18 @@ export class IRBuilder {
             !o.type?.includes("call") && !o.opex?.packet && !o.opex?.simt
           )
         ) &&
-        cfg.blocks.some((b) => b.ops.at(-1)?.type === "ret")
+        cfg.blocks.some((b) =>
+          b.ops.at(-1)?.type === "ret" ||
+          this.isMipsOrRiscV32 && b.ops.at(-2)?.type === "ret" &&
+            b.ops.at(-2)?.delay === 1
+        )
       ) {
         const observed = registerInputFacts(cfg, addr, this.arch);
         const prefix = inputRegisterPrefix(registers, observed.inputs);
         const written = this.r2.getEsilFunctionAccess?.(addr)?.W ?? [];
         if (
           prefix.length && prefix.length === observed.inputs.size &&
-          prefix.length <= fn.args.length &&
+          (prefix.length <= fn.args.length || this.isMipsOrRiscV32) &&
           fn.args.every((a) =>
             prefix.includes(String(a.ref)) ||
             !observed.possible.has(String(a.ref)) &&

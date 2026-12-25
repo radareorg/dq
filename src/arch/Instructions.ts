@@ -765,6 +765,34 @@ export function conditionCodeToOperator(code: string) {
   return conditionCodeFact(code)?.op;
 }
 
+/** MIPS32 and RV32 use only the low five bits of a register shift count.
+ * Some backends also leave NOT and SLTU without ESIL. */
+export function mipsRiscV32Esil(op: InstructionInfo, arch: ArchModel) {
+  if (op.size !== 4 || op.opex?.packet || op.opex?.simt) return;
+  if (op.esil) {
+    if (
+      /^(?:sll|srl|sra)\s/.test(op.opcode ?? "") &&
+      /^\w+,\w+,(?:<<|>>|ASR),\w+,=$/.test(op.esil)
+    ) {
+      return op.esil.replace(",", ",31,&,");
+    }
+    return;
+  }
+  const match = /^(not|sltu)\s+(\w+),\s*(\w+)(?:,\s*(\w+))?$/.exec(
+    op.opcode ?? "",
+  );
+  if (!match) return;
+  const [, mnemonic, dst, left, right] = match;
+  if (
+    !arch.isGeneralPurposeRegister(dst) || arch.isZeroRegister(dst) ||
+    !arch.isGeneralPurposeRegister(left)
+  ) return;
+  if (mnemonic === "not" && !right) return `0xffffffff,${left},^,${dst},=`;
+  if (mnemonic === "sltu" && right && arch.isGeneralPurposeRegister(right)) {
+    return `0xffffffff,${right},&,0xffffffff,${left},&,<,${dst},=`;
+  }
+}
+
 /** A short lift can establish the sampled value. Only a proven reserve
  * and release pair can justify removing the stack effects. */
 export function stackLiteral(
