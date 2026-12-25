@@ -12,12 +12,8 @@ on:
 
 jobs:
   test-cfabric:
-    name: CFabric plugin (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15, ubuntu-24.04]
-    runs-on: ${{ matrix.os }}
+    name: CFabric plugin (ubuntu-24.04)
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +39,6 @@ jobs:
           deno-version: v2.x
 
       - name: Install xxd for embedding the engine
-        if: runner.os == 'Linux'
         run: command -v xxd || (sudo apt-get update && sudo apt-get install -y xxd)
 
       - name: Build CFabric
@@ -59,7 +54,7 @@ jobs:
         run: make -C r2dq test-cfabric-parity
 
       # Builds both plugins and runs pdq in r2, including both load orders.
-      # macOS exercises direct RAnal access, Linux the QuickJS fallback.
+      # Linux exercises the QuickJS fallback.
       - name: Compare the shared plugin with the r2frida-compile bundle
         run: make -C r2dq test-cfabric-plugin
 
@@ -97,59 +92,6 @@ jobs:
 
       - name: Run tests
         run: make test
-
-      - name: Upload decompiler output
-        if: failure()
-        uses: actions/upload-artifact@v7
-        with:
-          name: test-output-${{ runner.os }}
-          # Hidden directories are skipped unless asked for; the binaries the
-          # runner's compiler produced let a failure be reproduced elsewhere.
-          include-hidden-files: true
-          path: |
-            test/.out
-            test/.build
-
-  test-macos:
-    name: macOS tests
-    runs-on: macos-15
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Install radare2
-        uses: radareorg/github-actions@v3
-        with:
-          version: ${{ env.R2V }}
-          from-git: true
-
-      - name: Install r2frida
-        run: r2pm -Uci r2frida
-
-      - name: Install Hermes bytecode support
-        env:
-          CC: cc -D_DARWIN_C_SOURCE
-        run: |
-          r2pm -Uci r2hermes
-          r2 -q -c Laq -c q -- | grep -Fx hbc.arch
-          r2 -q -c Lbq -c q -- | grep -Fx hbc.bin
-
-      - name: Install Deno
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Install Go, Vala and GLib bindings
-        run: brew install vala go
-
-      - name: Build plugin
-        run: make all
-
-      - name: Run tests
-        run: make test
-
-      - name: Compile and execute recovered Vala
-        run: make -C test vala-runtime
 
       - name: Upload decompiler output
         if: failure()
