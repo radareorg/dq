@@ -173,6 +173,20 @@ export class PayloadRegisters {
     if (!(a instanceof IRRegister)) return false;
     const dst = full(a.name);
     if (!/^x\d+$/.test(dst)) return false;
+    // TST sets flags without overwriting the incoming tag. Only use
+    // bits known for this arm, since nested cases can share the byte.
+    if (
+      i.mnemonic === "tst" && i.operands.length === 2 &&
+      (dst === this.raw || this.tags.has(dst)) && b instanceof IRConstant
+    ) {
+      const mask = Number(b.value);
+      if (
+        !Number.isInteger(mask) || mask <= 0 || (mask & this.arm.mask) !== mask
+      ) return false;
+      const value = this.arm.tag & mask;
+      this.flags = (op) => compareSwiftTag(op, value, 0);
+      return true;
+    }
     if (i.mnemonic === "cmp" && i.operands.length === 2) {
       this.flags = this.compare(i, a, range);
       return true;
