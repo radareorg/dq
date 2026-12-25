@@ -6,6 +6,7 @@ import { DeadCodeElimPass } from "../passes/DeadCodeElimPass.ts";
 import { MemoryLiftingPass } from "../passes/MemoryLiftingPass.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { EsilParser } from "../r2/esil.ts";
+import type { NativeAnalysis } from "../r2/NativeAnalysis.ts";
 import type { R2Pipe } from "../r2pipe.ts";
 import type { Decompilation } from "../engine/Decompiler.ts";
 import { assertCallback, assertSynchronous } from "../engine/Hooks.ts";
@@ -23,6 +24,8 @@ export interface HookOptions {
   readOnly?: boolean;
 }
 
+type ScriptHost = R2Pipe & { readonly analysis?: NativeAnalysis };
+
 export interface ScriptAPI {
   readonly version: 1;
   readonly ast: typeof ast;
@@ -30,7 +33,7 @@ export interface ScriptAPI {
   readonly passes: typeof passes;
   readonly ArchModel: typeof ArchModel;
   readonly EsilParser: typeof EsilParser;
-  readonly r2: R2Pipe;
+  readonly r2: ScriptHost;
   /** Off by default for scripts; ordinary pdq retains its export setting. */
   exportMetadata: boolean;
   /** Declare `readOnly` when the callback only inspects the IR or AST. */
@@ -46,7 +49,7 @@ export interface ScriptAPI {
  * The host as scripts see it. A command may edit metadata, so each one marks
  * the decompiler's cached metadata stale, as `Radare2Client.cmd` does.
  */
-function trackedHost(pipe: R2Pipe, edited: () => void): R2Pipe {
+function trackedHost(pipe: ScriptHost, edited: () => void): ScriptHost {
   const track = <Args extends unknown[], Result>(
     run: (...args: Args) => Result,
   ) =>
@@ -58,6 +61,7 @@ function trackedHost(pipe: R2Pipe, edited: () => void): R2Pipe {
     }
   };
   return {
+    analysis: pipe.analysis,
     fload: (path) => pipe.fload(path),
     log: (message) => pipe.log(message),
     cmd: track((command: string) => pipe.cmd(command)),

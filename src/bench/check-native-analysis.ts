@@ -1,12 +1,11 @@
 // Loaded with pdq. by the plugin integration test. Compare the host API
 // with the standard commands in the same session before metadata export.
 import type { ScriptAPI } from "../api/Script.ts";
-import type { NativeAnalysis } from "../r2/NativeAnalysis.ts";
 import type { InstructionInfo } from "../r2/RadareInterface.ts";
 
 declare const pdq: ScriptAPI;
 
-const host = pdq.r2 as ScriptAPI["r2"] & { analysis?: NativeAnalysis };
+const host = pdq.r2;
 pdq.setRenderer(() => {
   const analysis = host.analysis;
   if (!analysis) return { code: "qjs", format: "text" };
