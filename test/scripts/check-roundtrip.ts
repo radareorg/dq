@@ -943,7 +943,6 @@ if (languages.includes("swift")) {
         "where (value >= 4):",
         "where first(value):",
         "where second(value):",
-        "where (value >= 2):",
         "case .some(.none):",
         "case let .some(.other(",
       ]
@@ -951,6 +950,10 @@ if (languages.includes("swift")) {
       if (!patterns.includes(fragment)) {
         throw Error("missing Swift pattern " + fragment);
       }
+    }
+    // Swift can swap the final two arms. The driver checks both sides of 2.
+    if (!/where \(value (?:>=|<) 2\):/.test(patterns)) {
+      throw Error("missing second Swift bucket guard");
     }
     const recursive = `${out}/swift-recursive-original`;
     const recursiveDriver = `${sources}/recursive/main.swift`;
