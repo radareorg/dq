@@ -1237,10 +1237,11 @@ ${pad}}`;
         const w = r && r.kind === AstKind.Const && typeof r.value === "number"
           ? r.value
           : undefined;
-        if (w === 8) return `(${cast("int64_t", cast("int8_t", left()))})`;
-        if (w === 16) return `(${cast("int64_t", cast("int16_t", left()))})`;
-        if (w === 32) return `(${cast("int64_t", cast("int32_t", left()))})`;
-        if (w === 64) return `(${cast("int64_t", left())})`;
+        if (w === 8 || w === 16 || w === 32 || w === 64) {
+          if (!this.showCasts()) return left();
+          const value = w === 64 ? left() : cast(`int${w}_t`, left());
+          return `(${cast("int64_t", value)})`;
+        }
         // explicit shift-based sign extension for unusual widths
         return `(${
           cast("int64_t", left())

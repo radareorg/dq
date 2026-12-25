@@ -10,6 +10,7 @@ import {
   IfNode,
   MemExpr,
   ReturnNode,
+  UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -92,23 +93,36 @@ function foldTlsProtector(
   arch: ArchModel,
   insts: IRInstruction[],
 ) {
-  const [restore, branch, failure] = stmts.slice(-3);
+  // The failure call can be in the taken arm or after the return.
+  const tail = stmts.at(-1);
+  const nested = tail instanceof IfNode;
+  const at = stmts.length - (nested ? 2 : 3);
+  const restore = stmts[at], branch = stmts[at + 1];
+  if (!(restore instanceof AssignmentNode && branch instanceof IfNode)) return;
+  const failure = nested ? branch.thenBlock.statements[0] : tail;
+  const success = nested ? branch.elseBlock : branch.thenBlock;
   if (
-    !(restore instanceof AssignmentNode && branch instanceof IfNode &&
-      variable(branch.condition) === "zf" && !branch.elseBlock &&
-      failure instanceof ExprStmtNode && failure.expr instanceof CallExpr &&
-      failure.expr.func === "__stack_chk_fail" && !failure.expr.callee &&
-      !failure.expr.args.length)
+    !success ||
+    !(failure instanceof ExprStmtNode && failure.expr instanceof CallExpr) ||
+    failure.expr.func !== "__stack_chk_fail" || failure.expr.callee ||
+    failure.expr.args.length
   ) return;
+  if (nested) {
+    if (
+      branch.thenBlock.statements.length !== 1 ||
+      !(branch.condition instanceof UnaryExpr) || branch.condition.op !== "!" ||
+      variable(branch.condition.operand) !== "zf"
+    ) return;
+  } else if (branch.elseBlock || variable(branch.condition) !== "zf") return;
   const reg = variable(restore.target), slot = variable(restore.value);
-  const [result, ret] = branch.thenBlock.statements;
+  const [result, ret] = success.statements;
   if (
     reg !== "rax" || !slot ||
     !stmts.some((s) =>
       s instanceof VariableDeclNode && s.name === slot && !s.initializer
     ) ||
     countAst(stmts, (n) => variable(n) === slot) !== 2 ||
-    branch.thenBlock.statements.length !== 2 ||
+    success.statements.length !== 2 ||
     !(result instanceof AssignmentNode && variable(result.target) === reg &&
       ret instanceof ReturnNode && ret.expr && variable(ret.expr) === reg) ||
     someAst(
@@ -117,9 +131,10 @@ function foldTlsProtector(
     )
   ) return;
   const sub = insts.find((i) => i.addr === restore.addrRange[1]);
-  const jump = insts.find((i) => i.addr === branch.addrRange[0]);
+  const jump = insts.find((i) => i.addr === sub?.endAddr);
   if (
-    !sub || sub.mnemonic !== "sub" || sub.endAddr !== jump?.addr ||
+    !sub || sub.mnemonic !== "sub" || !jump ||
+    (branch.addrRange[0] !== 0 && jump.addr !== branch.addrRange[0]) ||
     jump.mnemonic !== "jne" || jump.jump !== failure.addrRange[0] ||
     !(sub.expr instanceof AssignExpression &&
       sub.expr.dst instanceof RegisterExpression &&
@@ -129,22 +144,41 @@ function foldTlsProtector(
       sub.expr.src.left.register.name === reg &&
       tlsGuard(sub.expr.src.right))
   ) return;
-  for (let i = 0; i + 2 < stmts.length - 3; i++) {
-    const [load, save, clear] = stmts.slice(i, i + 3);
+  for (let i = 0; i + 1 < at; i++) {
+    // Propagation can fold the guard load directly into the slot store.
+    const save = stmts[i], clear = stmts[i + 1];
     if (!(save instanceof AssignmentNode) || variable(save.target) !== slot) {
       continue;
     }
-    const read = insts.find((inst) => inst.addr === load.addrRange[0]);
+    const folded = save.value instanceof MemExpr;
+    if (folded) {
+      const store = insts.find((inst) => inst.addr === save.addrRange[0]);
+      if (
+        !(store?.expr instanceof AssignExpression &&
+          store.expr.dst instanceof MemoryExpression &&
+          store.expr.src instanceof RegisterExpression &&
+          store.expr.src.register.name === reg)
+      ) return;
+    }
+    const load = folded ? save : stmts[i - 1];
+    const read = insts.find((inst) =>
+      folded
+        ? inst.endAddr === save.addrRange[0]
+        : inst.addr === load?.addrRange[0]
+    );
     if (
-      !(load instanceof AssignmentNode && variable(load.target) === reg &&
-        load.value instanceof MemExpr && variable(save.value) === reg &&
+      !(load instanceof AssignmentNode && load.value instanceof MemExpr &&
+        (folded ||
+          variable(load.target) === reg && variable(save.value) === reg) &&
         clear instanceof AssignmentNode && variable(clear.target) === reg &&
         clear.value instanceof ConstExpr && clear.value.value === 0 &&
         read?.mnemonic === "mov" && read.expr instanceof AssignExpression &&
+        read.expr.dst instanceof RegisterExpression &&
+        read.expr.dst.register.name === reg &&
         tlsGuard(read.expr.src))
     ) return;
-    stmts.splice(-3, 3, result, ret);
-    stmts.splice(i, 2);
+    stmts.splice(at, stmts.length - at, result, ret);
+    stmts.splice(folded ? i : i - 1, folded ? 1 : 2);
     return;
   }
 }
