@@ -1,7 +1,7 @@
-<img src="dqlogo.png" alt="r2dq logo" width="120" align="right">
+<img src="dqlogo.png" alt="dq logo" width="120" align="right">
 
-**r2dq is a decompiler for radare2.** Run `pdq` to turn the current function
-into readable source, or `pdqa` to see the assembly alongside it. r2dq uses
+**dq is a decompiler for radare2.** Run `pdq` to turn the current function
+into readable source, or `pdqa` to see the assembly alongside it. dq uses
 radare2's instruction descriptions (ESIL) and your analysis to recover
 function arguments, typed fields, loops and switches.
 
@@ -10,7 +10,7 @@ function arguments, typed fields, loops and switches.
 ## Quick start
 
 ```sh
-r2pm -ci r2dq
+r2pm -ci dq
 ```
 
 Open your binary in a new radare2 session. Run `aaa` to analyze it, then
@@ -41,7 +41,7 @@ You can also pass an address, select several functions with `pdql`, or use
 | Bytecode | Android DEX/Dalvik, JVM, .NET CIL and Hermes JavaScript bytecode |
 | Other targets | BPF, Solana programs and AMD microcode |
 
-r2dq is experimental. [Coverage](doc/architecture.md#inputs-and-architectures)
+dq is experimental. [Coverage](doc/architecture.md#inputs-and-architectures)
 depends on the instructions radare2 can decode and the metadata available.
 [Diagnostics](doc/commands.md#reading-incomplete-output) flag unresolved
 branches, values and side effects by address.
@@ -64,7 +64,7 @@ and build custom reports.
 
 ## Use the results
 
-- **Refine the analysis.** r2dq reads symbols, signatures, calling conventions,
+- **Refine the analysis.** dq reads symbols, signatures, calling conventions,
   debug types and runtime metadata. A struct layout can turn a load at an
   offset into a named field access. You can also supply [register hints
   and trace observations](doc/facts.md).
