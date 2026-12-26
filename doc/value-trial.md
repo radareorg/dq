@@ -174,7 +174,7 @@ done
 
 For the plugin control build `make cfabric all`. In separate `r2 -NNq`
 sessions run `s main;af`, also `af @ sym._consume` on pair, then load
-either `. ./dq.r2.js` or `L ./build/cfabric/core_r2dq_cfabric.dylib`.
+either `. ./dq.r2.js` or `L ./build/cfabric/libcore_dq.dylib`.
 Time repeated `?t pdqj` commands and compare the parsed results.
 The measured file SHA-256 digests in table order were
 `53e375943c8748b5bde8142dd6738cf0870c463778d70ba6fac7c3e6d4b5de35`,

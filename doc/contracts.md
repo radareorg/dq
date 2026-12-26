@@ -76,7 +76,7 @@ standalone checker or pipe the export directly to `radius2 --solve`.
 
 Run `make test-contract-plugins` to exercise the JavaScript plugin.
 After `make cfabric`, include the full CFabric plugin on macOS with
-`make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/core_r2dq_cfabric.dylib"`.
+`make test-contract-plugins CONTRACT_PLUGIN="$PWD/build/cfabric/libcore_dq.dylib"`.
 Use the corresponding `.so` path on Linux.
 
 ## Measure verification coverage
