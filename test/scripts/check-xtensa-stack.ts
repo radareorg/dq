@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 const directory = await Deno.makeTempDir({ prefix: "reflow-xtensa-stack-" });
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const r2 = Deno.env.get("R2") || "r2";
 const cc = Deno.env.get("CC") || "cc";
 async function run(command: string, args: string[]): Promise<string> {

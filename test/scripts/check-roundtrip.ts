@@ -2,7 +2,7 @@
 // Compile exactly what a user can redirect from pdq or pdql in recompile mode.
 const root = new URL("../", import.meta.url).pathname;
 const out = `${root}.out/roundtrip`;
-const plugin = Deno.env.get("PLUGIN") || `${root}../r2dq.r2.js`;
+const plugin = Deno.env.get("PLUGIN") || `${root}../dq.r2.js`;
 const cc = Deno.env.get("CC") || "cc";
 const cxx = Deno.env.get("CXX") || "c++";
 const swiftc = Deno.env.get("SWIFTC") || "swiftc";

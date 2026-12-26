@@ -252,7 +252,7 @@ the repository root. The following commands build only the plugin.
 ```sh
 make
 night=test-digues/plan/night.s
-r2 -NN -e scr.color=0 -i r2dq.r2.js -qc \
+r2 -NN -e scr.color=0 -i dq.r2.js -qc \
   'af @ 0x100004150; afv @ 0x100004150; aeafj @ 0x100004150; icj; pdqe.lang=swift; pdq @ 0x100004150' "$night"
 ```
 
@@ -271,7 +271,7 @@ out=$(mktemp -d)
     awk '{ print "af @ " $1; addr[NR]=$1 }
          END { for (i=1; i<=NR; i++) print "?e BEGIN-" addr[i] "; pdq @ " addr[i] "; ?e END-" addr[i] }'
 } > "$out/night.r2"
-r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i r2dq.r2.js \
+r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i dq.r2.js \
   -qi "$out/night.r2" "$night" > "$out/night.out"
 echo "$out/night.out"
 ```

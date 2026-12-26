@@ -225,7 +225,7 @@ for (
     "scr.color=0",
     "-i",
     Deno.env.get("PLUGIN") ??
-      new URL("../../r2dq.r2.js", import.meta.url).pathname,
+      new URL("../../dq.r2.js", import.meta.url).pathname,
     "-c",
     `aaa;pdqe.lang=rust;pdqe.export=false;pdql ${addresses};q`,
     original,
@@ -290,7 +290,7 @@ for (const level of [1, 2]) {
     "scr.color=0",
     "-i",
     Deno.env.get("PLUGIN") ??
-      new URL("../../r2dq.r2.js", import.meta.url).pathname,
+      new URL("../../dq.r2.js", import.meta.url).pathname,
     "-c",
     `aaa;pdqe.lang=rust;pdqe.export=false;?e BEGIN;pdql ${
       names.map((n) => "dbg." + n).join(" ")

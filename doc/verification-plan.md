@@ -154,7 +154,7 @@ branches and 32-bit or 64-bit returns into a contract and checks the original
 instruction bytes. The verdict prints the width and expression checked.
 
 ```sh
-r2 -NN -q -a arm -b 64 -i r2dq.r2.js -c 'af;pdqvd' hex://00040011c0035fd6
+r2 -NN -q -a arm -b 64 -i dq.r2.js -c 'af;pdqvd' hex://00040011c0035fd6
 ```
 
 Expect `PROVED decompiled 32-bit AST returns (w0 + 1)`. The plugin tests

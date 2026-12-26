@@ -26,7 +26,7 @@ SWIFTC ?= swiftc
 GO ?= go
 ROUNDTRIP ?=
 DIFFERENTIAL ?=
-PLUGIN ?= ../r2dq.r2.js
+PLUGIN ?= ../dq.r2.js
 # CI tracks radare2 master; keep the local minimum in sync with its environment.
 R2_MIN_VERSION ?= 6.2.7
 FILTER ?=

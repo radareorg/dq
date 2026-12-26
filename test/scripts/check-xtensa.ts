@@ -1,7 +1,7 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Independent Xtensa instruction sequences; compile and execute recovered C.
 const directory = await Deno.makeTempDir({ prefix: "reflow-xtensa-" });
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 async function run(command: string, args: string[]): Promise<string> {
   const result = await new Deno.Command(command, {
     args,

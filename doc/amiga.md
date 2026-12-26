@@ -6,7 +6,7 @@ its test binaries, build r2dq with `make` and run
 
 ```sh
 r2 -N -e bin.relocs.apply=true -A -i ../radare2/scripts/workbench.r2.js \
-  -i r2dq.r2.js -qc 'pdq @ main' ../radare2/test/bins/amiga/amigaterm_020
+  -i dq.r2.js -qc 'pdq @ main' ../radare2/test/bins/amiga/amigaterm_020
 ```
 
 The same command works with `amigaterm_kick13`. Both examples recover

@@ -1,5 +1,5 @@
 PLUGDIR=$(shell r2pm -H R2PM_PLUGDIR)
-BUNDLE=r2dq.r2.js
+BUNDLE=dq.r2.js
 CFABRIC?=../cfabric/cfabric
 CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
 CFABRIC_BUILD=build/cfabric

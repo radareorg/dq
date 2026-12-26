@@ -2,7 +2,7 @@
 // The app addresses are specific to the release compared in that report.
 const root = new URL("../../", import.meta.url);
 const fixture = new URL("test-digues/plan/night.s", root);
-const plugin = new URL("r2dq.r2.js", root).pathname;
+const plugin = new URL("dq.r2.js", root).pathname;
 const [symbolized, stripped] = Deno.args;
 if (Deno.args.length !== 0 && Deno.args.length !== 2) {
   throw Error(

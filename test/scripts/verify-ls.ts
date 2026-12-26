@@ -2,7 +2,7 @@
 // row per function. A successful scoped check counts once regardless of how
 // many register obligations it emits.
 import type { Contract } from "../../src/verify/Contract.ts";
-const [r2 = "r2", bundle = "r2dq.r2.js"] = Deno.args;
+const [r2 = "r2", bundle = "dq.r2.js"] = Deno.args;
 const decoder = new TextDecoder();
 function run(commands: string) {
   const result = new Deno.Command(r2, {

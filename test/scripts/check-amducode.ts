@@ -20,7 +20,7 @@ if (!triad) {
 }
 function run(file: string, command: string, bundle = false) {
   const args = ["-NN", "-I", plugin, "-e", "scr.color=0"];
-  if (bundle) args.push("-i", "r2dq.r2.js");
+  if (bundle) args.push("-i", "dq.r2.js");
   args.push("-qc", command, file);
   const output = new Deno.Command("r2", { args }).outputSync();
   const decode = (b: Uint8Array) => new TextDecoder().decode(b).trim();

@@ -79,7 +79,7 @@ for (
     "-e",
     "scr.color=0",
     "-i",
-    Deno.env.get("PLUGIN") ?? root + "r2dq.r2.js",
+    Deno.env.get("PLUGIN") ?? root + "dq.r2.js",
     "-c",
     commands,
     binary,

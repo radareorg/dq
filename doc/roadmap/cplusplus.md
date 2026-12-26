@@ -16,7 +16,7 @@ make
 out=$(mktemp -d)
 clang++ -std=c++17 -O2 -g test/bin/roundtrip/throws.cpp \
   test/bin/roundtrip/throws-main.cpp -o "$out/throws"
-r2 -NN -e bin.relocs.apply=true -i r2dq.r2.js \
+r2 -NN -e bin.relocs.apply=true -i dq.r2.js \
   -qc 'aaa;pdqe.lang=cpp;pdq dbg.raise_double__' "$out/throws"
 ```
 

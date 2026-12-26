@@ -7,7 +7,7 @@ if (!checkout || !library) {
     "Expected radare2 checkout, libr_util.dylib and optionally core_ghidra.dylib",
   );
 }
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const dir = await Deno.makeTempDir({ prefix: "r2dq-native-" });
 async function run(command: string, args: string[], timeout = 180000) {
   const result = await new Deno.Command(command, {

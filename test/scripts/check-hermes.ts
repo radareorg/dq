@@ -4,7 +4,7 @@ const base = "bin/callable-hermes/callable-hermes";
 const targets = ["plain", "method", "bound", "constructor"].map((name) =>
   loadSpec(base + "-" + name + ".yaml").function
 );
-const plugin = Deno.env.get("PLUGIN") ?? "../r2dq.r2.js";
+const plugin = Deno.env.get("PLUGIN") ?? "../dq.r2.js";
 const result = await new Deno.Command(Deno.env.get("R2") ?? "r2", {
   args: [
     "-q",

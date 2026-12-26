@@ -250,7 +250,7 @@ answer. These small integer functions also say little about goto frequency in
 larger programs.
 
 To repeat the comparison, build the plugin and open each
-`test/bin/differential/*.so` with `r2 -NN -e scr.color=0 -i ./r2dq.r2.js`.
+`test/bin/differential/*.so` with `r2 -NN -e scr.color=0 -i ./dq.r2.js`.
 Run `aa`, set `pdqe.lang=c`, leave recompilation off and compare the trimmed
 output of `pdq @ sym.<name>` for each `f_*` symbol. Set `pdqe.passes` to
 `ConstProp`, `ConstProp,MemLift`, `ConstProp,DCE` and
@@ -267,7 +267,7 @@ elimination alone would miss this duplication.
 Try the same function with and without scalar cleanup.
 
 ```sh
-r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+r2 -NN -e scr.color=0 -i ./dq.r2.js \
   -qc 'aa;pdq @ sym.f_udiv10;pdqe.deadcode=false;pdq @ sym.f_udiv10' \
   test/bin/differential/x86_64-O2.so
 ```

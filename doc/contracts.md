@@ -36,7 +36,7 @@ The standalone Deno checker finds radius2 on PATH.
 ```sh
 make
 export R2DQ_RADIUS2="$PWD/../radius2/target/debug/radius2"
-r2 -NN -a arm -b 64 -i r2dq.r2.js hex://00040011c0035fd6
+r2 -NN -a arm -b 64 -i dq.r2.js hex://00040011c0035fd6
 ```
 
 At the r2 prompt, run the following commands from the repository root.
@@ -134,7 +134,7 @@ prefix give INCONCLUSIVE. Whole-function contracts keep their usual scope.
 This AArch64 function increments W0 only when it is nonzero.
 
 ```sh
-r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdq;pdqvi;pdqvd' hex://4000003400040011c0035fd6
+r2 -NNq -a arm -b 64 -i dq.r2.js -c 'af;pdq;pdqvi;pdqvd' hex://4000003400040011c0035fd6
 ```
 
 `pdqvi` follows the branch and produces `((w0 == 0) ? w0 : (w0 + 1))`.
@@ -333,7 +333,7 @@ followed by conditional skips over constant returns.
 A parenthesized conditional `((w0 s> w1) ? w0 : w1)` selects the signed
 maximum. Use `>` for unsigned ordering. By default, the comparison and
 both values use the contract width. For example, run
-`r2 -NNq -a arm -b 64 -i r2dq.r2.js -c 'af;pdqvd' hex://1f00016b00c0811ac0035fd6`.
+`r2 -NNq -a arm -b 64 -i dq.r2.js -c 'af;pdqvd' hex://1f00016b00c0811ac0035fd6`.
 AArch64 predicates can use a different width. In a 32-bit contract,
 `(bv64(x0 s> x1) ? w0 : w1)` compares the full inputs before selecting
 their low words. For the reverse case use `bv32(w0 > w1)`. The scope
@@ -441,7 +441,7 @@ checks the joined state at 0x8, from the shell or the plugin.
 
 ```sh
 src/verify/main.ts hex://4000003400040011c0035fd6 0 examples/contracts/at.json
-r2 -NN -q -a arm -b 64 -i r2dq.r2.js -c 'af;pdqv examples/contracts/at.json' hex://4000003400040011c0035fd6
+r2 -NN -q -a arm -b 64 -i dq.r2.js -c 'af;pdqv examples/contracts/at.json' hex://4000003400040011c0035fd6
 ```
 
 To see a counterexample, replace the predicate at 0x8 with

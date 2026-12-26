@@ -1,20 +1,28 @@
 [package]
 name = "r2dq"
 version = "0.1.0"
-# cfpkg requires language = "c" for the Make toolchain.
-language = "c"
-toolchain = "make"
+language = "ts"
+toolchain = "cfabric"
 kind = "bin"
 
-# The default Make target bundles the JavaScript plugin as dq.r2.js.
+# cfpkg links bin targets and emits only an object for lib targets.
+# Append .dylib (macOS) or .so (Linux) before loading with r2's L command.
 [[bin]]
-name = "all"
-path = "src/main.ts"
-
-[[bin]]
-name = "cfabric"
-path = "cfabric/plugin.ts"
-
-[[bin]]
-name = "cfabric-native"
+name = "core_r2dq_cfabric"
 path = "cfabric/native.ts"
+
+[dependencies]
+r2dq-bridge = { path = "cfabric" }
+
+# Use r_anal for the radare2 headers and link r_core directly to avoid
+# pulling the JavaScript language plugin into the native build.
+[profile.dev]
+flags = ["-shared", "-fPIC", "-DR2DQ_NATIVE", "-I../cfabric/include", "--pkg", "r_anal", "-lr_core"]
+
+[profile.release]
+flags = ["-shared", "-fPIC", "-DR2DQ_NATIVE", "-I../cfabric/include", "--pkg", "r_anal", "-lr_core"]
+
+# cfpkg build --target linux
+[target.linux]
+backend = "native"
+flags = ["-Wl,-Bsymbolic"]

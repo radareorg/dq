@@ -301,7 +301,7 @@ the slide viewer. Start with radare2 and r2pm installed. The README installs
 r2frida to obtain r2frida-compile; make invokes it through r2pm. user-install
 copies the bundle into the user plugin directory reported by r2pm -H
 R2PM_PLUGDIR. Deno is used for development checks, not to execute the installed
-plugin. To try a build without installation, use r2 -i r2dq.r2.js /bin/ls.
+plugin. To try a build without installation, use r2 -i dq.r2.js /bin/ls.
 
 ```sh
 git clone https://github.com/radareorg/r2dq
@@ -312,7 +312,7 @@ make user-install
 r2 /bin/ls
 ```
 
-`make` bundles the TypeScript into **r2dq.r2.js**. `make user-install` copies
+`make` bundles the TypeScript into **dq.r2.js**. `make user-install` copies
 it into the user plugin directory.
 
 Inside the new r2 session: **`aaa`**, then **`pdq`**.
@@ -336,7 +336,7 @@ arithmetic behavior.
 typed IR + AST + passes + renderers
                  │ bundle
                  ▼
-           r2dq.r2.js
+           dq.r2.js
                  │
        radare2's embedded JS runtime
 ```
@@ -1041,10 +1041,10 @@ contract|../test/bin/scripts/script-detect-zero-division.yaml --notes:Captured
 on Darwin ARM64 with make -C examples/scripts detect-zero-division on
 2026-10-22; the contract passed. This target builds the example scripts and
 analyzes the native fixture without executing it. It assumes make has built
-r2dq.r2.js. The harness builds native source fixtures in test/.build without
+dq.r2.js. The harness builds native source fixtures in test/.build without
 overwriting committed binaries. Addresses vary by build. On x86, idiv can yield
 division and remainder findings at one address. To query another binary, load
-r2dq.r2.js, analyze, select a function and invoke pdq.
+dq.r2.js, analyze, select a function and invoke pdq.
 examples/scripts/detect-zero-division.js. Unknown divisors produce no finding,
 not a safety proof.
 
@@ -1432,7 +1432,7 @@ authoritative.
 ## One function, two explanations
 
 ```sh
-r2 -i r2dq.r2.js test/bin/swift/swift-basics-darwin-arm64
+r2 -i dq.r2.js test/bin/swift/swift-basics-darwin-arm64
 ```
 
 ```text
@@ -1457,7 +1457,7 @@ appropriate pipeline; these are different source recovery choices, not just a
 formatter toggle.
 
 ```sh
-r2 -i r2dq.r2.js test/bin/kotlin/sample.dex
+r2 -i dq.r2.js test/bin/kotlin/sample.dex
 ```
 
 ```text

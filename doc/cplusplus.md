@@ -24,7 +24,7 @@ files in `test/.out/roundtrip/`. The examples below use Clang on Darwin ARM64.
 To inspect the optimized interface wrapper after running the tests, use
 
 ```sh
-r2 -NN -e bin.relocs.apply=true -i r2dq.r2.js \
+r2 -NN -e bin.relocs.apply=true -i dq.r2.js \
   -qc 'aaa;pdqe.lang=cpp;pdq sym.fetch_Reader_const__int_' \
   test/.out/roundtrip/cpp-interfaces-O2-original
 ```

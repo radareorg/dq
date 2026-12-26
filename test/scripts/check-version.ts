@@ -3,7 +3,7 @@ import { VERSION } from "../../src/version.ts";
 
 const r2 = Deno.env.get("R2") || "r2";
 const plugin = Deno.env.get("PLUGIN") ??
-  new URL("../../r2dq.r2.js", import.meta.url).pathname;
+  new URL("../../dq.r2.js", import.meta.url).pathname;
 const expected = VERSION;
 const decoder = new TextDecoder();
 

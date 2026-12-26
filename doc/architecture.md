@@ -11,7 +11,7 @@ unless they start with `cfabric/` or `examples/`.
 
 ```mermaid
 flowchart TD
-    R["radare2 core · pdq"] --> JS["make · r2dq.r2.js<br/>main.ts + r2plugin.ts"]
+    R["radare2 core · pdq"] --> JS["make · dq.r2.js<br/>main.ts + r2plugin.ts"]
     R --> Hybrid["make cfabric<br/>cfabric/plugin.ts + bridge.c"]
     Hybrid --> VM["Private JS engine<br/>cfabric-engine.ts"]
     JS --> Cmd["commands.ts · pdq"]

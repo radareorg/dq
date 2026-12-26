@@ -190,7 +190,7 @@ await verify(
   "3e6f6d588ef0eb15fc5fd09da9152d5963d13c4996187791b03d283878714cc2",
 );
 
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const dir = await Deno.makeTempDir({ prefix: "digues-swift-" });
 console.log("Swift listings in " + dir);
 const witnessRun = witnesses || getters

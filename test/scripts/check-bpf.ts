@@ -1,7 +1,7 @@
 // Compile recovered BPF Rust and compare it with the supplied Rust sources.
 const root = new URL("../..", import.meta.url).pathname.replace(/\/$/, "");
 const out = `${root}/test/.out/bpf-runtime`;
-const plugin = Deno.env.get("PLUGIN") || `${root}/r2dq.r2.js`;
+const plugin = Deno.env.get("PLUGIN") || `${root}/dq.r2.js`;
 const r2 = Deno.env.get("R2") || "r2";
 await Deno.mkdir(out, { recursive: true });
 async function run(command: string[], timeout = 60_000): Promise<string> {

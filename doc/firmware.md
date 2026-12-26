@@ -6,7 +6,7 @@ decompilation. r2dq uses the existing functions and maps; it does not infer
 the board memory layout. For example, a raw STM8 image might be loaded with:
 
 ```sh
-r2 -a stm8 -b 16 -n -m 0x8000 -i board.r2 -i /path/to/r2dq.r2.js flash.bin
+r2 -a stm8 -b 16 -n -m 0x8000 -i board.r2 -i /path/to/dq.r2.js flash.bin
 ```
 
 Use the current radare2 register profile: STM8 has a 24-bit PC, a 16-bit SP,
@@ -81,7 +81,7 @@ raw-image mapping script is needed:
 
 ```sh
 r2 -NN -e bin.relocs.apply=true -e bin.demangle.trylib=true \
-  -i /path/to/r2dq.r2.js /path/to/firmware/usr/bin/max
+  -i /path/to/dq.r2.js /path/to/firmware/usr/bin/max
 ```
 
 For a selected symbol, create its function and request C++ output:

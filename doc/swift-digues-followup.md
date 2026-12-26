@@ -281,8 +281,8 @@ out=$(mktemp -d)
     echo "?e BEGIN-0x$addr; af @ 0x$addr; ?t pdq @ 0x$addr; ?e END-0x$addr"
   done
 } > "$out/compare.r2"
-r2 -NN -e scr.color=0 -i r2dq.r2.js -qi "$out/compare.r2" "$sym" > "$out/sym.out"
-r2 -NN -e scr.color=0 -i r2dq.r2.js -qi "$out/compare.r2" "$strip" > "$out/strip.out"
+r2 -NN -e scr.color=0 -i dq.r2.js -qi "$out/compare.r2" "$sym" > "$out/sym.out"
+r2 -NN -e scr.color=0 -i dq.r2.js -qi "$out/compare.r2" "$strip" > "$out/strip.out"
 grep -c '^END-' "$out/"*.out
 echo "$out"
 ```

@@ -4,7 +4,7 @@
 // Assembled with clang for armv7-none-eabi, using s0/s1 and local literal pools.
 const hex =
   "000a90ed0a0adfed600ab4ee10faf1ee080adfcd600a30ce070adfed600ab4ee10faf1ee030adf4d200a304e100a10ee1eff2fe10000b442000034430000b4c2";
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const result = await new Deno.Command("r2", {
   args: [
     "-NN",

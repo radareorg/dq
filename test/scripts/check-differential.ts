@@ -8,7 +8,7 @@
 // A filter is a substring of <object>:<function>, such as x86_64-O2:f_gcd.
 // Every selected case must compile and match the reference on all inputs.
 
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const corpus = new URL("../bin/differential/", import.meta.url).pathname;
 const flags = new Set(Deno.args.filter((arg) => arg.startsWith("--")));
 const filters = Deno.args.filter((arg) => !arg.startsWith("--"));

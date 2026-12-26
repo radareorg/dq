@@ -131,7 +131,7 @@ When mapping registers to values (e.g., for conditional select):
 ### Debugging Tips
 
 - Set `REFLOW_DEBUG=debug` to enable verbose logging:
-  `REFLOW_DEBUG=debug r2 -i r2dq.r2.js -c pdq binary`
+  `REFLOW_DEBUG=debug r2 -i dq.r2.js -c pdq binary`
 - Check `this.currentInsts` in Structurer for flattened instruction list
 - Log statements use `this.log.debug()`, `this.log.info()`, etc.
 

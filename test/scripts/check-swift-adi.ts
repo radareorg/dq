@@ -7,7 +7,7 @@ if (!root || !["Release", "Debug"].includes(build) || Deno.args.length > 3) {
 const path = await Deno.realPath(
   binary ?? root + "/.build/out/Products/" + build + "/ADI",
 );
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const dir = await Deno.makeTempDir({ prefix: "adi-swift-" });
 console.log("ADI " + build + " listings in " + dir);
 async function run(command: string, args: string[]) {

@@ -32,7 +32,7 @@ the native program. Other checks cover printing, formatting and loops.
 
 To inspect one freshly compiled input, run the following after the suite.
 
-	r2 -NN -e scr.color=0 -i r2dq.r2.js test/.out/rust-runtime/values_2
+	r2 -NN -e scr.color=0 -i dq.r2.js test/.out/rust-runtime/values_2
 	aaa
 	afij @ dbg.maybe
 	tfj maybe

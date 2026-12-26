@@ -45,7 +45,7 @@ source maps and `-T full` enables type checking. Add `-c` for compression. Use a
 compiler whose `-h` lists `-B`; the default ESM bundle cannot be loaded by
 `pdq.`. `R2FRIDA_COMPILE` can override the compiler command in the Makefile.
 
-To use a script interactively, load `r2dq.r2.js`, seek to a function, and run
+To use a script interactively, load `dq.r2.js`, seek to a function, and run
 `pdq. examples/scripts/<name>.js`. See
 [the API contract](../../doc/scripting.md) for hooks, mutation boundaries,
 renderers and export behavior.

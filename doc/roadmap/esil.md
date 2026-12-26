@@ -218,7 +218,7 @@ deno run --allow-read --allow-run test/harness/unit.ts amducode esil lossless-li
 
 Then run `make`, `make test` and, with CFabric available,
 `make test-cfabric-esil`. For the real-binary smoke test, use
-`r2 -NN -i r2dq.r2.js -qc 'aaa;pdq' /bin/ls` to leave installed plugins
+`r2 -NN -i dq.r2.js -qc 'aaa;pdq' /bin/ls` to leave installed plugins
 untouched.
 
 ## Verify against the local checkouts
@@ -231,7 +231,7 @@ plugin=../r2ucode/amd/core_amducode.dylib
 patches=../amd/amd-ucode-collection/patches
 zen=$(echo "$patches"/family17*rev08101004*.bin)
 triad=$(echo "$patches"/family0f*rev02000008*.bin)
-r2 -NN -I "$plugin" -i r2dq.r2.js -e scr.color=0 -qc \
+r2 -NN -I "$plugin" -i dq.r2.js -e scr.color=0 -qc \
   's 0x7b8;af;pdq;agfj;aoj 5 @ 0xbf0' "$zen"
 ```
 

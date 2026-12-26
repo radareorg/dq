@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
 // Replay into a new analysis of the same instruction bytes.
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 async function run(bytes: string, ...commands: string[]) {
   const result = await new Deno.Command(Deno.env.get("R2") || "r2", {
     args: [

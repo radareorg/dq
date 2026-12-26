@@ -6,7 +6,7 @@ if (Deno.build.os !== "darwin" || Deno.build.arch !== "aarch64") {
 const tmp = Deno.makeTempDirSync({ prefix: "r2dq-errors-" });
 const swift = Deno.env.get("SWIFTC") ?? "swiftc";
 const plugin = Deno.env.get("PLUGIN") ??
-  new URL("../../r2dq.r2.js", import.meta.url).pathname;
+  new URL("../../dq.r2.js", import.meta.url).pathname;
 const flags = ["-module-name", "Cases", "-module-cache-path", tmp + "/cache"];
 function run(exe: string, ...args: string[]) {
   const result = new Deno.Command(exe, { cwd: tmp, args }).outputSync();

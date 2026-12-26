@@ -11,7 +11,7 @@
 //   deno run -A harness/run.ts --update    # regenerate golden files
 //   deno run -A harness/run.ts --show foo  # print decompiler output for foo
 //
-// PLUGIN selects the plugin under test: the r2dq.r2.js bundle (default) or
+// PLUGIN selects the plugin under test: the dq.r2.js bundle (default) or
 // a CFabric build such as ../build/cfabric/core_r2dq_cfabric.dylib.
 
 import { describeCheck, evalCheck, loadSpec, TestSpec } from "./spec.ts";
@@ -23,7 +23,7 @@ const platform = Deno.env.get("PLATFORM") ||
 // (`apple-clang-15`, `clang-16`, `gcc-13`); goldens stay keyed by platform.
 const toolchain = await detectToolchain();
 const scope = `${platform} ${toolchain}`;
-const plugin = Deno.env.get("PLUGIN") || "../r2dq.r2.js";
+const plugin = Deno.env.get("PLUGIN") || "../dq.r2.js";
 const testDir = new URL("..", import.meta.url).pathname.replace(/\/$/, "");
 const buildDir = `${testDir}/.build`;
 const outDir = `${testDir}/.out`;

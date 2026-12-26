@@ -16,7 +16,7 @@ output with your existing `includes` and `casts` settings.
 After [building the plugin](build.md), run this example from the repository root.
 
 ```sh
-r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i ./r2dq.r2.js \
+r2 -NN -e scr.color=0 -e bin.relocs.apply=true -i ./dq.r2.js \
   -qc 'aaa;pdqe.recompile=true > /dev/null;pdq main' \
   test/bin/hello-world/hello-linux-x64 > hello.c
 cc -std=c11 -Wall -Werror hello.c -o hello
@@ -55,12 +55,12 @@ or DEX file. These examples rebuild six functions from
 
 ```sh
 methods='pdql 0xc30 0xc5c 0xc80 0xcb4 0xcfc 0xd4c'
-r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+r2 -NN -e scr.color=0 -i ./dq.r2.js \
   -qc "aaa;pdqe.lang=java > /dev/null;pdqe.recompile=true > /dev/null;$methods" \
   test/bin/kotlin/sample.dex > Sample.java
 javac -d classes Sample.java
 
-r2 -NN -e scr.color=0 -i ./r2dq.r2.js \
+r2 -NN -e scr.color=0 -i ./dq.r2.js \
   -qc "aaa;pdqe.lang=kotlin > /dev/null;pdqe.recompile=true > /dev/null;$methods" \
   test/bin/kotlin/sample.dex > Sample.kt
 kotlinc Sample.kt -d sample.jar

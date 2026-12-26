@@ -1,6 +1,6 @@
 #!/usr/bin/env -S deno run --allow-read --allow-run
 // Independently assembled ARM/Thumb examples; no firmware input is used.
-const plugin = new URL("../../r2dq.r2.js", import.meta.url).pathname;
+const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 async function decompile(
   hex: string,
   bits: number,

@@ -12,10 +12,10 @@ with `r2pm -ci r2frida`. Then build and try the plugin without installing it.
 
 ```sh
 make
-r2 -NN -e bin.relocs.apply=true -i ./r2dq.r2.js -qc 'aaa;pdq main' test/bin/hello-world/hello-linux-x64
+r2 -NN -e bin.relocs.apply=true -i ./dq.r2.js -qc 'aaa;pdq main' test/bin/hello-world/hello-linux-x64
 ```
 
-`make` builds `r2dq.r2.js`. Use `make debug` for an uncompressed bundle
+`make` builds `dq.r2.js`. Use `make debug` for an uncompressed bundle
 with source maps. For automatic loading, run `make user-install` after building
 and start a new r2 session. This also removes the old `reflow.r2.js` bundle
 from the user plugin directory. Use `make user-uninstall` to remove both.
@@ -34,7 +34,7 @@ git push origin v0.1.0
 ```
 
 The release workflow checks that the tag matches `VERSION`, builds and tests
-`r2dq.r2.js`, and attaches it to the GitHub release. The artifact reports the
+`dq.r2.js`, and attaches it to the GitHub release. The artifact reports the
 same version through `pdq-v`.
 
 ## Hybrid CFabric plugin

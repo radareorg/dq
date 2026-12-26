@@ -28,7 +28,7 @@ const owner = new TypeInfo("ValaSamplesCounter *", 64, true);
 const string = new TypeInfo("gchar *", 64, true);
 const sources: string[] = [];
 const plugin = Deno.env.get("PLUGIN") ??
-  new URL("../../r2dq.r2.js", import.meta.url).pathname;
+  new URL("../../dq.r2.js", import.meta.url).pathname;
 for (
   const name of [
     "sample_equal",

@@ -15,7 +15,7 @@ for (const variant of ["020", "kick13"]) {
       "-i",
       "../radare2/scripts/workbench.r2.js",
       "-i",
-      "r2dq.r2.js",
+      "dq.r2.js",
       "-qc",
       "pdql",
       file,

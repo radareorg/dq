@@ -122,7 +122,7 @@ numeric token zero and the immediate value is token one.
 For example, from the repository root:
 
 ```
-r2 -N -q -i r2dq.r2.js -c 'aaa;s sym.syscall_socket;ahi1 i @ $$+33;pdq' test/bin/syscall-inline/inline-x64
+r2 -N -q -i dq.r2.js -c 'aaa;s sym.syscall_socket;ahi1 i @ $$+33;pdq' test/bin/syscall-inline/inline-x64
 ```
 
 The IP store renders as:
