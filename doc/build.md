@@ -49,8 +49,8 @@ make cfabric
 make run-cfabric FILE=/bin/ls
 ```
 
-In an existing r2 session, load `build/cfabric/libcore_dq.dylib` with
-`L /absolute/path/to/libcore_dq.dylib` (use `.so` on Linux).
+In an existing r2 session, load `build/cfabric/libdq.dylib` with
+`L /absolute/path/to/libdq.dylib` (use `.so` on Linux).
 Run `aaa`, then `pdq main` or `pdqj main`. Both builds use the same commands.
 The shared library registers `pdq` through the r2 command API and takes
 precedence over the JS plugin while loaded. Check `pdq?` for the CFabric
@@ -100,7 +100,7 @@ make cfabric-native
 make test-cfabric-native
 ```
 
-Load `build/cfabric/native/libcore_dq.dylib` with `L` (use `.so` on
+Load `build/cfabric/native/libdq.dylib` with `L` (use `.so` on
 Linux). Load only one CFabric plugin at a time. Try `pdq`, `pdqj` or
 `pdqinfo` at an analyzed function, or use `pdq @ sym.func`. The plugin
 reads the block and its ESIL directly from radare2. CFabric compiles the

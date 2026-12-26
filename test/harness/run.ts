@@ -12,7 +12,7 @@
 //   deno run -A harness/run.ts --show foo  # print decompiler output for foo
 //
 // PLUGIN selects the plugin under test: the dq.r2.js bundle (default) or
-// a CFabric build such as ../build/cfabric/libcore_dq.dylib.
+// a CFabric build such as ../build/cfabric/libdq.dylib.
 
 import { describeCheck, evalCheck, loadSpec, TestSpec } from "./spec.ts";
 

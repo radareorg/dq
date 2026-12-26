@@ -4,7 +4,7 @@ CFABRIC?=../cfabric/cfabric
 CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
 CFABRIC_BUILD=build/cfabric
 SO_EXT?=$(if $(filter Darwin,$(shell uname -s)),dylib,so)
-CFABRIC_PLUGIN=$(CFABRIC_BUILD)/libcore_dq.$(SO_EXT)
+CFABRIC_PLUGIN=$(CFABRIC_BUILD)/libdq.$(SO_EXT)
 CFABRIC_NATIVE=$(CFABRIC_BUILD)/native/$(notdir $(CFABRIC_PLUGIN))
 CFABRIC_ENGINE?=$(if $(filter Darwin,$(shell uname -s)),jsc,qjs)
 # CFabric's ELF runtime uses PC-relative references to its own definitions.

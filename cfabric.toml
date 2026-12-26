@@ -8,7 +8,7 @@ kind = "bin"
 # cfpkg links bin targets and emits only an object for lib targets.
 # Append .dylib (macOS) or .so (Linux) before loading with r2's L command.
 [[bin]]
-name = "libcore_dq"
+name = "libdq"
 path = "cfabric/native.ts"
 
 [dependencies]
