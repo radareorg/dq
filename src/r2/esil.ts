@@ -815,91 +815,7 @@ export class EsilParser {
         continue;
       }
 
-      // Memory store: "=[n]" -- pops address first, then value
-      const mstore = tk.startsWith("=[") && tk.match(/^=\[(\d+)\]$/);
-      if (mstore) {
-        const size = parseInt(mstore[1], 10);
-        const addr = this.popValue(stack);
-        const val = this.popValue(stack);
-        if (!addr || !val) {
-          throw new Error(
-            "ESIL parse error: missing operands for memory store",
-          );
-        }
-
-        // esil_poke_n reads the two views of one packed source register.
-        if (size === 16) this.packedRegisters(val);
-        const memref = this.createMemoryReference(addr, size, stack);
-        this.capturePendingValues(stack);
-        stack.push(new AssignExpression(new MemoryExpression(memref), val));
-        i++;
-        continue;
-      }
-
-      const hasMemoryWidth = tk.endsWith("]");
-
-      // Memory read/modify/write: `value,address,+=[n]` and friends.
-      const memoryBinAssign = hasMemoryWidth && tk.match(
-        /^(\+|-|\*|\/|%|&|\||\^|<<|>>)=\[(\d+)\]$/,
-      );
-      if (memoryBinAssign) {
-        const op = ESIL_TO_BINARY[memoryBinAssign[1]];
-        const size = parseInt(memoryBinAssign[2], 10);
-        const addr = this.popValue(stack);
-        const val = this.popValue(stack);
-        if (!op || !addr || !val) {
-          throw new Error(
-            `ESIL parse error: ${tk} requires value and address`,
-          );
-        }
-        const dst = new MemoryExpression(
-          this.createMemoryReference(addr, size, stack),
-        );
-        const result = this.integerBinary(op, dst, val);
-        this.lastResult = result;
-        this.lastResultUnknown = false;
-        this.capturePendingValues(stack);
-        stack.push(new AssignExpression(dst, result));
-        i++;
-        continue;
-      }
-
-      // In-place memory increment/decrement: `address,++=[n]`.
-      const memoryIncAssign = hasMemoryWidth &&
-        tk.match(/^(\+\+|--)=\[(\d+)\]$/);
-      if (memoryIncAssign) {
-        const size = parseInt(memoryIncAssign[2], 10);
-        const addr = this.popValue(stack);
-        if (!addr) {
-          throw new Error(`ESIL parse error: ${tk} requires an address`);
-        }
-        const dst = new MemoryExpression(
-          this.createMemoryReference(addr, size, stack),
-        );
-        const result = this.integerBinary(
-          memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
-          dst,
-          new ConstantExpression(new IRConstant(1, 64)),
-        );
-        this.lastResult = result;
-        this.lastResultUnknown = false;
-        this.capturePendingValues(stack);
-        stack.push(new AssignExpression(dst, result));
-        i++;
-        continue;
-      }
-      // Memory load: "[n]"
-      const mload = tk.startsWith("[") && tk.match(/^\[(\d+)\]$/);
-      if (mload) {
-        const size = parseInt(mload[1], 10);
-        const addr = this.popValue(stack);
-        if (!addr) {
-          throw new Error("ESIL parse error: missing operand for memory load");
-        }
-
-        // Create a proper memory reference using the address expression
-        const memref = this.createMemoryReference(addr, size, stack);
-        stack.push(new MemoryExpression(memref));
+      if (tk.endsWith("]") && this.parseMemoryToken(tk, stack)) {
         i++;
         continue;
       }
@@ -1312,6 +1228,92 @@ export class EsilParser {
       this.unliftedTokens.push(tk);
       i++;
     }
+  }
+
+  private parseMemoryToken(tk: string, stack: IRExpression[]): boolean {
+    // Memory store: "=[n]" -- pops address first, then value
+    const mstore = tk.startsWith("=[") && tk.match(/^=\[(\d+)\]$/);
+    if (mstore) {
+      const size = parseInt(mstore[1], 10);
+      const addr = this.popValue(stack);
+      const val = this.popValue(stack);
+      if (!addr || !val) {
+        throw new Error(
+          "ESIL parse error: missing operands for memory store",
+        );
+      }
+
+      // esil_poke_n reads the two views of one packed source register.
+      if (size === 16) this.packedRegisters(val);
+      const memref = this.createMemoryReference(addr, size, stack);
+      this.capturePendingValues(stack);
+      stack.push(new AssignExpression(new MemoryExpression(memref), val));
+      return true;
+    }
+
+    // Memory read/modify/write: `value,address,+=[n]` and friends.
+    const memoryBinAssign = tk.match(
+      /^(\+|-|\*|\/|%|&|\||\^|<<|>>)=\[(\d+)\]$/,
+    );
+    if (memoryBinAssign) {
+      const op = ESIL_TO_BINARY[memoryBinAssign[1]];
+      const size = parseInt(memoryBinAssign[2], 10);
+      const addr = this.popValue(stack);
+      const val = this.popValue(stack);
+      if (!op || !addr || !val) {
+        throw new Error(
+          `ESIL parse error: ${tk} requires value and address`,
+        );
+      }
+      const dst = new MemoryExpression(
+        this.createMemoryReference(addr, size, stack),
+      );
+      const result = this.integerBinary(op, dst, val);
+      this.lastResult = result;
+      this.lastResultUnknown = false;
+      this.capturePendingValues(stack);
+      stack.push(new AssignExpression(dst, result));
+      return true;
+    }
+
+    // In-place memory increment/decrement: `address,++=[n]`.
+    const memoryIncAssign = tk.match(/^(\+\+|--)=\[(\d+)\]$/);
+    if (memoryIncAssign) {
+      const size = parseInt(memoryIncAssign[2], 10);
+      const addr = this.popValue(stack);
+      if (!addr) {
+        throw new Error(`ESIL parse error: ${tk} requires an address`);
+      }
+      const dst = new MemoryExpression(
+        this.createMemoryReference(addr, size, stack),
+      );
+      const result = this.integerBinary(
+        memoryIncAssign[1] === "++" ? BinaryOperator.Add : BinaryOperator.Sub,
+        dst,
+        new ConstantExpression(new IRConstant(1, 64)),
+      );
+      this.lastResult = result;
+      this.lastResultUnknown = false;
+      this.capturePendingValues(stack);
+      stack.push(new AssignExpression(dst, result));
+      return true;
+    }
+    // Memory load: "[n]"
+    const mload = tk.startsWith("[") && tk.match(/^\[(\d+)\]$/);
+    if (mload) {
+      const size = parseInt(mload[1], 10);
+      const addr = this.popValue(stack);
+      if (!addr) {
+        throw new Error("ESIL parse error: missing operand for memory load");
+      }
+
+      // Create a proper memory reference using the address expression
+      const memref = this.createMemoryReference(addr, size, stack);
+      stack.push(new MemoryExpression(memref));
+      return true;
+    }
+
+    return false;
   }
 
   private packedRegisters(
