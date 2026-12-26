@@ -25,3 +25,4 @@ export { Radare2Client } from "../r2/Radare2Client.ts";
 export { MetadataContext } from "../r2/MetadataContext.ts";
 export type { R2Pipe } from "../r2pipe.ts";
 export type { SyscallConvention, SyscallInfo } from "../r2/RadareInterface.ts";
+export * as query from "./Query.ts";

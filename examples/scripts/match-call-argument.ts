@@ -15,21 +15,18 @@ const query = {
 
 pdq.setRenderer(({ ast }) => {
   const matches: { address: string; target: string }[] = [];
-  pdq.ast.visitAst(ast, {
-    visitCall(call) {
-      const argument = call.args[1];
-      if (
-        !call.callee && call.func === query.function &&
-        argument instanceof pdq.ast.ConstExpr &&
-        argument.value === query.secondArgument
-      ) {
-        matches.push({
-          address: `0x${call.addrRange[0].toString(16)}`,
-          target: call.func,
-        });
-      }
-    },
-  });
+  for (const call of pdq.query.calls(ast, query.function)) {
+    const argument = call.args[1];
+    if (
+      argument instanceof pdq.ast.ConstExpr &&
+      argument.value === query.secondArgument
+    ) {
+      matches.push({
+        address: `0x${call.addrRange[0].toString(16)}`,
+        target: call.func,
+      });
+    }
+  }
   return {
     code: JSON.stringify({ function: ast.name, query, matches }, null, 2),
     format: "json",

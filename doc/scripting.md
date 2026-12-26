@@ -211,3 +211,28 @@ pdq. "my scripts/report.js" -- "two words" "" --verbose
 example supplies three values, including an empty string. Double-quoted
 words use JSON escapes. Quote a path containing a standalone double dash.
 Radare2 interprets its own command modifiers first.
+
+## Query the AST
+
+```js
+pdq.setRenderer(({ ast }) =>
+  JSON.stringify(pdq.query.calls(ast, pdq.args[0]).map(call => call.addrRange[0]))
+);
+```
+
+Each query takes a node or list of nodes and returns an array of the original
+nodes in preorder, including a matching root. Each call walks the subtree once.
+The TypeScript entry point exports the same helpers as `query`.
+
+| Query | Matches |
+| --- | --- |
+| `calls(root, name?)` | All calls, or only direct calls with that exact name |
+| `constants(root, value?)` | Literal constants, with strict equality when filtered |
+| `variables(root, name?)` | Variable references, including assignment targets |
+| `assignments(root)` | Simple and tuple assignments |
+| `memory(root)` | Dereferences, array accesses and member accesses in the AST |
+| `loops(root)` | Structured loops |
+| `returns(root)` | Return statements |
+
+These queries describe source syntax. For machine loads and stores, inspect
+the IR before memory lifting.

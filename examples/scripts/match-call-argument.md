@@ -18,7 +18,7 @@ s main
 pdq. examples/scripts/match-call-argument.js
 ```
 
-The script uses `visitCall` on the final AST and tests `call.args[1]`, the
+The script uses `pdq.query.calls` on the final AST and tests `call.args[1]`, the
 second recovered explicit argument. It reports call-site addresses, including
 calls nested inside other expressions. Names and values are compared exactly and
 case-sensitively; the string `"7"` differs from the number `7`.

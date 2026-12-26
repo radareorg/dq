@@ -1,4 +1,5 @@
 import * as ast from "./AST.ts";
+import * as query from "./Query.ts";
 import * as ir from "./IR.ts";
 import { SourceRenderer } from "../codegen/Renderers.ts";
 import { ConstPropPass } from "../passes/ConstPropPass.ts";
@@ -30,6 +31,7 @@ export interface ScriptAPI {
   readonly version: 1;
   readonly args: readonly string[];
   readonly ast: typeof ast;
+  readonly query: typeof query;
   readonly ir: typeof ir;
   readonly passes: typeof passes;
   readonly ArchModel: typeof ArchModel;
@@ -109,6 +111,7 @@ export class ScriptSession {
       version: 1,
       args: Object.freeze([...args]),
       ast,
+      query,
       ir,
       passes,
       ArchModel,
