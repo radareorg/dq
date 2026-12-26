@@ -3,9 +3,8 @@ BUNDLE=dq.r2.js
 CFABRIC?=../cfabric/cfabric
 CFABRIC_INCLUDE?=$(dir $(CFABRIC))include
 CFABRIC_BUILD=build/cfabric
-# Ask the radare2 we link against for its native module extension. Fall back to
-# the host name when r2 is not installed, so a clean checkout can still parse.
-SO_EXT?=$(or $(shell r2 -H R2_LIBEXT 2>/dev/null),$(if $(filter Darwin,$(shell uname -s)),dylib,so))
+# radare2 is required: ask the one we link against for its module extension.
+SO_EXT?=$(shell r2 -H R2_LIBEXT)
 CFABRIC_PLUGIN=$(CFABRIC_BUILD)/libdq.$(SO_EXT)
 CFABRIC_NATIVE=$(CFABRIC_BUILD)/native/$(notdir $(CFABRIC_PLUGIN))
 CFABRIC_ENGINE?=$(if $(filter Darwin,$(shell uname -s)),jsc,qjs)
