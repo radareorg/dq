@@ -14,6 +14,10 @@ JSON-quoted paths are also accepted. Each invocation gets fresh registrations.
 An ordinary `pdq` afterward uses the built-in pipeline. Bare `pdq.` retains its
 previous meaning of decompiling the current function.
 
+See [script arguments](#script-arguments), [AST queries](#query-the-ast) and
+[stateful batch scripts](#stateful-batch-scripts) for parameterized reports
+over one or more functions.
+
 Scripts receive a `pdq` parameter with API `version: 1`. They run synchronously
 inside the existing JavaScript VM. No npm installation or rebuilding r2dq is
 needed when editing a script. TypeScript scripts must first be compiled to
@@ -236,3 +240,34 @@ The TypeScript entry point exports the same helpers as `query`.
 
 These queries describe source syntax. For machine loads and stores, inspect
 the IR before memory lifting.
+
+## Stateful batch scripts
+
+```text
+pdql. examples/scripts/call-summary.js main entry0 -- exit
+pdql. examples/scripts/call-summary.js
+```
+
+The first command counts direct calls to `exit` across two functions. The
+second counts all recovered calls across all analyzed functions. Quote script
+paths containing spaces. Targets come before `--` and follow the same order
+and deduplication rules as `pdql`. Only words after `--` enter `pdq.args`.
+
+Each command loads the script once. Hooks run for each function and share
+local variables until the command ends. Ordinary scripts produce output for
+each function. Use `setSummary` instead of `setRenderer` to print a single
+plain string (including serialized JSON) after successful completion.
+
+```js
+let calls = 0;
+pdq.on("beforeRender", ({ ast }) => {
+  calls += pdq.query.calls(ast, pdq.args[0]).length;
+});
+pdq.setSummary(({ count }) => JSON.stringify({ functions: count, calls }));
+```
+
+A summary also works with `pdq.` for one function. A failing hook stops the
+batch and skips the summary. Earlier explicit output and metadata writes
+remain in effect. Retain only the facts needed for the report so completed
+trees can be released. Using radare2's `@@` instead starts a fresh session
+at each address.

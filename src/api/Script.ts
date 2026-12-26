@@ -27,6 +27,8 @@ export interface HookOptions {
 
 type ScriptHost = R2Pipe & { readonly analysis?: NativeAnalysis };
 
+type Summary = (context: { readonly count: number }) => string;
+
 export interface ScriptAPI {
   readonly version: 1;
   readonly args: readonly string[];
@@ -46,6 +48,8 @@ export interface ScriptAPI {
     options?: HookOptions,
   ): void;
   setRenderer(renderer: Renderer): void;
+  /** Emit one report after all functions complete, suppressing per-function output. */
+  setSummary(summary: Summary): void;
 }
 
 /**
@@ -87,6 +91,7 @@ export class ScriptSession {
   readonly hooks: PipelineHooks = { readOnly: true, reportsHostEdits: true };
   readonly api: ScriptAPI;
   private renderer?: Renderer;
+  private summary?: Summary;
   private configuring = true;
   /** The metadata client of the stage running now; setup has none yet. */
   private client?: { invalidateMetadata?(): void };
@@ -145,11 +150,12 @@ export class ScriptSession {
             })) as PipelineHooks[Stage];
       },
       setRenderer: (renderer) => {
-        this.registration(renderer);
-        if (this.renderer) {
-          throw Error("A pdq script can select only one renderer");
-        }
+        this.registerOutput(renderer);
         this.renderer = renderer;
+      },
+      setSummary: (summary) => {
+        this.registerOutput(summary);
+        this.summary = summary;
       },
     };
     this.invoke("setup", undefined, () => {
@@ -164,6 +170,28 @@ export class ScriptSession {
       assertSynchronous(evaluate(this.api, host));
     });
     this.configuring = false;
+  }
+
+  private registerOutput(callback: Renderer | Summary): void {
+    this.registration(callback);
+    if (this.renderer || this.summary) {
+      throw Error("A pdq script can select only one renderer or summary");
+    }
+  }
+
+  get hasSummary(): boolean {
+    return !!this.summary;
+  }
+
+  finish(count: number): string {
+    return this.invoke("summary", undefined, () => {
+      const text = this.summary!({ count });
+      assertSynchronous(text);
+      if (typeof text !== "string") {
+        throw Error("Expected a string from pdq summary");
+      }
+      return text;
+    });
   }
 
   private registration(callback: unknown): void {

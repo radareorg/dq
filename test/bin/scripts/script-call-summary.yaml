@@ -1,0 +1,6 @@
+binary: ../exit-negative/exit-linux-x64
+script: ../../../examples/scripts/call-summary.js
+checks:
+  - has: '"functions":1'
+  - has: '"exit":1'
+  - lacks: "int main("

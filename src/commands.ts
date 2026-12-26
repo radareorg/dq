@@ -67,26 +67,37 @@ function runDecompiler(
   const results = options.targetAddrs !== undefined
     ? engine.decompileMany(options.targetAddrs, options.script?.hooks)
     : engine.decompileAll(options.script?.hooks);
+  if (options.script?.hasSummary) {
+    let count = 0;
+    for (const result of results) {
+      exportIfEnabled(result, r2Client, exportMode(options));
+      count++;
+    }
+    r2.log(options.script.finish(count));
+    return;
+  }
   const output = new SourceRenderer(options);
-  const goFile = !options.analysisOutput && sourceLanguage === "go" &&
+  const goFile =
+    !options.script && !options.analysisOutput && sourceLanguage === "go" &&
       GlobalConfig.getBoolean("recompile") &&
       (options.targetAddrs?.length ?? 0) > 1
-    ? new GoSourceFile()
-    : undefined;
-  const jvmFile = !options.analysisOutput && !options.useJsonFormat &&
+      ? new GoSourceFile()
+      : undefined;
+  const jvmFile =
+    !options.script && !options.analysisOutput && !options.useJsonFormat &&
       !options.showOffset && !options.showAssembly &&
       ["java", "kotlin", "kt"].includes(sourceLanguage) &&
       GlobalConfig.getBoolean("recompile") && options.targetAddrs?.length !== 1
-    ? new JvmSourceFile()
-    : undefined;
+      ? new JvmSourceFile()
+      : undefined;
   // Export can rename a Mach-O helper (sym._foo -> foo). Resolve the
   // selected C callers against the same names as their definitions.
   // Unbounded pdql still streams one function at a time.
-  const batch =
-    sourceLanguage === "c" && (options.targetAddrs?.length ?? 0) > 1 &&
+  const batch = !options.script && sourceLanguage === "c" &&
+      (options.targetAddrs?.length ?? 0) > 1 &&
       exportMode(options) === "force"
-      ? [...results]
-      : results;
+    ? [...results]
+    : results;
   for (const result of batch) {
     // Whole-class analysis also lists external JVM imports as functions.
     // They have no bytecode body to emit. Honor explicit targets as usual.
@@ -310,14 +321,25 @@ export function pdq(arg: string): boolean {
       case "t":
         r2.log("Running tests (not yet implemented)");
         break;
+      case "l":
       case ".": {
+        const batch = arg[0] === "l";
+        if (batch && arg[1] !== ".") {
+          if (target) decompileTargets(target.split(/\s+/));
+          else runDecompiler({});
+          break;
+        }
         if (!target) {
           decompileTargets("");
           break;
         }
-        const { path, args } = parseScriptCommand(target);
+        const { path, targets, args } = parseScriptCommand(
+          batch ? target.slice(1).trim() : target,
+          batch,
+        );
         const script = new ScriptSession(path, r2.fload(path), r2, args);
-        decompileTargets("", { script });
+        if (batch && !targets.length) runDecompiler({ script });
+        else decompileTargets(batch ? targets : "", { script });
         break;
       }
       case " ":
@@ -328,10 +350,6 @@ export function pdq(arg: string): boolean {
         break;
       case "a":
         decompileTargets(target, { showAssembly: true });
-        break;
-      case "l":
-        if (target) decompileTargets(target.split(/\s+/));
-        else runDecompiler({});
         break;
       case "?":
         r2.log(
@@ -356,6 +374,9 @@ export function pdq(arg: string): boolean {
         );
         r2.log(
           "pdql [targets] : decompile listed functions, or all when omitted",
+        );
+        r2.log(
+          "pdql. script.js [targets...] [-- args...] : share one script across functions",
         );
         r2.log("pdq. script.js [-- args...] : run a script with pdq.args");
         r2.log(

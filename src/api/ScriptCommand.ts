@@ -9,9 +9,9 @@ function word(input: string): [string, string] {
   ];
 }
 
-export function parseScriptCommand(input: string) {
+export function parseScriptCommand(input: string, batch = false) {
   let path: string, rest: string;
-  if (input.startsWith('"')) {
+  if (batch || input.startsWith('"')) {
     [path, rest] = word(input);
   } else {
     // Historically the entire unquoted line was the filename.
@@ -20,6 +20,15 @@ export function parseScriptCommand(input: string) {
     rest = input.slice(path.length).trimStart();
   }
   if (!path) throw Error("Expected a pdq script path");
+  const targets: string[] = [];
+  if (batch) {
+    while (rest && !/^--(?:\s|$)/.test(rest)) {
+      const [name, tail] = word(rest);
+      if (!name) throw Error("Expected a function target");
+      targets.push(name);
+      rest = tail;
+    }
+  }
   const args: string[] = [];
   if (rest) {
     if (!/^--(?:\s|$)/.test(rest)) {
@@ -32,5 +41,5 @@ export function parseScriptCommand(input: string) {
       rest = tail;
     }
   }
-  return { path, args };
+  return { path, targets, args };
 }

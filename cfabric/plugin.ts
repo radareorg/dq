@@ -14,7 +14,8 @@ const help = [
   "pdql [targets] Decompile multiple functions",
   "pdqv?          Verify contracts and solve SMT queries",
   "pdqe           Configure the decompiler",
-  "pdq. script.js Run a decompiler script",
+  "pdq. script.js [-- args...] Run a decompiler script",
+  "pdql. script.js [targets...] [-- args...] Share a script across functions",
   "pdqinfo        Decode current function attributes in native TypeScript",
 ].join("\n");
 

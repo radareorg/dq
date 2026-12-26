@@ -9,6 +9,16 @@ const scripts: Record<string, string> = {
     `pdq.on("ast", ({ast}) => { ast.name = "display_only"; });`,
   "args script.js": "pdq.setRenderer(() => JSON.stringify(pdq.args));",
   "a -- b.js": "pdq.setRenderer(() => JSON.stringify(pdq.args));",
+  "batch report.js": `
+    const names = [];
+    pdq.on("beforeRender", ({ ast }) => {
+      if (ast.name === pdq.args[0]) throw Error("stop batch");
+      names.push(ast.name);
+    });
+    pdq.setSummary(({ count }) => JSON.stringify([count, names, pdq.args]));
+  `,
+  "conflict.js": 'pdq.setRenderer(() => "x"); pdq.setSummary(() => "y");',
+  "bad-summary.js": 'pdq.setSummary(() => Promise.resolve("oops"));',
   "failing.js": `pdq.on("beforeRender", () => { throw Error("stop here"); });`,
   "recursive.js": `pdq.r2.cmd("pdq");`,
   "default.js": `pdq.setRenderer(({renderDefault}) => renderDefault());`,
@@ -161,6 +171,28 @@ try {
   const offsets = run("pdqo");
   if (!offsets.includes("0x1000 ") || offsets.includes(" | ")) {
     throw Error("pdqo output regressed");
+  }
+  if (
+    run('pdql. "batch report.js" third first 0x3001 -- "two words"') !==
+      '[2,["third","example"],["two words"]]' ||
+    run('pdql. "batch report.js"') !== '[3,["example","other","third"],[]]' ||
+    run("pdql. report.js first second") !== "my report\nmy report"
+  ) throw Error("batch state, targets, arguments or output isolation failed");
+  for (
+    const [command, message] of [
+      ['pdql. "batch report.js" first second -- other', "stop batch"],
+      ["pdql. conflict.js", "only one renderer"],
+      ["pdql. bad-summary.js first", "summary"],
+    ]
+  ) {
+    if (run(command) || !errors.some((e) => e.includes(message))) {
+      throw Error(
+        "expected batch failure without partial output: " + command + errors,
+      );
+    }
+  }
+  if (run('pdql. "batch report.js" second') !== '[1,["other"],[]]') {
+    throw Error("failed batch leaked state");
   }
   const all = run("pdql");
   if (
