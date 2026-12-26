@@ -1,0 +1,20 @@
+[package]
+name = "r2dq"
+version = "0.1.0"
+# cfpkg requires language = "c" for the Make toolchain.
+language = "c"
+toolchain = "make"
+kind = "bin"
+
+# The default Make target bundles the JavaScript plugin as dq.r2.js.
+[[bin]]
+name = "all"
+path = "src/main.ts"
+
+[[bin]]
+name = "cfabric"
+path = "cfabric/plugin.ts"
+
+[[bin]]
+name = "cfabric-native"
+path = "cfabric/native.ts"
