@@ -7,6 +7,8 @@ const errors: string[] = [];
 const scripts: Record<string, string> = {
   "script with spaces.js":
     `pdq.on("ast", ({ast}) => { ast.name = "display_only"; });`,
+  "args script.js": "pdq.setRenderer(() => JSON.stringify(pdq.args));",
+  "a -- b.js": "pdq.setRenderer(() => JSON.stringify(pdq.args));",
   "failing.js": `pdq.on("beforeRender", () => { throw Error("stop here"); });`,
   "recursive.js": `pdq.r2.cmd("pdq");`,
   "default.js": `pdq.setRenderer(({renderDefault}) => renderDefault());`,
@@ -101,6 +103,16 @@ try {
   }
   if (commands.some((command) => /^(?:afn|afs|afvt|CCu)\s/.test(command))) {
     throw Error("script exported metadata");
+  }
+  if (
+    run('pdq. args script.js -- exit 7 "two words" "" --') !==
+      JSON.stringify(["exit", "7", "two words", "", "--"]) ||
+    run('pdq. "a -- b.js" -- 0') !== '["0"]' ||
+    run("pdq. args script.js") !== "[]"
+  ) throw Error("lost script arguments or leaked a previous invocation");
+  run('pdq. args script.js -- "unfinished');
+  if (!errors.length || commands.some((cmd) => cmd.startsWith("agfj"))) {
+    throw Error("malformed arguments reached analysis");
   }
   run("pdq. invalid-export.js");
   if (commands.some((command) => command.startsWith("afn "))) {

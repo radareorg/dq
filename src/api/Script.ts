@@ -28,6 +28,7 @@ type ScriptHost = R2Pipe & { readonly analysis?: NativeAnalysis };
 
 export interface ScriptAPI {
   readonly version: 1;
+  readonly args: readonly string[];
   readonly ast: typeof ast;
   readonly ir: typeof ir;
   readonly passes: typeof passes;
@@ -88,7 +89,12 @@ export class ScriptSession {
   /** The metadata client of the stage running now; setup has none yet. */
   private client?: { invalidateMetadata?(): void };
 
-  constructor(private path: string, source: string, pipe: R2Pipe) {
+  constructor(
+    private path: string,
+    source: string,
+    pipe: R2Pipe,
+    args: readonly string[] = [],
+  ) {
     const callbacks: {
       [Stage in keyof PipelineEvents]: Array<
         (context: PipelineEvents[Stage]) => void
@@ -101,6 +107,7 @@ export class ScriptSession {
     const host = trackedHost(pipe, () => this.client?.invalidateMetadata?.());
     this.api = {
       version: 1,
+      args: Object.freeze([...args]),
       ast,
       ir,
       passes,

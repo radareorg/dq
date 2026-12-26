@@ -197,3 +197,17 @@ function enumeration, while each function keeps its own IR and local analyses.
 
 No hooks means no extension tree walks or copies. Only registered callbacks pay
 for their requested traversals; objects are not serialized between stages.
+
+## Script arguments
+
+Pass arguments after a separate `--` token. For example,
+
+~~~text
+pdq. examples/scripts/match-call-argument.js -- X 7
+pdq. "my scripts/report.js" -- "two words" "" --verbose
+~~~
+
+`pdq.args` is a frozen array of strings, empty by default. The second
+example supplies three values, including an empty string. Double-quoted
+words use JSON escapes. Quote a path containing a standalone double dash.
+Radare2 interprets its own command modifiers first.

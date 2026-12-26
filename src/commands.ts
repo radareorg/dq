@@ -1,3 +1,4 @@
+import { parseScriptCommand } from "./api/ScriptCommand.ts";
 import { type RenderOptions, SourceRenderer } from "./codegen/Renderers.ts";
 import { JvmCodeGenerator } from "./codegen/JvmCodeGenerator.ts";
 import { JvmSourceFile } from "./codegen/JvmSourceFile.ts";
@@ -314,11 +315,8 @@ export function pdq(arg: string): boolean {
           decompileTargets("");
           break;
         }
-        const path: unknown = target.startsWith('"')
-          ? JSON.parse(target)
-          : target;
-        if (typeof path !== "string") throw Error("Expected a pdq script path");
-        const script = new ScriptSession(path, r2.fload(path), r2);
+        const { path, args } = parseScriptCommand(target);
+        const script = new ScriptSession(path, r2.fload(path), r2, args);
         decompileTargets("", { script });
         break;
       }
@@ -359,7 +357,7 @@ export function pdq(arg: string): boolean {
         r2.log(
           "pdql [targets] : decompile listed functions, or all when omitted",
         );
-        r2.log("pdq. script.js : run invocation-local decompiler extensions");
+        r2.log("pdq. script.js [-- args...] : run a script with pdq.args");
         r2.log(
           "pdqc [target]  : decompile with language-specific includes or imports",
         );

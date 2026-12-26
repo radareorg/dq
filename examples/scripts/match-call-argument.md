@@ -1,22 +1,15 @@
 # Match a function's second argument
 
-The TypeScript source is [match-call-argument.ts](match-call-argument.ts). Its
-configuration at the top selects a function and literal value:
+The TypeScript source is [match-call-argument.ts](match-call-argument.ts).
 
-```ts
-const query: { function: string; secondArgument: string | number } = {
-  function: "X",
-  secondArgument: 7,
-};
-```
+The default query matches a call to X with the integer 7 as its second
+argument. Pass a function and value after -- to change the query without
+rebuilding. Decimal integers are numeric unless followed by the word string.
 
-This matches `X(anything, 7)`: `X` is the function name and `Y = 7` is the value
-being checked. To look for `send(anything, "hello")`, change the function to
-`"send"` and the second argument to `"hello"`. Rebuild after editing:
-
-```sh
-make -C examples/scripts build
-```
+~~~text
+pdq. examples/scripts/match-call-argument.js -- send "hello world"
+pdq. examples/scripts/match-call-argument.js -- X 7 string
+~~~
 
 In radare2, select the caller to inspect:
 

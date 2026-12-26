@@ -2,10 +2,15 @@ import type { ScriptAPI } from "../../src/api/index.ts";
 
 declare const pdq: ScriptAPI;
 
-// Edit these literals and rebuild. Numeric and string values are distinct.
-const query: { function: string; secondArgument: string | number } = {
-  function: "X",
-  secondArgument: 7,
+const [name = "X", value = "7", mode] = pdq.args;
+if (pdq.args.length > 3 || (mode !== undefined && mode !== "string")) {
+  throw Error("Expected -- function value [string]");
+}
+const query = {
+  function: name,
+  secondArgument: mode !== "string" && /^-?[0-9]+$/.test(value)
+    ? Number(value)
+    : value,
 };
 
 pdq.setRenderer(({ ast }) => {
