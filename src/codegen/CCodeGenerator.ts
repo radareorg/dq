@@ -531,6 +531,9 @@ ${pad}}`;
   /** Generate code for an expression at given indent level. */
   public generateExpression(node: AstNode, indentLevel: number): string {
     switch (node.kind) {
+      case AstKind.Assignment:
+        return "(" +
+          this.stripTrailingSemicolon(this.renderStatement(node, 0)) + ")";
       case AstKind.Const: {
         const n = node as ConstExpr;
         if (typeof n.value === "string") {

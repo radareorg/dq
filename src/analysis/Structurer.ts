@@ -1,3 +1,4 @@
+import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
 import { recoverGuardedInitializers } from "../structurer/GuardedInitializer.ts";
 import { shareTailCall } from "../structurer/SharedTailCall.ts";
 import { recoverCountedLoops } from "../structurer/CountedLoop.ts";
@@ -1127,6 +1128,7 @@ export class Structurer {
       recoverCountedLoops(fnNode);
       shareTailCall(reduced);
       recoverGuardedInitializers(fnNode);
+      if (outputLanguage === "c") recoverLoopCallGuards(fnNode);
     }
     if (native) {
       this.astFixup.materializeIndirectResults(
