@@ -652,6 +652,20 @@ function synthesizeVariant(
       early.thenBlock.statements[0] instanceof ReturnNode &&
       loop.body.statements[1] === step && loop.body.statements.length === 2,
   );
+  const outerExit = new BreakNode(range);
+  outerExit.loopLabel = "outer";
+  const nonlocal = new IfNode(
+    range,
+    ref("stop"),
+    new BlockNode(range, [outerExit]),
+  );
+  loop.condition = new ConstExpr(range, 1);
+  loop.body.statements = [nonlocal, step];
+  simplifyRegionLoops([loop]);
+  assert(
+    "a labelled exit cannot become the inner loop condition",
+    loop.condition instanceof ConstExpr && loop.body.statements[0] === nonlocal,
+  );
 }
 
 // A counted loop may have an early break before its conditional backedge.

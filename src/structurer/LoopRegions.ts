@@ -42,14 +42,22 @@ import {
 // guard can become a while condition without skipping work on each visit.
 export function simplifyRegionLoops(statements: AstNode[]): void {
   const justBreak = (block: BlockNode) =>
-    block.statements.length === 1 && block.statements[0] instanceof BreakNode;
+    block.statements.length === 1 && block.statements[0] instanceof BreakNode &&
+    !block.statements[0].loopLabel;
   walkAst(statements, (loop) => {
     if (
       !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
       !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1
     ) return;
     const [guard] = loop.body.statements;
+    // A previous pass may have flattened the alternative and removed
+    // preceding setup, leaving a standalone exit at the loop header.
     if (
+      guard instanceof IfNode && !guard.elseBlock && justBreak(guard.thenBlock)
+    ) {
+      loop.condition = negateExpression(guard.condition as ExprNode);
+      loop.body.statements.shift();
+    } else if (
       loop.body.statements.length === 1 && guard instanceof IfNode &&
       guard.elseBlock
     ) {
