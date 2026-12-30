@@ -29,6 +29,7 @@ import { Radare2Client } from "../r2/Radare2Client.ts";
 import { Structurer } from "../analysis/Structurer.ts";
 import { CallInlining, type InlineBody } from "../analysis/CallInlining.ts";
 import { TypePropagator } from "../analysis/TypePropagator.ts";
+import { recoverIndirectCursors } from "../analysis/IndirectCursor.ts";
 import { rewriteTypedMemoryAccess } from "../structurer/TypedMemoryAccess.ts";
 import { structLayoutsFrom } from "../types/StructLayout.ts";
 import {
@@ -372,6 +373,7 @@ function transformFunction(
       ? inferDartLiteralType
       : undefined,
   }).propagate(astFn);
+  if (lang === "c") recoverIndirectCursors(astFn, pointerBits);
   if (lang === "dart" && arch.arm.aarch64 && r2Client.isDartSnapshot()) {
     recoverDartSdkCalls(astFn.body, r2Client);
   }
