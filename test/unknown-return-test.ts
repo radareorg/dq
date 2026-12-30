@@ -14,7 +14,7 @@ import {
   SExpressionCodeGenerator,
 } from "../src/codegen/StructuredCodeGenerator.ts";
 import { TypePropagator } from "../src/analysis/TypePropagator.ts";
-for (const mode of ["missing", "void", "zero"]) {
+for (const mode of ["missing", "partial", "void", "zero"]) {
   const r: [number, number] = [32, 36];
   const result = mode === "void"
     ? new TypeInfo("void", 0)
@@ -29,18 +29,23 @@ for (const mode of ["missing", "void", "zero"]) {
     returnType: result,
   }, new BlockNode(r, [ret]));
   new PrologueEpilogueFilter().fixReturnExpression(fn.body.statements, result);
+  const reason = mode === "partial"
+    ? "eax == 0, upper bits of rax unknown"
+    : "undefined return value";
+  if (mode === "partial") ret.markUnknownValue(reason);
   new TypePropagator({}).propagate(fn);
   const c = new CCodeGenerator().generateFunction(fn);
   const js = new JavaScriptCodeGenerator().generateFunction(fn);
   const json = new JSONCodeGenerator().generateFunction(fn);
   const sexp = new SExpressionCodeGenerator().generateFunction(fn);
-  if (mode === "missing") {
+  if (mode === "missing" || mode === "partial") {
     if (
       !(ret.expr instanceof CallExpr) ||
       ret.expr.callKind !== "unknown-value" || !ret.synthetic ||
       !c.includes("__reflow_unknown_value(") ||
-      !c.includes("undefined return value") ||
-      c.includes("return 0;") || !js.includes("return undefined;") ||
+      !c.includes(reason) ||
+      c.includes("return 0;") ||
+      !js.includes("return undefined; /* " + reason + " */") ||
       !json.includes("unknown-value") || !sexp.includes("unknown-value") ||
       !json.includes("unknown-return-value")
     ) throw Error([c, js, json, sexp].join("\n"));

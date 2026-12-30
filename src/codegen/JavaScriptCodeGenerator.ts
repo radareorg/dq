@@ -173,7 +173,11 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         if (
           (node as ReturnNode).synthetic && expr instanceof CallExpr &&
           expr.callKind === "unknown-value"
-        ) return pad + "return undefined; /* unresolved return value */";
+        ) {
+          const reason = node.annotation ?? "unresolved return value";
+          return pad + "return undefined; /* " +
+            reason.replace(/\*\//g, "* /") + " */";
+        }
         // Logical operands can produce non-boolean values in JavaScript.
         const bit = this.returnIsBool
           ? renderBoolean(expr, (v) => `!!(${this.generateExpression(v)})`)

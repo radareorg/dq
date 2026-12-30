@@ -180,4 +180,4 @@ A known void return remains `return;`, and a proven zero remains `return 0;`.
 
 Structural JSON and S-expressions retain the `unknown-value` call kind and
 `unknown-return-value` provenance. JavaScript uses `return undefined;` with
-a comment identifying the unresolved result.
+a comment describing the missing value or the bits still unknown.
