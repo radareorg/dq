@@ -3101,6 +3101,49 @@ for (const same of [true, false]) {
             cast.expr instanceof VarRefExpr && cast.expr.name === "x0"),
     );
   }
+  for (const mode of ["jump", "then", "else", "killed", "backward"]) {
+    const first = check(lookup());
+    const save = new AssignmentNode(
+      [0x840, 0x844],
+      new VarRefExpr(r, "saved"),
+      new VarRefExpr(r, "x0"),
+    );
+    const arm = new BlockNode(r, [save]);
+    const list: AstNode[] = [
+      new ExprStmtNode(r, lookup()),
+      first,
+      new ReturnNode(r, new ConstExpr(r, 7)),
+    ];
+    if (mode === "then") first.thenBlock = arm;
+    else if (mode === "else") first.elseBlock = arm;
+    else {
+      first.thenBlock.statements.push(
+        new GotoNode(
+          r,
+          mode === "backward" ? r[0] : mode === "killed" ? 0x83c : 0x840,
+        ),
+      );
+      if (mode === "killed") {
+        list.push(
+          new AssignmentNode(
+            [0x83c, 0x840],
+            new VarRefExpr(r, "x0"),
+            new ConstExpr(r, 2),
+          ),
+        );
+      }
+      list.push(save);
+    }
+    resultFilter.removeCallsConsumedByLaterExpressions(list);
+    assert(
+      "a tested result can be live only in its own guard's arm " + mode,
+      mode === "killed" || mode === "backward"
+        ? list[0] === first
+        : list[0] instanceof AssignmentNode &&
+          list[0].target.toString() === "x0" &&
+          first.condition.toString() === "(x0 != 0)",
+    );
+  }
   for (const clobber of [true, false]) {
     const branch = new IfNode(
       [0x818, 0x81c],

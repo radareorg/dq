@@ -1671,7 +1671,25 @@ export class PrologueEpilogueFilter {
             } else if (stmt instanceof ExprStmtNode) {
               // Preserve the result at its producer even when unrelated
               // register copies separate the call from its first test.
-              if (this.fallthroughReadsResult(list, i + 1, aliases)) {
+              // Both outgoing edges can still use the value compared
+              // by this very guard. Its taken edge often saves an error
+              // code in a cold block after the normal return.
+              const armReads = (block: BlockNode) => {
+                const arm = block.statements;
+                if (this.fallthroughReadsResult(arm, 0, aliases)) return true;
+                const jump = arm[0];
+                if (!(jump instanceof GotoNode)) return false;
+                const target = list.findIndex((n) =>
+                  n.addrRange[0] === jump.target
+                );
+                return target > i &&
+                  this.fallthroughReadsResult(list, target, aliases);
+              };
+              if (
+                armReads(branch.thenBlock) ||
+                branch.elseBlock && armReads(branch.elseBlock) ||
+                this.fallthroughReadsResult(list, i + 1, aliases)
+              ) {
                 this.anchorCallResult(list, j, producer);
                 useResult(storage);
               } else if (j === i - 1) {
