@@ -9,7 +9,11 @@ const config = new Config();
 
 assert("bare lang key exists", config.has("lang"));
 assert("old reflow.lang key is absent", !config.has("reflow.lang"));
-assert("lang defaults to C", config.getString("lang") === "C");
+assert("lang defaults to c", config.getString("lang") === "c");
+assert(
+  "lang options include lowercase c",
+  config.getOptions("lang")?.includes("c") === true,
+);
 assert(
   "goto inlining defaults to five statements",
   config.getNumber("inline.gotos") === 5 &&

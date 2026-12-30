@@ -27,7 +27,7 @@ export class Config {
   private defaults: Record<string, ConfigValue> = {
     "debug": "error", // info for debug tests
     "passes": "ConstProp",
-    "lang": "C",
+    "lang": "c",
     "color": true,
     "includes": false,
     "recompile": false,
@@ -54,7 +54,7 @@ export class Config {
   private options: Record<string, string[]> = {
     "debug": ["debug", "info", "warn", "error"],
     "lang": [
-      "C",
+      "c",
       "cpp",
       "objc",
       "python",
