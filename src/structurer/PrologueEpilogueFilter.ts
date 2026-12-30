@@ -416,6 +416,18 @@ export class PrologueEpilogueFilter {
                   : this.arch.isPrimaryReturnRegister(nm);
                 if (definesReturn) {
                   let value = a.value as ExprNode;
+                  // A load or call has already run at its definition. Moving
+                  // it past a store or evaluating it again can change both
+                  // the returned value and observable program state.
+                  if (
+                    (containsCall(value) ||
+                      containsObservableEffect(value, undefined, true)) &&
+                    (j !== i - 1 ||
+                      this.otherStatementReadsRegister(stmts, j, i, nm))
+                  ) {
+                    r.expr = new VarRefExpr(r.addrRange, nm, a.target.typeInfo);
+                    break;
+                  }
                   // `eax = var; eax = eax & 1; ...; return` updates the
                   // result in place. Taking only the update would leave
                   // `return (eax & 1)` reading the temporary, so fold the

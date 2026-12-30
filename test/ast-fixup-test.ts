@@ -542,6 +542,35 @@ const fpReturnArch = ArchModel.fromRegisterProfile({
     { type_str: "fpu", name: "d0", size: 64, offset: 0 },
   ],
 });
+for (
+  const value of [
+    new CallExpr([0x300, 0x304], "allocate", []),
+    new MemExpr([0x300, 0x304], new VarRefExpr([0x300, 0x304], "p")),
+  ]
+) {
+  const dst = new VarRefExpr([0x300, 0x304], "x0");
+  const definition = new AssignmentNode(dst.addrRange, dst, value);
+  const ret = new ReturnNode([0x308, 0x30c]);
+  const body = [
+    definition,
+    new AssignmentNode(
+      [0x304, 0x308],
+      new MemExpr([0x304, 0x308], new VarRefExpr([0x304, 0x308], "p")),
+      new ConstExpr([0x304, 0x308], 1),
+    ),
+    ret,
+  ];
+  new PrologueEpilogueFilter(fpReturnArch).fixReturnExpression(
+    body,
+    TypeInfo.integer(64),
+    "x0",
+  );
+  assert(
+    "a return cannot replay a load or call after a store",
+    body[0] === definition && ret.expr instanceof VarRefExpr &&
+      ret.expr.name === "x0",
+  );
+}
 const fpResult = new AssignmentNode(
   [0x308, 0x30c],
   new VarRefExpr([0, 0], "s0"),
