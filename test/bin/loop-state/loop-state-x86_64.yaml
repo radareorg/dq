@@ -1,7 +1,8 @@
+# TEST ECX, ECX checks only the low 32 bits of the saved count.
 binary: x86_64-state.o
 function: sym.xor_bytes
 checks:
-  - has: "while ((rcx = rdx), (rdx = (uint64_t)rdx - 1), (rcx != 0))"
+  - has: "while ((rcx = rdx), (rdx = (uint64_t)rdx - 1), ((uint32_t)rcx != 0))"
   - lacks: "break;"
   - has: "uint8_t"
   - has: " ^ "

@@ -30,6 +30,10 @@ const cases = [
   ["v850-state.elf", "xor_bytes", false],
   ["v850-state.elf", "crc_bytes", true],
   ["x86_64-state.o", "xor_even", false],
+  // These loops copy EDX to ECX and test ECX. Exercise compact output
+  // with unrelated high bits in the incoming RDX register.
+  ["x86_64-state.o", "xor_bytes", false, true],
+  ["x86_64-state.o", "xor_even", false, true],
 ] as const;
 const harness = `
 #include <stdint.h>
@@ -63,11 +67,10 @@ int main(void) {
 }
 `;
 try {
-  for (const [binary, name, crc] of cases) {
-    const signature =
-      `uint32_t ${name}(uint32_t seed, const uint8_t *buffer, uint32_t length${
-        crc ? ", const uint32_t *table" : ""
-      })`;
+  for (const [binary, name, crc, wide] of cases) {
+    const signature = `uint32_t ${name}(uint32_t seed, const uint8_t *buffer, ${
+      wide ? "uint64_t" : "uint32_t"
+    } length${crc ? ", const uint32_t *table" : ""})`;
     const code = await run(Deno.env.get("R2") || "r2", [
       "-NN",
       "-e",
@@ -75,12 +78,14 @@ try {
       "-i",
       plugin,
       "-c",
-      "pdqe.casts=true > /dev/null",
+      `pdqe.casts=${!wide} > /dev/null`,
       "-qc",
       `aaa;s sym.${name};af;afs ${signature};pdq`,
       `${root}test/bin/loop-state/${binary}`,
     ]);
-    if (!/while\s*\(|for\s*\(/.test(code) || code.includes("unknown_effect")) {
+    if (
+      !/while\s*\(|for\s*\(/.test(code) || code.includes("unknown_effect")
+    ) {
       throw Error(code);
     }
     const source = harness.replace("@CODE@", code)
@@ -94,7 +99,9 @@ try {
       )
       .replace(
         "@CALL@",
-        `${name}(seed, buffer, length${crc ? ", table" : ""})`,
+        `${name}(seed, buffer, ${
+          wide ? "length | (UINT64_C(1) << 32)" : "length"
+        }${crc ? ", table" : ""})`,
       );
     const stem = `${directory}/${binary}-${name}`;
     await Deno.writeTextFile(`${stem}.c`, source);
@@ -111,7 +118,9 @@ try {
       ]);
       await run(stem, [], 5000);
       console.log(
-        `PASS ${binary} ${name} ${optimization}: 2064 executions with UBSan`,
+        `PASS ${binary} ${name}${
+          wide ? " high bits" : ""
+        } ${optimization}: 2064 executions with UBSan`,
       );
     }
   }
