@@ -160,3 +160,23 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     `PASS ${generator.constructor.name}: signed all-ones is -1 and bitwise masks use UT32_MAX`,
   );
 }
+
+{
+  const c = new CCodeGenerator();
+  c.casts = false;
+  const wide = TypeInfo.integer(64);
+  const assign = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "tmp", wide),
+    new CallExpr(r, "next", []),
+  );
+  const test = new BinaryExpr(
+    r,
+    BinaryOperator.Le,
+    assign,
+    new ConstExpr(r, 10),
+  );
+  test.integer = integerSemantics(32);
+  const text = c.generateExpression(test, 0);
+  if (!text.includes("(uint32_t)(tmp = next()) <= 10")) throw Error(text);
+}

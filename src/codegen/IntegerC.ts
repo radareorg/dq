@@ -1,4 +1,5 @@
 import {
+  AssignmentNode,
   BinaryExpr,
   CallExpr,
   CastExpr,
@@ -229,10 +230,15 @@ export class IntegerC {
       // on an unsigned value, which is always true.
       const operand = (node: ExprNode, text: string) => {
         if (
-          !this.showCasts() && node instanceof VarRefExpr &&
-          ["<", "<=", ">", ">=", "==", "!="].includes(op)
+          !this.showCasts() && ["<", "<=", ">", ">=", "==", "!="].includes(op)
         ) {
-          const shape = typeShape(this.storage?.(node) ?? node.typeInfo);
+          // A C assignment expression has the converted type of its lvalue.
+          const ref = node instanceof AssignmentNode && !node.indirectStore
+            ? node.target
+            : node;
+          const shape = ref instanceof VarRefExpr
+            ? typeShape(this.storage?.(ref) ?? ref.typeInfo)
+            : undefined;
           const scalar = shape?.scalar;
           if (
             !shape?.pointerDepth && scalar && (scalar.bits > bits ||
