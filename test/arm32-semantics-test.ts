@@ -8,6 +8,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   ConversionExpression,
+  IRConstant,
   IRExpression,
   IRFunction,
   IRInstruction,
@@ -442,6 +443,9 @@ for (
 for (
   const mode of [
     "fixed",
+    "byte",
+    "halfword",
+    "mixed",
     "moved",
     "clobbered",
     "partial",
@@ -450,6 +454,7 @@ for (
     "other arch",
   ]
 ) {
+  const width = mode === "byte" ? 8 : mode === "halfword" ? 16 : 32;
   const fn = new IRFunction("example", 0);
   const reg = (name: string) =>
     new RegisterExpression(new IRRegister(name, 32));
@@ -471,7 +476,7 @@ for (
       base: "sp",
       baseRole: "stack",
       offset: 4,
-      width: 32,
+      width,
     },
   }];
   fn.addInstruction(assign(0, reg("r7"), reg("sp")), 0);
@@ -486,9 +491,26 @@ for (
     4,
     undefined,
     1,
-    mode === "partial" ? 16 : 32,
+    mode === "partial" ? 16 : width,
   );
-  const load = assign(4, reg("r0"), new MemoryExpression(ref));
+  const mem = new MemoryExpression(ref);
+  const load = assign(
+    4,
+    reg("r0"),
+    width < 32
+      ? new BinaryOpExpression(
+        "&",
+        new ConstantExpression(new IRConstant(2 ** width - 1, 32)),
+        mem,
+      )
+      : mode === "mixed"
+      ? new BinaryOpExpression(
+        "+",
+        mem,
+        new MemoryExpression(new IRMemoryRef(new IRRegister("r1", 32), 0)),
+      )
+      : mem,
+  );
   if (mode !== "unknown") {
     load.variableAccess = {
       source: "afvxj" as const,
@@ -501,6 +523,6 @@ for (
   recoverArmStackAlias(fn, mode === "other arch" ? other : scalar32);
   assert(
     "frame alias " + mode,
-    ref.base?.name === (mode === "fixed" ? "sp" : "r7"),
+    ref.base?.name === (mode === "fixed" || width < 32 ? "sp" : "r7"),
   );
 }

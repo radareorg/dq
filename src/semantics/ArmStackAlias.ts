@@ -15,6 +15,7 @@ import {
   MemoryExpression,
   RegisterExpression,
   someRegisterWrite,
+  walkIRExpression,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
@@ -92,9 +93,16 @@ export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
           instructionExprs(inst).length !== 1
         ) continue;
         const store = expr.dst instanceof MemoryExpression;
-        const mem = store ? expr.dst : word(expr.src);
-        if (!(mem instanceof MemoryExpression)) continue;
-        const ref = mem.memref;
+        // Narrow loads often sit below a mask or sign extension. Change
+        // only the proven address, preserving the original extension.
+        const accesses: IRMemoryRef[] = [];
+        walkIRExpression(store ? expr.dst : expr.src, {
+          visitExpression(n) {
+            if (n instanceof MemoryExpression) accesses.push(n.memref);
+          },
+        });
+        if (accesses.length !== 1) continue;
+        const [ref] = accesses;
         if (
           !hasFixedBaseOffset(ref) || ref.hardwareRegister ||
           ref.base.name !== frame
