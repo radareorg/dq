@@ -225,7 +225,13 @@ function integerExit(cfg: FunctionCFG, entry: number, host: Host): boolean {
       if (op.jump === undefined || !host.getFunctionCFG || --budget < 0) {
         return false;
       }
-      const leaf = host.getFunctionCFG(op.jump);
+      let leaf: FunctionCFG;
+      try {
+        leaf = host.getFunctionCFG(op.jump);
+      } catch {
+        // The optional callee may not have been analyzed yet.
+        continue paths;
+      }
       // Raw agfj blocks expose jump/fail before CFG normalization.
       const addresses = new Set(leaf.blocks.map((b) => b.addr));
       if (

@@ -543,6 +543,7 @@ for (
     "consumed",
     "alias",
     "forwarded",
+    "missing cfg",
     "unknown",
   ]
 ) {
@@ -594,7 +595,10 @@ for (
   const inferred = discardedResult(cfg, 16, "r0", arm, {
     usesArmHardFloat: () => mode !== "soft",
     getIncomingDirectCallsAt: () => [96],
-    getFunctionCFG: mode === "unknown" ? undefined : () => leaf,
+    getFunctionCFG: mode === "unknown" ? undefined : () => {
+      if (mode === "missing cfg") throw Error("unanalyzed target");
+      return leaf;
+    },
     getOpsAt: () => [
       { ...invoke, addr: 96, jump: 16 },
       {
