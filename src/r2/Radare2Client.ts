@@ -1,3 +1,4 @@
+import { tailPointerReturn } from "../analysis/TailReturn.ts";
 import { readFactDocument } from "./FactDocument.ts";
 import { entryViews, type ExternalFacts } from "../analysis/ExternalFacts.ts";
 import { isAddress, isReadRange } from "./AddressRange.ts";
@@ -574,6 +575,33 @@ export class Radare2Client implements Radare2Interface {
       const signature = this.rawFunctionSignature(addr);
       summary.doesNotReturn = signature?.name === summary.name &&
         signature.noreturn === true;
+    }
+    if (
+      info && summary && info.name.startsWith("fcn.") && info.size > 0 &&
+      info.size <= 96 && this.cache.tailReturnProbes < 24 &&
+      !isDynamicConvention(info.callconv)
+    ) {
+      this.cache.tailReturnProbes++;
+      try {
+        const ret = tailPointerReturn(
+          info,
+          (addr, count) => this.getOpsAt(addr, count),
+          (addr) => this.getFunctionAt(addr) ?? undefined,
+          (fn) => {
+            if (fn.name.startsWith("sym.imp.")) {
+              const type = this.lookupFunctionTypeByName(fn.name);
+              return type?.ret ?? type?.return ?? type?.returnType ?? undefined;
+            }
+            const signature = this.addressLinkedFunctionType(fn.addr) ??
+              this.rawFunctionSignature(fn.addr);
+            return signature?.ret ?? signature?.return ??
+              signature?.returnType ?? undefined;
+          },
+        );
+        if (ret) summary.tailPointerReturn = ret;
+      } catch (error) {
+        this.log.debug("Cannot check tail return: " + error);
+      }
     }
     // Bound optional body probes per invocation; failed proofs are cached too.
     if (

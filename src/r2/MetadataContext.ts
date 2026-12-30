@@ -118,6 +118,7 @@ class MetadataCache {
   thunkTargets = new Map<number, ThunkTarget | undefined>();
   pureEffectProbes = 0;
   allocationProbes = 0;
+  tailReturnProbes = 0;
   rawSignatures = new Map<number, AnalyzedSignature | null>();
   binLang?: string;
   amigaGlobals?: Map<number, string>;

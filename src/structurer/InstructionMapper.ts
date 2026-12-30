@@ -2560,12 +2560,16 @@ export class InstructionMapper {
         callNode.functionSummary?.allocationWrapper
           ? allocationSignature
           : this.ctx.r2?.getFunctionType?.(fnName);
+      const tail = callNode.functionSummary?.tailPointerReturn;
+      const declared = ftype?.ret ?? ftype?.returnType ?? ftype?.return;
+      const retType = this.parseCType(
+        tail && ftype?.reflowInferredSignature ? tail : declared ?? tail,
+      );
+      if (retType) this.setCallReturnType(callNode, retType);
       if (!ftype || typeof ftype !== "object") return;
       const isObjCMessage = isObjectiveCMessageSend(fnName);
 
       if (ftype.name) callNode.func = ftype.name;
-      const retType = this.parseCType(ftype.ret ?? ftype.returnType);
-      if (retType) this.setCallReturnType(callNode, retType);
       if (ftype.reflowInferredSignature) return;
 
       if (Array.isArray(ftype.args) && args?.length > 0) {

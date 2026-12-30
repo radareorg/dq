@@ -15,6 +15,8 @@ export interface FunctionSummary {
   preservedRegisters?: readonly string[];
   /** A verified single-size malloc or calloc wrapper. */
   allocationWrapper?: boolean;
+  /** Result alone, forwarded by an unconditional tail transfer. */
+  tailPointerReturn?: string;
   forwardTarget?: ThunkTarget;
   effects?: VerifiedCallEffects;
 }
