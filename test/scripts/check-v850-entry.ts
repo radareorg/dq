@@ -101,20 +101,33 @@ int main(void) {
   console.log(
     "PASS V850 real call target 0x9af94: store at byte 40 and return zero, -O0/-O2/-O3 with UBSan",
   );
-  const disposeCode = await run(Deno.env.get("R2") || "r2", [
-    "-NN",
-    "-a",
-    "v850",
-    "-b",
-    "32",
-    "-e",
-    "scr.color=0",
-    "-i",
-    plugin,
-    "-qc",
-    "wx 8007610080ff3c00000840067f00;wx 7f00 @ 0x40;af @ 0x40;afs void tick(void) @ 0x40;af @ 0;afs uint32_t restored_return(void) @ 0;pdq",
-    "malloc://128",
-  ]);
+  // PREPARE, call tick, MOV r0 to the selected register, DISPOSE via lp.
+  // Restoring lp returns control but does not define the result in r10.
+  const dispose = (move: string) =>
+    run(Deno.env.get("R2") || "r2", [
+      "-NN",
+      "-a",
+      "v850",
+      "-b",
+      "32",
+      "-e",
+      "scr.color=0",
+      "-i",
+      plugin,
+      "-qc",
+      `wx 8007610080ff3c00${move}40067f00;wx 7f00 @ 0x40;af @ 0x40;afs void tick(void) @ 0x40;af @ 0;afs uint32_t restored_return(void) @ 0;pdq`,
+      "malloc://128",
+    ]);
+  const untouched = await dispose("0008"); // mov r0, r1
+  if (
+    !untouched.includes(
+      'return __reflow_unknown_value("undefined return value"',
+    ) ||
+    /return 0;|indirect_jump|\blp\b|\bsp\b/.test(untouched)
+  ) {
+    throw Error(`DISPOSE invented a result for an untouched r10\n${untouched}`);
+  }
+  const disposeCode = await dispose("0050"); // mov r0, r10
   if (
     !disposeCode.includes("return 0;") ||
     /indirect_jump|\blp\b|\bsp\b/.test(disposeCode)
@@ -154,11 +167,16 @@ int main(void) { return restored_return() != 0 || calls != 1; }
     "-i",
     plugin,
     "-qc",
-    "wx 8007610001ea440e4402a10f1dd3610a8a15440e4402e10f83bcbfff56348100e009ba0500e8d505440e440241071dd31d0840067f00;af;afs void reported_dispose(void);pdq",
+    "wx 8007610001ea440e4402a10f1dd3610a8a15440e4402e10f83bcbfff56348100e009ba0500e8d505440e440241071dd31d0840067f00;af;afs void reported_dispose(void);pdq;pdqe.lang=json;?e AST_BEGIN;pdq",
     "malloc://128",
   ]);
+  // C may omit a final return in a void function. Check the actual
+  // terminator at the four-byte DISPOSE instruction in the structured AST.
+  const ast = JSON.parse(reported.split("AST_BEGIN")[1]);
+  const tail = ast.root.body.statements.at(-1);
   if (
-    !reported.includes("return;") ||
+    tail?.kind !== "return" || tail.addrRange[0] !== "0x32" ||
+    tail.addrRange[1] !== "0x36" ||
     reported.includes("__reflow_control_indirect_jump")
   ) throw Error(`reported V850 epilogue is not a return\n${reported}`);
   console.log(
