@@ -836,13 +836,7 @@ export class ExprMapper {
     addr = this.ctx.currentInstruction?.addr ?? 0,
     ...operands: ExprNode[]
   ): CallExpr {
-    const call = new CallExpr([addr, addr], "__reflow_unknown_value", [
-      new ConstExpr([0, 0], reason),
-      new ConstExpr([0, 0], addr),
-      ...operands,
-    ]);
-    call.callKind = "unknown-value";
-    return call;
+    return CallExpr.unknownValue([addr, addr], reason, ...operands);
   }
 
   private unknownEffect(reason: string): CallExpr {

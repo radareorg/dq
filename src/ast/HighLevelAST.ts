@@ -235,12 +235,7 @@ export class ReturnNode extends AstNode {
   // Missing result evidence is distinct from a void return and from an
   // explicit zero. Use the same opaque value as an unresolved IR operand.
   markUnknownValue(reason = "undefined return value"): void {
-    const value = new CallExpr(this.addrRange, "__reflow_unknown_value", [
-      new ConstExpr(this.addrRange, reason),
-      new ConstExpr(this.addrRange, this.addrRange[0]),
-    ]);
-    value.callKind = "unknown-value";
-    this.expr = value;
+    this.expr = CallExpr.unknownValue(this.addrRange, reason);
     this.annotation = reason;
     this.synthetic = true;
     this.confidence = "low";
@@ -811,6 +806,21 @@ export class BinaryExpr extends ExprNode {
 }
 
 export class CallExpr extends ExprNode {
+  /** Opaque input with an origin for diagnostics and structural output. */
+  static unknownValue(
+    range: AddrRange,
+    reason: string,
+    ...inputs: ExprNode[]
+  ): CallExpr {
+    const value = new CallExpr(range, "__reflow_unknown_value", [
+      new ConstExpr(range, reason),
+      new ConstExpr(range, range[0]),
+      ...inputs,
+    ]);
+    value.callKind = "unknown-value";
+    return value;
+  }
+
   observedTargets?: ObservedTarget[];
   declare safeCall?: boolean;
   declare arrayLiteral?: boolean;
