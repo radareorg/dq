@@ -673,6 +673,35 @@ for (
     "ordinary local access after setup",
     !beforeArmAllocation(scalar32, slots, sub, ref),
   );
+  push.expr = sub.expr;
+  const edge = new IRMemoryRef(sp, 8);
+  const small = new IRInstruction(
+    2,
+    4,
+    IROpcode.Sub,
+    [],
+    new AssignExpression(
+      new RegisterExpression(sp),
+      new BinaryOpExpression(
+        "-",
+        new RegisterExpression(sp),
+        new ConstantExpression(new IRConstant(8, 32)),
+      ),
+    ),
+  );
+  assert(
+    "register save at the end of the later allocation",
+    beforeArmAllocation(scalar32, [push, small], push, edge),
+  );
+  assert(
+    "beyond the saved register area",
+    !beforeArmAllocation(
+      scalar32,
+      [push, small],
+      push,
+      new IRMemoryRef(sp, 12),
+    ),
+  );
 }
 
 for (

@@ -150,7 +150,22 @@ export function beforeArmAllocation(
     allocation.dst.register.name !== ref.base.name
   ) return false;
   const change = constantAdjustment(word(allocation.src));
-  return change?.base instanceof RegisterExpression &&
-    change.base.register.name === ref.base.name &&
-    change.offset !== undefined && ref.offset < -change.offset;
+  if (
+    !(change?.base instanceof RegisterExpression) ||
+    change.base.register.name !== ref.base.name ||
+    change.offset === undefined || change.offset >= 0
+  ) return false;
+  // A larger PUSH can also overlap the numerical displacements beyond
+  // the local allocation. Its stores are relative to the intermediate SP.
+  if (ref.offset < -change.offset) return true;
+  const adjust = instructionExprs(at)[0];
+  if (
+    !(adjust instanceof AssignExpression) ||
+    !(adjust.dst instanceof RegisterExpression) ||
+    adjust.dst.register.name !== ref.base.name
+  ) return false;
+  const saved = constantAdjustment(word(adjust.src));
+  return saved?.base instanceof RegisterExpression &&
+    saved.base.register.name === ref.base.name &&
+    saved.offset !== undefined && ref.offset < -saved.offset;
 }
