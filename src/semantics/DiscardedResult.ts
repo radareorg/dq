@@ -40,7 +40,25 @@ function overwritten(
       ) return false;
       next += op.size;
       const mnemonic = extractMnemonic(op);
-      if (mnemonic === "nop") continue;
+      if (mnemonic === "nop" || result === "rax" && mnemonic === "endbr64") {
+        continue;
+      }
+      if (
+        result === "rax" && op.type === "call" && op.jump !== undefined &&
+        mnemonic === "call"
+      ) {
+        // A variadic callee can consume AL. Inspect the actual prologue
+        // rather than assuming that a call discards the previous result.
+        return target(op.jump);
+      }
+      if (result === "rax" && mnemonic === "push" && op.type === "rpush") {
+        const saved = op.opex?.operands?.[0];
+        if (
+          saved?.type !== "reg" || typeof saved.value !== "string" ||
+          matches(saved.value)
+        ) return false;
+        continue;
+      }
       if (
         op.type === "jmp" && op.jump !== undefined &&
         /^(?:jmp|b|b\.w)$/.test(mnemonic)

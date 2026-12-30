@@ -243,3 +243,36 @@ for (const noreturn of [true, false, undefined]) {
     throw Error("non-returning exit " + noreturn);
   }
 }
+
+for (const mode of ["kill", "save", "variadic", "partial", "unknown"]) {
+  const next = { addr: 101, type: "call", size: 5, opcode: "call", jump: 200 };
+  const prologue: InstructionInfo[] = [
+    { addr: 200, size: 4, type: "null", opcode: "endbr64" },
+    {
+      addr: 204,
+      size: 1,
+      type: "rpush",
+      opcode: "push",
+      opex: { operands: [reg(mode === "save" ? "rax" : "rbp", 1)] },
+    },
+    mode === "variadic"
+      ? {
+        addr: 205,
+        size: 2,
+        type: "acmp",
+        opcode: "test",
+        opex: { operands: [reg("al", 1), reg("al", 1)] },
+      }
+      : { ...move(mode === "partial" ? "al" : "eax"), addr: 205 },
+  ];
+  const inferred = discardedResult(guard, 16, "rax", arch, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt: (at) =>
+      at === 96
+        ? [call, next]
+        : at === 200 && mode !== "unknown"
+        ? prologue
+        : [],
+  });
+  if (inferred !== (mode === "kill")) throw Error("x86 prologue " + mode);
+}
