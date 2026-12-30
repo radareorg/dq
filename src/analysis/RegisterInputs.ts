@@ -74,6 +74,14 @@ export function registerInputFacts(
       b.ops.map((op) => {
         const reads = new Set<string>(), writes = new Set<string>();
         const maybe = new Set<string>();
+        // CET landing pads have no GPR inputs. Treating the empty ESIL
+        // as opaque keeps every entry alias live across later full writes.
+        if (
+          op.type === "null" && !op.esil?.trim() && !op.opex?.simt &&
+          /^endbr(?:32|64)$/.test(extractMnemonic(op))
+        ) {
+          return { reads, writes, maybe };
+        }
         const lift = opaquePacket(op)
           ? undefined
           : parser.liftAll(op.esil ?? "", op.addr);

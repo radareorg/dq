@@ -249,7 +249,7 @@ assert(
       ]),
     });
   leafBuilder.arch = profile("rax");
-  const count = (first: string, scratch = "rax") => {
+  const count = (first: string, scratch = "rax", landing?: string) => {
     const leaf = new IRFunction("test", 0x4010);
     leaf.args = args.slice(0, 2).map((ref, i) => ({
       name: "arg" + (i + 1),
@@ -266,7 +266,8 @@ assert(
       .map((esil, i) => ({
         esil,
         addr: leaf.addr + i,
-        type: i === 4 ? "ret" : "mov",
+        type: i === 4 ? "ret" : i === 0 && landing ? "null" : "mov",
+        mnemonic: i === 0 ? landing : undefined,
       }));
     leafBuilder.extendArgsFromEsilInputs(leaf, leaf.addr, {
       blocks: [{ addr: leaf.addr, ops, succs: [] }],
@@ -282,6 +283,18 @@ assert(
     count("ecx,rax,=") === 4,
   );
   assert("missing ESIL keeps unverified arguments", count("") === 4);
+  assert(
+    "CET landing pads do not read future scratch registers",
+    count("", "rax", "endbr64") === 2 && count("", "rax", "endbr32") === 2,
+  );
+  assert(
+    "an unknown instruction can still read any entry register",
+    count("", "rax", "unknown") === 4,
+  );
+  assert(
+    "never discard explicit entry reads",
+    count("ecx,rax,=", "rax", "endbr64") === 4,
+  );
   assert(
     "partial lifts cannot disprove a parameter",
     count("1,rax,=,=[*]") === 4,
