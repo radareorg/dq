@@ -3,7 +3,10 @@
 
 import { LoopRecoveryPass } from "../src/passes/LoopRecoveryPass.ts";
 import { LoopSynthesizer } from "../src/structurer/LoopSynthesizer.ts";
-import { simplifyRegionLoops } from "../src/structurer/LoopRegions.ts";
+import {
+  recoverLoopLatch,
+  simplifyRegionLoops,
+} from "../src/structurer/LoopRegions.ts";
 import {
   buildFunctionFacts,
   type LoopFact,
@@ -1963,5 +1966,44 @@ for (const offset of [8, 12]) {
     offset === 8
       ? loop.spilledCounter?.offset === 8 && !loop.iterInst && !loop.initInst
       : !loop.spilledCounter,
+  );
+}
+
+for (const mode of ["latch", "continue", "outer", "alternative"]) {
+  const r: [number, number] = [0, 4];
+  const step = new ExprStmtNode(r, new CallExpr(r, "read", []));
+  const exit = new BreakNode(r);
+  if (mode === "outer") exit.loopLabel = "outer";
+  const first = new IfNode(
+    r,
+    new CallExpr(r, "full", []),
+    new BlockNode(r, [new BreakNode(r)]),
+  );
+  const second = new IfNode(
+    r,
+    new CallExpr(r, "stop", []),
+    new BlockNode(r, [exit]),
+  );
+  if (mode === "alternative") second.elseBlock = new BlockNode(r, [step]);
+  const loop = new LoopNode(r, LoopType.While, undefined, new ConstExpr(r, 1));
+  loop.body.statements = [step, first, second];
+  if (mode === "continue") {
+    loop.body.statements.unshift(
+      new IfNode(
+        r,
+        new VarRefExpr(r, "skip"),
+        new BlockNode(r, [new ContinueNode(r)]),
+      ),
+    );
+  }
+  const before = loop.toString();
+  recoverLoopLatch([loop]);
+  assert(
+    "post-tested loop preserves short circuit and exit scope: " + mode,
+    mode === "latch"
+      ? loop.loopType === LoopType.DoWhile &&
+        loop.body.statements.length === 1 && loop.body.statements[0] === step &&
+        /!full\(\).*&&.*!stop\(\)/.test(loop.condition!.toString())
+      : loop.toString() === before,
   );
 }

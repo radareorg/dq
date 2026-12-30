@@ -1,3 +1,4 @@
+import { BinaryOperator } from "../ir/IRTypes.ts";
 import type { SwitchFact } from "../analysis/FunctionFacts.ts";
 import type { SwiftDecisionTree } from "../analysis/SwiftDecisionTree.ts";
 import {
@@ -94,6 +95,47 @@ export function simplifyRegionLoops(statements: AstNode[]): void {
       body.push(...step.statements);
     }
     if (body.at(-1) instanceof ContinueNode) body.pop();
+  }, "post");
+}
+
+// An endless loop whose final statements all test for exit is a
+// post-tested loop. Preserve evaluation order with short-circuit AND.
+// A continue would start evaluating tests it previously skipped, and
+// declarations in the body go out of scope before the latch.
+export function recoverLoopLatch(statements: AstNode[]): void {
+  walkAst(statements, (loop) => {
+    if (
+      !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
+      loop.init || loop.iter ||
+      !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1
+    ) return;
+    const body = loop.body.statements;
+    let keep: ExprNode | undefined;
+    let end = body.length;
+    while (end > 1) {
+      const guard = body[end - 1];
+      if (
+        !(guard instanceof IfNode) || guard.elseBlock || guard.swiftPattern ||
+        !(guard.condition instanceof ExprNode) ||
+        guard.thenBlock.statements.length !== 1
+      ) break;
+      const exit = guard.thenBlock.statements[0];
+      if (!(exit instanceof BreakNode) || exit.loopLabel) break;
+      const test = negateExpression(guard.condition);
+      keep = keep
+        ? new BinaryExpr(guard.addrRange, BinaryOperator.LogAnd, test, keep)
+        : test;
+      end--;
+    }
+    if (
+      !keep ||
+      someAst(body, (n) =>
+        n instanceof ContinueNode || n instanceof GotoNode ||
+        n instanceof VariableDeclNode)
+    ) return;
+    loop.loopType = LoopType.DoWhile;
+    loop.condition = keep;
+    body.length = end;
   }, "post");
 }
 

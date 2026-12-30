@@ -25,6 +25,7 @@ import {
 } from "../semantics/ArmPredicates.ts";
 import {
   localSwitchRegions,
+  recoverLoopLatch,
   simplifyRegionLoops,
   structureLoopRegions,
 } from "../structurer/LoopRegions.ts";
@@ -1122,6 +1123,7 @@ export class Structurer {
 
     if (regions) simplifyRegionLoops(reduced);
     if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
+      recoverLoopLatch(reduced);
       recoverCountedLoops(fnNode);
       shareTailCall(reduced);
       recoverGuardedInitializers(fnNode);
