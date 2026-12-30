@@ -598,6 +598,7 @@ export interface Radare2Interface {
   isProfileCounter?(addr: number): boolean;
   readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
+  usesArmHardFloat?(): boolean;
   getByteOrder?(): "little" | "big" | undefined;
 
   /** Exact CLR method name at an address, including named source types. */

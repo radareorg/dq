@@ -32,8 +32,10 @@ const arithmetic = new Map([
 function scalarMnemonic(
   inst: IRInstruction,
   arm: boolean,
+  vfp: boolean,
 ): RegExpExecArray | null {
   const mnemonic = inst.mnemonic ?? "";
+  if (vfp) return /^v(add|sub|mul|div|mov|neg)f(32|64)$/.exec(mnemonic);
   return arm
     ? /^f(add|sub|mul|div|mov|neg)$/.exec(mnemonic)
     : /^(add|sub|mul|div|mov)s([sd])$/.exec(mnemonic);
@@ -135,9 +137,14 @@ export function recoverScalarFloat(
   fn: IRFunction,
   convention: string,
   exactSignature: boolean,
-  r2: Pick<Radare2Interface, "getByteOrder" | "readReadOnlyBytes">,
+  r2: Pick<
+    Radare2Interface,
+    "getByteOrder" | "readReadOnlyBytes" | "usesArmHardFloat"
+  >,
 ): void {
-  const arm = convention === "arm64";
+  const vfp = (convention === "arm16" || convention === "arm32") &&
+    r2.usesArmHardFloat?.() === true;
+  const arm = convention === "arm64" || vfp;
   const maxArgs = convention === "ms" ? 4 : 8;
   if (
     (!arm && convention !== "amd64" && convention !== "ms") ||
@@ -151,8 +158,15 @@ export function recoverScalarFloat(
   const block = fn.entryBlock;
   const ret = block?.instructions.at(-1);
   if (
-    !ret?.isReturn() || ret.mnemonic !== "ret" || ret.operands.length ||
-    block.successors.size
+    !ret?.isReturn() || block.successors.size ||
+    vfp &&
+      (ret.unlifted?.length || ret.delaySlots ||
+        fn.returnRegister && fn.returnRegister !== "r0") ||
+    (vfp
+      ? ret.mnemonic !== "bx" || ret.operands.length !== 1 ||
+        !(ret.operands[0] instanceof IRRegister) ||
+        ret.operands[0].name !== "lr"
+      : ret.mnemonic !== "ret" || ret.operands.length)
   ) return;
   // CET landing pads do not change the scalar values in the function body.
   const canSkip = (inst: IRInstruction) =>
@@ -162,7 +176,7 @@ export function recoverScalarFloat(
   // live. Never promote this register to a parameter of the caller.
   let body = block.instructions;
   let call: IRInstruction | undefined;
-  if (arm) {
+  if (arm && !vfp) {
     for (const i of body) {
       if (i.isCall()) call = i;
     }
@@ -185,11 +199,12 @@ export function recoverScalarFloat(
     ) body.pop();
   }
   const first = body.find((inst) => !canSkip(inst));
-  if (!first || !scalarMnemonic(first, arm)) return;
+  if (!first || !scalarMnemonic(first, arm, vfp)) return;
   const registers = new Map<number, FloatWidth>();
   const inputs = new Map<number, RegisterExpression>();
   const written = new Set<number>();
   const changes = new Map<IRInstruction, AssignExpression>();
+  let vfpWidth: FloatWidth | undefined;
   let hasArithmetic = false;
   let byteOrder: "little" | "big" | undefined;
 
@@ -200,6 +215,13 @@ export function recoverScalarFloat(
     if (!/^\d{1,2}$/.test(suffix)) return undefined;
     const index = Number(suffix);
     const previous = registers.get(index);
+    // AArch32 S and D registers overlap. Accept only one precision
+    // and avoid the callee-saved d8-d15 bank in a frameless leaf.
+    if (vfp) {
+      vfpWidth ??= bits;
+      const doubleIndex = bits === 32 ? Math.floor(index / 2) : index;
+      if (bits !== vfpWidth || (doubleIndex >= 8 && doubleIndex < 16)) return;
+    }
     if (index >= 32 || (previous !== undefined && previous !== bits)) {
       return undefined;
     }
@@ -215,7 +237,7 @@ export function recoverScalarFloat(
     if (inst === ret) break;
     if (canSkip(inst)) continue;
     if (inst.unlifted?.length || inst.setsFlags) return;
-    const match = scalarMnemonic(inst, arm);
+    const match = scalarMnemonic(inst, arm, vfp);
     if (!match) return;
 
     const [main, ...extra] = instructionExprs(inst);
@@ -227,6 +249,7 @@ export function recoverScalarFloat(
     const bits: FloatWidth = (arm ? dst.startsWith("s") : match[2] === "s")
       ? 32
       : 64;
+    if (vfp && (Number(match[2]) !== bits || extra.length)) return;
     const index = scalarSlot(dst, bits);
     if (index === undefined) return;
     const type = TypeInfo.float(bits);
@@ -265,7 +288,7 @@ export function recoverScalarFloat(
         // The instruction operand already carries the decoded value.
         const literal = inst.operands[1];
         if (
-          arm && match[1] === "mov" && literal instanceof IRConstant &&
+          arm && !vfp && match[1] === "mov" && literal instanceof IRConstant &&
           Number.isFinite(literal.value)
         ) return floatLiteral(Number(literal.value), type);
         const raw = exactInteger(expr.constant.value);
@@ -315,7 +338,7 @@ export function recoverScalarFloat(
   if (
     !resultBits || !hasArithmetic ||
     (fn.returnType && fn.returnType.size !== resultBits) ||
-    inputs.size > maxArgs
+    inputs.size > (vfp && resultBits === 32 ? 16 : maxArgs)
   ) return;
   if (
     call &&

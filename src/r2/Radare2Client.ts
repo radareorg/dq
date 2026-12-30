@@ -1288,6 +1288,18 @@ export class Radare2Client implements Radare2Interface {
     return this.readBytes(addr, length);
   }
 
+  // ARM EABI ELF e_flags declares the procedure call standard. VFP
+  // instructions alone also occur in softfp code passing values in GPRs.
+  usesArmHardFloat(): boolean {
+    const bin = this.cmdJson("ij")?.bin;
+    if (bin?.arch !== "arm" || bin.bintype !== "elf" || bin.class !== "ELF32") {
+      return false;
+    }
+    const flags = Number(bin.flags);
+    return Number.isInteger(flags) && flags >= 0 && flags <= 0xffffffff &&
+      (flags >>> 24) === 5 && (flags & 0x600) === 0x400;
+  }
+
   getByteOrder(): "little" | "big" | undefined {
     const endian = this.cmdJson("ij")?.bin?.endian;
     if (endian === "little" || endian === "big") return endian;
