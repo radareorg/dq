@@ -298,7 +298,7 @@ export class IntegerC {
           if (
             !shape?.pointerDepth && scalar && (scalar.bits > bits ||
               narrowEquality && scalar.bits === bits && !scalar.unsigned ||
-              (op !== "==" && op !== "!=" && scalar.unsigned === type.signed))
+              (op !== "==" && op !== "!=" && !!scalar.unsigned === type.signed))
           ) return `(${cast ? s : u})${text}`;
         }
         return !cast

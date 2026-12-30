@@ -343,3 +343,29 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     "PASS narrow equality compares promoted signed inputs by their low bits",
   );
 }
+
+for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  generator.casts = false;
+  for (const bits of [8, 16, 32, 64]) {
+    for (const signed of [true, false]) {
+      const storage = TypeInfo.integer(bits, signed);
+      const cmp = new BinaryExpr(
+        r,
+        BinaryOperator.Gt,
+        new VarRefExpr(r, "input", storage),
+        new ConstExpr(r, 32),
+      );
+      cmp.integer = integerSemantics(bits, !signed);
+      const text = generator.generateExpression(cmp, 0);
+      if (
+        !text.includes(`(${TypeInfo.integer(bits, !signed).name})input > 32`)
+      ) throw Error(text);
+      cmp.integer = integerSemantics(bits, signed);
+      const same = generator.generateExpression(cmp, 0);
+      if (same !== "(input > 32)") throw Error(same);
+    }
+  }
+  console.log(
+    "PASS ordered comparisons retain same-width changes in signedness",
+  );
+}
