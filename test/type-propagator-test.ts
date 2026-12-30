@@ -156,6 +156,32 @@ assert(
   );
 }
 
+for (
+  const marker of ["...", { type: "..." }, { type: { name: "..." } }, {
+    name: "...",
+  }]
+) {
+  const count = new VarRefExpr([0, 4], "count", int32);
+  const call = new CallExpr([0, 4], "report", [
+    new ConstExpr([0, 4], "%d"),
+    count,
+  ]);
+  const caller = new FunctionNode([0, 4], "caller", {
+    name: "caller",
+    returnType: int32,
+    parameters: [],
+  }, new BlockNode([0, 4], [new ExprStmtNode([0, 4], call)]));
+  new TypePropagator({
+    getFunctionType: () => ({ ret: "int", args: [{ type: "char *" }, marker] }),
+  }).propagate(caller);
+  assert(
+    "only fixed arguments provide call type evidence",
+    call.parameterTypes?.length === 1 &&
+      call.parameterTypes[0]?.isPointer === true &&
+      count.typeInfo?.name === int32.name,
+  );
+}
+
 // A declared (afvj-fact) type is authoritative: assignments of int32-typed
 // values must not overwrite it.
 const u64 = typeInfoFromCType("uint64_t")!;

@@ -2516,6 +2516,7 @@ export class InstructionMapper {
 
       if (Array.isArray(ftype.args) && args?.length > 0) {
         for (let k = 0; k < Math.min(args.length, ftype.args.length); k++) {
+          if (isVariadicParameter(ftype.args[k])) break;
           const type = ftype.args[k].type;
           if (typeof type !== "string") continue;
           const at = this.parseCType(type);

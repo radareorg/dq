@@ -270,6 +270,41 @@ assert(
     (overCallExpr.args[0] as ConstExpr).value === "COLUMNS",
 );
 
+{
+  const log = new IRInstruction(0x1014, 0x1018, IROpcode.Call, [
+    { toString: () => "report" } as any,
+  ]);
+  const mapper = new InstructionMapper({
+    r2: {
+      getFunctionType: () => ({
+        ret: "void",
+        args: [{ type: "char *" }, { type: "..." }],
+      }),
+    } as any,
+    currentInsts: [log],
+    exprMapper,
+    callArgRecovery,
+    callSiteFacts: new Map([[log.addr, {
+      addr: log.addr,
+      target: "report",
+      args: [
+        new ConstExpr([0, 0], "%d %d"),
+        new ConstExpr([0, 0], 5),
+        new ConstExpr([0, 0], 6),
+      ],
+      confidence: "high",
+      provenance: ["reaching-def-register"],
+    }]]),
+  });
+  const stmt = mapper.mapInstruction(log) as ExprStmtNode;
+  const args = (stmt.expr as CallExpr).args;
+  assert(
+    "ellipsis neither types nor truncates recovered arguments",
+    args.length === 3 && args[0].typeInfo?.isPointer === true &&
+      args[1].typeInfo?.name !== "...",
+  );
+}
+
 const cfCompareCall = new IRInstruction(0x1020, 0x1024, IROpcode.Call, [
   { toString: () => "sym.imp.CFStringCompare" } as any,
 ]);

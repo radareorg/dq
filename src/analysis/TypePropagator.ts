@@ -1,3 +1,4 @@
+import { isVariadicParameter } from "./FunctionAttributes.ts";
 import { convertIntegerLiteral } from "../ast/Integer.ts";
 import { variableWrite } from "../ast/AstTraversal.ts";
 import { isBooleanOperator } from "../ast/Condition.ts";
@@ -1443,15 +1444,17 @@ export class TypePropagator {
       : Array.isArray(ftype.parameters)
       ? ftype.parameters
       : [];
-    const parameterTypes = ftype.reflowInferredSignature
-      ? []
-      : args.map((arg: unknown) =>
-        this.parseType(
+    const parameterTypes: ResolvedCallType["parameterTypes"] = [];
+    if (!ftype.reflowInferredSignature) {
+      for (const arg of args) {
+        if (isVariadicParameter(arg)) break;
+        parameterTypes.push(this.parseType(
           arg && typeof arg === "object" && "type" in arg
             ? arg.type ?? arg
             : arg,
-        )
-      );
+        ));
+      }
+    }
     const resolved = { returnType, parameterTypes };
     this.callTypes.set(name, resolved);
     return resolved;

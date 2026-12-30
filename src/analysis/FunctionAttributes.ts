@@ -62,11 +62,12 @@ export function writableAttributes(raw: string) {
 export const NO_FUNCTION_ATTRIBUTES = functionAttributes();
 
 /** r2 uses both name and type spellings for the unnamed argument sentinel. */
-export function isVariadicParameter(
-  arg: { name?: string; type?: unknown },
-): boolean {
-  const { name, type } = arg;
-  return name === "..." || type === "..." ||
+export function isVariadicParameter(arg: unknown): boolean {
+  if (!arg || typeof arg !== "object") return arg === "...";
+  if ("name" in arg && arg.name === "...") return true;
+  if (!("type" in arg)) return false;
+  const { type } = arg;
+  return type === "..." ||
     (typeof type === "object" && type !== null && "name" in type &&
       type.name === "...");
 }
