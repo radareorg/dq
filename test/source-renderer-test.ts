@@ -358,3 +358,47 @@ for (
     code.includes("?") === ["signed", "unsigned"].includes(mode)
   ) throw Error(mode + code);
 }
+
+{
+  const fn = sample("read_time");
+  const layouts = new Map([
+    [
+      "stat",
+      ["st_dev", "st_ino", "st_mode", "st_size"].map((name, i) => ({
+        name,
+        offset: i * 8,
+        size: 8,
+        type: "uint64_t",
+      })),
+    ],
+    [
+      "timespec",
+      ["tv_sec", "tv_nsec"].map((name, i) => ({
+        name,
+        offset: i * 8,
+        size: 8,
+        type: "int64_t",
+      })),
+    ],
+  ]);
+  const render = () =>
+    new SourceRenderer().render(
+      new CCodeGenerator(false, true, () => layouts),
+      fn,
+    ).code;
+  for (const name of layouts.keys()) {
+    fn.signature.parameters.push({
+      name: "p_" + name,
+      type: new TypeInfo("struct " + name + " *", 64, true),
+    });
+  }
+  const code = render();
+  if (
+    !code.includes("#include <sys/stat.h>") ||
+    !code.includes("#include <time.h>") || code.includes("typedef struct")
+  ) throw new Error(code);
+  layouts.set("stat", [{ name: "count", type: "int", size: 4, offset: 0 }]);
+  if (!render().includes("typedef struct stat")) {
+    throw new Error("Unrelated user tag was lost");
+  }
+}

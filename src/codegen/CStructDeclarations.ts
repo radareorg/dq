@@ -24,6 +24,26 @@ export function cStructDeclarations(
     if (!fields?.length || !identifier.test(name) || visiting.has(name)) {
       return false;
     }
+    // A C tag can share its spelling with a function, but a generated
+    // typedef cannot. System headers may already define nested tags too.
+    if (
+      !fields[0].union && name === "stat" &&
+      ["st_dev", "st_ino", "st_mode", "st_size"].every((key) =>
+        fields.some((f) => f.name === key)
+      )
+    ) {
+      definitions.push("#include <sys/stat.h>");
+      emitted.add(name);
+      return true;
+    }
+    if (
+      !fields[0].union && name === "timespec" && fields.length === 2 &&
+      fields[0].name === "tv_sec" && fields[1].name === "tv_nsec"
+    ) {
+      definitions.push("#include <time.h>");
+      emitted.add(name);
+      return true;
+    }
     const union = fields[0].union;
     visiting.add(name);
     const lines = recordFields(fields, layouts, define);
