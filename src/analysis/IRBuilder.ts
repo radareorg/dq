@@ -8,6 +8,7 @@ import {
 } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { sysvScrub } from "../semantics/X86RegisterScrub.ts";
+import { discardedResult } from "../semantics/DiscardedResult.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import {
   arm64ScalarFloatEsil,
@@ -1388,6 +1389,17 @@ export class IRBuilder {
       /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)
     ) {
       recoverVoidReturn(fn, this.arch, this.r2);
+      if (
+        inferInputs && this.sourceLanguage === "c" && !fn.returnType &&
+        !signature?.ret && !signature?.returnType && !fn.attributes.thunk &&
+        !fn.attributes.noreturn && !fn.attributes.naked &&
+        !fn.observableRegisters &&
+        !fn.callsPreserveRegisters && fn.returnRegister &&
+        /^(amd64|arm16|arm32)$/.test(info.callconv ?? "") &&
+        discardedResult(cfg, addr, fn.returnRegister, this.arch, this.r2)
+      ) {
+        fn.returnType = new TypeInfo("void", 0);
+      }
     }
     walkIR(fn, {
       visitExpression: (expr) => {

@@ -41,6 +41,10 @@ assert(
   "invalid reference addresses never become reads",
   !calls.some((command) => command.includes("0x-")),
 );
+assert(
+  "discard analysis requires every incoming reference to be verified",
+  client.getIncomingDirectCallsAt(0x9af94, true).length === 0,
+);
 target = 0x9af92;
 assert(
   "stale references cannot establish an entry boundary",

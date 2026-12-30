@@ -1,0 +1,181 @@
+import { extractMnemonic } from "../arch/Instructions.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
+import type { FunctionCFG, Radare2Interface } from "../r2/RadareInterface.ts";
+
+type Host = Pick<Radare2Interface, "getIncomingDirectCallsAt" | "getOpsAt">;
+
+// Follow a bounded straight-line continuation, including an unconditional
+// jump to a common continuation. A read, partial write or ambiguous path
+// gives no evidence that the caller discards the result.
+function overwritten(
+  host: Host,
+  from: number,
+  entry: number,
+  result: string,
+  arch: ArchModel,
+): boolean {
+  const ops = host.getOpsAt!(from, 10);
+  const call = ops[0];
+  if (
+    !call || call.addr !== from || call.type !== "call" ||
+    call.jump !== entry ||
+    !call.size || call.delay
+  ) return false;
+  const matches = (reg: unknown) =>
+    typeof reg === "string" && arch.sameRegister(reg, result);
+  let next = from + call.size;
+  let jumped = false;
+  let path = ops.slice(1);
+  while (path.length) {
+    const op = path.shift()!;
+    if (op.addr !== next || !op.size || op.delay || op.opex?.packet) {
+      return false;
+    }
+    next += op.size;
+    if (
+      op.type === "jmp" && !jumped && op.jump !== undefined &&
+      /^(?:jmp|b|b\.w)$/.test(extractMnemonic(op))
+    ) {
+      jumped = true;
+      path = host.getOpsAt!(op.jump, 8).slice();
+      next = op.jump;
+      continue;
+    }
+    const mnemonic = extractMnemonic(op);
+    if (mnemonic === "nop") continue;
+    // Do not skip implicit uses, e.g. x86 multiply, a variadic call's AL
+    // or an ARM conditional move which might leave R0 live.
+    if (
+      !/^(mov|movs|movabs|movzx|movsx|movsxd|lea|ldr|ldrb|ldrh|str|strb|strh|add|adds|sub|subs|and|orr|xor|udiv)(\.w)?$/
+        .test(mnemonic) ||
+      op.cond && op.cond !== "al" || op.esil?.includes("?{")
+    ) return false;
+    const operands = op.opex?.operands;
+    if (!operands?.length) return false;
+    const dest = operands[0];
+    if (
+      mnemonic === "xor" && result === "rax" &&
+      dest.type === "reg" && typeof dest.value === "string" &&
+      operands[1]?.type === "reg" && dest.value === operands[1].value &&
+      matches(dest.value) && arch.registerWriteDefines(dest.value, result)
+    ) return true;
+    if (op.regs_read?.some(matches)) return false;
+    for (const arg of operands) {
+      if (matches(arg.base) || matches(arg.index)) return false;
+      if (
+        arg.type === "reg" && matches(arg.value) && arg.rw !== 2 &&
+        !op.regs_write?.includes(String(arg.value))
+      ) return false;
+    }
+    if (
+      dest.type === "reg" && typeof dest.value === "string" &&
+      matches(dest.value)
+    ) {
+      return (dest.rw === 2 || !!op.regs_write?.includes(dest.value)) &&
+        arch.registerWriteDefines(dest.value, result);
+    }
+    if (op.esil?.split(",").some(matches)) return false;
+  }
+  return false;
+}
+
+// A discarded return at one call site is common even for non-void functions.
+// Require additional evidence at the callee: a path that leaves the result
+// unassigned or uses it as a branch predicate, with only incidental call
+// clobbers on other paths. An explicit scalar producer blocks this inference.
+export function discardedResult(
+  cfg: FunctionCFG,
+  entry: number,
+  result: string,
+  arch: ArchModel,
+  host: Host,
+): boolean {
+  if (
+    !host.getIncomingDirectCallsAt || !host.getOpsAt ||
+    !["rax", "r0"].includes(result)
+  ) return false;
+  const pending: Array<{ addr: number; tested: boolean }> = [];
+  const blocks = new Map(cfg.blocks.map((b) => [b.addr, b]));
+  const parents = new Map<number, number[]>();
+  const matches = (reg: unknown) =>
+    typeof reg === "string" && arch.sameRegister(reg, result);
+  let effects = false;
+  for (const block of cfg.blocks) {
+    if (!block.succs.length) {
+      if (block.ops.at(-1)?.type !== "ret") return false;
+      pending.push({ addr: block.addr, tested: false });
+    }
+    for (const op of block.ops) {
+      if (
+        op.type === "call" || op.type === "store" ||
+        op.opex?.operands?.some((o) => o.type === "mem" && o.rw === 2)
+      ) effects = true;
+      if (
+        !op.type || op.type === "ill" || op.type === "trap" ||
+        op.type === "null" && !/^(?:endbr64|nop)$/.test(extractMnemonic(op)) ||
+        op.type?.includes("swi") ||
+        /\b(?:[xyz]mm0|st0|[sd]0)\b/.test(op.opcode ?? "")
+      ) return false;
+    }
+    for (const succ of block.succs) {
+      if (!blocks.has(succ)) return false;
+      if (!parents.has(succ)) parents.set(succ, []);
+      parents.get(succ)!.push(block.addr);
+    }
+  }
+  if (!effects || !pending.length) return false;
+  const seen = new Set<string>();
+  let incidental = false;
+  paths: while (pending.length) {
+    const path = pending.pop()!;
+    const addr = path.addr;
+    let tested = path.tested;
+    const key = addr + "/" + tested;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const block = blocks.get(addr)!;
+    for (let i = block.ops.length - 1; i >= 0; i--) {
+      const op = block.ops[i];
+      if (op.type === "call") {
+        incidental ||= tested;
+        continue paths;
+      }
+      if (op.type?.includes("call")) return false;
+      const operands = op.opex?.operands ?? [];
+      if (op.type === "cmp" || op.type === "acmp") {
+        if (
+          block.ops[i + 1]?.type === "cjmp" &&
+          operands.some((o) => o.type === "reg" && matches(o.value))
+        ) tested = true;
+        continue;
+      }
+      if (
+        op.regs_write?.some(matches) ||
+        operands.some((o) =>
+          o.type === "reg" && matches(o.value) &&
+          (o.rw === 2 || o.rw === 3 ||
+            o.rw == null && !op.regs_read?.some(matches) && op.type !== "store")
+        ) ||
+        op.esil?.split(",").some((t, i, ts) =>
+          matches(t) && /^(?:[-+*^|&]|<<|>>)?=$/.test(ts[i + 1])
+        )
+      ) {
+        if (
+          !tested || !["mov", "load"].includes(op.type ?? "") ||
+          operands[1]?.type !== "mem"
+        ) return false;
+        incidental = true;
+        continue paths;
+      }
+    }
+    if (addr === entry) incidental = true;
+    else if (!parents.has(addr)) return false;
+    for (const pred of parents.get(addr) ?? []) {
+      pending.push({ addr: pred, tested });
+    }
+  }
+  if (!incidental) return false;
+  const callers = host.getIncomingDirectCallsAt(entry, true);
+  return callers.length > 0 &&
+    callers.every((from) => overwritten(host, from, entry, result, arch));
+}

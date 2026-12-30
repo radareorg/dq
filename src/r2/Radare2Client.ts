@@ -759,10 +759,11 @@ export class Radare2Client implements Radare2Interface {
     }
   }
 
-  getIncomingDirectCallsAt(addr: number): number[] {
+  getIncomingDirectCallsAt(addr: number, requireAll = false): number[] {
     if (!isAddress(addr)) return [];
     const refs = this.cmdJson(`axtj @ 0x${addr.toString(16)}`);
     if (!Array.isArray(refs)) return [];
+    if (requireAll && refs.length > 32) return [];
     const calls = new Set<number>();
     for (const ref of refs) {
       const source = ref?.from ?? ref?.addr;
@@ -775,7 +776,7 @@ export class Radare2Client implements Radare2Interface {
         ["call", "ccall"].includes(op.type ?? "") && op.jump === addr
       ) calls.add(source);
     }
-    return [...calls];
+    return requireAll && calls.size !== refs.length ? [] : [...calls];
   }
 
   private rawFunctionSignature(

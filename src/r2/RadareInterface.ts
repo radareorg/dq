@@ -491,7 +491,7 @@ export interface Radare2Interface {
   /** Does the default C ABI put every unnamed argument on the stack? */
   variadicOnStack?(): boolean | undefined;
   /** Incoming references verified against a decoded direct call's target. */
-  getIncomingDirectCallsAt?(addr: number): number[];
+  getIncomingDirectCallsAt?(addr: number, requireAll?: boolean): number[];
 
   /** Typed export operations skip unchanged values and invalidate editable metadata. */
   setFunctionName?(addr: number, name: string): string | void;

@@ -1,0 +1,119 @@
+import { ArchModel } from "../src/arch/ArchUtils.ts";
+import type {
+  FunctionCFG,
+  InstructionInfo,
+} from "../src/r2/RadareInterface.ts";
+import { discardedResult } from "../src/semantics/DiscardedResult.ts";
+
+const arch = ArchModel.fromRegisterProfile({
+  reg_info: [
+    { name: "rax", offset: 0, size: 64 },
+    { name: "eax", offset: 0, size: 32, parent: "rax" },
+    { name: "al", offset: 0, size: 8, parent: "rax" },
+    { name: "rbx", offset: 64, size: 64 },
+  ],
+  alias_info: [{ role_str: "R0", reg: "rax" }],
+});
+const reg = (value: string, rw: number) => ({ type: "reg", value, rw });
+const guard: FunctionCFG = {
+  blocks: [
+    {
+      addr: 16,
+      succs: [24, 32],
+      ops: [
+        {
+          addr: 16,
+          type: "mov",
+          opex: { operands: [reg("eax", 2), { type: "mem", rw: 1 }] },
+        },
+        {
+          addr: 20,
+          type: "acmp",
+          opex: { operands: [reg("al", 1), reg("al", 1)] },
+        },
+        { addr: 22, type: "cjmp" },
+      ],
+    },
+    { addr: 24, succs: [32], ops: [{ addr: 24, type: "call" }] },
+    { addr: 32, succs: [], ops: [{ addr: 32, type: "ret" }] },
+  ],
+};
+const call = { addr: 96, type: "call", size: 5, jump: 16 };
+const move = (r: string): InstructionInfo => ({
+  addr: 101,
+  size: 3,
+  opcode: "mov",
+  type: "mov",
+  opex: { operands: [reg(r, 2), reg("rbx", 1)] },
+});
+function check(
+  expected: boolean,
+  name: string,
+  tail: InstructionInfo[],
+  cfg = guard,
+  callers = [96],
+) {
+  const got = discardedResult(cfg, 16, "rax", arch, {
+    getIncomingDirectCallsAt: (_addr, all) => all ? callers : [],
+    getOpsAt: (addr) => addr === 96 ? [call, ...tail] : [],
+  });
+  if (got !== expected) throw new Error(name);
+}
+check(true, "unused predicate", [move("eax")]);
+check(false, "missing caller", [move("eax")], guard, []);
+check(false, "second caller unknown", [move("eax")], guard, [96, 108]);
+check(false, "partial write", [move("al")]);
+check(false, "result is a memory address", [{
+  ...move("eax"),
+  opex: { operands: [reg("eax", 2), { type: "mem", base: "rax" }] },
+}]);
+check(false, "conditional kill", [{ ...move("eax"), cond: "ne" }]);
+check(false, "read-modify-write", [{
+  ...move("eax"),
+  opcode: "add",
+  opex: { operands: [reg("eax", 3), reg("rbx", 1)] },
+}]);
+check(false, "deliberate return", [move("eax")], {
+  blocks: [...guard.blocks.slice(0, 2), {
+    addr: 32,
+    succs: [],
+    ops: [{ ...move("eax"), addr: 32 }, { addr: 35, type: "ret" }],
+  }],
+});
+check(false, "call forwarding only", [move("eax")], {
+  blocks: [{
+    addr: 16,
+    ops: [{ addr: 16, type: "call" }, { addr: 21, type: "ret" }],
+    succs: [],
+  }],
+});
+const store: FunctionCFG = {
+  blocks: [{
+    addr: 16,
+    succs: [],
+    ops: [{ addr: 16, type: "store", regs_read: ["r0", "r1"] }, {
+      addr: 18,
+      type: "ret",
+    }],
+  }],
+};
+for (const read of [true, false]) {
+  const inferred = discardedResult(store, 16, "r0", new ArchModel(), {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt: () => [call, {
+      addr: 101,
+      size: 2,
+      opcode: "ldr",
+      type: "load",
+      regs_read: [read ? "r0" : "r1"],
+      regs_write: ["r0"],
+      opex: {
+        operands: [{ type: "reg", value: "r0" }, {
+          type: "mem",
+          base: read ? "r0" : "r1",
+        }],
+      },
+    }],
+  });
+  if (inferred === read) throw new Error("ARM result liveness");
+}
