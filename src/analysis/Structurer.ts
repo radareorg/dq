@@ -99,6 +99,7 @@ import {
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
 import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
 import { recoverStackRecord } from "../structurer/StackRecords.ts";
+import { recoverBooleanReturns } from "../structurer/BooleanReturn.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -1164,6 +1165,7 @@ export class Structurer {
         recoverNestedGuards(fnNode);
         recoverSharedReturnGuards(fnNode);
         recoverFlagDefaults(fnNode);
+        recoverBooleanReturns(fnNode);
         if (
           !irf.attributes.variadic && !irf.attributes.interrupt &&
           !containsCall(reduced)
