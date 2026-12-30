@@ -1954,6 +1954,24 @@ assert(
   secondary?.returnValue?.cPlusPlusVirtualCall?.method === "tag",
 );
 
+{
+  const producer = call(0x7004, "produce");
+  const consumer = call(0x700c, "consume");
+  const facts = analyzer([
+    assignReg(0x7000, "x0", new RegisterExpression(reg("x8"))),
+    producer,
+    assignReg(0x7008, "x8", numberConst(42)),
+    consumer,
+  ]).analyze();
+  const use = facts.get(consumer.addr)!;
+  assert(
+    "bind a call result before overwriting its input register",
+    facts.get(producer.addr)?.materializeResult === "x0" &&
+      use.args[0] instanceof VarRefExpr && use.args[0].name === "x0" &&
+      !use.consumedAddrs?.includes(producer.addr),
+  );
+}
+
 // The allocation result is spilled and stored through before the next call
 // reads x0: nesting the allocation into that call would strand those readers
 // with a stale x0 and drop the producing statement.

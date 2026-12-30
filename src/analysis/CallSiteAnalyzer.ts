@@ -2646,10 +2646,16 @@ export class CallSiteAnalyzer {
     if (j < 0) return;
     const producer = this.ctx.currentInsts[j];
     if (!this.returnsIn(producer, retReg)) return;
+    const changed = this.callInputsChanged(j, callIdx, outgoing);
+    if (changed) {
+      // The argument will read the register directly. Bind it at the
+      // producer before cleanup removes the intervening instructions.
+      const fact = this.facts?.get(producer.addr);
+      if (fact) fact.materializeResult = retReg;
+    }
     return {
       producer,
-      shared: !!call.conditionalCall ||
-        this.callInputsChanged(j, callIdx, outgoing) ||
+      shared: !!call.conditionalCall || changed ||
         this.readsBetween([retReg], j + 1, callIdx),
     };
   }
