@@ -44,6 +44,7 @@ export enum FormatSlot {
 export interface FormatArgument {
   slot: FormatSlot;
   integerType?: string;
+  stringPointer?: boolean;
 }
 
 /** One entry per argument, including dynamic width and precision. An
@@ -84,6 +85,10 @@ export function formatArguments(
       args.push({
         slot: length === "L" ? FormatSlot.LongDouble : FormatSlot.Double,
       });
+      continue;
+    }
+    if (conversion === "s" && !length) {
+      args.push({ slot: FormatSlot.General, stringPointer: true });
       continue;
     }
     const pair = integerTypes[length ?? ""];

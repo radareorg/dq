@@ -515,6 +515,8 @@ export interface Radare2Interface {
    * Fetch raw analyzed instructions at an address (`aoj count @ addr`).
    */
   getOpsAt?(addr: number, count: number): InstructionInfo[];
+  /** Instructions immediately preceding a call, within its unique basic block. */
+  getCallSetupAt?(addr: number, count: number): InstructionInfo[];
 
   /**
    * Fetch bytes as a hexadecimal string (`p8 size @ addr`).

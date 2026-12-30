@@ -101,6 +101,7 @@ import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
 import { recoverStackRecord } from "../structurer/StackRecords.ts";
 import { recoverBooleanReturns } from "../structurer/BooleanReturn.ts";
 import { recoverSelectorCases } from "../structurer/SelectorCases.ts";
+import { recoverFormatWrapper } from "./FormatWrapper.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -1168,6 +1169,7 @@ export class Structurer {
         recoverFlagDefaults(fnNode);
         recoverBooleanReturns(fnNode);
         recoverSelectorCases(reduced);
+        recoverFormatWrapper(fnNode, irf.addr, this.r2);
         if (
           !irf.attributes.variadic && !irf.attributes.interrupt &&
           !containsCall(reduced)

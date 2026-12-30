@@ -1704,6 +1704,29 @@ export class Radare2Client implements Radare2Interface {
     return [...owned];
   }
 
+  getCallSetupAt(addr: number, count: number): InstructionInfo[] {
+    if (
+      !isAddress(addr) || !Number.isSafeInteger(count) || count <= 0 ||
+      count > 32
+    ) return [];
+    const blocks = this.cmdJson(`abj @ 0x${addr.toString(16)}`);
+    if (!Array.isArray(blocks) || blocks.length !== 1) return [];
+    const insns = blocks[0]?.instrs;
+    if (!Array.isArray(insns)) return [];
+    const end = insns.indexOf(addr);
+    if (end < 1) return [];
+    const start = Math.max(0, end - count);
+    const ops = this.getOpsAt(insns[start], end - start);
+    if (
+      ops.length !== end - start ||
+      ops.some((op, i) =>
+        !op.size || op.addr !== insns[start + i] ||
+        op.addr + op.size !== insns[start + i + 1]
+      )
+    ) return [];
+    return ops;
+  }
+
   getOpsAt(addr: number, count: number): InstructionInfo[] {
     if (!isAddress(addr) || !Number.isSafeInteger(count) || count <= 0) {
       return [];
