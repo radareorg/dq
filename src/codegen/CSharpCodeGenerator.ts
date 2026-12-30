@@ -666,6 +666,13 @@ export class CSharpCodeGenerator implements CodeGenerator {
     const limit = !this.dartSnapshot &&
       namedIntegerLimit(constant, type, "csharp");
     if (limit) return limit;
+    if (
+      type === "long" &&
+      (typeof constant.value === "bigint" ||
+        Number.isSafeInteger(constant.value))
+    ) {
+      return `${constant.value}L`;
+    }
     if (Number.isNaN(constant.value)) return "double.NaN";
     if (constant.value === Infinity) return "double.PositiveInfinity";
     if (constant.value === -Infinity) return "double.NegativeInfinity";

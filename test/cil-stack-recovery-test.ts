@@ -1,5 +1,6 @@
 // Evaluation-stack recovery facts used by the C# structurer.
 
+import { CSharpCodeGenerator } from "../src/codegen/CSharpCodeGenerator.ts";
 import { CilStackRecovery } from "../src/analysis/CilStackRecovery.ts";
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import {
@@ -307,6 +308,30 @@ for (const operand of ['""', "0x1234", '"unterminated']) {
     result instanceof BinaryExpr && result.left instanceof CallExpr &&
       result.left.callKind === "unknown-value" &&
       result.left.addrRange[0] === 0x1001,
+  );
+}
+
+for (
+  const [disasm, expected] of [
+    ["ldc.i4.s -128", "-128"],
+    ["ldc.i4 0xffffffff", "-1"],
+    ["ldc.i8 0xffffffffffffffff", "-1L"],
+    ["ldc.i8 0x0020000000000001", "9007199254740993L"],
+    ["ldc.i8 0x0000000000000000", "0L"],
+    ["ldc.i4 0x100000000", undefined],
+    ["ldc.i8", undefined],
+  ] as const
+) {
+  const expr = recover([
+    { disasm, type: "push" },
+    { disasm: "ret", type: "ret" },
+  ])[1].sourceReturn;
+  assert(
+    "preserve signed CIL integer " + disasm,
+    expected === undefined
+      ? expr instanceof CallExpr && expr.callKind === "unknown-value"
+      : expr instanceof ConstExpr &&
+        new CSharpCodeGenerator().generateExpression(expr) === expected,
   );
 }
 

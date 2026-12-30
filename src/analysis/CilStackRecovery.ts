@@ -6,6 +6,7 @@
 // follows the verified CIL stack discipline across the CFG and attaches those
 // decoded source facts to IR instructions before ordinary AST structuring.
 
+import { signedImmediate } from "./SignedImmediate.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import type { IRBasicBlock, IRFunction, IRInstruction } from "../ir/IR.ts";
 import { TypeInfo } from "../ir/IR.ts";
@@ -711,12 +712,23 @@ function sameStack(left: ExprNode[], right: ExprNode[]): boolean {
 function cilConstant(
   disasm: string,
   range: [number, number],
-): ConstExpr | undefined {
+): ExprNode | undefined {
   const short = disasm.match(/^ldc\.i4\.([0-8])$/i);
   if (short) return new ConstExpr(range, Number(short[1]));
   if (/^ldc\.i4\.m1$/i.test(disasm)) return new ConstExpr(range, -1);
+  const integer = /^ldc\.(i4\.s|i4|i8)\b(.*)$/i.exec(disasm);
+  if (integer) {
+    const op = integer[1].toLowerCase();
+    const bits = op === "i8" ? 64 : op === "i4.s" ? 8 : 32;
+    const value = signedImmediate(integer[2].trim(), bits);
+    const expr = value === undefined
+      ? CallExpr.unknownValue(range, "invalid CIL integer")
+      : new ConstExpr(range, value);
+    expr.typeInfo = managedTypeInfo(bits === 64 ? "long" : "int");
+    return expr;
+  }
   const value = disasm.match(
-    /^ldc\.(?:i4(?:\.s)?|i8|r4|r8)\s+(-?(?:0x[0-9a-f]+|\d+(?:\.\d+)?))$/i,
+    /^ldc\.(?:r4|r8)\s+(-?(?:0x[0-9a-f]+|\d+(?:\.\d+)?))$/i,
   );
   if (!value) return undefined;
   const parsed = /^-?0x/i.test(value[1])

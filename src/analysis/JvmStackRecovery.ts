@@ -1,5 +1,6 @@
 // JVM bytecode uses a per-frame operand stack. Work from the decoded
 // instructions, never the native register return-value heuristic.
+import { signedImmediate } from "./SignedImmediate.ts";
 import { type IRFunction, type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator as Op, UnaryOperator } from "../ir/IRTypes.ts";
 import {
@@ -181,11 +182,6 @@ function lift(
   if (/^(?:bipush|sipush|ldc|ldc_w|ldc2_w)$/.test(op)) {
     const literal = text.slice(op.length).trim();
     if (/^-?(?:0x[\da-f]+|\d+)$/i.test(literal)) {
-      const negative = literal.startsWith("-");
-      const magnitude = BigInt(negative ? literal.slice(1) : literal);
-      let value = negative ? -magnitude : magnitude;
-      // radare2 displays resolved constant pool integers in hexadecimal.
-      // Keep all bits until after interpreting the signed JVM value.
       const bits = op === "bipush"
         ? 8
         : op === "sipush"
@@ -193,18 +189,12 @@ function lift(
         : op === "ldc2_w"
         ? 64
         : 32;
-      if (
-        value !== BigInt.asIntN(bits, value) &&
-        value !== BigInt.asUintN(bits, value)
-      ) {
+      const value = signedImmediate(literal, bits);
+      if (value === undefined) {
         push(unknown("invalid JVM immediate"));
         return;
       }
-      value = BigInt.asIntN(bits, value);
-      const constant = new ConstExpr(
-        range,
-        Number.isSafeInteger(Number(value)) ? Number(value) : value,
-      );
+      const constant = new ConstExpr(range, value);
       constant.javaType = bits === 64 ? "long" : "int";
       push(constant);
     } else {
