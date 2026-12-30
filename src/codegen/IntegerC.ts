@@ -340,7 +340,7 @@ export class IntegerC {
       ) {
         // A signed narrowing cast carries the actual operation even in
         // compact mode. Omitting it can turn an extension into x = x.
-        if (type.signed && type.operandBits === width && width >= 8) {
+        if (!this.showCasts() || type.signed && type.operandBits === width) {
           return `(${this.type(width, true)})${this.render(expression.left)}`;
         }
         return this.cast(

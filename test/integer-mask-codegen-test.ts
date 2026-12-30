@@ -280,3 +280,28 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   }
   console.log("PASS signed comparisons use the machine width on both sides");
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  for (const width of [8, 16, 32]) {
+    const source = new CallExpr(r, "read_raw", []);
+    const ext = new BinaryExpr(
+      r,
+      BinaryOperator.SignExt,
+      source,
+      new ConstExpr(r, width),
+    );
+    for (
+      const storage of [
+        undefined,
+        integerSemantics(64),
+        integerSemantics(64, true, width),
+      ]
+    ) {
+      ext.integer = storage;
+      const text = c.generateExpression(ext, 0);
+      if (text !== "(int" + width + "_t)read_raw()") throw Error(text);
+    }
+  }
+  console.log("PASS compact C retains signed narrowing before promotion");
+}

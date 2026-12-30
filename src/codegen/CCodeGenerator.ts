@@ -1277,7 +1277,7 @@ ${pad}}`;
           ? r.value
           : undefined;
         if (w === 8 || w === 16 || w === 32 || w === 64) {
-          if (!this.showCasts()) return left();
+          if (!this.showCasts()) return `(int${w}_t)${left()}`;
           const value = w === 64 ? left() : cast(`int${w}_t`, left());
           return `(${cast("int64_t", value)})`;
         }
