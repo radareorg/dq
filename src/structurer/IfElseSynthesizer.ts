@@ -228,6 +228,10 @@ export class IfElseSynthesizer {
         : undefined;
       const lookup = this.indexLandings(stmts, continuations);
       const regions = new Map<number, AstNode[] | undefined>();
+      // Keep a shared decision in one place. Different entry addresses
+      // can lead through the same conditional on the way to a return.
+      const seen = new Set<AstNode>();
+      const shared = new Set<AstNode>();
       const resolved = sites
         .map((site) => {
           const target = site.jump.target;
@@ -252,11 +256,17 @@ export class IfElseSynthesizer {
               }`,
             );
           }
+          for (const stmt of region ?? []) {
+            if (stmt.kind !== AstKind.If) continue;
+            if (seen.has(stmt)) shared.add(stmt);
+            seen.add(stmt);
+          }
           return { site, region };
         })
         .filter((entry): entry is typeof entry & { region: AstNode[] } =>
           entry.region !== undefined &&
-          !entry.region.includes(entry.site.jump)
+          !entry.region.includes(entry.site.jump) &&
+          !entry.region.some((stmt) => shared.has(stmt))
         );
       if (resolved.length === 0) break;
       // Reverse order: splicing extra statements shifts later indices in

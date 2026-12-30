@@ -545,6 +545,24 @@ assert(
     structuredTerminalTail[1].kind === AstKind.Return,
 );
 
+const sharedDecision = [
+  new IfNode(
+    [0x5950, 0x5958],
+    new VarRefExpr([0, 0], "early"),
+    new BlockNode([0x5954, 0x5958], [
+      new GotoNode([0x5954, 0x5958], 0x5988),
+    ]),
+  ),
+  new GotoNode([0x5960, 0x5964], 0x5990),
+  printfStmt(0x5988, "before"),
+  ...structuredTerminalTail,
+];
+assert(
+  "overlapping return regions keep a shared conditional in one place",
+  !new IfElseSynthesizer().inlineReturnRegions(sharedDecision, 4) &&
+    sharedDecision.length === 5,
+);
+
 // The configured limit counts the whole duplicated tail, including return.
 const limitedTail = [
   new GotoNode([0x6000, 0x6004], 0x6010),
