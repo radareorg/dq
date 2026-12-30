@@ -1,6 +1,6 @@
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import { recoverJvmStack } from "../src/analysis/JvmStackRecovery.ts";
-import { BinaryExpr, ConstExpr, VarRefExpr } from "../src/ast/HighLevelAST.ts";
+import { BinaryExpr, CallExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
 import { IRFunction } from "../src/ir/IR.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -38,7 +38,10 @@ if (!(branch instanceof BinaryExpr) || branch.toString() !== "(l0 <= 10)") {
   throw Error("branch: " + branch);
 }
 const missing = recover("iload_0", "unsupported", "ireturn").sourceReturn;
-if (!(missing instanceof VarRefExpr) || missing.name !== "unknown") {
+if (
+  !(missing instanceof CallExpr) || missing.callKind !== "unknown-value" ||
+  missing.addrRange[0] !== 0x102
+) {
   throw Error("stale operand");
 }
 

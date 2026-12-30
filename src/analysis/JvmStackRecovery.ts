@@ -61,9 +61,9 @@ function lift(inst: IRInstruction, stack: ExprNode[]) {
   const local = (n: number) => new VarRefExpr(range, "l" + n);
   // A decoded JVM instruction can lack ESIL while its semantics here are complete.
   inst.unlifted = undefined;
-  const unknown = () => {
+  const unknown = (reason = "missing JVM stack operand") => {
     inst.unlifted = [op];
-    return new VarRefExpr(range, "unknown");
+    return CallExpr.unknownValue(range, reason);
   };
   const pop = () => stack.pop() ?? unknown();
   const push = (expr: ExprNode) => {
