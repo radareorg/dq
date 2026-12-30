@@ -17,9 +17,12 @@ function assert(name: string, ok: boolean): void {
   console.log(`PASS ${name}`);
 }
 
-function recover(ops: Array<{ disasm: string; type: string; size?: number }>) {
+function recover(
+  ops: Array<{ disasm: string; type: string; size?: number }>,
+  name = "managed",
+) {
   const parser = new DisassemblyParser();
-  const fn = new IRFunction("managed", 0x1000);
+  const fn = new IRFunction(name, 0x1000);
   const block = fn.createBlock(0x1000);
   let addr = 0x1000;
   for (const op of ops) {
@@ -266,6 +269,44 @@ for (const operand of ['""', "0x1234", '"unterminated']) {
       ? result instanceof ConstExpr && result.value === ""
       : result instanceof CallExpr && result.callKind === "unknown-value" &&
         result.addrRange[0] === 0x1000 && result.typeInfo?.name === "string",
+  );
+}
+
+{
+  const args = [
+    { disasm: "ldc.i4.0", type: "push" },
+    { disasm: "call 0x06000001", type: "call" },
+    { disasm: "ret", type: "ret" },
+  ];
+  const value = recover(args, "Example.Demo.run():int")[2].sourceReturn;
+  assert(
+    "unknown call effects cannot turn an argument into a return value",
+    value instanceof CallExpr && value.callKind === "unknown-value" &&
+      value.typeInfo?.name === "int" && value.addrRange[0] === 0x1002,
+  );
+  assert(
+    "empty stack at a void return is valid",
+    recover(args, "Example.Demo.run():void")[2].sourceReturn === null,
+  );
+  const known =
+    recover([args[0], args[2]], "Example.Demo.run():int")[1].sourceReturn;
+  assert(
+    "a real zero return survives",
+    known instanceof ConstExpr && known.value === 0,
+  );
+}
+
+{
+  const result = recover([
+    { disasm: "ldc.i4.1", type: "push" },
+    { disasm: "sub", type: "sub" },
+    { disasm: "ret", type: "ret" },
+  ])[2].sourceReturn;
+  assert(
+    "underflow retains the location of the consuming instruction",
+    result instanceof BinaryExpr && result.left instanceof CallExpr &&
+      result.left.callKind === "unknown-value" &&
+      result.left.addrRange[0] === 0x1001,
   );
 }
 

@@ -78,6 +78,7 @@ export class CilStackRecovery {
     return this.annotated.get(fn);
   }
 
+  private resultType?: TypeInfo;
   private arguments: TypeInfo[] = [];
   constructor(private r2?: Radare2Interface) {}
 
@@ -111,6 +112,9 @@ export class CilStackRecovery {
     const method = parseCSharpMethodSignature(
       this.r2?.getCSharpMethodAt?.(fn.addr) ?? fn.name,
     );
+    this.resultType = method
+      ? managedTypeInfo(method.returnType)
+      : fn.returnType;
     this.arguments = method
       ? [
         ...method.isInstance ? [managedTypeInfo(method.owner)] : [],
@@ -198,9 +202,10 @@ export class CilStackRecovery {
       right,
     );
     if (
-      !someAst(expr, (n) =>
-        n instanceof VarRefExpr && n.name === "unknown" ||
-        n instanceof CallExpr && n.callKind === "unknown-value")
+      !someAst(
+        expr,
+        (n) => n instanceof CallExpr && n.callKind === "unknown-value",
+      )
     ) CilStackRecovery.annotated.set(fn, new ReturnNode(range, expr));
   }
 
@@ -276,18 +281,17 @@ export class CilStackRecovery {
       return;
     }
     if (mnemonic === "dup") {
-      const value = stack[stack.length - 1] || unknown(range);
+      const value = popOrUnknown(stack, range);
       if (value instanceof CallExpr) {
         const temporary = new VarRefExpr(range, `stack${inst.addr}`);
-        stack[stack.length - 1] = temporary;
-        stack.push(temporary);
+        stack.push(temporary, temporary);
         inst.sourceStatement = new AssignmentNode(
           range,
           temporary,
           value,
         );
       } else {
-        stack.push(value);
+        stack.push(value, value);
         inst.sourceStatement = null;
       }
       return;
@@ -478,7 +482,17 @@ export class CilStackRecovery {
       return;
     }
     if (mnemonic === "ret") {
-      inst.sourceReturn = stack.pop() ?? null;
+      const value = stack.pop();
+      if (!value && this.resultType && this.resultType.name !== "void") {
+        const missing = CallExpr.unknownValue(
+          range,
+          "missing CIL return operand",
+        );
+        missing.typeInfo = this.resultType;
+        inst.sourceReturn = missing;
+      } else {
+        inst.sourceReturn = value ?? null;
+      }
       return;
     }
     if (mnemonic === "throw") {
@@ -509,7 +523,12 @@ export class CilStackRecovery {
     localValues.clear();
     const raw = disasm.slice(disasm.indexOf(" ") + 1).trim();
     const method = parseCSharpMethodSignature(raw);
-    if (!method) return;
+    if (!method) {
+      // Without a signature neither the pop count nor the result is known.
+      // No previous argument is a reliable top-of-stack value after the call.
+      stack.length = 0;
+      return;
+    }
 
     const consumed = method.parameters.length +
       managedReceiverSlots(method, mnemonic);
@@ -624,11 +643,8 @@ function popOrUnknown(
   stack: ExprNode[],
   range: [number, number],
 ): ExprNode {
-  return stack.pop() || unknown(range);
-}
-
-function unknown(range: [number, number]): VarRefExpr {
-  return new VarRefExpr(range, "unknown");
+  return stack.pop() ??
+    CallExpr.unknownValue(range, "missing CIL stack operand");
 }
 
 function expandableLocalStore(
