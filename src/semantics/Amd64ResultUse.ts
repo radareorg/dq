@@ -101,3 +101,57 @@ export function discardedThroughAmd64Calls(
   };
   return visit(from + first.size);
 }
+
+// A sibling jump may exit via a helper whose only effects are stores
+// and calls. Require every path to end with either an untouched RAX
+// or a declared void call. A write to any alias invalidates that proof.
+export function amd64VoidTail(host: Host, target: number): boolean {
+  const fn = host.getFunctionAt?.(target);
+  if (
+    !host.getOpsAt || !host.getFunctionType || !fn || fn.addr !== target ||
+    fn.callconv !== "amd64" || fn.name.startsWith("sym.imp.")
+  ) return false;
+  const declared = host.getFunctionType(fn.name);
+  const known = declared?.ret ?? declared?.return ?? declared?.returnType;
+  if (known && known !== "void") return false;
+  const ops = new Map<number, InstructionInfo>();
+  let budget = 48, sawVoid = false;
+  const visit = (addr: number, empty: boolean): boolean => {
+    if (--budget < 0) return false;
+    if (!ops.has(addr)) {
+      for (const op of host.getOpsAt!(addr, 10)) ops.set(op.addr, op);
+    }
+    const op = ops.get(addr);
+    if (!op?.size || op.delay || op.opex?.packet) return false;
+    const m = extractMnemonic(op);
+    const next = addr + op.size;
+    if (m === "ret" && op.type === "ret") return empty;
+    if (m === "call" && op.type === "call" && op.jump !== undefined) {
+      const callee = host.getFunctionAt?.(op.jump);
+      const sig = callee?.addr === op.jump && callee.name.startsWith("sym.imp.")
+        ? host.getFunctionType!(callee.name)
+        : undefined;
+      const isVoid = !sig?.reflowInferredSignature &&
+        (sig?.ret ?? sig?.return ?? sig?.returnType) === "void";
+      sawVoid ||= isVoid;
+      return visit(next, isVoid);
+    }
+    if (
+      op.type === "cjmp" && /^j(?:e|ne|a|ae|b|be|g|ge|l|le|s|ns)$/.test(m) &&
+      op.jump !== undefined
+    ) {
+      return visit(op.jump, empty) && visit(next, empty);
+    }
+    if (m === "endbr64" || m === "nop") return visit(next, empty);
+    const args = op.opex?.operands;
+    if (
+      !args?.length ||
+      !/^(?:test|cmp|push|pop|mov|movzx|movsx|lea|add|sub|xor|and|or)$/.test(m)
+    ) return false;
+    const dst = args[0];
+    const writes = op.regs_write?.some(result) ||
+      dst.type === "reg" && result(dst.value);
+    return visit(next, empty && !writes);
+  };
+  return visit(target, true) && sawVoid;
+}

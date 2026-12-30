@@ -769,3 +769,108 @@ for (
     got !== (mode === "discard") || got !== notes.join().includes("undefined")
   ) throw Error("callback store " + mode);
 }
+
+for (
+  const mode of [
+    "void",
+    "value",
+    "unknown",
+    "inferred",
+    "writes",
+    "reads",
+    "cycle",
+    "gap",
+    "partial",
+    "no bypass",
+    "declared",
+    "foreign",
+    "tail-only",
+  ]
+) {
+  const cfg: FunctionCFG = {
+    blocks: [
+      { addr: 16, succs: [24, 32], ops: [{ addr: 16, type: "cjmp" }] },
+      { addr: 24, succs: [], ops: [{ addr: 24, type: "ret" }] },
+      {
+        addr: 32,
+        succs: [],
+        ops: [{ addr: 32, type: "call", opcode: "call" }, {
+          addr: 37,
+          type: "jmp",
+          opcode: "jmp",
+          jump: 64,
+        }],
+      },
+    ],
+  };
+  if (mode === "no bypass") {
+    cfg.blocks[0].ops.unshift({ addr: 16, type: "call" });
+  }
+  if (mode === "tail-only") {
+    cfg.blocks[1].ops = [{ addr: 24, type: "jmp", opcode: "jmp", jump: 64 }];
+  }
+  const helper: InstructionInfo[] = [
+    {
+      addr: 64,
+      size: 2,
+      type: "cjmp",
+      opcode: "je",
+      jump: mode === "cycle" ? 64 : 80,
+    },
+    {
+      addr: 66,
+      size: 3,
+      type: "mov",
+      opcode: "mov",
+      opex: {
+        operands: [reg(mode === "writes" ? "eax" : "edi", 2), reg("edx", 1)],
+      },
+    },
+    { addr: 69, size: 1, type: "ret", opcode: "ret" },
+    { addr: 80, size: 5, type: "call", opcode: "call", jump: 160 },
+    {
+      addr: mode === "gap" ? 86 : 85,
+      size: 2,
+      type: "mov",
+      opcode: "mov",
+      opex: {
+        operands: [reg(mode === "partial" ? "al" : "edi", 2), reg("edx", 1)],
+      },
+    },
+    { addr: 87, size: 1, type: "ret", opcode: "ret" },
+  ];
+  const notes: string[] = [];
+  const ok = discardedResult(
+    cfg,
+    16,
+    "rax",
+    arch,
+    {
+      getIncomingDirectCallsAt: () => [96],
+      getFunctionAt: (addr) => ({
+        addr,
+        size: 24,
+        callconv: "amd64",
+        name: addr === 160 && mode !== "foreign" ? "sym.imp.sink" : "helper",
+      }),
+      getFunctionType: (name) =>
+        name === "helper"
+          ? (mode === "declared" ? { ret: "int" } : null)
+          : mode === "unknown"
+          ? null
+          : {
+            ret: mode === "value" ? "int" : "void",
+            reflowInferredSignature: mode === "inferred",
+          },
+      getOpsAt: (addr, n) =>
+        addr === 96
+          ? [call, move(mode === "reads" ? "rbx" : "eax")]
+          : helper.filter((o) => o.addr >= addr).slice(0, n),
+    },
+    false,
+    notes,
+  );
+  if (
+    ok !== (mode === "void") || ok !== notes.join().includes("undefined")
+  ) throw Error("tail " + mode);
+}

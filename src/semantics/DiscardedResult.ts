@@ -1,4 +1,4 @@
-import { discardedThroughAmd64Calls } from "./Amd64ResultUse.ts";
+import { amd64VoidTail, discardedThroughAmd64Calls } from "./Amd64ResultUse.ts";
 import { discardedThroughArmReturns } from "./ArmResultUse.ts";
 import { armSystemEffect } from "./ArmSystem.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
@@ -311,12 +311,19 @@ export function discardedResult(
   const matches = (reg: unknown) =>
     typeof reg === "string" && arch.sameRegister(reg, result);
   let effects = false;
-  let floatMoves = false;
+  let floatMoves = false, voidTail = false;
   for (const block of cfg.blocks) {
     if (!block.succs.length) {
       const last = block.ops.at(-1);
       if (last?.type === "ret") {
         pending.push({ addr: block.addr, tested: false });
+      } else if (
+        result === "rax" && last?.type === "jmp" &&
+        extractMnemonic(last) === "jmp" &&
+        last.jump !== undefined && !blocks.has(last.jump) &&
+        amd64VoidTail(host, last.jump)
+      ) {
+        voidTail = true;
       } else if (
         last?.type !== "call" || last.jump === undefined ||
         !host.getFunctionSignature?.(last.jump)?.noreturn
@@ -486,7 +493,9 @@ export function discardedResult(
       pending.push({ addr: pred, tested });
     }
   }
-  if (!incidental || (storedStep || callbackStore) && !unassigned) return false;
+  if (!incidental || (storedStep || callbackStore || voidTail) && !unassigned) {
+    return false;
+  }
   const callers = host.getIncomingDirectCallsAt(entry, true);
   if (
     floatMoves &&
@@ -530,6 +539,9 @@ export function discardedResult(
     );
   if (discarded && storedStep) {
     notes?.push("RAX is undefined on a path that skips the loop");
+  }
+  if (discarded && voidTail) {
+    notes?.push("RAX is undefined as a result on an early return");
   }
   if (discarded && callbackStore) {
     notes?.push("R0 is undefined as a result on an early return");
