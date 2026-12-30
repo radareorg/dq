@@ -1450,7 +1450,9 @@ export class IRBuilder {
         !fn.attributes.noreturn && !fn.attributes.naked &&
         !fn.observableRegisters &&
         !fn.callsPreserveRegisters && fn.returnRegister &&
-        /^(amd64|arm16|arm32)$/.test(info.callconv ?? "") &&
+        (/^(amd64|arm16|arm32)$/.test(info.callconv ?? "") ||
+          info.callconv === "cdecl" && fn.returnRegister === "eax" &&
+            this.arch.stackSlotSize() === 4) &&
         discardedResult(
           cfg,
           addr,

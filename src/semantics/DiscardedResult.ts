@@ -99,6 +99,19 @@ function overwritten(
         matches(dest.value) && arch.registerWriteDefines(dest.value, result)
       ) return true;
       if (op.regs_read?.some(matches)) return false;
+      // EDX can carry the other half of an i386 integer result.
+      if (result === "eax") {
+        if (
+          operands.slice(1).some((o) => matches(o.value)) ||
+          matches(dest.value) && dest.rw !== 2
+        ) return false;
+        const high = (v: unknown) =>
+          typeof v === "string" && arch.sameRegister(v, "edx");
+        if (
+          op.regs_read?.some(high) ||
+          operands.some((o) => high(o.value) || high(o.base) || high(o.index))
+        ) return false;
+      }
       for (const arg of operands) {
         if (matches(arg.base) || matches(arg.index)) return false;
         if (
@@ -134,8 +147,11 @@ export function discardedResult(
 ): boolean {
   if (
     !host.getIncomingDirectCallsAt || !host.getOpsAt ||
-    !["rax", "r0"].includes(result)
+    !["rax", "eax", "r0"].includes(result)
   ) return false;
+  // For i386 require a full-width predicate load on every return path.
+  // An untouched register or a forwarded call alone is ambiguous.
+  const i386 = result === "eax";
   const pending: Array<{ addr: number; tested: boolean }> = [];
   const blocks = new Map(cfg.blocks.map((b) => [b.addr, b]));
   const parents = new Map<number, number[]>();
@@ -162,7 +178,9 @@ export function discardedResult(
       ) effects = true;
       if (
         !op.type || op.type === "ill" || op.type === "trap" ||
-        op.type === "null" && !/^(?:endbr64|nop)$/.test(extractMnemonic(op)) ||
+        op.type === "null" &&
+          !/^(?:endbr32|endbr64|nop)$/.test(extractMnemonic(op)) ||
+        i386 && /^f/.test(extractMnemonic(op)) ||
         op.type?.includes("swi") ||
         /\b(?:[xyz]mm0|st0|[sd]0)\b/.test(op.opcode ?? "")
       ) return false;
@@ -174,6 +192,20 @@ export function discardedResult(
     }
   }
   if (!effects || !pending.length) return false;
+  // Only the nonzero edge may return to the predicate. A search loop
+  // that exits with a non-null pointer could be returning that pointer.
+  const reaches = (from: number, to: number) => {
+    const work = [from];
+    const visited = new Set<number>();
+    while (work.length) {
+      const current = work.pop()!;
+      if (current === to) return true;
+      if (visited.has(current)) continue;
+      visited.add(current);
+      for (const next of blocks.get(current)!.succs) work.push(next);
+    }
+    return false;
+  };
   const seen = new Set<string>();
   let incidental = false;
   paths: while (pending.length) {
@@ -187,16 +219,35 @@ export function discardedResult(
     for (let i = block.ops.length - 1; i >= 0; i--) {
       const op = block.ops[i];
       if (op.type === "call") {
+        if (i386) return false;
         incidental ||= tested;
         continue paths;
       }
       if (op.type?.includes("call")) return false;
       const operands = op.opex?.operands ?? [];
       if (op.type === "cmp" || op.type === "acmp") {
-        if (
-          block.ops[i + 1]?.type === "cjmp" &&
-          operands.some((o) => o.type === "reg" && matches(o.value))
-        ) tested = true;
+        if (block.ops[i + 1]?.type !== "cjmp") continue;
+        if (i386) {
+          // A loaded pointer returned after a null check is a common
+          // result. Only accept a whole-register loop predicate here.
+          const branch = block.ops[i + 1];
+          const mnemonic = extractMnemonic(branch);
+          const other = block.succs.find((s) => s !== branch.jump);
+          if (
+            extractMnemonic(op) === "test" && operands.length === 2 &&
+            operands.every((o) => o.type === "reg" && o.value === result) &&
+            block.succs.length === 2 && branch.jump !== undefined &&
+            block.succs.includes(branch.jump) && other !== undefined &&
+            (/^jn(e|z)$/.test(mnemonic) && reaches(branch.jump, addr) &&
+                !reaches(other, addr) ||
+              /^j(e|z)$/.test(mnemonic) && reaches(other, addr) &&
+                !reaches(branch.jump, addr))
+          ) {
+            tested = true;
+          }
+        } else if (operands.some((o) => o.type === "reg" && matches(o.value))) {
+          tested = true;
+        }
         continue;
       }
       if (
@@ -212,14 +263,17 @@ export function discardedResult(
       ) {
         if (
           !tested || !["mov", "load"].includes(op.type ?? "") ||
-          operands[1]?.type !== "mem"
+          operands[1]?.type !== "mem" ||
+          i386 && (operands[0]?.value !== result || operands[0]?.rw !== 2)
         ) return false;
         incidental = true;
         continue paths;
       }
     }
-    if (addr === entry) incidental = true;
-    else if (!parents.has(addr)) return false;
+    if (addr === entry) {
+      if (i386) return false;
+      incidental = true;
+    } else if (!parents.has(addr)) return false;
     for (const pred of parents.get(addr) ?? []) {
       pending.push({ addr: pred, tested });
     }

@@ -276,3 +276,102 @@ for (const mode of ["kill", "save", "variadic", "partial", "unknown"]) {
   });
   if (inferred !== (mode === "kill")) throw Error("x86 prologue " + mode);
 }
+
+for (
+  const mode of [
+    "discard",
+    "inverse",
+    "search",
+    "self",
+    "read",
+    "read-high",
+    "partial",
+    "float",
+    "narrow",
+    "uncertain",
+    "pointer",
+    "literal",
+    "forwarded",
+  ]
+) {
+  const x86 = ArchModel.fromRegisterProfile({
+    reg_info: [
+      { name: "eax", offset: 0, size: 32 },
+      { name: "al", offset: 0, size: 8, parent: "eax" },
+      { name: "edx", offset: 32, size: 32 },
+      { name: "ebx", offset: 64, size: 32 },
+    ],
+    alias_info: [{ role_str: "R0", reg: "eax" }],
+  });
+  const result = mode === "narrow" ? "al" : "eax";
+  const cfg: FunctionCFG = {
+    blocks: [
+      { addr: 16, succs: [32], ops: [{ addr: 16, type: "jmp" }] },
+      {
+        addr: 24,
+        succs: mode === "pointer" ? [48] : [28],
+        ops: [{ addr: 24, type: "store" }],
+      },
+      {
+        addr: 28,
+        succs: [32],
+        ops: [{ addr: 28, type: "jmp" }],
+      },
+      {
+        addr: 32,
+        succs: [24, 48],
+        ops: [
+          {
+            addr: 32,
+            type: "mov",
+            opex: {
+              operands: [reg("eax", 2), {
+                type: mode === "literal" ? "imm" : "mem",
+                rw: 1,
+              }],
+            },
+          },
+          {
+            addr: 36,
+            type: "acmp",
+            opcode: "test",
+            opex: { operands: [reg(result, 1), reg(result, 1)] },
+          },
+          {
+            addr: 38,
+            type: "cjmp",
+            opcode: mode === "inverse" || mode === "search" ? "je" : "jne",
+            jump: mode === "inverse" ? 48 : 24,
+          },
+        ],
+      },
+      {
+        addr: 48,
+        succs: [],
+        ops: [{
+          addr: 48,
+          type: mode === "forwarded" ? "call" : "nop",
+          opcode: mode === "float" ? "fld" : "nop",
+        }, { addr: 50, type: "ret" }],
+      },
+    ],
+  };
+  const kill = move(mode === "partial" ? "al" : "eax");
+  if (mode === "read" || mode === "read-high") {
+    kill.opex!.operands![1] = reg(mode === "read" ? "eax" : "edx", 1);
+  }
+  if (mode === "self") {
+    kill.opex!.operands![1] = reg("eax", 1);
+    kill.regs_write = ["eax"];
+  }
+  const got = discardedResult(cfg, 16, "eax", x86, {
+    getIncomingDirectCallsAt: () => mode === "uncertain" ? [96, 108] : [96],
+    getOpsAt: (addr) => addr === 96 ? [call, kill] : [],
+  });
+  if (got !== (mode === "discard" || mode === "inverse")) {
+    throw Error("cdecl return " + mode);
+  }
+}
+console.log(
+  "PASS cdecl loop predicates require an unused full return register",
+);
