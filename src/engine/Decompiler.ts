@@ -265,7 +265,9 @@ function transformFunction(
   const astFn = structurer.structure(irFn, snapshots, loops, arch, {
     stackRecovered: true,
   });
-  if (lang === "c") recoverCheckedZeroReturns(astFn, irFn, arch);
+  // The checked bits belong to the native result register regardless of
+  // how the recovered function will be printed.
+  if (!irFn.javascriptVm) recoverCheckedZeroReturns(astFn, irFn, arch);
   if (
     lang === "c" && options.deadCode && !astFn.hasCustomFrame &&
     !irFn.observableRegisters
