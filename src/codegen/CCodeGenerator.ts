@@ -1,3 +1,4 @@
+import { counterGuard } from "./CounterGuard.ts";
 import { renderBoolean } from "./BooleanLiterals.ts";
 import { integerLimit } from "./IntegerLimits.ts";
 import type { TypeInfo } from "../ir/IR.ts";
@@ -411,7 +412,22 @@ export class CCodeGenerator implements CodeGenerator {
       case AstKind.Loop: {
         const n = node as LoopNode;
         switch (n.loopType) {
-          case LoopType.While:
+          case LoopType.While: {
+            const header = counterGuard(n, (ref) => this.storageType(ref));
+            if (header) {
+              const { saved, counter, slot, delta, keep, body } = header;
+              const old = this.storageName(saved),
+                name = this.storageName(counter);
+              const op = delta > 0 ? "+" : "-";
+              // Signed ++ and -- overflow at the endpoints. Use unsigned
+              // arithmetic and retain the conversion on assignment.
+              const update = slot.unsigned
+                ? `(${old} = ${name}${op}${op})`
+                : `(${old} = ${name}), (${name} = (uint${slot.bits}_t)${name} ${op} 1)`;
+              return `${pad}while (${update}, ${
+                this.conditionText(keep, indentLevel)
+              }) ${this.wrapBlockOrStmt(body, indentLevel)}`;
+            }
             return `${pad}while (${
               this.conditionText(n.condition!, indentLevel)
             }) ${
@@ -420,6 +436,7 @@ export class CCodeGenerator implements CodeGenerator {
                 indentLevel,
               )
             }`;
+          }
           case LoopType.DoWhile:
             return `${pad}do ${
               this.wrapBlockOrStmt(n.body, indentLevel)
