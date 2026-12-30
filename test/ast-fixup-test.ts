@@ -318,6 +318,36 @@ function assert(name: string, ok: boolean): void {
     returnedRegister(fallthroughResult),
   );
 
+  for (const mode of ["direct", "dependent", "terminated"]) {
+    const read = new ReturnNode(r, reg("x8"));
+    const write = new AssignmentNode(
+      r,
+      reg(mode === "dependent" ? "x9" : "x8"),
+      new ConstExpr(r, 7),
+    );
+    const first = new BlockNode(r, [write]);
+    if (mode === "terminated") {
+      first.statements.push(new ReturnNode(r, reg("x8")));
+    }
+    const cases = new SwitchNode(r, reg("tag"), [
+      new SwitchCase(r, 1, first),
+      new SwitchCase(r, 2, new BlockNode(r, [])),
+      new SwitchCase(r, "default", new BlockNode(r, [read])),
+    ]);
+    const start = new AssignmentNode(
+      r,
+      reg("x8"),
+      mode === "dependent" ? reg("x9") : new ConstExpr(r, 1),
+    );
+    fixup.propagateRegisterTemporaries([start, cases], arch);
+    assert(
+      "switch fallthrough register facts " + mode,
+      mode === "terminated"
+        ? read.expr instanceof ConstExpr && read.expr.value === 1
+        : returnedRegister(read),
+    );
+  }
+
   for (const location of ["initializer", "body", "iteration"] as const) {
     const definition = savedLoad();
     const loop = new LoopNode(

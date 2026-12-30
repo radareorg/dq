@@ -491,8 +491,28 @@ export class AstFixup {
           else if (writesMemory(node) || containsObservableEffect(node)) {
             invalidateMemory(values);
           }
-          for (const caseNode of node.cases) {
-            processList(caseNode.body.statements, values);
+          // A case may also be entered from its predecessor. Keep only
+          // incoming facts valid along both edges, including through
+          // empty labels. A terminating case starts a fresh chain.
+          let entry = values;
+          for (const { body } of node.cases) {
+            const last = body.statements.at(-1);
+            const stops = statementTerminates(last) ||
+              last?.kind === AstKind.Break || last?.kind === AstKind.Continue;
+            const writes = stops
+              ? undefined
+              : this.assignedRegisters(arch, body);
+            processList(body.statements, entry);
+            if (!writes) entry = values;
+            else if (writes.size) {
+              if (entry === values) entry = new Map(values);
+              for (const [name, value] of entry) {
+                if (
+                  writes.has(name) ||
+                  [...variableReadNames(value)].some((r) => writes.has(r))
+                ) entry.delete(name);
+              }
+            }
           }
           values.clear();
           continue;
