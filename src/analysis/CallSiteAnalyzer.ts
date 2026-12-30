@@ -1726,6 +1726,12 @@ export class CallSiteAnalyzer {
     let current: IRExpression = expr;
 
     while (current instanceof RegisterExpression) {
+      // A frozen read belongs to an earlier instruction (or function
+      // entry). The current definition may be a later clobber, e.g.
+      // clearing EAX after copying the previous result to an argument.
+      if (current.register.entry || current.register.readAt !== undefined) {
+        break;
+      }
       const name = current.register.name;
       if (visited.has(name)) break;
       visited.add(name);

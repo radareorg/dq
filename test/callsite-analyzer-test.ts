@@ -834,6 +834,31 @@ assert(
   staleSnapshotFact.confidence === "medium",
 );
 
+// The register backing a saved argument can be cleared before the call.
+// A snapshot must retain the old read, even when the new value is a constant.
+for (const entry of [true, false]) {
+  const saved = new IRRegister("x1", 64);
+  if (entry) saved.entry = true;
+  else saved.readAt = 4;
+  const copy = new RegisterExpression(saved);
+  const clear = numberConst(0);
+  const invoke = call(12, "puts");
+  const insts = [assignReg(4, "x0", copy), assignReg(8, "x1", clear), invoke];
+  const fact = analyzer(
+    insts,
+    new Map([[12, {
+      regs: new Map<string, IRExpression>([["x0", copy], ["x1", clear]]),
+      mem: new Map(),
+    }]]),
+  ).analyze().get(12)!;
+  assert(
+    "saved argument survives a later clear " +
+      (entry ? "at entry" : "after a call"),
+    fact.args[0] instanceof VarRefExpr &&
+      fact.args[0].name === (entry ? "x1" : "x0"),
+  );
+}
+
 const strongSnapshotCall = call(0x2004, "getenv");
 const strongSnapshotInsts = [
   assignReg(0x2000, "x0", numberConst(1)),
