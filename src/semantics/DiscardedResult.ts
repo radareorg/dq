@@ -7,9 +7,7 @@ type Host = Pick<
   "getIncomingDirectCallsAt" | "getOpsAt" | "getFunctionSignature"
 >;
 
-// Follow a bounded straight-line continuation, including an unconditional
-// jump to a common continuation. A read, partial write or ambiguous path
-// gives no evidence that the caller discards the result.
+// A read, partial write or ambiguous path gives no evidence of a discard.
 function overwritten(
   host: Host,
   from: number,
@@ -27,63 +25,81 @@ function overwritten(
   ) return false;
   const matches = (reg: unknown) =>
     typeof reg === "string" && arch.sameRegister(reg, result);
-  let next = from + call.size;
-  let jumped = false;
-  let path = ops.slice(1);
-  while (path.length) {
-    const op = path.shift()!;
-    if (op.addr !== next || !op.size || op.delay || op.opex?.packet) {
-      return false;
-    }
-    next += op.size;
-    if (
-      op.type === "jmp" && !jumped && op.jump !== undefined &&
-      /^(?:jmp|b|b\.w)$/.test(extractMnemonic(op))
-    ) {
-      // An unconditional polling loop can have no consumer other than
-      // the next invocation. R0 may still be a loop-carried argument.
-      if (op.jump === from) return noFeedback();
-      jumped = true;
-      path = host.getOpsAt!(op.jump, 8).slice();
-      next = op.jump;
-      continue;
-    }
-    const mnemonic = extractMnemonic(op);
-    if (mnemonic === "nop") continue;
-    // Do not skip implicit uses, e.g. x86 multiply, a variadic call's AL
-    // or an ARM conditional move which might leave R0 live.
-    if (
-      !/^(mov|movs|movabs|movzx|movsx|movsxd|lea|ldr|ldrb|ldrh|str|strb|strh|add|adds|sub|subs|and|orr|xor|udiv)(\.w)?$/
-        .test(mnemonic) ||
-      op.cond && op.cond !== "al" || op.esil?.includes("?{")
-    ) return false;
-    const operands = op.opex?.operands;
-    if (!operands?.length) return false;
-    const dest = operands[0];
-    if (
-      mnemonic === "xor" && result === "rax" &&
-      dest.type === "reg" && typeof dest.value === "string" &&
-      operands[1]?.type === "reg" && dest.value === operands[1].value &&
-      matches(dest.value) && arch.registerWriteDefines(dest.value, result)
-    ) return true;
-    if (op.regs_read?.some(matches)) return false;
-    for (const arg of operands) {
-      if (matches(arg.base) || matches(arg.index)) return false;
+  // Every successor must overwrite before a read. Following a direct
+  // call into its prologue is safe only when the overwrite is proven
+  // before returning. Do not equate an ABI clobber with a write.
+  let budget = 48;
+  const visit = (path: typeof ops, next: number, depth: number): boolean => {
+    const target = (addr: number) =>
+      depth < 6 && budget > 0 &&
+      visit(host.getOpsAt!(addr, 12), addr, depth + 1);
+    for (const op of path) {
       if (
-        arg.type === "reg" && matches(arg.value) && arg.rw !== 2 &&
-        !op.regs_write?.includes(String(arg.value))
+        --budget < 0 || op.addr !== next || !op.size || op.delay ||
+        op.opex?.packet
       ) return false;
+      next += op.size;
+      const mnemonic = extractMnemonic(op);
+      if (mnemonic === "nop") continue;
+      if (
+        op.type === "jmp" && op.jump !== undefined &&
+        /^(?:jmp|b|b\.w)$/.test(mnemonic)
+      ) {
+        if (op.jump === from) return noFeedback();
+        return target(op.jump);
+      }
+      if (result === "r0" && op.regs_read && !op.regs_read.some(matches)) {
+        if (
+          op.type === "cjmp" && op.jump !== undefined &&
+          /^b(?:eq|ne|hi|ls|lo|hs|cs|cc|lt|gt|le|ge|mi|pl|vs|vc)(?:\.w)?$/
+            .test(mnemonic)
+        ) {
+          if (!target(op.jump)) return false;
+          continue;
+        }
+        if (!op.cond || op.cond === "al") {
+          if (
+            op.type === "call" && op.jump !== undefined && mnemonic === "bl"
+          ) return target(op.jump);
+          if (/^(?:push|tst|cmp)(?:\.w)?$/.test(mnemonic)) continue;
+        }
+      }
+      // Do not skip implicit uses, e.g. x86 multiply, a variadic call's AL
+      // or an ARM conditional move which might leave R0 live.
+      if (
+        !/^(mov|movs|movabs|movzx|movsx|movsxd|lea|ldr|ldrb|ldrh|str|strb|strh|add|adds|sub|subs|and|orr|xor|udiv)(\.w)?$/
+          .test(mnemonic) ||
+        op.cond && op.cond !== "al" || op.esil?.includes("?{")
+      ) return false;
+      const operands = op.opex?.operands;
+      if (!operands?.length) return false;
+      const dest = operands[0];
+      if (
+        mnemonic === "xor" && result === "rax" &&
+        dest.type === "reg" && typeof dest.value === "string" &&
+        operands[1]?.type === "reg" && dest.value === operands[1].value &&
+        matches(dest.value) && arch.registerWriteDefines(dest.value, result)
+      ) return true;
+      if (op.regs_read?.some(matches)) return false;
+      for (const arg of operands) {
+        if (matches(arg.base) || matches(arg.index)) return false;
+        if (
+          arg.type === "reg" && matches(arg.value) && arg.rw !== 2 &&
+          !op.regs_write?.includes(String(arg.value))
+        ) return false;
+      }
+      if (
+        dest.type === "reg" && typeof dest.value === "string" &&
+        matches(dest.value)
+      ) {
+        return (dest.rw === 2 || !!op.regs_write?.includes(dest.value)) &&
+          arch.registerWriteDefines(dest.value, result);
+      }
+      if (op.esil?.split(",").some(matches)) return false;
     }
-    if (
-      dest.type === "reg" && typeof dest.value === "string" &&
-      matches(dest.value)
-    ) {
-      return (dest.rw === 2 || !!op.regs_write?.includes(dest.value)) &&
-        arch.registerWriteDefines(dest.value, result);
-    }
-    if (op.esil?.split(",").some(matches)) return false;
-  }
-  return false;
+    return false;
+  };
+  return visit(ops.slice(1), from + call.size, 0);
 }
 
 // A discarded return at one call site is common even for non-void functions.

@@ -163,3 +163,68 @@ for (
   }, mode !== "argument");
   if (inferred !== (mode === "idle")) throw new Error("polling " + mode);
 }
+
+// A caller branches to two helpers. One read on either path, a cycle,
+// or an opaque call is enough to keep the returned value live.
+for (
+  const mode of ["both", "taken", "fallthrough", "unknown", "cycle", "returns"]
+) {
+  const kill = (addr: number, read: boolean): InstructionInfo => ({
+    addr,
+    opcode: "movs",
+    size: 2,
+    type: "mov",
+    regs_read: read ? ["r0"] : [],
+    regs_write: ["r0"],
+    opex: { operands: [reg("r0", 2), { type: "imm", value: 0 }] },
+  });
+  const paths = new Map<number, InstructionInfo[]>([
+    [96, [call, {
+      addr: 101,
+      size: 2,
+      type: "cjmp",
+      opcode: "beq",
+      regs_read: ["zf"],
+      jump: 128,
+    }, kill(103, mode === "fallthrough")]],
+    [128, [{
+      addr: 128,
+      size: 4,
+      type: "call",
+      opcode: "bl",
+      regs_read: ["pc"],
+      jump: 144,
+    }]],
+    [144, [{
+      addr: 144,
+      size: 2,
+      type: "push",
+      opcode: "push",
+      regs_read: ["sp", "lr"],
+    }, kill(146, mode === "taken")]],
+  ]);
+  if (mode === "cycle") {
+    paths.set(144, [{
+      addr: 144,
+      size: 2,
+      type: "jmp",
+      opcode: "b",
+      jump: 128,
+    }]);
+  }
+  if (mode === "unknown") paths.delete(144);
+  if (mode === "returns") {
+    paths.set(144, [{
+      addr: 144,
+      size: 2,
+      type: "ret",
+      opcode: "bx",
+      regs_read: ["lr"],
+    }]);
+  }
+  const inferred = discardedResult(store, 16, "r0", arm, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt: (at) => paths.get(at) ?? [],
+  });
+  if (inferred !== (mode === "both")) throw Error("branch and helper " + mode);
+}
