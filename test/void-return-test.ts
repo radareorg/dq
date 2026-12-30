@@ -7,6 +7,8 @@ import {
   GotoNode,
   IfNode,
   LabelNode,
+  LoopNode,
+  LoopType,
   ReturnNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -410,4 +412,35 @@ for (const mode of ["paired", "unpaired", "jump", "else", "after"]) {
         !(guard.thenBlock.statements[0] instanceof ReturnNode))
       : guard.thenBlock !== region
   ) throw Error("critical section " + mode);
+}
+
+for (const mode of ["terminal", "jump", "else", "following"]) {
+  const r: [number, number] = [4, 12];
+  const action = new ExprStmtNode(r, new CallExpr(r, "notify", []));
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    new CallExpr(r, "more", []),
+    undefined,
+    new BlockNode(r, [action]),
+  );
+  const branch = new IfNode(
+    r,
+    new CallExpr(r, "ready", []),
+    new BlockNode(r, [loop]),
+    mode === "else" ? new BlockNode(r, [action]) : undefined,
+  );
+  const body: (GotoNode | IfNode | ExprStmtNode | LoopNode)[] = mode === "jump"
+    ? [new GotoNode(r, 4), branch]
+    : mode === "following"
+    ? [branch, action]
+    : [branch];
+  new AstFixup().omitFinalVoidReturn(body);
+  if (
+    mode === "terminal"
+      ? body.at(-1) !== loop || branch.condition.toString() !== "(!ready())" ||
+        !(branch.thenBlock.statements[0] instanceof ReturnNode)
+      : branch.thenBlock.statements[0] !== loop
+  ) throw Error(mode);
 }

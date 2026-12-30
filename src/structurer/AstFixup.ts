@@ -1841,33 +1841,35 @@ export class AstFixup {
       }
     };
     simplify(stmts);
-    // Keep a critical section in one straight line, with the path that
-    // skips it returning before any of the state changes. Only unwrap
-    // statement lists that cannot introduce bindings or transfer control.
+    // Return before a guarded terminal loop or critical section. A loop
+    // keeps its scope and its own break/continue targets. For straight
+    // line code avoid exposing any bindings from the conditional arm.
     const tail = stmts.at(-1);
     if (
       !(tail instanceof IfNode) || tail.elseBlock ||
       !(tail.condition instanceof ExprNode)
     ) return;
     const work = tail.thenBlock.statements;
-    let system = false, called = false, enclosedCall = false;
-    for (const stmt of work) {
-      if (!(stmt instanceof AssignmentNode || stmt instanceof ExprStmtNode)) {
-        return;
+    if (!(work.length === 1 && work[0] instanceof LoopNode)) {
+      let system = false, called = false, enclosedCall = false;
+      for (const stmt of work) {
+        if (!(stmt instanceof AssignmentNode || stmt instanceof ExprStmtNode)) {
+          return;
+        }
+        if (
+          someAst(
+            stmt,
+            (n) => n instanceof CallExpr && n.callKind === "system-effect",
+          )
+        ) {
+          if (called) enclosedCall = true;
+          system = true;
+        } else if (system && containsCall(stmt)) {
+          called = true;
+        }
       }
-      if (
-        someAst(
-          stmt,
-          (n) => n instanceof CallExpr && n.callKind === "system-effect",
-        )
-      ) {
-        if (called) enclosedCall = true;
-        system = true;
-      } else if (system && containsCall(stmt)) {
-        called = true;
-      }
+      if (!enclosedCall) return;
     }
-    if (!enclosedCall) return;
     tail.condition = negateExpression(tail.condition);
     const range = tail.condition.addrRange;
     tail.thenBlock = new BlockNode(range, [new ReturnNode(range)]);
