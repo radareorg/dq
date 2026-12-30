@@ -121,10 +121,19 @@ assert(
   sample.code.includes("first(7);") && sample.code.includes("second();") &&
     !sample.code.includes("second(first("),
 );
+// CALL8 rotates the register window. The caller's a3 still holds
+// the copy of the incoming a2 after both calls. The optimizer can
+// therefore return the original argument without a temporary.
+const savedA3 = sample.snapshots.get(0x1008)?.regs.get("a3");
 assert(
-  "CALL8 preserves incoming a2 and a3",
-  sample.code.includes("a3 = arg1;") && sample.code.includes("return a3;") &&
-    sample.snapshots.get(0x100e)?.regs.get("a3") !== null,
+  "both CALL8 instructions preserve the copy in a3",
+  !!savedA3 &&
+    sample.snapshots.get(0x100b)?.regs.get("a3") === savedA3 &&
+    sample.snapshots.get(0x100e)?.regs.get("a3") === savedA3,
+);
+assert(
+  "the restored a2 returns the original argument after both calls",
+  /first\(7\);\s+second\(\);\s+return arg1;/.test(sample.code),
 );
 assert(
   "untouched incoming a2 remains the entry value across CALL8",
