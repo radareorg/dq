@@ -1,3 +1,4 @@
+import { armSystemEffect } from "./ArmSystem.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import type { FunctionCFG, Radare2Interface } from "../r2/RadareInterface.ts";
@@ -179,7 +180,8 @@ export function discardedResult(
       if (
         !op.type || op.type === "ill" || op.type === "trap" ||
         op.type === "null" &&
-          !/^(?:endbr32|endbr64|nop)$/.test(extractMnemonic(op)) ||
+          !/^(?:endbr32|endbr64|nop)$/.test(extractMnemonic(op)) &&
+          !(result === "r0" && armSystemEffect(op)) ||
         i386 && /^f/.test(extractMnemonic(op)) ||
         op.type?.includes("swi") ||
         /\b(?:[xyz]mm0|st0|[sd]0)\b/.test(op.opcode ?? "")

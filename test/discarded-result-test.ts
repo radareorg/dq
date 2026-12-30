@@ -375,3 +375,17 @@ for (
 console.log(
   "PASS cdecl loop predicates require an unused full return register",
 );
+
+for (const opcode of ["cpsid i", "isb sy", "cpsid if", "unrecognized"]) {
+  const cfg = structuredClone(poll);
+  cfg.blocks[1].ops.push({ addr: 28, type: "null", opcode, regs_read: [] });
+  const inferred = discardedResult(cfg, 16, "r0", arm, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt:
+      () => [call, { addr: 101, size: 2, type: "jmp", opcode: "b", jump: 96 }],
+    getFunctionSignature: () => ({ argc: 0 }),
+  }, true);
+  if (inferred !== ["cpsid i", "isb sy"].includes(opcode)) {
+    throw Error("system effect " + opcode);
+  }
+}
