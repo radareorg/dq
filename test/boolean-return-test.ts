@@ -4,6 +4,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   FunctionNode,
   IfNode,
@@ -144,4 +145,47 @@ for (
           : "(((x == 0) && (y != 0)) && (z != 0))")
     ) throw Error(mode + body.toString());
   } else if (body.toString() !== before) throw Error(mode);
+}
+
+for (const mode of ["clear", "read", "unknown", "escape", "volatile"]) {
+  const output = new VariableDeclNode(
+    r,
+    "x",
+    new TypeInfo(mode === "volatile" ? "int * volatile" : "int *", 64, true),
+  );
+  const test = new BinaryExpr(
+    r,
+    BinaryOperator.Ne,
+    v(mode === "read" ? "x" : "src"),
+    c(3),
+  );
+  const ret = new ReturnNode(r, v());
+  if (mode === "unknown") ret.markUnknownValue();
+  const body = block(
+    output,
+    new AssignmentNode(r, v(), c(0)),
+    new AssignmentNode(r, v(), new ConditionalExpr(r, test, c(1), c(0))),
+    ret,
+  );
+  if (mode === "escape") {
+    body.statements.unshift(
+      new AssignmentNode(
+        r,
+        v("p"),
+        new UnaryExpr(r, UnaryOperator.AddressOf, v()),
+      ),
+    );
+  }
+  const fn = new FunctionNode(r, "bit", {
+    name: "bit",
+    parameters: [],
+    returnType: type,
+  }, body);
+  const before = body.toString();
+  recoverBooleanReturns(fn);
+  if (
+    mode === "clear"
+      ? body.statements.length !== 2 || ret.expr !== test
+      : body.toString() !== before
+  ) throw Error(mode);
 }

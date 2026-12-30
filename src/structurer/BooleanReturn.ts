@@ -5,6 +5,7 @@ import {
 } from "../ast/AstTraversal.ts";
 import {
   booleanValue,
+  integerPredicate,
   isBooleanShaped,
   negateExpression,
 } from "../ast/Condition.ts";
@@ -119,7 +120,8 @@ function guardedBit(list: AstNode[], name: string, bits: number) {
 }
 
 export function recoverBooleanReturns(fn: FunctionNode) {
-  const { declarations, addressTaken } = localFacts(fn.body.statements);
+  const facts = localFacts(fn.body.statements);
+  const { declarations, addressTaken } = facts;
   forEachStatementList(fn.body, (list) => {
     const ret = list.at(-1), branch = list.at(-2);
     if (
@@ -129,6 +131,32 @@ export function recoverBooleanReturns(fn: FunctionNode) {
     ) return;
     const name = ret.expr.name;
     const local = declarations.get(name);
+    // A register cleared before SETcc can still carry the pointer
+    // type of an earlier call. Return the bit directly without converting
+    // it through the old pointer, provided the test cannot see the clear.
+    const clear = list.at(-3);
+    if (
+      local && !addressTaken.has(name) &&
+      !/volatile|_Atomic/.test(local.typeInfo.name) &&
+      /^(?:u?int(?:8|16|32|64)_t|int|bool|_Bool)$/.test(
+        fn.signature.returnType?.name ?? "",
+      ) &&
+      clear instanceof AssignmentNode && !clear.indirectStore &&
+      clear.target instanceof VarRefExpr && clear.target.name === name &&
+      booleanValue(clear.value) === false &&
+      branch instanceof AssignmentNode && !branch.indirectStore &&
+      branch.target instanceof VarRefExpr && branch.target.name === name
+    ) {
+      const predicate = integerPredicate(branch.value);
+      if (
+        predicate &&
+        !someAst(predicate, (n) => n instanceof VarRefExpr && n.name === name)
+      ) {
+        ret.expr = predicate;
+        list.splice(-3, 2);
+        return;
+      }
+    }
     if (
       !local || addressTaken.has(name) || local.typeInfo.isArray ||
       local.typeInfo.isPointer ||
