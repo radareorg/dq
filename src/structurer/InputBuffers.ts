@@ -216,7 +216,10 @@ export function nameNativeLocals(
       if (
         !isAutoNamedSlot(slot) || buffers.has(slot) || names.get(slot) === ""
       ) return;
-      const sig = n.callee ? undefined : r2?.getFunctionType?.(n.func);
+      const sig =
+        n.callee || n.callKind === "pure-intrinsic" || n.callKind === "syscall"
+          ? undefined
+          : r2?.getFunctionType?.(n.func);
       const param = sig?.args?.[i];
       const role =
         !sig?.reflowInferredSignature && typeof param?.type === "string" &&

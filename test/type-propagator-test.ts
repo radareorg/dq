@@ -1596,3 +1596,39 @@ for (
     saved.typeInfo.size === expected,
   );
 }
+
+// glibc __overflow(FILE *, int) and the flag predicate share a spelling.
+for (const intrinsic of [true, false]) {
+  const input = { name: "arg", type: TypeInfo.integer(64), weakType: true };
+  const lhs = new VarRefExpr([0, 4], "arg");
+  const rhs = new ConstExpr([0, 4], 1);
+  const call = new CallExpr(
+    [0, 4],
+    "__overflow",
+    intrinsic
+      ? [new BinaryExpr([0, 4], BinaryOperator.Add, lhs, rhs)]
+      : [lhs, rhs],
+    intrinsic ? TypeInfo.boolean() : undefined,
+  );
+  if (intrinsic) call.callKind = "pure-intrinsic";
+  let queried = false;
+  new TypePropagator({
+    getFunctionType: () => {
+      queried = true;
+      return { ret: "int", args: [{ type: "FILE *" }, { type: "int" }] };
+    },
+    parseType: (name) => typeInfoFromCType(String(name)),
+  }).propagate(
+    new FunctionNode([0, 4], "collision", {
+      name: "collision",
+      returnType: int32,
+      parameters: [input],
+    }, new BlockNode([0, 4], [new ReturnNode([0, 4], call)])),
+  );
+  assert(
+    "only external __overflow uses the stdio prototype, intrinsic=" + intrinsic,
+    intrinsic
+      ? !queried && !input.type.isPointer && call.typeInfo?.name === "bool"
+      : queried && input.type.isPointer,
+  );
+}

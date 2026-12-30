@@ -1447,7 +1447,7 @@ export class TypePropagator {
 
   private callType(expr: CallExpr): ResolvedCallType | undefined {
     if (expr.callee) return undefined;
-    if (expr.callKind === "syscall") {
+    if (expr.callKind === "syscall" || expr.callKind === "pure-intrinsic") {
       return {
         returnType: expr.typeInfo,
         parameterTypes: expr.parameterTypes ?? [],
