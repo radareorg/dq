@@ -26,6 +26,7 @@ const r: [number, number] = [0, 4],
 for (
   const mode of [
     "chain",
+    "pretest",
     "label",
     "alias",
     "previous",
@@ -36,6 +37,7 @@ for (
   ]
 ) {
   const loop = new LoopNode(r, LoopType.While, undefined, new ConstExpr(r, 1));
+  if (mode === "pretest") loop.condition = new CallExpr(r, "available", []);
   const stop = new BreakNode(r);
   if (mode === "label") stop.loopLabel = "outer";
   const guard = new IfNode(
@@ -97,7 +99,12 @@ for (
   const before = fn.toString();
   recoverLoopCallGuards(fn);
   const code = new CCodeGenerator().generateFunction(fn);
-  if (mode === "chain") {
+  if (mode === "pretest") {
+    if (
+      !/while .*available\(\).*&&.*next\(arg\).*&&.*reject\(c\)/.test(code) ||
+      code.split("available(").length !== 2 || loop.body.statements[0] !== tail
+    ) throw Error(code);
+  } else if (mode === "chain") {
     if (
       !/while .*c = \(tmp = next\(arg\)\).*!=.*&&.*tmp = reject\(c\).*==/.test(
         code,

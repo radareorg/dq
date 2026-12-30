@@ -6,7 +6,7 @@ import {
   CastExpr,
   cloneAst,
   ConstExpr,
-  type ExprNode,
+  ExprNode,
   type FunctionNode,
   IfNode,
   LoopNode,
@@ -38,7 +38,7 @@ export function recoverLoopCallGuards(fn: FunctionNode) {
     if (
       !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
       loop.init || loop.iter ||
-      !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1
+      !(loop.condition instanceof ExprNode)
     ) continue;
     const body = loop.body.statements;
     const locals = facts ??= localFacts(stmts);
@@ -47,7 +47,13 @@ export function recoverLoopCallGuards(fn: FunctionNode) {
       return type && !type.isArray && !/\bvolatile\b/.test(type.name) &&
         !locals.addressTaken.has(v.name);
     };
-    let i = 0, keep: ExprNode | undefined;
+    // A pre-test (e.g. node != NULL) must run before the first
+    // call and again after each continue, including the last iteration.
+    let keep: ExprNode | undefined = loop.condition instanceof ConstExpr &&
+        loop.condition.value === 1
+      ? undefined
+      : loop.condition;
+    let i = 0;
     while (i < body.length) {
       let j = i;
       const setup = body[j];
@@ -112,7 +118,7 @@ export function recoverLoopCallGuards(fn: FunctionNode) {
         : condition;
       i = j + 1;
     }
-    if (keep) {
+    if (i && keep) {
       loop.condition = keep;
       body.splice(0, i);
     }
