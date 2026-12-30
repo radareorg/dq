@@ -417,6 +417,7 @@ export function recoverCheckedZeroReturns(
     !storage || fn.hasCustomFrame || ir.observableRegisters ||
     ir.exceptionHandlers.length ||
     sig.indirectResultStorage || sig.returnTypes?.length || !type.size ||
+    type.size > arch.registerBitWidth(storage) ||
     type.isPointer ||
     typeShape(type)?.scalar?.category !== "integer"
   ) return;
@@ -426,7 +427,6 @@ export function recoverCheckedZeroReturns(
     const test = checkedCallResult(head, arch);
     if (
       !test || !arch.sameRegister(storage, test.reg.name) ||
-      test.reg.size < type.size ||
       !arch.sameRegister(test.reg.name, arch.primaryReturnRegisterName()) ||
       head.successors.size !== 2 || test.branch.delaySlots
     ) continue;

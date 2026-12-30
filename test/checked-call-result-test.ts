@@ -598,6 +598,7 @@ for (
     "synthetic",
     "narrow",
     "declared-narrow",
+    "declared-wide",
     "unknown-width",
     "wider-write",
   ]
@@ -612,8 +613,13 @@ for (
     join = ir.createBlock(40);
   a.addSuccessor(fail);
   if (mode === "declared-narrow") ir.returnType = fn.signature.returnType;
+  if (mode === "declared-wide") {
+    ir.returnType = fn.signature.returnType = TypeInfo.integer(64);
+  }
+  const partial = ["narrow", "declared-wide", "unknown-width", "wider-write"]
+    .includes(mode);
   if (
-    ["narrow", "declared-narrow", "unknown-width", "wider-write"].includes(mode)
+    partial || mode === "declared-narrow"
   ) {
     a.instructions.at(-1)!.operands = [new IRRegister("w0", 32)];
     if (mode !== "unknown-width") {
@@ -674,7 +680,7 @@ for (
   const recovered = ret.expr instanceof ConstExpr && ret.expr.value === 0 &&
     !ret.synthetic;
   if (
-    ["narrow", "unknown-width", "wider-write"].includes(mode) &&
+    partial &&
     (!(ret.expr instanceof CallExpr) || ret.expr.callKind !== "unknown-value" ||
       !ret.annotation?.includes("w0 == 0, upper bits of x0 unknown"))
   ) throw Error("missing partial return: " + mode);
