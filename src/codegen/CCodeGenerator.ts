@@ -682,6 +682,8 @@ ${pad}}`;
       }
       case AstKind.Conditional: {
         const n = node as ConditionalExpr;
+        const division = this.integerC.guardedDivision(n);
+        if (division !== undefined) return division;
         return `(${this.generateExpression(n.condition, indentLevel)} ? ${
           this.generateExpression(n.whenTrue, indentLevel)
         } : ${this.generateExpression(n.whenFalse, indentLevel)})`;

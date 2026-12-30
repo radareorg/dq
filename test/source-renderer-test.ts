@@ -3,9 +3,12 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
+  ConstExpr,
   ExprStmtNode,
   FunctionNode,
   ReturnNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
@@ -16,7 +19,7 @@ import {
   GoCodeGenerator,
   GoSourceFile,
 } from "../src/codegen/GoCodeGenerator.ts";
-import { BinaryOperator } from "../src/ir/IRTypes.ts";
+import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { createRenderer, SourceRenderer } from "../src/codegen/Renderers.ts";
 import type { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -309,3 +312,49 @@ for (
 console.log(
   "PASS language-specific includes, imports, packages and line origins",
 );
+
+for (
+  const mode of [
+    "signed",
+    "unsigned",
+    "call",
+    "other",
+    "volatile",
+    "width",
+    "nonzero",
+  ]
+) {
+  const fn = sample("divide");
+  const word = TypeInfo.integer(32);
+  fn.signature.returnType = word;
+  fn.signature.parameters.push({
+    name: "x",
+    type: mode === "volatile" ? new TypeInfo("volatile int32_t", 32) : word,
+  }, { name: "y", type: mode === "width" ? TypeInfo.integer(64) : word });
+  const ref = (s: string) => new VarRefExpr(range, s);
+  const div = new BinaryExpr(
+    range,
+    mode === "signed" ? BinaryOperator.SDiv : BinaryOperator.Div,
+    mode === "call" ? new CallExpr(range, "read", []) : ref("x"),
+    ref("y"),
+  );
+  div.integer = integerSemantics(32, mode === "signed");
+  const select = new ConditionalExpr(
+    range,
+    new UnaryExpr(
+      range,
+      UnaryOperator.LogicalNot,
+      ref(mode === "other" ? "x" : "y"),
+    ),
+    new ConstExpr(range, mode === "nonzero" ? 1 : 0),
+    div,
+  );
+  fn.body.statements.push(new ReturnNode(range, select));
+  const code = new CCodeGenerator(false, true).generateFunction(fn).split(
+    " divide(",
+  ).at(-1)!;
+  if (
+    !code.includes("reflow_") ||
+    code.includes("?") === ["signed", "unsigned"].includes(mode)
+  ) throw Error(mode + code);
+}

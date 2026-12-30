@@ -2,6 +2,7 @@ import {
   BinaryExpr,
   CallExpr,
   CastExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   MemExpr,
@@ -150,6 +151,32 @@ export class IntegerC {
       return `(~${this.unsigned(expression.operand, type.bits)})`;
     }
     return undefined;
+  }
+
+  // The machine integer helpers already return zero on division by
+  // zero. Elide an identical outer test only for plain local integers.
+  // Never speculate a load or call on the path that returned zero.
+  guardedDivision(expression: ConditionalExpr): string | undefined {
+    const { condition, whenTrue: zero, whenFalse: value } = expression;
+    if (
+      !(condition instanceof UnaryExpr) || condition.op !== "!" ||
+      !(condition.operand instanceof VarRefExpr) ||
+      !(zero instanceof ConstExpr) || zero.value !== 0 ||
+      !(value instanceof BinaryExpr) || value.floating || !value.integer ||
+      !["/", "~/", "%", "~%"].includes(value.op) ||
+      !(value.left instanceof VarRefExpr) ||
+      !(value.right instanceof VarRefExpr) ||
+      condition.operand.name !== value.right.name
+    ) return;
+    for (const input of [value.left, value.right]) {
+      const storage = this.storage?.(input);
+      const name = typeof storage === "string" ? storage : storage?.name;
+      if (
+        !name || !/^u?int(8|16|32|64)_t$/.test(name) ||
+        typeShape(storage)?.scalar?.bits !== value.integer.bits
+      ) return;
+    }
+    return this.binary(value);
   }
 
   binary(expression: BinaryExpr): string | undefined {
