@@ -7,6 +7,8 @@ import {
   LoopNode,
   MemberAccessExpr,
   MemExpr,
+  NullishExpr,
+  nullishKind,
   ReturnNode,
   TupleAssignmentNode,
   VarRefExpr,
@@ -41,8 +43,16 @@ export function constants(root: Root, value?: ConstExpr["value"]) {
   return collect(
     root,
     (n): n is ConstExpr =>
-      n instanceof ConstExpr && (value === undefined || n.value === value),
+      n instanceof ConstExpr && !nullishKind(n) &&
+      (value === undefined || n.value === value),
   );
+}
+
+export function nullishLiterals(root: Root, kind?: NullishExpr["literalKind"]) {
+  return collect(root, (node): node is NullishExpr | ConstExpr => {
+    const literal = nullishKind(node);
+    return literal !== undefined && (kind === undefined || kind === literal);
+  });
 }
 
 export function variables(root: Root, name?: string) {

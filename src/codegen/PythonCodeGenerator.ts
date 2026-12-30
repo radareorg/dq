@@ -31,6 +31,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  nullishKind,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -385,6 +386,8 @@ export class PythonCodeGenerator implements CodeGenerator {
   }
 
   public generateExpression(node: ExprNode, indentLevel: number): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "None" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;

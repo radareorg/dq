@@ -5,6 +5,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  nullishKind,
   UnaryExpr,
 } from "./HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
@@ -50,9 +51,10 @@ export function booleanValue(node: AstNode | undefined): boolean | undefined {
 
 /** A null candidate only where the destination admits null. */
 export function nullLiteral(node: AstNode | undefined): boolean {
-  return node instanceof ConstExpr && (node.literalKind === "null" ||
-    booleanValue(node) === false &&
-      !/^(?:float|double|Float|Double)$/.test(node.typeInfo?.name ?? ""));
+  return nullishKind(node) === "null" || node instanceof ConstExpr && (
+        booleanValue(node) === false &&
+        !/^(?:float|double|Float|Double)$/.test(node.typeInfo?.name ?? "")
+      );
 }
 
 export function nullPointer(node: AstNode | undefined): boolean {

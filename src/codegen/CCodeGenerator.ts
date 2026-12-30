@@ -57,6 +57,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -561,6 +562,12 @@ ${pad}}`;
 
   /** Generate code for an expression at given indent level. */
   public generateExpression(node: AstNode, indentLevel: number): string {
+    const literal = nullishKind(node);
+    if (literal) {
+      return literal === "null"
+        ? this.nullPointerLiteral
+        : "__reflow_undefined";
+    }
     switch (node.kind) {
       case AstKind.Assignment:
         return "(" +

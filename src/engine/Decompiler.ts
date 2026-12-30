@@ -357,6 +357,7 @@ function transformFunction(
   }
 
   new TypePropagator({
+    javascript: !!irFn.javascriptVm,
     getFunctionType: (name) =>
       jniPrototype(name) ?? coreFoundationPrototype(name) ??
         r2Client.getFunctionType?.(name),

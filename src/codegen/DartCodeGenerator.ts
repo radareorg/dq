@@ -36,6 +36,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  nullishKind,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -322,6 +323,8 @@ export class DartCodeGenerator implements CodeGenerator {
   }
 
   public generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "null" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const:
         return this.generateConst(node as ConstExpr);

@@ -1,5 +1,11 @@
+import { kindNames } from "../analysis/ValueKinds.ts";
 import { CHILD_KEYS } from "../ast/AstTraversal.ts";
-import { AstKind, AstNode, LoopType } from "../ast/HighLevelAST.ts";
+import {
+  AstKind,
+  AstNode,
+  LoopType,
+  nullishKind,
+} from "../ast/HighLevelAST.ts";
 
 export type ASTValue =
   | string
@@ -33,6 +39,7 @@ const ATTRIBUTES: Partial<Record<AstKind, readonly string[]>> = {
   [AstKind.Switch]: ["exhaustive", "observedTargets"],
   [AstKind.SwitchCase]: ["label"],
   [AstKind.Try]: ["catchVariable", "handlerAddr", "sharedPad"],
+  [AstKind.Nullish]: ["literalKind"],
   [AstKind.Const]: ["value", "literalKind"],
   [AstKind.VarRef]: ["name"],
   [AstKind.MemberAccess]: ["member", "arrow"],
@@ -135,12 +142,15 @@ class ASTEncoder {
     }
     const source = node as AstNode & Record<string, unknown>;
     const out: ASTRecord = {
-      kind: tag(AstKind[node.kind]),
+      kind: nullishKind(node) ? "nullish" : tag(AstKind[node.kind]),
       addrRange: node.addrRange.map((addr) => this.address(addr)),
     };
     const type = node.typeInfo ??
       (node.kind === AstKind.Function ? source.signature : undefined);
     if (type !== undefined) out.typeInfo = this.typeRef(type);
+    if (node.kind === AstKind.VarRef && typeof source.flowKinds === "number") {
+      out.valueKinds = kindNames(source.flowKinds);
+    }
     for (
       const field of [
         "annotation",
@@ -152,6 +162,7 @@ class ASTEncoder {
       ]
     ) {
       // Schema v1 exposes the declaration type under both names.
+      if (field === "value" && nullishKind(node)) continue;
       const value = field === "typeDesc" ? node.typeInfo : source[field];
       if (value === undefined) continue;
       if (["signature", "typeDesc", "toType"].includes(field)) {

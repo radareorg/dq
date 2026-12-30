@@ -28,6 +28,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   SwitchNode,
   ThrowNode,
@@ -432,6 +433,8 @@ export class GoCodeGenerator implements CodeGenerator {
   }
 
   generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "nil" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;

@@ -231,12 +231,18 @@ The TypeScript entry point exports the same helpers as `query`.
 | Query | Matches |
 | --- | --- |
 | `calls(root, name?)` | All calls, or only direct calls with that exact name |
-| `constants(root, value?)` | Literal constants, with strict equality when filtered |
+| `constants(root, value?)` | Numeric and string constants, with strict equality when filtered |
+| `nullishLiterals(root, kind?)` | Explicit null or undefined literals, optionally filtered by `"null"` or `"undefined"` |
 | `variables(root, name?)` | Variable references, including assignment targets |
 | `assignments(root)` | Simple and tuple assignments |
 | `memory(root)` | Dereferences, array accesses and member accesses in the AST |
 | `loops(root)` | Structured loops |
 | `returns(root)` | Return statements |
+
+Use `pdq.ast.kindNames(pdq.ast.valueKinds(expr))` to inspect the possible
+values of an expression after type propagation. The result distinguishes
+`zero`, `null`, `undefined`, `unknown` (insufficient type evidence) and
+`missing` (an unresolved value).
 
 These queries describe source syntax. For machine loads and stores, inspect
 the IR before memory lifting.

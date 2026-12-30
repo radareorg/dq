@@ -21,6 +21,7 @@ import {
   ExprNode,
   ExprStmtNode,
   MemberAccessExpr,
+  NullishExpr,
   ReturnNode,
   UnaryExpr,
   VarRefExpr,
@@ -261,9 +262,7 @@ export class CilStackRecovery {
       return;
     }
     if (mnemonic === "ldnull") {
-      const value = new ConstExpr(range, 0, managedTypeInfo("object"));
-      value.literalKind = "null";
-      stack.push(value);
+      stack.push(new NullishExpr(range, "null", managedTypeInfo("object")));
       inst.sourceStatement = null;
       return;
     }
@@ -456,8 +455,9 @@ export class CilStackRecovery {
         ? BinaryOperator.Eq
         : BinaryOperator.Ne;
       const test = (value: ExprNode) => {
-        const zero = new ConstExpr(range, 0);
-        if (value.typeInfo?.isPointer) zero.literalKind = "null";
+        const zero = value.typeInfo?.isPointer
+          ? new NullishExpr(range, "null")
+          : new ConstExpr(range, 0);
         return new BinaryExpr(range, op, value, zero);
       };
       const predicate = test(store?.value ?? rawValue);
@@ -675,6 +675,9 @@ function sameStackValue(a: ExprNode, b: ExprNode): boolean {
   // Only compare the shapes constructed by this stack decoder. Printed
   // calls omit their handle, allocation type and invocation kind.
   if (a.kind !== b.kind || a.typeInfo?.name !== b.typeInfo?.name) return false;
+  if (a instanceof NullishExpr && b instanceof NullishExpr) {
+    return a.literalKind === b.literalKind;
+  }
   if (a instanceof ConstExpr && b instanceof ConstExpr) {
     return Object.is(a.value, b.value) && a.literalKind === b.literalKind;
   }

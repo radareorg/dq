@@ -6,7 +6,7 @@
 //  Nodes carry address ranges, type descriptors, and annotations for comments.
 // -----------------------------------------------------------------------------
 
-import { Addr, type TypeInfo } from "../ir/IR.ts";
+import { Addr, type NullishKind, TypeInfo } from "../ir/IR.ts";
 import { NO_FUNCTION_ATTRIBUTES } from "../analysis/FunctionAttributes.ts";
 import type { FunctionSummary } from "../analysis/FunctionSummary.ts";
 import type { FunctionConvention } from "../r2/RadareInterface.ts";
@@ -58,6 +58,7 @@ export enum AstKind {
   Composite,
   AbiProjection,
   TupleAssignment,
+  Nullish,
 }
 /** Visitor pattern for AST traversal */
 export interface AstVisitor<Result = unknown> {
@@ -79,6 +80,7 @@ export interface AstVisitor<Result = unknown> {
   visitSwitch?(n: SwitchNode): Result;
   visitSwitchCase?(n: SwitchCase): Result;
   visitConst?(n: ConstExpr): Result;
+  visitNullish?(n: NullishExpr): Result;
   visitVarRef?(n: VarRefExpr): Result;
   visitMemberAccess?(n: MemberAccessExpr): Result;
   visitArrayAccess?(n: ArrayAccessExpr): Result;
@@ -243,6 +245,8 @@ export class ReturnNode extends AstNode {
   }
 
   declare flowUnreachable?: boolean;
+  /** A proven numeric zero is a null candidate only in native pointer contexts. */
+  declare flowZero?: boolean;
   declare flowNull?: boolean;
   declare synthetic?: boolean;
   declare confidence?: "low";
@@ -665,6 +669,29 @@ export function cloneAst<T>(node: T): T {
   return copy(node) as T;
 }
 
+/** Neither a variable read nor a numeric constant. */
+export class NullishExpr extends ExprNode {
+  readonly kind = AstKind.Nullish;
+  constructor(
+    range: AddrRange,
+    public readonly literalKind: NullishKind,
+    type?: TypeInfo,
+  ) {
+    super(range, type ?? new TypeInfo(literalKind, 0));
+  }
+  toString(): string {
+    return this.literalKind;
+  }
+}
+
+/** Also accept the tagged zero used by older AST producers and scripts. */
+export function nullishKind(
+  node: AstNode | undefined,
+): NullishKind | undefined {
+  if (node instanceof NullishExpr) return node.literalKind;
+  if (node instanceof ConstExpr && node.literalKind === "null") return "null";
+}
+
 export class ConstExpr extends ExprNode {
   readonly kind = AstKind.Const;
   asciiComment?: string;
@@ -688,6 +715,7 @@ export class ConstExpr extends ExprNode {
     super(addrRange, typeInfo);
   }
   toString(): string {
+    if (this.literalKind === "null") return "null";
     if (typeof this.value === "string") {
       try {
         return JSON.stringify(this.value);
@@ -715,6 +743,8 @@ export class EnumConstExpr extends ExprNode {
 }
 
 export class VarRefExpr extends ExprNode {
+  /** Possible source values at this read, independent of the storage type. */
+  declare flowKinds?: number;
   /** Original JVM descriptor for an instanceof test or a static field owner. */
   declare typeName?: string;
   declare staticOwner?: string;

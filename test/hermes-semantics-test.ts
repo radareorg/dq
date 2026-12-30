@@ -16,6 +16,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  NullishExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import type { DecodedOperand } from "../src/r2/RadareInterface.ts";
@@ -463,7 +464,7 @@ const context = {
       range,
       BinaryOperator.StrictNe,
       cursor,
-      new VarRefExpr(range, "undefined"),
+      new NullishExpr(range, "undefined"),
     ),
     new BlockNode(range, [loop]),
   );

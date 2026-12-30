@@ -19,6 +19,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  NullishExpr,
   ReturnNode,
   ThrowNode,
   UnaryExpr,
@@ -31,7 +32,18 @@ import {
   someAst,
   variableWrite,
 } from "../ast/AstTraversal.ts";
-import { IRInstruction } from "../ir/IR.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  IRConstant,
+  type IRExpression,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  NullishExpression,
+  RegisterExpression,
+} from "../ir/IR.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import type {
   DecodedOperand,
@@ -219,7 +231,7 @@ function propertyListAvailable(condition: AstNode, cursor: ExprNode): boolean {
     return false;
   }
   const undefinedValue = (node: AstNode): boolean =>
-    node instanceof VarRefExpr && node.name === "undefined";
+    node instanceof NullishExpr && node.literalKind === "undefined";
   return (
     sameVariable(condition.left, cursor) &&
     undefinedValue(condition.right)
@@ -279,6 +291,53 @@ const CALL_ONE: Readonly<Record<string, string>> = {
   iterator_begin: "iterator_begin",
 };
 
+/** These VM writes have no faithful integer ESIL representation. */
+export function liftHermesValues(inst: IRInstruction): void {
+  const op = canonicalMnemonic(inst);
+  const [dst, src, rhs] = rawOperands(inst);
+  const reg = (operand: DecodedOperand | undefined) => {
+    if (operand?.type !== "reg" || typeof operand.value !== "string") return;
+    const name = operand.value;
+    const register = inst.operands.find((v): v is IRRegister =>
+      v instanceof IRRegister && v.name === name
+    );
+    return new RegisterExpression(register ?? new IRRegister(name, 0));
+  };
+  const target = reg(dst);
+  if (!target) return;
+  let value: IRExpression | undefined;
+  switch (op) {
+    case "load_const_null":
+    case "load_const_undefined":
+      value = new NullishExpression(
+        op === "load_const_null" ? "null" : "undefined",
+      );
+      break;
+    case "load_const_zero":
+      // No machine width: do not fold VM arithmetic as wrapping integer math.
+      value = new ConstantExpression(new IRConstant(0, 0));
+      break;
+    case "mov":
+      value = reg(src);
+      break;
+    case "eq":
+    case "neq":
+    case "strict_eq":
+    case "strict_neq": {
+      const left = reg(src), right = reg(rhs);
+      if (left && right) {
+        value = new BinaryOpExpression(BINARY_OPS[op], left, right);
+      }
+      break;
+    }
+  }
+  if (!value) return;
+  inst.opcode = IROpcode.Assign;
+  inst.expr = new AssignExpression(target, value);
+  inst.exprs = undefined;
+  inst.unlifted = undefined;
+}
+
 /** Map one HBC instruction to source-level AST, or leave it to generic IR. */
 export function mapHermesInstruction(
   inst: IRInstruction,
@@ -327,10 +386,33 @@ export function mapHermesInstruction(
   const conditional = conditionalJump(inst, range, mnemonic, operands, context);
   if (conditional) return conditional;
 
-  if (mnemonic === "mov") return assign(expr(1));
+  const source = inst.expr instanceof AssignExpression
+    ? inst.expr.src
+    : undefined;
+  const literalOperand = (value: IRExpression | undefined, index: number) => {
+    if (value instanceof NullishExpression) {
+      return new NullishExpr(range, value.literalKind);
+    }
+    if (
+      value instanceof ConstantExpression && value.constant.size === 0 &&
+      value.constant.value === 0
+    ) return new ConstExpr(range, 0);
+    return expr(index);
+  };
+  if (mnemonic === "mov") return assign(literalOperand(source, 1));
 
   const binary = BINARY_OPS[mnemonic];
   if (binary) {
+    if (source instanceof BinaryOpExpression && source.op === binary) {
+      return assign(
+        new BinaryExpr(
+          range,
+          binary,
+          literalOperand(source.left, 1),
+          literalOperand(source.right, 2),
+        ),
+      );
+    }
     return assign(new BinaryExpr(range, binary, expr(1), expr(2)));
   }
   if (/^(?:add|sub|mul|divi|divu)_?32$/.test(mnemonic)) {
@@ -695,7 +777,7 @@ function operandExpression(
   context: HermesSemanticsContext,
   resolveString = false,
 ): ExprNode {
-  if (!operand) return new VarRefExpr(range, "undefined");
+  if (!operand) return CallExpr.unknownValue(range, "missing Hermes operand");
   if (operand.type === "reg" && typeof operand.value === "string") {
     return new VarRefExpr(range, operand.value);
   }
@@ -720,17 +802,21 @@ function operandExpression(
     return new VarRefExpr(range, operand.value);
   }
   const value = numericOperand(operand);
-  return new ConstExpr(range, value ?? 0);
+  return value === undefined
+    ? CallExpr.unknownValue(range, "invalid Hermes operand")
+    : new ConstExpr(range, value);
 }
 
 function literalExpression(
   range: Range,
   mnemonic: string,
 ): ExprNode | undefined {
+  if (mnemonic === "load_const_null") return new NullishExpr(range, "null");
+  if (mnemonic === "load_const_undefined") {
+    return new NullishExpr(range, "undefined");
+  }
   const names: Readonly<Record<string, string>> = {
-    load_const_undefined: "undefined",
     load_const_empty: "__empty",
-    load_const_null: "null",
     load_const_true: "true",
     load_const_false: "false",
     load_const_zero: "0",
@@ -883,7 +969,7 @@ function conditionalJump(
       range,
       BinaryOperator.StrictEq,
       reg(0),
-      new VarRefExpr(range, "undefined"),
+      new NullishExpr(range, "undefined"),
     );
   } else {
     const key = mnemonic.replace(/^j_?/, "").replace(/_n$/, "");

@@ -129,6 +129,17 @@ export class SourceValueExpression extends IRExpression {
   }
 }
 
+/** Source literals with no integer representation. Missing evidence uses UnknownValueExpression. */
+export type NullishKind = "null" | "undefined";
+export class NullishExpression extends IRExpression {
+  constructor(public readonly literalKind: NullishKind) {
+    super();
+  }
+  toString(): string {
+    return this.literalKind;
+  }
+}
+
 /** Constant expression */
 export class ConstantExpression extends IRExpression {
   constructor(public constant: IRConstant) {
@@ -823,7 +834,8 @@ export function isPlainValue(
   allowLoad = true,
 ): boolean {
   if (
-    expr instanceof ConstantExpression || expr instanceof RegisterExpression ||
+    expr instanceof NullishExpression || expr instanceof ConstantExpression ||
+    expr instanceof RegisterExpression ||
     expr instanceof IRConstant || expr instanceof IRRegister
   ) return true;
   const memory = memoryReference(expr);

@@ -63,6 +63,11 @@ Both formats encode the same data:
   Goto `target`, call `targetAddr`, and exception `handlerAddr` use the same
   encoding. The AST currently stores addresses as JavaScript numbers: exporting
   them as strings cannot restore precision already lost upstream.
+- A `nullish` node has a `literalKind` of `"null"` or `"undefined"`. Numeric
+  zero remains a `const` node. A missing result retains the `unknown-value`
+  call kind. A variable read can carry `valueKinds`, the possible values at
+  that use. For example, `["null", "undefined", "zero"]` describes three
+  alternatives after a branch merge.
 - Constants have `valueKind` (`string`, `integer`, or `float`) and a string
   `value`. Integer strings are decimal; floats use JavaScript's numeric
   spelling, including `-0`, `NaN`, and `Infinity` when present. A source string

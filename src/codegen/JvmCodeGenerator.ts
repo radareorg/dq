@@ -20,6 +20,7 @@ import {
   FunctionNode,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -494,6 +495,8 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
   }
 
   public generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "null" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const:
         return this.generateConst(node as ConstExpr);

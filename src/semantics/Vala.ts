@@ -7,6 +7,7 @@ import {
   ExprNode,
   FunctionNode,
   MemberAccessExpr,
+  NullishExpr,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -64,7 +65,7 @@ export function recoverValaSemantics(
     if (
       zero(value) ||
       value instanceof VarRefExpr && /^(?:NULL|null)$/.test(value.name)
-    ) return new VarRefExpr(value.addrRange, "null", nullableString);
+    ) return new NullishExpr(value.addrRange, "null", nullableString);
     if (
       value instanceof VarRefExpr &&
       charPointer(originalParameterTypes.get(value.name))

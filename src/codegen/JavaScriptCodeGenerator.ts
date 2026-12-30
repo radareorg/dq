@@ -4,7 +4,12 @@
 
 import { isComparisonOperator } from "../ast/Condition.ts";
 import { renderBoolean } from "./BooleanLiterals.ts";
-import { typescriptResult, typescriptType } from "./TypeScriptTypes.ts";
+import {
+  typescriptBindings,
+  typescriptResult,
+  typescriptType,
+  wrappedResult,
+} from "./TypeScriptTypes.ts";
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
@@ -26,6 +31,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  nullishKind,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -97,10 +103,8 @@ const RESERVED = new Set([
 const EXPRESSION_KEYWORDS = new Set([
   "false",
   "globalThis",
-  "null",
   "this",
   "true",
-  "undefined",
   "arguments",
   "new.target",
 ]);
@@ -117,6 +121,7 @@ export function javascriptIdentifier(name: string): string {
 
 export class JavaScriptCodeGenerator implements CodeGenerator {
   private returnIsBool = false;
+  private bindings?: Map<string, string>;
   private indentSize = 2;
 
   constructor(
@@ -126,6 +131,7 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
 
   generateFunction(fn: FunctionNode): string {
     const signature = fn.signature;
+    this.bindings = this.dialect === "ts" ? typescriptBindings(fn) : undefined;
     const names = signature.parameters.map((parameter) =>
       javascriptIdentifier(parameter.name)
     );
@@ -141,8 +147,9 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       this.containsHelper(fn.body, "__yield");
     const asyncModifier = isAsync ? "async " : "";
     const generatorMarker = isGenerator ? "*" : "";
-    const result = this.dialect === "ts"
-      ? ": " + typescriptResult(fn, isAsync, isGenerator)
+    const returnType = this.dialect === "ts" ? typescriptResult(fn) : undefined;
+    const result = returnType
+      ? ": " + wrappedResult(returnType, isAsync, isGenerator)
       : "";
     output += `${asyncModifier}function${generatorMarker} ${
       this.declarationName(fn.name)
@@ -152,17 +159,23 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
     for (const name of names) registers.delete(name);
     if (registers.size > 0) {
       output += `${" ".repeat(this.indentSize)}let ${
-        [...registers].sort(registerOrder).join(", ")
+        [...registers].sort(registerOrder).map((name) => this.binding(name))
+          .join(", ")
       };\n`;
     }
-    this.returnIsBool = this.dialect === "ts"
-      ? (signature.returnTypes?.length ?? 0) < 2 &&
-        typescriptType(signature.returnType) === "boolean"
+    this.returnIsBool = returnType
+      ? returnType === "boolean"
       : ["bool", "boolean", "int1_t"].includes(signature.returnType.name);
     output += this.generateBlock(fn.body, 1);
     this.returnIsBool = false;
+    this.bindings = undefined;
     output += "}\n";
     return output;
+  }
+
+  private binding(name: string, declared?: string): string {
+    const type = this.bindings?.get(name) ?? declared;
+    return javascriptIdentifier(name) + (type ? ": " + type : "");
   }
 
   generateBlock(block: BlockNode, indentLevel: number): string {
@@ -181,9 +194,10 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
           typed && declaration.immutable && declaration.initializer
             ? "const"
             : "let";
-        const type = typed && !declaration.weakType
-          ? typescriptType(declaration.typeInfo)
-          : undefined;
+        const type = this.bindings?.get(declaration.name) ??
+          (typed && !declaration.weakType
+            ? typescriptType(declaration.typeInfo)
+            : undefined);
         const initializer = declaration.initializer
           ? ` = ${
             this.generateValue(
@@ -192,21 +206,13 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
             )
           }`
           : "";
-        return `${pad}${binding} ${javascriptIdentifier(declaration.name)}${
-          type ? ": " + type : ""
+        return `${pad}${binding} ${
+          this.binding(declaration.name, type)
         }${initializer};`;
       }
       case AstKind.Return: {
         const expr = (node as ReturnNode).expr as ExprNode | undefined;
         if (!expr) return pad + "return;";
-        if (
-          (node as ReturnNode).synthetic && expr instanceof CallExpr &&
-          expr.callKind === "unknown-value"
-        ) {
-          const reason = node.annotation ?? "unresolved return value";
-          return pad + "return undefined; /* " +
-            reason.replace(/\*\//g, "* /") + " */";
-        }
         return `${pad}return ${this.generateValue(expr, this.returnIsBool)};`;
       }
       case AstKind.Throw: {
@@ -271,7 +277,10 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
         const target = assignment.target as ExprNode;
         const value = this.generateValue(
           assignment.value as ExprNode,
-          this.dialect === "ts" && !!target.typeInfo &&
+          this.dialect === "ts" &&
+            !(target instanceof VarRefExpr &&
+              this.bindings?.has(target.name)) &&
+            !!target.typeInfo &&
             typescriptType(target.typeInfo) === "boolean",
         );
         const address = storeAddressExpression(target);
@@ -303,6 +312,8 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   }
 
   generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal;
     switch (node.kind) {
       case AstKind.Tuple:
         if (this.dialect === "ts") {
@@ -372,7 +383,10 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   }
 
   private generateValue(expr: ExprNode, asBoolean: boolean): string {
-    if (asBoolean) {
+    if (
+      asBoolean && !nullishKind(expr) &&
+      !(expr instanceof CallExpr && expr.callKind === "unknown-value")
+    ) {
       // Logical operands can produce non-boolean values in JavaScript.
       const bit = renderBoolean(
         expr,
@@ -471,6 +485,9 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
     const args = invocation.args.map((argument) =>
       this.generateExpression(argument)
     ).join(", ");
+    if (invocation.callKind === "unknown-value") {
+      return "__reflow_unknown_value(" + args + ")";
+    }
     if (invocation.func === "__yield" && !invocation.callee) {
       return args ? `yield ${args}` : "yield";
     }

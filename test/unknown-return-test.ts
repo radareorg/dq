@@ -45,7 +45,7 @@ for (const mode of ["missing", "partial", "void", "zero"]) {
       !c.includes("__reflow_unknown_value(") ||
       !c.includes(reason) ||
       c.includes("return 0;") ||
-      !js.includes("return undefined; /* " + reason + " */") ||
+      !js.includes("return __reflow_unknown_value(") || !js.includes(reason) ||
       !json.includes("unknown-value") || !sexp.includes("unknown-value") ||
       !json.includes("unknown-return-value")
     ) throw Error([c, js, json, sexp].join("\n"));

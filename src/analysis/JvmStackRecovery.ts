@@ -13,6 +13,7 @@ import {
   ExprNode,
   ExprStmtNode,
   MemberAccessExpr,
+  NullishExpr,
   ReturnNode,
   UnaryExpr,
   VariableDeclNode,
@@ -176,7 +177,7 @@ function lift(
     return;
   }
   if (op === "aconst_null") {
-    push(new VarRefExpr(range, "null"));
+    push(new NullishExpr(range, "null"));
     return;
   }
   if (/^(?:bipush|sipush|ldc|ldc_w|ldc2_w)$/.test(op)) {
@@ -225,7 +226,7 @@ function lift(
     const rhs = branch[1]
       ? pop()
       : branch[2].endsWith("null")
-      ? new VarRefExpr(range, "null")
+      ? new NullishExpr(range, "null")
       : new ConstExpr(range, 0);
     inst.sourceCondition = new BinaryExpr(
       range,

@@ -129,8 +129,8 @@ const partial = new FunctionNode(r, "partial", {
 }, new BlockNode(r, [missing]));
 const result = ts.generateFunction(partial);
 check(
-  result.includes("partial(): number | undefined") &&
-    result.includes("return undefined;"),
+  result.includes("partial(): unknown") &&
+    result.includes("return __reflow_unknown_value("),
   result,
 );
 
@@ -183,5 +183,15 @@ check(
 
 // Pipe to deno check using a .ts file to verify the generated functions together.
 if (Deno.args.includes("--emit")) {
-  console.log([code, promise, stream, result, tuple, unpack].join("\n"));
+  console.log(
+    [
+      "declare function __reflow_unknown_value(reason: string, address: number): unknown;",
+      code,
+      promise,
+      stream,
+      result,
+      tuple,
+      unpack,
+    ].join("\n"),
+  );
 }

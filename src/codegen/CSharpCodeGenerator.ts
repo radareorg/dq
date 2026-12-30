@@ -26,6 +26,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -367,6 +368,8 @@ export class CSharpCodeGenerator implements CodeGenerator {
   }
 
   generateExpression(node: ExprNode, _indentLevel = 0): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "null" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const:
         return this.generateConst(node as ConstExpr);

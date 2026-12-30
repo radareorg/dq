@@ -1,7 +1,13 @@
 // Objective-C backend: inherit the complete C renderer and specialize only
 // Objective-C runtime dispatch calls.
 
-import { AstKind, AstNode, CallExpr, ConstExpr } from "../ast/HighLevelAST.ts";
+import {
+  AstKind,
+  AstNode,
+  CallExpr,
+  ConstExpr,
+  nullishKind,
+} from "../ast/HighLevelAST.ts";
 import {
   decodeObjectiveCMessage,
   objectiveCClassName,
@@ -18,6 +24,8 @@ export class ObjectiveCCodeGenerator extends CCodeGenerator {
     node: AstNode,
     indentLevel: number,
   ): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "nil" : "__reflow_undefined";
     if (
       node.kind === AstKind.Const &&
       (node as ConstExpr).literalKind === "cfstring" &&

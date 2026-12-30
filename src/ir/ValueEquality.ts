@@ -7,6 +7,7 @@ import {
   type IRExpression,
   memoryBitWidth,
   MemoryExpression,
+  NullishExpression,
   OpaqueValueExpression,
   RegisterExpression,
   UnaryOpExpression,
@@ -116,6 +117,9 @@ function sameNode(
     left instanceof RegisterExpression && right instanceof RegisterExpression
   ) {
     return sameRegisterRead(left.register, right.register);
+  }
+  if (left instanceof NullishExpression && right instanceof NullishExpression) {
+    return left.literalKind === right.literalKind;
   }
   if (
     left instanceof ConstantExpression && right instanceof ConstantExpression

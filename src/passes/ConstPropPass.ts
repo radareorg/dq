@@ -20,6 +20,7 @@ import {
   IRInstruction,
   IROpcode,
   IRRegister,
+  NullishExpression,
   OpaqueValueExpression,
   RegisterExpression,
   someRegisterWrite,
@@ -32,7 +33,10 @@ import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
 
-type RegisterValue = IRConstant | UnknownValueExpression;
+type RegisterValue = IRConstant | UnknownValueExpression | {
+  literal: NullishExpression | ConstantExpression;
+  size: number;
+};
 
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";
@@ -88,6 +92,18 @@ export class ConstPropPass implements OptimizationPass {
           dst instanceof IRRegister && !inst.isCall() && !inst.isJump() &&
           !inst.isReturn() && inst.opcode !== IROpcode.Cmp
         ) kill(dst.name);
+        if (
+          effects.length === 1 && inst.opcode === IROpcode.Assign &&
+          inst.expr instanceof AssignExpression &&
+          inst.expr.dst instanceof RegisterExpression &&
+          (inst.expr.src instanceof NullishExpression ||
+            fn.javascriptVm === "hermes" &&
+              inst.expr.src instanceof ConstantExpression &&
+              inst.expr.src.constant.size === 0)
+        ) {
+          const reg = inst.expr.dst.register;
+          known.set(reg.name, { literal: inst.expr.src, size: reg.size });
+        }
         if (
           inst.opcode === IROpcode.Assign && inst.operands.length === 1 &&
           dst instanceof IRRegister && effects.length === 1 &&
@@ -194,6 +210,9 @@ export class ConstPropPass implements OptimizationPass {
       const value = known?.get(reg.name);
       if (reg.entry || reg.readAt !== undefined) return expr;
       if (value instanceof UnknownValueExpression) return value;
+      if (value && "literal" in value) {
+        return value.size === reg.size ? value.literal : expr;
+      }
       return value && value.size === reg.size
         ? new ConstantExpression(
           new IRConstant(value.value, value.size, value.typeInfo),

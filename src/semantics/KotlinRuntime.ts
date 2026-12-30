@@ -13,6 +13,7 @@ import {
   ExprStmtNode,
   FunctionNode,
   MemberAccessExpr,
+  nullishKind,
   ReturnNode,
   ThrowNode,
   TryNode,
@@ -60,8 +61,9 @@ export function callMethod(
 }
 
 export function isNullConstant(node: AstNode | undefined): boolean {
-  return node instanceof ConstExpr &&
-    (node.value === 0 || node.value === "null");
+  // DEX also encodes a null reference as zero in a reference slot.
+  return nullishKind(node) === "null" ||
+    node instanceof ConstExpr && node.value === 0;
 }
 
 function resolveStringArgument(

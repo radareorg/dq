@@ -191,6 +191,8 @@ const fn = new A.FunctionNode(
       range,
       new A.AbiProjectionExpr(range, variable(), 0, "string"),
     ),
+    new A.ExprStmtNode(range, new A.NullishExpr(range, "null")),
+    new A.ExprStmtNode(range, new A.NullishExpr(range, "undefined")),
     new A.ReturnNode(range),
   ),
 );

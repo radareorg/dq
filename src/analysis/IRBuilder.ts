@@ -1,3 +1,4 @@
+import { liftHermesValues } from "../semantics/Hermes.ts";
 import { recoverRegisterNegation } from "../semantics/RegisterNegation.ts";
 import { armSystemEffect } from "../semantics/ArmSystem.ts";
 import { armWordDivision } from "../semantics/ArmDivision.ts";
@@ -1273,6 +1274,7 @@ export class IRBuilder {
         if (commentMap.has(inst.addr)) {
           inst.annotation = commentMap.get(inst.addr);
         }
+        if (fn.javascriptVm === "hermes") liftHermesValues(inst);
         bb.addInstruction(inst);
       }
       delays.normalize(fn, bb);

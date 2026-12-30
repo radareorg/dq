@@ -14,6 +14,7 @@ import {
   LoopNode,
   LoopType,
   MemberAccessExpr,
+  NullishExpr,
   ReturnNode,
   SwitchCase,
   SwitchNode,
@@ -231,7 +232,7 @@ assert(
 
 {
   const clauseBody = new BlockNode(range, [
-    new ReturnNode(range, new ConstExpr(range, "null")),
+    new ReturnNode(range, new NullishExpr(range, "null")),
   ]);
   const fn = new FunctionNode(
     range,
@@ -261,6 +262,14 @@ assert(
   assert(
     "nullable returns are found in clause-specific catch bodies",
     facts.returnsNull,
+  );
+  clauseBody.statements[0] = new ReturnNode(
+    range,
+    new ConstExpr(range, "null"),
+  );
+  assert(
+    "the string null is a non-null result",
+    !recoverKotlinIdioms(fn, method, []).returnsNull,
   );
 }
 

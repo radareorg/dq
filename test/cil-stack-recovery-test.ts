@@ -9,6 +9,7 @@ import {
   CallExpr,
   ConstExpr,
   MemberAccessExpr,
+  NullishExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { IRFunction } from "../src/ir/IR.ts";
@@ -121,7 +122,7 @@ function recover(
   ]);
   assert(
     "a consumed null literal is distinct from a void return",
-    load.sourceStatement === null && ret.sourceReturn instanceof ConstExpr &&
+    load.sourceStatement === null && ret.sourceReturn instanceof NullishExpr &&
       ret.sourceReturn.literalKind === "null",
   );
   const [, dispatch] = recover([

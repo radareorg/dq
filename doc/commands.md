@@ -76,6 +76,12 @@ helpers such as `addressOf`, `load` and `store` may need declarations before
 the output can be type-checked. As in JavaScript output, integer operations
 use `number`, which can lose precision for large 64-bit values.
 
+Hermes bytecode distinguishes `0`, `null` and `undefined`. TypeScript output
+can show their union as `number | null | undefined`. A strict check such as
+`x === null` selects only the null case. In JavaScript, `x == null` also
+matches `undefined`. Other output languages use their own null spelling
+and the pseudocode marker `__reflow_undefined` for JavaScript undefined.
+
 ### Analysis and export
 
 Ordinary decompilation is read-only by default. Use `pdq** main` to preview
@@ -189,7 +195,6 @@ bits of the result unknown. The marker reports which bits were tested.
 A known void return remains `return;`, and a proven zero remains `return 0;`.
 
 Structural JSON and S-expressions retain the `unknown-value` call kind and
-`unknown-return-value` provenance. JavaScript and TypeScript use
-`return undefined;` with a comment describing the missing value or the bits
-still unknown. TypeScript includes `undefined` in the recovered result type
-when needed.
+`unknown-return-value` provenance. JavaScript and TypeScript preserve
+the same marker for missing evidence. TypeScript uses `unknown` for that
+result. An explicit JavaScript `undefined` remains a distinct literal.

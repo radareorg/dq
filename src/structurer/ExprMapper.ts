@@ -25,6 +25,7 @@ import {
   IRRegister,
   type IRVariableFact,
   MemoryExpression,
+  NullishExpression,
   OpaqueValueExpression,
   RegisterExpression,
   SourceValueExpression,
@@ -45,6 +46,7 @@ import {
   ExprNode,
   MemberAccessExpr,
   MemExpr,
+  NullishExpr,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -170,6 +172,9 @@ export class ExprMapper {
 
   private mapValue(expr: IRExpression, write: boolean): ExprNode {
     const range: AddrRange = [0, 0];
+    if (expr instanceof NullishExpression) {
+      return new NullishExpr(range, expr.literalKind);
+    }
     if (expr instanceof SourceValueExpression) return expr.value;
     // Be defensive around IR produced by older/custom lifters: memory
     // operands used directly as expressions are dereferences, never string

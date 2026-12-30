@@ -29,8 +29,10 @@ export class DeadCodeElimPass implements OptimizationPass {
   constructor(private arch: ArchModel = ArchModel.fromRegisterProfile()) {}
 
   apply(fn: IRFunction): void {
+    // VM call frames and returns can read registers only described by OPEX.
     if (
-      fn.observableRegisters || fn.attributes.naked || fn.attributes.interrupt
+      fn.javascriptVm || fn.observableRegisters || fn.attributes.naked ||
+      fn.attributes.interrupt
     ) return;
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     let observesUnmodeledRegisters = false;

@@ -32,6 +32,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   type SwiftCasePattern,
   type SwiftPatternField,
@@ -574,6 +575,8 @@ export class SwiftCodeGenerator implements CodeGenerator {
   }
 
   public generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "nil" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Composite: {
         const n = node as CompositeExpr;

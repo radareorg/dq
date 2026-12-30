@@ -44,6 +44,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  NullishExpr,
   ProgramNode,
   ReturnNode,
   SwitchCase,
@@ -70,6 +71,7 @@ const call = new CallExpr(range, "f", [variable]);
 call.callee = variable;
 call.receiver = variable;
 const expressions = [
+  new NullishExpr(range, "null"),
   constant,
   new EnumConstExpr(range, "One"),
   variable,

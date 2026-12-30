@@ -1,3 +1,9 @@
+import {
+  mergeKinds,
+  narrowKinds,
+  ValueKind,
+  valueKinds,
+} from "./ValueKinds.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
 import { convertIntegerLiteral } from "../ast/Integer.ts";
 import { variableWrite } from "../ast/AstTraversal.ts";
@@ -32,10 +38,12 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   SwitchNode,
   ThrowNode,
   TryNode,
+  TupleAssignmentNode,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -44,6 +52,7 @@ import {
   countAst,
   isExpressionNode,
   rewriteExpressions,
+  someAst,
   walkAst,
 } from "../ast/AstTraversal.ts";
 import { BinaryOperator, FunctionType, UnaryOperator } from "../ir/IRTypes.ts";
@@ -62,6 +71,7 @@ interface CallTypeEvidence {
 }
 
 export interface TypePropagatorOptions {
+  javascript?: boolean;
   /** Resolved register facts for this function. Individual hooks can override them. */
   arch?: ArchModel;
   getFunctionType?: (name: string) => CallTypeEvidence | null | undefined;
@@ -99,6 +109,7 @@ interface ResolvedCallType {
 }
 
 interface TypeFacts {
+  kinds: Map<string, number>;
   valueFacts: Map<string, FlowValue>;
   memoryFacts: Map<FixedAddress, MemoryValue>;
   constantFacts: Map<string, number>;
@@ -128,6 +139,8 @@ export class TypePropagator {
   private parameters = new Map<string, FunctionType["parameters"][number]>();
   private declarations = new Map<string, VariableDeclNode>();
   private callTypes = new Map<string, ResolvedCallType | null>();
+  private kinds = new Map<string, number>();
+  private trackKinds = false;
   private varConstants = new Map<string, number>();
   private variableConstraints = new Map<string, Map<string, TypeInfo>>();
   private currentValueFacts = new Map<string, FlowValue>();
@@ -147,6 +160,13 @@ export class TypePropagator {
 
   propagate(fn: FunctionNode): void {
     this.log.info(`Propagating types for function ${fn.name}`);
+    this.trackKinds = !!this.options.javascript ||
+      someAst(
+        fn.body,
+        (node) =>
+          !!nullishKind(node) ||
+          node instanceof CallExpr && node.callKind === "unknown-value",
+      );
     this.varTypes.clear();
     this.declaredVars.clear();
     this.weakVars.clear();
@@ -886,12 +906,14 @@ export class TypePropagator {
     incoming: TypeFacts = {
       valueFacts: new Map<string, FlowValue>(),
       memoryFacts: new Map<FixedAddress, MemoryValue>(),
+      kinds: new Map(),
       constantFacts: new Map<string, number>(),
     },
     initiallyReachable = true,
   ): TypeFlowState {
     const previousValueFacts = this.currentValueFacts;
     const previousMemoryFacts = this.currentMemoryFacts;
+    const previousKinds = this.kinds;
     const previousConstantFacts = this.varConstants;
     let facts = this.cloneFacts(incoming);
     let reachable = initiallyReachable;
@@ -928,6 +950,14 @@ export class TypePropagator {
         continue;
       }
 
+      if (node instanceof BlockNode && this.trackKinds && !node.breakLabel) {
+        const flow = this.inferBlock(node, facts);
+        breakFacts.push(...flow.breakFacts);
+        continueFacts.push(...flow.continueFacts);
+        reachable = flow.reachable;
+        facts = this.factsFromFlow(flow);
+        continue;
+      }
       if (node instanceof IfNode) {
         this.setCurrentFacts(this.cloneFacts(facts));
         this.inferExpr(node.condition);
@@ -945,10 +975,21 @@ export class TypePropagator {
             ? this.inferBlock(node.elseBlock, facts)
             : this.flowFromFacts(facts);
         } else {
-          thenFlow = this.inferBlock(node.thenBlock, facts);
+          const edge = (taken: boolean) => {
+            if (!this.trackKinds) return facts;
+            const kinds = new Map(facts.kinds);
+            narrowKinds(
+              node.condition,
+              kinds,
+              taken,
+              !!this.options.javascript,
+            );
+            return { ...facts, kinds };
+          };
+          thenFlow = this.inferBlock(node.thenBlock, edge(true));
           elseFlow = node.elseBlock
-            ? this.inferBlock(node.elseBlock, facts)
-            : this.flowFromFacts(facts);
+            ? this.inferBlock(node.elseBlock, edge(false))
+            : this.flowFromFacts(edge(false));
         }
         breakFacts.push(...thenFlow.breakFacts, ...elseFlow.breakFacts);
         continueFacts.push(
@@ -1121,6 +1162,7 @@ export class TypePropagator {
 
     this.currentValueFacts = previousValueFacts;
     this.currentMemoryFacts = previousMemoryFacts;
+    this.kinds = previousKinds;
     this.varConstants = previousConstantFacts;
     return {
       ...facts,
@@ -1131,20 +1173,35 @@ export class TypePropagator {
   }
 
   private inferStmt(node: AstNode): void {
-    if (node instanceof ExprStmtNode) {
+    if (node instanceof TupleAssignmentNode) {
+      this.inferExpr(node.value);
+      for (const target of node.targets) {
+        if (target instanceof VarRefExpr) {
+          this.invalidateValueFacts(target.name);
+        }
+      }
+    } else if (node instanceof ExprStmtNode) {
       this.inferExpr(node.expr);
     } else if (node instanceof AssignmentNode) {
       const dst = this.inferExpr(node.target);
+      // A plain destination is a write, not a read of the previous value.
+      if (node.target instanceof VarRefExpr && !node.indirectStore) {
+        delete node.target.flowKinds;
+      }
       const src = this.inferExpr(node.value);
       if (node.target instanceof VarRefExpr) {
         const constant = this.constantValue(node.value);
         this.invalidateValueFacts(node.target.name);
+        if (this.trackKinds && !node.indirectStore) {
+          this.kinds.set(node.target.name, valueKinds(node.value));
+        }
         if (constant === undefined) this.varConstants.delete(node.target.name);
         else this.varConstants.set(node.target.name, constant);
         this.recordValueFact(
           node.target.name,
           src,
-          constant === 0,
+          nullishKind(node.value) === "null" ||
+            (!this.options.javascript && constant === 0),
         );
       }
       if (node.target instanceof MemExpr && src) {
@@ -1165,7 +1222,10 @@ export class TypePropagator {
           }
           if (bits && src.size && bits !== src.size) {
             this.currentMemoryFacts.delete(key);
-          } else if (this.constantValue(node.value) === 0) {
+          } else if (
+            nullishKind(node.value) === "null" ||
+            (!this.options.javascript && this.constantValue(node.value) === 0)
+          ) {
             const previous = this.currentMemoryFacts.get(key);
             this.currentMemoryFacts.set(
               key,
@@ -1185,7 +1245,13 @@ export class TypePropagator {
         const t = this.inferExpr(node.expr);
         node.typeInfo = t;
         const value = this.constantValue(node.expr);
-        node.flowNull = value === undefined ? undefined : value === 0;
+        node.flowZero = value === undefined ? undefined : value === 0;
+        const kinds = valueKinds(node.expr);
+        node.flowNull = kinds === ValueKind.Null
+          ? true
+          : kinds & (ValueKind.Unknown | ValueKind.Missing | ValueKind.Null)
+          ? undefined
+          : false;
       }
       node.flowUnreachable = false;
     } else if (node instanceof ThrowNode) {
@@ -1198,7 +1264,12 @@ export class TypePropagator {
         node.initializer.typeInfo = initType;
         constant = this.constantValue(node.initializer);
       }
+      const nullInit = nullishKind(node.initializer) === "null" ||
+        (!this.options.javascript && constant === 0);
       this.invalidateValueFacts(node.name);
+      if (this.trackKinds && node.initializer) {
+        this.kinds.set(node.name, valueKinds(node.initializer));
+      }
       if (constant !== undefined) this.varConstants.set(node.name, constant);
       if (node.initializer) {
         // A lifted pointer must fit the host when the recovered C is compiled;
@@ -1209,7 +1280,7 @@ export class TypePropagator {
         ) {
           node.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
           this.varTypes.set(node.name, node.typeInfo);
-          this.recordValueFact(node.name, initType, constant === 0);
+          this.recordValueFact(node.name, initType, nullInit);
           return;
         }
         // Refine a weak (register-width) declaration from its initializer: a
@@ -1225,7 +1296,7 @@ export class TypePropagator {
           this.recordValueFact(
             node.name,
             initType,
-            constant === 0,
+            nullInit,
           );
           return;
         }
@@ -1234,12 +1305,14 @@ export class TypePropagator {
       this.recordValueFact(
         node.name,
         initType,
-        constant === 0,
+        nullInit,
       );
     }
   }
 
   private inferExpr(expr: AstNode): TypeInfo {
+    const special = nullishKind(expr);
+    if (special) return expr.typeInfo ??= new TypeInfo(special, 0);
     if (expr instanceof ConstExpr) {
       const literalType = this.options.inferLiteralType?.(expr);
       if (literalType) return expr.typeInfo = literalType;
@@ -1251,6 +1324,7 @@ export class TypePropagator {
       return t;
     }
     if (expr instanceof VarRefExpr) {
+      expr.flowKinds = this.kinds.get(expr.name);
       // Known fact (declaration/param/assignment) wins, then any type the
       // structurer already attached; int32 is only a display default and is
       // never recorded in the variable-type map.
@@ -1385,11 +1459,28 @@ export class TypePropagator {
     }
     if (expr instanceof ConditionalExpr) {
       this.inferExpr(expr.condition);
-      const whenTrue = this.inferExpr(expr.whenTrue);
-      const whenFalse = this.inferExpr(expr.whenFalse);
+      const incoming = this.kinds;
+      const arm = (value: ExprNode, taken: boolean) => {
+        if (this.trackKinds) {
+          this.kinds = new Map(incoming);
+          narrowKinds(
+            expr.condition,
+            this.kinds,
+            taken,
+            !!this.options.javascript,
+          );
+        }
+        return this.inferExpr(value);
+      };
+      const whenTrue = arm(expr.whenTrue, true);
+      const whenFalse = arm(expr.whenFalse, false);
+      this.kinds = incoming;
       const staticCondition = this.staticConditionTruth(expr.condition);
-      const trueIsNull = this.constantValue(expr.whenTrue) === 0;
-      const falseIsNull = this.constantValue(expr.whenFalse) === 0;
+      const isNull = (value: ExprNode) =>
+        nullishKind(value) === "null" ||
+        (!this.options.javascript && this.constantValue(value) === 0);
+      const trueIsNull = isNull(expr.whenTrue);
+      const falseIsNull = isNull(expr.whenFalse);
       const result = staticCondition === true
         ? whenTrue
         : staticCondition === false
@@ -1578,11 +1669,13 @@ export class TypePropagator {
   }
 
   private invalidateValueFacts(name: string): void {
+    this.kinds.delete(name);
     // The profile already indexes the aliases of a write. Avoid comparing
     // against every live register and local at every step of the fixed point.
     const aliases = this.aliases(name);
     if (aliases) {
       for (const alias of aliases) {
+        this.kinds.delete(alias);
         this.currentValueFacts.delete(alias);
         this.varConstants.delete(alias);
       }
@@ -1592,6 +1685,9 @@ export class TypePropagator {
       if (this.sameRegister(existing, name)) {
         this.currentValueFacts.delete(existing);
       }
+    }
+    for (const existing of this.kinds.keys()) {
+      if (this.sameRegister(existing, name)) this.kinds.delete(existing);
     }
     for (const existing of this.varConstants.keys()) {
       if (this.sameRegister(existing, name)) this.varConstants.delete(existing);
@@ -1605,6 +1701,7 @@ export class TypePropagator {
   private setCurrentFacts(facts: TypeFacts): void {
     this.currentValueFacts = facts.valueFacts;
     this.currentMemoryFacts = facts.memoryFacts;
+    this.kinds = facts.kinds;
     this.varConstants = facts.constantFacts;
   }
 
@@ -1612,6 +1709,7 @@ export class TypePropagator {
     return {
       valueFacts: new Map(facts.valueFacts),
       memoryFacts: new Map(facts.memoryFacts),
+      kinds: new Map(facts.kinds),
       constantFacts: new Map(facts.constantFacts),
     };
   }
@@ -1620,6 +1718,7 @@ export class TypePropagator {
     return {
       valueFacts: flow.valueFacts,
       memoryFacts: flow.memoryFacts,
+      kinds: flow.kinds,
       constantFacts: flow.constantFacts,
     };
   }
@@ -1650,6 +1749,7 @@ export class TypePropagator {
       memoryFacts: this.mergeMemoryFacts(
         states.map((state) => state.memoryFacts),
       ),
+      kinds: mergeKinds(states.map((state) => state.kinds)),
       constantFacts: this.mergeConstantFacts(
         states.map((state) => state.constantFacts),
       ),
@@ -1767,7 +1867,8 @@ export class TypePropagator {
   }
 
   private factsEqual(left: TypeFacts, right: TypeFacts): boolean {
-    return this.valueMapsEqual(left.valueFacts, right.valueFacts) &&
+    return this.valueMapsEqual(left.kinds, right.kinds) &&
+      this.valueMapsEqual(left.valueFacts, right.valueFacts) &&
       this.valueMapsEqual(left.memoryFacts, right.memoryFacts) &&
       this.valueMapsEqual(left.constantFacts, right.constantFacts);
   }
@@ -1836,6 +1937,7 @@ export class TypePropagator {
   }
 
   private constantValue(expr: AstNode | undefined): number | undefined {
+    if (nullishKind(expr)) return;
     if (expr instanceof ConstExpr && typeof expr.value === "number") {
       return expr.value;
     }
@@ -1877,6 +1979,7 @@ export class TypePropagator {
    */
   private staticConditionTruth(expr: AstNode | undefined): boolean | undefined {
     if (expr === undefined) return true;
+    if (nullishKind(expr)) return false;
     if (expr instanceof CastExpr) return this.staticConditionTruth(expr.expr);
     if (expr instanceof ConstExpr && typeof expr.value === "number") {
       return expr.value !== 0;
@@ -1918,7 +2021,7 @@ export class TypePropagator {
     if (refinable && writeWidth === this.pointerBits()) {
       for (const node of candidates) {
         if (
-          !(node.expr instanceof VarRefExpr) || !node.flowNull ||
+          !(node.expr instanceof VarRefExpr) || !this.isNullReturn(node) ||
           this.isRegister(node.expr.name)
         ) continue;
         const type = this.declarations.get(node.expr.name)?.typeInfo;
@@ -1934,7 +2037,7 @@ export class TypePropagator {
         .map((node) => {
           // A known nonzero constant remains an integer.
           if (
-            node.flowNull === undefined && node.expr instanceof VarRefExpr &&
+            node.flowZero === undefined && node.expr instanceof VarRefExpr &&
             this.isPlainInteger(node.typeInfo) &&
             !this.isBooleanType(node.typeInfo)
           ) {
@@ -2016,11 +2119,13 @@ export class TypePropagator {
 
   private isNullReturn(node: ReturnNode): boolean {
     return node.flowNull === true ||
+      (!this.options.javascript && node.flowZero === true) ||
       (!!node.expr && this.isNullExpression(node.expr));
   }
 
   private isNullExpression(expr: AstNode | undefined): boolean {
-    if (!(expr instanceof ConstExpr)) return false;
+    if (nullishKind(expr) === "null") return true;
+    if (this.options.javascript || !(expr instanceof ConstExpr)) return false;
     const value: unknown = expr.value;
     return (typeof value === "number" && value === 0) ||
       (typeof value === "bigint" && value === 0n);

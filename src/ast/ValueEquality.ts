@@ -7,6 +7,7 @@ import {
   CastExpr,
   ConstExpr,
   ExprNode,
+  NullishExpr,
   UnaryExpr,
   VarRefExpr,
 } from "./HighLevelAST.ts";
@@ -28,6 +29,9 @@ export function sameAstValue(
     a.address?.bits !== b.address?.bits ||
     a.address?.absolute !== b.address?.absolute
   ) return false;
+  if (a instanceof NullishExpr && b instanceof NullishExpr) {
+    return a.literalKind === b.literalKind;
+  }
   if (a instanceof ConstExpr && b instanceof ConstExpr) {
     return Object.is(a.value, b.value) && a.literalKind === b.literalKind;
   }

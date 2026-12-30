@@ -360,19 +360,25 @@ function foldConditionalAssignments(fn: FunctionNode): void {
 }
 
 function isZeroOrOne(node: AstNode | undefined): 0 | 1 | undefined {
-  if (node?.kind !== AstKind.Const) return undefined;
-  const value = (node as ConstExpr).value;
+  if (!(node instanceof ConstExpr) || node.literalKind) return undefined;
+  const value = node.value;
   return value === 0 ? 0 : value === 1 ? 1 : undefined;
 }
 
 /** `x != 0` / `x == 0` read as truth tests of `x`. */
 function truthTest(
   condition: AstNode,
+  reference = false,
 ): { name: string; negated: boolean } | undefined {
   if (condition.kind !== AstKind.Binary) return undefined;
   const binary = condition as BinaryExpr;
   const name = varName(binary.left);
-  if (!name || isZeroOrOne(binary.right) !== 0) return undefined;
+  if (
+    !name ||
+    !(reference
+      ? isNullConstant(binary.right)
+      : isZeroOrOne(binary.right) === 0)
+  ) return undefined;
   if (binary.op === BinaryOperator.Ne) return { name, negated: false };
   if (binary.op === BinaryOperator.Eq) return { name, negated: true };
   return undefined;
@@ -596,7 +602,7 @@ function foldNullIdioms(fn: FunctionNode, typeOf: RegisterTypeTable): void {
     const conditional = expr as ConditionalExpr;
     const safeCast = safeCastOf(conditional);
     if (safeCast) return safeCast;
-    const test = truthTest(conditional.condition);
+    const test = truthTest(conditional.condition, true);
     if (!test || !isReferenceTypeName(typeOf(test.name))) return expr;
     // Normalize to: when non-null -> present, else -> absent.
     const present = test.negated ? conditional.whenFalse : conditional.whenTrue;

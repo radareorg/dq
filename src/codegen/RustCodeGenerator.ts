@@ -26,6 +26,7 @@ import {
   LoopType,
   MemberAccessExpr,
   MemExpr,
+  nullishKind,
   ReturnNode,
   SwitchNode,
   UnaryExpr,
@@ -339,6 +340,8 @@ export class RustCodeGenerator implements CodeGenerator {
   }
 
   generateExpression(node: ExprNode): string {
+    const literal = nullishKind(node);
+    if (literal) return literal === "null" ? "None" : "__reflow_undefined";
     switch (node.kind) {
       case AstKind.Const: {
         const n = node as ConstExpr;

@@ -397,7 +397,7 @@ export function isStateBarrier(node: AstNode): boolean {
 export function isExpressionNode(node: AstNode): node is ExprNode {
   return node.kind >= AstKind.Const && node.kind <= AstKind.EnumConst ||
     node.kind === AstKind.Tuple || node.kind === AstKind.Composite ||
-    node.kind === AstKind.AbiProjection;
+    node.kind === AstKind.AbiProjection || node.kind === AstKind.Nullish;
 }
 
 /** Post-order expression rewrite over structural fields only. */

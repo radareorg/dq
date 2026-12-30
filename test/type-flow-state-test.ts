@@ -177,6 +177,7 @@ function propagate(functionNode: FunctionNode): void {
 {
   const propagator = new TypePropagator({});
   const labelFacts = (value: number) => ({
+    kinds: new Map<string, number>(),
     valueFacts: new Map<string, any>(),
     memoryFacts: new Map<string, any>(),
     constantFacts: new Map<string, number>([["selected", value]]),
