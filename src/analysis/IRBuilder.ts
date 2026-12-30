@@ -10,6 +10,7 @@ import {
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
 import { sysvScrub } from "../semantics/X86RegisterScrub.ts";
 import { discardedResult } from "../semantics/DiscardedResult.ts";
+import { expandZeroExtendingMove } from "../semantics/X86RegisterMove.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import {
   arm64ScalarFloatEsil,
@@ -1046,6 +1047,12 @@ export class IRBuilder {
               this.arch.arm.literalPool && lift.complete &&
               exprs.length === 1 && !packet
             ) exprs[0] = armWordDivision(inst.mnemonic, exprs[0]);
+            if (
+              inst.mnemonic === "movzx" && lift.complete &&
+              exprs.length === 1 && !packet
+            ) {
+              expandZeroExtendingMove(this.arch, exprs[0]);
+            }
             const pool = literalPoolAddress(insInfo, this.arch);
             if (pool !== undefined) {
               for (const effect of exprs) {

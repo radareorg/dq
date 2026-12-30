@@ -1,3 +1,4 @@
+import { expandZeroExtendingMove } from "../src/semantics/X86RegisterMove.ts";
 import { markPrivateFrame } from "../src/passes/PrivateFrame.ts";
 import { MemoryLiftingPass } from "../src/passes/MemoryLiftingPass.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
@@ -890,6 +891,24 @@ const nativeX86 = ArchModel.fromRegisterProfile({
     { name: "rcx", size: 64, offset: 704, type_str: "gpr" },
   ],
 });
+for (
+  const [source, bits, expected] of [
+    ["al", 8, "(rax & 255)"],
+    ["ah", 8, "((rax >>> 8) & 255)"],
+    ["ax", 16, "(rax & 65535)"],
+    ["eax", 32, "eax"],
+  ] as const
+) {
+  const move = new AssignExpression(
+    new RegisterExpression(new IRRegister("rax", 64)),
+    new RegisterExpression(new IRRegister(source, bits)),
+  );
+  expandZeroExtendingMove(nativeX86, move);
+  assert(
+    "preserve the register slice when widening " + source,
+    move.src.toString() === expected,
+  );
+}
 const shiftedWrite = snapshotAfter([
   write(0x4000, "rax", constant(0x1122)),
   write(0x4004, "ah", constant(0x55)),
