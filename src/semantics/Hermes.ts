@@ -22,6 +22,7 @@ import {
   ReturnNode,
   ThrowNode,
   UnaryExpr,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -82,7 +83,6 @@ export function recoverHermesConstructors(block: BlockNode) {
       if (
         !(proto instanceof MemberAccessExpr) || proto.member !== "prototype" ||
         !(proto.object instanceof VarRefExpr) ||
-        proto.object.name !== construct.callee.name ||
         !(receiver instanceof VarRefExpr) || receiver.name !== setup.name ||
         !(result instanceof VarRefExpr) || result.name !== invoke.name ||
         countAst(
@@ -90,9 +90,26 @@ export function recoverHermesConstructors(block: BlockNode) {
             (node) => node instanceof VarRefExpr && node.name === setup.name,
           ) !== (init instanceof AssignmentNode ? 2 : 1)
       ) continue;
+      const alias = proto.object.name !== construct.callee.name;
+      if (alias) {
+        // A saved constructor can survive after its prototype read has
+        // been propagated. Only fold an adjacent, single-use local copy.
+        const saved = list[i - 3], name = construct.callee.name;
+        if (
+          !(saved instanceof VariableDeclNode) || saved.name !== name ||
+          !(saved.initializer instanceof VarRefExpr) ||
+          saved.initializer.name !== proto.object.name ||
+          setup.name === proto.object.name ||
+          countAst(block, (n) => n instanceof VarRefExpr && n.name === name) !==
+            1
+        ) continue;
+        construct.callee = saved.initializer;
+        construct.func = saved.initializer.name;
+      }
       list.splice(i, 1);
-      list.splice(i - 2, 1);
-      i -= 2;
+      const removed = alias ? 2 : 1;
+      list.splice(i - 1 - removed, removed);
+      i -= 1 + removed;
     }
   });
 }

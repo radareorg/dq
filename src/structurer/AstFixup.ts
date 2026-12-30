@@ -1,3 +1,4 @@
+import { isRegisterCallTarget } from "../utils/SymbolName.ts";
 import { integerPredicate, negateExpression } from "../ast/Condition.ts";
 import {
   constantByteAddress,
@@ -114,7 +115,12 @@ export class AstFixup {
         const args = stmt.expr.args;
         const value = args.find((a) => !(a instanceof ConstExpr));
         if (
-          !(value instanceof CallExpr) || !value.untypedCallee ||
+          !(value instanceof CallExpr) ||
+          // Native register calls may still use the bare dispatch register
+          // as their name. Keep the saved target instead of reloading it.
+          !(value.untypedCallee || !value.callee && !value.receiver &&
+              value.targetAddr === undefined &&
+              isRegisterCallTarget(value.func)) ||
           value.typeInfo?.name === "void" || args.filter((a) =>
               !(a instanceof ConstExpr)
             ).length !== 1

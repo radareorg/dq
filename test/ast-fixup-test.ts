@@ -1915,3 +1915,32 @@ for (const mode of ["mutable", "escaped", "branch", "unchanged"]) {
       ret.expr.name === (mode === "unchanged" ? "count" : "eax"),
   );
 }
+
+{
+  const r: [number, number] = [8, 12];
+  for (const mode of ["register", "direct", "named", "anotherCall"]) {
+    const inner = new CallExpr(r, mode === "named" ? "compute" : "rbp", [
+      new VarRefExpr(r, "n"),
+      new ConstExpr(r, 7),
+    ], TypeInfo.integer(32));
+    if (mode === "direct") inner.targetAddr = 0x1234;
+    const outer = new CallExpr(r, "print", [
+      mode === "anotherCall"
+        ? new CallExpr(r, "read", [])
+        : new ConstExpr(r, "%d"),
+      inner,
+    ]);
+    const list: AstNode[] = [new ExprStmtNode(r, outer)];
+    new AstFixup().materializeIndirectResults(list, ["call_result"]);
+    assert(
+      "sequence a saved register call once before its consumer " + mode,
+      mode === "register"
+        ? list.length === 2 && list[0] instanceof VariableDeclNode &&
+          list[0].initializer === inner &&
+          outer.args[1] instanceof VarRefExpr &&
+          outer.args[1].name === "call_result_2" &&
+          list[0].name === outer.args[1].name
+        : list.length === 1 && outer.args[1] === inner,
+    );
+  }
+}

@@ -2,11 +2,12 @@
 # The format string travels through a RIP-relative lea, and the first call's
 # result reaches the second call through `mov rdx, rax`; both must survive
 # into source form instead of raw registers or rsp arithmetic.
+# The PE exception directory names the same callee by RVA on newer r2.
 binary: hello_gs_x64.exe
 function: main
 checks:
   - has: '"Hello %s'
-  - matches: 'fcn_140001090\s*\(\s*"Hello %s[^"]*"\s*,\s*fcn_140001000\s*\(\s*\)\s*\)'
+  - matches: '(?:fcn_140001090|func_00001090)\s*\(\s*"Hello %s[^"]*"\s*,\s*fcn_140001000\s*\(\s*\)\s*\)'
   - has: "return 0;"
   - lacks: "rsp -"
   - lacks-match: '\brax\b'

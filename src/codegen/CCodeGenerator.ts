@@ -600,11 +600,26 @@ ${pad}}`;
       }
       case AstKind.ArrayAccess: {
         const n = node as ArrayAccessExpr;
+        let index = n.index;
+        // A signed index is already promoted for subscripting. This
+        // does not hold for unsigned storage or a narrower machine view.
+        if (
+          index instanceof BinaryExpr && index.op === BinaryOperator.SignExt &&
+          index.left instanceof VarRefExpr && index.right instanceof ConstExpr
+        ) {
+          const type = typeShape(this.storageType(index.left));
+          const scalar = type?.scalar;
+          if (
+            scalar?.category === "integer" && !scalar.unsigned &&
+            !type?.pointerDepth && !type?.arraySuffix &&
+            scalar.bits === index.right.value &&
+            (index.left.integer?.bits ?? scalar.bits) >= scalar.bits
+          ) {
+            index = index.left;
+          }
+        }
         return `${this.generateAccessBase(n.array, indentLevel)}[${
-          this.generateExpression(
-            n.index,
-            indentLevel,
-          )
+          this.generateExpression(index, indentLevel)
         }]`;
       }
       case AstKind.Unary: {

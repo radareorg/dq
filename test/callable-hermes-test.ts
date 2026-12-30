@@ -1,8 +1,18 @@
-import { AssignmentNode, CallExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  AssignmentNode,
+  BlockNode,
+  CallExpr,
+  MemberAccessExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import { JavaScriptCodeGenerator } from "../src/codegen/JavaScriptCodeGenerator.ts";
 import type { DecodedOperand } from "../src/r2/RadareInterface.ts";
-import { IRInstruction, IROpcode } from "../src/ir/IR.ts";
-import { mapHermesInstruction } from "../src/semantics/Hermes.ts";
+import { IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
+import {
+  mapHermesInstruction,
+  recoverHermesConstructors,
+} from "../src/semantics/Hermes.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -89,3 +99,40 @@ for (const enabled of [true, false]) {
   );
 }
 GlobalConfig.set("lift.callables", true);
+
+for (const mode of ["saved", "different", "reused", "clobbered"]) {
+  const r: [number, number] = [0, 4];
+  const v = (name: string) => new VarRefExpr(r, name);
+  const local = (name: string, value: CallExpr | VarRefExpr) =>
+    new VariableDeclNode(r, name, new TypeInfo("dynamic", 0), value);
+  const ctor = new CallExpr(r, "saved", [
+    v(mode === "reused" ? "saved" : "arg"),
+  ]);
+  ctor.constructorCall = true;
+  ctor.callee = v("saved");
+  const receiver = mode === "clobbered" ? "Ctor" : "receiver";
+  const block = new BlockNode(r, [
+    local("saved", v(mode === "different" ? "Other" : "Ctor")),
+    local(
+      receiver,
+      new CallExpr(r, "new_this", [
+        new MemberAccessExpr(r, v("Ctor"), "prototype"),
+      ]),
+    ),
+    local("result", ctor),
+    new AssignmentNode(
+      r,
+      v("result"),
+      new CallExpr(r, "select_object", [v(receiver), v("result")]),
+    ),
+  ]);
+  recoverHermesConstructors(block);
+  assert(
+    "Hermes constructor alias " + mode,
+    mode === "saved"
+      ? block.statements.length === 1 &&
+        generator.generateExpression(ctor) === "new Ctor(arg)"
+      : block.statements.length === 4 && ctor.callee instanceof VarRefExpr &&
+        ctor.callee.name === "saved",
+  );
+}

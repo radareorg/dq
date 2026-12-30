@@ -1,4 +1,5 @@
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   BinaryExpr,
   BlockNode,
@@ -395,3 +396,31 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   }
   console.log("PASS ordered register views survive compact C comparisons");
 }
+
+for (
+  const type of [
+    TypeInfo.integer(32),
+    TypeInfo.integer(32, false),
+    TypeInfo.integer(64),
+  ]
+) {
+  const c = new CCodeGenerator();
+  c.casts = false;
+  const index = new BinaryExpr(
+    r,
+    BinaryOperator.SignExt,
+    new VarRefExpr(r, "i"),
+    new ConstExpr(r, 32),
+  );
+  const read = new ArrayAccessExpr(r, new VarRefExpr(r, "a"), index);
+  const fn = new FunctionNode(r, "get", {
+    name: "get",
+    parameters: [{ name: "i", type }],
+    returnType: TypeInfo.integer(32),
+  }, new BlockNode(r, [new ReturnNode(r, read)]));
+  const text = c.generateFunction(fn);
+  if (!text.includes(type.name === "int32_t" ? "a[i]" : "a[(int32_t)i]")) {
+    throw Error(text);
+  }
+}
+console.log("PASS only a matching signed index can omit its sign extension");
