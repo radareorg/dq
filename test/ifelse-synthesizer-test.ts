@@ -827,3 +827,38 @@ for (const mode of ["nested", "loop", "disabled"]) {
       : entry.statements[0] instanceof GotoNode,
   );
 }
+
+for (const mode of ["pure", "call", "other-entry", "intervening", "nested"]) {
+  const r: [number, number] = [4, 8];
+  const condition = mode === "call"
+    ? new CallExpr(r, "probe", [])
+    : new VarRefExpr(r, "ready");
+  const guard = new IfNode(
+    r,
+    condition,
+    new BlockNode(r, [new GotoNode(r, 16)]),
+  );
+  const tail = new ReturnNode([20, 24]);
+  const list: AstNode[] = [guard, tail];
+  if (mode === "other-entry") list.push(new GotoNode([24, 28], 4));
+  if (mode === "intervening") list.splice(1, 0, printfStmt(12, "work"));
+  if (mode === "nested") {
+    list.push(
+      new IfNode(
+        [28, 32],
+        condition,
+        new BlockNode(r, [printfStmt(16, "nested")]),
+      ),
+    );
+  }
+  new IfElseSynthesizer().dropEmptySkips(list);
+  assert(
+    "only remove guards reaching their own continuation " + mode,
+    mode === "pure"
+      ? list.length === 1 && list[0] === tail
+      : mode === "call"
+      ? list.length === 2 && list[0] instanceof ExprStmtNode &&
+        list[0].expr === condition
+      : list[0] === guard,
+  );
+}

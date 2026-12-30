@@ -893,6 +893,7 @@ export class Structurer {
     this.trace("reduceToMeaningful", reduced);
     if (simplifyNative) {
       this.ifElseSynthesizer.recoverColdArm(reduced, irf, arch);
+      this.ifElseSynthesizer.dropEmptySkips(reduced);
     }
     this.ifElseSynthesizer.synthesizeForwardBranches(
       reduced,

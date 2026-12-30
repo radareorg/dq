@@ -537,6 +537,37 @@ export class IfElseSynthesizer {
     return this.dropFallthroughGotos(stmts, stmts, isSelectTarget);
   }
 
+  /** A branch over statements removed by simplification can now land on
+   * its own continuation. Remove it before inlining can clone that tail.
+   * Keep the test's effects and do not bypass an independently entered jump. */
+  dropEmptySkips(stmts: AstNode[]): void {
+    const targets = collectBranchTargets(stmts);
+    if (!targets.size) return;
+    const lookup = this.indexLandings(stmts);
+    const visit = (list: AstNode[]) => {
+      for (let i = 0; i < list.length; i++) {
+        const stmt = list[i];
+        const jump = singleGotoBranch(stmt);
+        if (!jump) {
+          for (const child of childStatementLists(stmt)) visit(child);
+          continue;
+        }
+        if (
+          jump.target <= jump.addrRange[0] ||
+          jump.label !== labelNameForAddr(jump.target) ||
+          targets.has(jump.addrRange[0]) || targets.has(stmt.addrRange[0])
+        ) continue;
+        const landing = lookup(jump.target);
+        if (
+          !landing || landing.ambiguous || landing.deepest.list !== list ||
+          landing.deepest.statement !== list[i + 1]
+        ) continue;
+        dropRedundantGuard(list, i--);
+      }
+    };
+    visit(stmts);
+  }
+
   /** Early select recovery only admits a single register assignment.
    * Both stages require the same unambiguous destination. */
   dropFallthroughGotos(
