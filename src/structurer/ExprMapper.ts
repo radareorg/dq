@@ -140,6 +140,7 @@ export class ExprMapper {
     // Moving the cursor does not invalidate the function's definitions.
     if ("currentInsts" in ctx || "arch" in ctx || "instructionBlocks" in ctx) {
       this.writes = undefined;
+      this.stackCheck = undefined;
     }
     Object.assign(this.ctx, ctx);
   }
@@ -1306,20 +1307,57 @@ export class ExprMapper {
       if (/\[\d+\]$/.test(type.name)) return local;
       if (
         (pointerArgument && kind === "local" && confidence === "high") ||
-        this.localRecord(type)
+        this.localRecord(type, storage.base)
       ) {
         return new UnaryExpr([0, 0], UnaryOperator.AddressOf, local);
       }
     }
   }
 
+  private stackCheck?: boolean;
+
+  // SP-relative afvj offsets use the maximum frame depth. Outgoing
+  // pushes after the prologue put ordinary accesses on a different axis.
+  private stableStackOffsets(): boolean {
+    const insts = this.ctx.currentInsts;
+    if (this.stackCheck !== undefined) return this.stackCheck;
+    const arch = this.archModel();
+    let body = false;
+    const stable = !insts.some((inst) => {
+      if (inst.isCall() || inst.isJump() || inst.isReturn()) {
+        body = true;
+        return false;
+      }
+      return body && instructionExprs(inst).some((e) => {
+        if (
+          !(e instanceof AssignExpression &&
+            e.dst instanceof RegisterExpression &&
+            arch.isStackPointer(e.dst.register.name))
+        ) return false;
+        const change = constantAdjustment(e.src);
+        return !(change?.base instanceof RegisterExpression) ||
+          !arch.isStackPointer(change.base.register.name) ||
+          change.offset === undefined || change.offset < 0;
+      });
+    });
+    this.stackCheck = stable;
+    return stable;
+  }
+
   // afvj may use either a typedef or the tagged C spelling. Only a
   // by-value record occupies its member offsets in the current frame.
-  private localRecord(type?: TypeInfo): string | undefined {
+  private localRecord(
+    type: TypeInfo | undefined,
+    base: string,
+  ): string | undefined {
     if (!type || type.isPointer || type.isArray) return;
     const shape = typeShape(type);
     if (!shape || shape.pointerDepth || shape.arraySuffix) return;
-    if (this.structLayouts().has(shape.catalogBase)) return shape.catalogBase;
+    if (!this.structLayouts().has(shape.catalogBase)) return;
+    if (this.archModel().isStackPointer(base) && !this.stableStackOffsets()) {
+      return;
+    }
+    return shape.catalogBase;
   }
 
   private structLayouts(): StructLayouts {
@@ -1427,7 +1465,7 @@ export class ExprMapper {
     for (const fact of facts) {
       const storage = fact.storage;
       if (storage.kind !== "stack") continue;
-      const structName = this.localRecord(fact.type);
+      const structName = this.localRecord(fact.type, storage.base);
       if (!structName) continue;
       if (!this.archModel().sameRegister(storage.base, baseName)) {
         continue;

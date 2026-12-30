@@ -463,6 +463,29 @@ assert(
     "the stack address denotes the record itself",
     mapper.stackObjectAddress(addr) instanceof UnaryExpr,
   );
+  const reserve = new IRInstruction(
+    4,
+    8,
+    IROpcode.Sub,
+    [],
+    new AssignExpression(
+      new RegisterExpression(sp),
+      new BinaryOpExpression(
+        BinaryOperator.Sub,
+        new RegisterExpression(sp),
+        new ConstantExpression(new IRConstant(16, 64)),
+      ),
+    ),
+  );
+  const call = new IRInstruction(8, 12, IROpcode.Call);
+  mapper.updateContext({ currentInsts: [reserve, call] });
+  assert("entry allocation does not shift members", read(16, 32) === "pair.x");
+  mapper.updateContext({ currentInsts: [call, reserve] });
+  assert(
+    "later outgoing space makes SP offsets ambiguous",
+    read(16, 32) !== "pair.x" && !mapper.stackObjectAddress(addr),
+  );
+  mapper.updateContext({ currentInsts: [] });
   for (const name of ["struct Pair *", "struct Pair[2]"]) {
     mapper.updateContext({
       localVarFacts: [{ ...fact, type: new TypeInfo(name, 64) }],
