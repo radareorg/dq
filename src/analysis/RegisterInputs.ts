@@ -220,7 +220,12 @@ export function readsStaleValue(
     })
   ) return true;
   return someRegisterRead(expr, (reg) => {
-    if (reg.entry || !arch.isGeneralPurposeRegister(reg.name)) return false;
+    // With frame-pointer omission the ABI frame register may hold an
+    // ordinary input until the epilogue restores it before a tail call.
+    if (
+      reg.entry || (!arch.isGeneralPurposeRegister(reg.name) &&
+        !arch.isFramePointer(reg.name))
+    ) return false;
     const first = reg.readAt !== undefined
       ? insts.findIndex((inst) => inst.addr === reg.readAt)
       : producer;

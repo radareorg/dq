@@ -859,6 +859,25 @@ for (const entry of [true, false]) {
   );
 }
 
+// The ABI frame register may be used for a saved value in frameless code.
+for (const restore of [true, false]) {
+  const invoke = call(12, "puts");
+  const insts = [
+    assignReg(4, "x0", new RegisterExpression(new IRRegister("x29", 64))),
+    assignReg(
+      8,
+      restore ? "x29" : "x28",
+      new RegisterExpression(new IRRegister("x9", 64)),
+    ),
+    invoke,
+  ];
+  const arg = analyzer(insts).analyze().get(12)?.args[0];
+  assert(
+    "tail argument respects frame register restore " + restore,
+    arg instanceof VarRefExpr && arg.name === (restore ? "x0" : "x29"),
+  );
+}
+
 const strongSnapshotCall = call(0x2004, "getenv");
 const strongSnapshotInsts = [
   assignReg(0x2000, "x0", numberConst(1)),
