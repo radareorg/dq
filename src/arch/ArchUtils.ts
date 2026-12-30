@@ -626,6 +626,10 @@ export class ArchModel {
     this.temporaryRegisters = new Map(registers);
   }
 
+  isLifterTemporary(name: string) {
+    return this.temporaryRegisters.has(name);
+  }
+
   isRegister(name: string | undefined): boolean {
     if (!name) return false;
     if (this.temporaryRegisters.has(name)) return true;

@@ -1770,25 +1770,56 @@ export class PrologueEpilogueFilter {
     if (this.preserveMachineState) return;
     const { assigned, addressTaken, declarations } = localFacts(stmts);
     forEachStatementList(stmts, (list) => {
-      let epilogue = false;
+      let live: Set<string> | undefined;
       for (let i = list.length - 1; i >= 0; i--) {
         const stmt = list[i];
         if (!(stmt instanceof AssignmentNode)) {
-          epilogue = stmt instanceof ReturnNode;
+          live = stmt instanceof ReturnNode && !stmt.flowUnreachable
+            ? new Set(machineReads(stmt, this.arch))
+            : undefined;
           continue;
         }
-        if (!epilogue) continue;
+        if (!live) continue;
         const target = variableWrite(stmt)?.name;
-        if (!target || !this.arch.isPreservedAcrossCalls(target)) continue;
         const src = stmt.value;
-        // An escaped slot can have been filled through a pointer.
+        // A POP may expand to a stack read, an SP increment and a
+        // register copy. Only a straight-line suffix ending in return
+        // can prove all three dead independently of later cold blocks.
+        if (containsCall(stmt)) {
+          live = undefined;
+          continue;
+        }
         if (
-          src instanceof VarRefExpr && isSlotName(src.name) &&
-            !assigned.has(src.name) && !addressTaken.has(src.name) &&
-            !declarations.get(src.name)?.initializer ||
-          src instanceof MemExpr && !src.hardwareRegister &&
-            this.isStackTopAddress(src.expr)
-        ) list.splice(i, 1);
+          target && !addressTaken.has(target) &&
+          !this.arch.isReturnRegister(target) &&
+          !this.arch.isRead(target, live)
+        ) {
+          const saved = this.arch.isPreservedAcrossCalls(target);
+          const adjust =
+            this.arch.isStackPointer(target) && src instanceof BinaryExpr
+              ? constantByteAddress(src)
+              : undefined;
+          const release = adjust && adjust.offset > 0 &&
+            this.arch.isStackPointer(adjust.base.name);
+          const restore = src instanceof MemExpr && !src.hardwareRegister && (
+            saved && this.isStackTopAddress(src.expr) ||
+            this.arch.isLifterTemporary(target) &&
+              src.expr instanceof VarRefExpr &&
+              this.arch.isStackPointer(src.expr.name)
+          );
+          // An escaped slot can have been filled through a pointer.
+          const copy = saved && src instanceof VarRefExpr && (
+            this.arch.isLifterTemporary(src.name) ||
+            isSlotName(src.name) && !assigned.has(src.name) &&
+              !addressTaken.has(src.name) &&
+              !declarations.get(src.name)?.initializer
+          );
+          if (release || restore || copy) {
+            list.splice(i, 1);
+            continue;
+          }
+        }
+        for (const name of machineReads(stmt, this.arch)) live.add(name);
       }
     });
   }

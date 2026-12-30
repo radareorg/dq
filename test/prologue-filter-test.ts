@@ -3363,3 +3363,64 @@ for (const same of [true, false]) {
     }
   }
 }
+
+for (
+  const mode of ["cold", "result", "slot", "call", "observedSP", "barrier"]
+) {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "rsp" }, {
+      role_str: "R0",
+      reg: "rax",
+    }],
+    reg_info: ["rsp", "rax", "r12"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+  });
+  arch.setTemporaryRegisters([["snapshot", 64]]);
+  const r: [number, number] = [4, 6],
+    v = (name: string) => new VarRefExpr(r, name);
+  const take = new AssignmentNode(r, v("snapshot"), new MemExpr(r, v("rsp")));
+  const release = new AssignmentNode(
+    r,
+    v("rsp"),
+    new BinaryExpr(r, BinaryOperator.Add, v("rsp"), new ConstExpr(r, 8)),
+  );
+  const restore = new AssignmentNode(r, v("r12"), v("snapshot"));
+  const ret = new ReturnNode(
+    r,
+    v(
+      mode === "result"
+        ? "r12"
+        : mode === "slot"
+        ? "snapshot"
+        : mode === "observedSP"
+        ? "rsp"
+        : "rax",
+    ),
+  );
+  const use = new ExprStmtNode(r, new CallExpr(r, "use", [v("r12")]));
+  const body = [take, release, restore, ret, use];
+  if (mode === "call") body.splice(3, 0, use);
+  if (mode === "barrier") {
+    body.splice(
+      3,
+      0,
+      new AssignmentNode(r, v("rax"), new CallExpr(r, "opaque", [])),
+    );
+  }
+  new PrologueEpilogueFilter(arch).removeUnpairedSlotRestores(
+    body,
+    () => false,
+  );
+  const keep = ["call", "barrier", "result"].includes(mode);
+  assert(
+    "stack restore liveness " + mode,
+    body.includes(take) === (keep || mode === "slot") &&
+      body.includes(restore) === keep &&
+      body.includes(release) ===
+        (mode === "call" || mode === "barrier" || mode === "observedSP"),
+  );
+}
