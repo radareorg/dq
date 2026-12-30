@@ -1,3 +1,4 @@
+import { recoverScaledPredicates } from "../passes/IntegerSelection.ts";
 import { shareConstantReturns } from "../structurer/SharedTailCall.ts";
 import { simplifyTlsStackProtector } from "../passes/TlsStackProtector.ts";
 import { simplifyDirectBranches } from "../passes/DirectBranchCleanup.ts";
@@ -355,6 +356,9 @@ function transformFunction(
     lang === "c" && !unlifted.size &&
     options.deadCode
   ) {
+    if (!astFn.hasCustomFrame && !irFn.observableRegisters) {
+      recoverScaledPredicates(astFn, (n) => arch.isRegister(n));
+    }
     simplifyIntegerLocals(
       astFn,
       (name) => structurer.isRegister(name),

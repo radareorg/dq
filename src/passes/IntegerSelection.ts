@@ -1,4 +1,5 @@
 import {
+  AssignmentNode,
   BinaryExpr,
   CallExpr,
   CastExpr,
@@ -10,7 +11,13 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { someAst } from "../ast/AstTraversal.ts";
+import { booleanSelection } from "../ast/Condition.ts";
+import {
+  collectBranchTargets,
+  forEachStatementList,
+  localFacts,
+  someAst,
+} from "../ast/AstTraversal.ts";
 import { sameAstValue } from "../ast/ValueEquality.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator as Op } from "../ir/IRTypes.ts";
@@ -257,4 +264,83 @@ export function recoverIntegerSelection(
   }
   fn.body.statements = [new ReturnNode(fn.body.addrRange, result)];
   return true;
+}
+
+// A comparison materialized as a bit and immediately scaled and biased
+// selects two constants. Keep the comparison at its original evaluation
+// point and require both values to fit every intermediate integer view.
+export function recoverScaledPredicates(
+  fn: FunctionNode,
+  isRegister: (name: string) => boolean,
+) {
+  let facts: ReturnType<typeof localFacts> | undefined;
+  let targets: Set<number> | undefined;
+  forEachStatementList(fn.body, (list) => {
+    for (let i = 1; i < list.length; i++) {
+      const first = list[i - 1], second = list[i];
+      if (
+        !(first instanceof AssignmentNode) || first.indirectStore ||
+        !(second instanceof AssignmentNode) || second.indirectStore ||
+        !(first.target instanceof VarRefExpr) ||
+        !(second.target instanceof VarRefExpr) ||
+        first.target.name !== second.target.name ||
+        !isRegister(first.target.name)
+      ) continue;
+      const bit = booleanSelection(first.value);
+      const sum = second.value;
+      if (
+        !bit || !(sum instanceof BinaryExpr) || sum.op !== "+" || sum.address ||
+        sum.floating ||
+        !(sum.left instanceof BinaryExpr) || sum.left.op !== "*" ||
+        sum.left.address || sum.left.floating ||
+        !(sum.left.left instanceof VarRefExpr) ||
+        sum.left.left.name !== first.target.name
+      ) continue;
+      const scale = literal(sum.left.right), bias = literal(sum.right);
+      if (
+        scale === undefined || bias === undefined || scale <= 0n || bias < 0n ||
+        sum.right.address || sum.left.right.address ||
+        sum.right instanceof ConstExpr &&
+          (sum.right.literalKind || sum.right.doubleValue !== undefined) ||
+        sum.left.right instanceof ConstExpr &&
+          (sum.left.right.literalKind ||
+            sum.left.right.doubleValue !== undefined)
+      ) continue;
+      facts ??= localFacts(fn.body);
+      const name = first.target.name;
+      const decl = facts.declarations.get(name);
+      const type = scalar(decl?.typeInfo);
+      if (
+        !type || type.category === "boolean" || facts.addressTaken.has(name)
+      ) continue;
+      const bits = Math.min(
+        32,
+        type.bits,
+        sum.integer?.bits ?? 32,
+        sum.left.integer?.bits ?? 32,
+      );
+      if (bits < 2 || scale + bias >= 1n << BigInt(bits - 1)) continue;
+      // An independent edge could have supplied a different multiplicand.
+      targets ??= collectBranchTargets(fn.body.statements);
+      if (targets.size) continue;
+      const high = new ConstExpr(
+        second.addrRange,
+        Number(scale + bias),
+        sum.typeInfo,
+      );
+      const low = new ConstExpr(second.addrRange, Number(bias), sum.typeInfo);
+      first.value = new ConditionalExpr(
+        first.addrRange,
+        bit.condition,
+        bit.negated ? low : high,
+        bit.negated ? high : low,
+        sum.typeInfo,
+      );
+      first.addrRange = [
+        Math.min(first.addrRange[0], second.addrRange[0]),
+        Math.max(first.addrRange[1], second.addrRange[1]),
+      ];
+      list.splice(i--, 1);
+    }
+  });
 }

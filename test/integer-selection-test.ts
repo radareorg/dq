@@ -1,4 +1,6 @@
+import { recoverScaledPredicates } from "../src/passes/IntegerSelection.ts";
 import {
+  AssignmentNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
@@ -6,7 +8,9 @@ import {
   ConstExpr,
   ExprNode,
   FunctionNode,
+  GotoNode,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator as Op } from "../src/ir/IRTypes.ts";
@@ -65,3 +69,61 @@ check(cond(smaller, a, b), undefined, true);
 check(op(Op.Sub, op(Op.Xor, a, mask), op(Op.Sar, a, n(30))));
 check(cond(smaller, op(Op.Sub, b, a), op(Op.Sub, a, b)), "__absdiff");
 check(cond(smaller, op(Op.Sub, a, b), op(Op.Sub, b, a)));
+
+for (
+  const mode of [
+    "direct",
+    "inverse",
+    "other",
+    "branch",
+    "overflow",
+    "indirect",
+    "volatile",
+    "ordinary",
+    "nonbit",
+  ]
+) {
+  const t = mode === "volatile"
+    ? new TypeInfo("volatile int32_t", 32)
+    : TypeInfo.integer(32);
+  const select = cond(
+    new CallExpr(r, "check", []),
+    n(mode === "inverse" ? 0 : mode === "nonbit" ? 2 : 1),
+    n(mode === "inverse" ? 1 : 0),
+  );
+  const first = new AssignmentNode(r, v("tmp"), select);
+  const second = new AssignmentNode(
+    r,
+    v("tmp"),
+    op(
+      Op.Add,
+      op(
+        Op.Mul,
+        v(mode === "other" ? "x" : "tmp"),
+        n(mode === "overflow" ? 2147483647 : 16),
+      ),
+      n(3),
+    ),
+  );
+  second.indirectStore = mode === "indirect";
+  const fn = new FunctionNode(
+    r,
+    "sample",
+    { name: "sample", parameters: [], returnType: t },
+    new BlockNode(r, [
+      new VariableDeclNode(r, "tmp", t),
+      first,
+      second,
+      ...(mode === "branch" ? [new GotoNode(r, 0)] : []),
+    ]),
+  );
+  const before = fn.toString();
+  recoverScaledPredicates(fn, (name) => name === "tmp" && mode !== "ordinary");
+  if (mode === "direct" || mode === "inverse") {
+    if (
+      fn.body.statements.length !== 2 ||
+      first.value.toString() !==
+        (mode === "direct" ? "(check() ? 19 : 3)" : "(check() ? 3 : 19)")
+    ) throw Error(fn.toString());
+  } else if (fn.toString() !== before) throw Error(mode);
+}
