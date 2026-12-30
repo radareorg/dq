@@ -3,6 +3,7 @@ import {
   inputsChanged,
   localRegion,
   registerWriteIndex,
+  writesMemory,
 } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
@@ -1288,12 +1289,6 @@ export class InstructionMapper {
       !preservesConditionFlags(gap, this.arch) ||
       !(use.expr instanceof ConditionalEffectExpression)
     ) return;
-    const c = use.expr.condition;
-    const inverse = c instanceof UnaryOpExpression && c.op === "!";
-    const flag = inverse ? c.operand : c;
-    if (!(flag instanceof RegisterExpression) || flag.register.name !== "zf") {
-      return;
-    }
     const [lhs, rhs] = cmp.operands;
     if (
       !(rhs instanceof IRConstant) ||
@@ -1309,6 +1304,62 @@ export class InstructionMapper {
     } else if (!this.writesRegisterView(gap, lhs.name)) return;
     const bits = lhs instanceof IRMemoryRef ? memoryBitWidth(lhs) : lhs.size;
     if (!bits || ![8, 16, 32, 64].includes(bits)) return;
+    return this.savedZeroTest(cmp, use, result, bits);
+  }
+
+  // A store between a memory comparison and its branch can alias the
+  // compared byte. Capture the flag before the store instead of reloading.
+  captureMemoryBranch(
+    bb: IRBasicBlock,
+    index: number,
+    consumed: ReadonlySet<number>,
+  ) {
+    const ops = bb.instructions, cmp = ops[index], use = ops.at(-1);
+    const result = cmp.flagResult;
+    if (
+      cmp.mnemonic !== "cmp" || !(cmp.operands[0] instanceof IRMemoryRef) ||
+      !(cmp.operands[1] instanceof IRConstant) ||
+      !(result instanceof BinaryOpExpression) || result.op !== "-" ||
+      result.floating ||
+      !(result.left instanceof MemoryExpression) ||
+      result.left.memref.hardwareRegister ||
+      use?.opcode !== IROpcode.CJmp || use.sourceCondition ||
+      use.branchPredicate ||
+      index >= ops.length - 2 || ops.length - index > 16
+    ) return;
+    const read = result.left.memref;
+    const bits = memoryBitWidth(read);
+    if (
+      !bits || ![8, 16, 32, 64].includes(bits) ||
+      ops.slice(index).some((i) =>
+        consumed.has(i.addr) || i.sourceStatement !== undefined ||
+        i.unlifted?.length || instructionHasStateBarrier(i)
+      )
+    ) return;
+    const gap = ops.slice(index + 1, -1);
+    if (
+      !gap.some((i) => writesMemory(i, 0, read, this.arch)) ||
+      gap.some((i) =>
+        i.isCall() || i.isJump() || i.isReturn() ||
+        !preservesConditionFlags(i, this.arch)
+      )
+    ) return;
+    return this.savedZeroTest(cmp, use, result, bits);
+  }
+
+  private savedZeroTest(
+    cmp: IRInstruction,
+    use: IRInstruction,
+    result: BinaryOpExpression,
+    bits: number,
+  ) {
+    if (!(use.expr instanceof ConditionalEffectExpression)) return;
+    const c = use.expr.condition;
+    const inverse = c instanceof UnaryOpExpression && c.op === "!";
+    const flag = inverse ? c.operand : c;
+    if (!(flag instanceof RegisterExpression) || flag.register.name !== "zf") {
+      return;
+    }
     const range: AddrRange = [cmp.addr, cmp.endAddr];
     const cast = (e: IRExpression) =>
       new CastExpr(

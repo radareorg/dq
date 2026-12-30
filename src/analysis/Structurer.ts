@@ -531,7 +531,14 @@ export class Structurer {
           }
           continue;
         }
-        if (
+        if (native && inst.opcode === IROpcode.Cmp && !loops?.length) {
+          const saved = this.instMapper.captureMemoryBranch(
+            bb,
+            i,
+            ternaryConsumedAddrs,
+          );
+          if (saved) fnNode.body.statements.push(saved);
+        } else if (
           native && inst.opcode === IROpcode.Cmp &&
           loops?.some((l) =>
             l.blocks.has(bb.addr) && l.condInst !== bb.instructions[i + 2] &&

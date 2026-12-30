@@ -23,8 +23,10 @@ import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConditionalExpression,
   ConstantExpression,
+  IRBasicBlock,
   IRConstant,
   IRInstruction,
   IRMemoryRef,
@@ -654,4 +656,75 @@ for (const bits of [8, 16, 32, 64]) {
         check.op === (cc === "je" ? BinaryOperator.Eq : BinaryOperator.Ne),
     );
   }
+}
+
+for (const mode of ["store", "clobbered", "consumed", "disjoint"]) {
+  const bb = new IRBasicBlock(0);
+  const src = new IRMemoryRef(reg("rax"), 0, undefined, 1, 8);
+  const dst = new IRMemoryRef(
+    reg("rax"),
+    mode === "disjoint" ? 8 : 0,
+    undefined,
+    1,
+    8,
+  );
+  const zero = new IRConstant(0, 8);
+  const cmp = new IRInstruction(
+    0,
+    4,
+    IROpcode.Cmp,
+    [src, zero],
+    undefined,
+    undefined,
+    "cmp",
+  );
+  cmp.flagResult = new BinaryOpExpression(
+    "-",
+    new MemoryExpression(src),
+    new ConstantExpression(zero),
+  );
+  const store = new IRInstruction(
+    4,
+    8,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(dst),
+      new ConstantExpression(new IRConstant(1, 8)),
+    ),
+  );
+  store.setsFlags = mode === "clobbered";
+  const use = new IRInstruction(
+    8,
+    12,
+    IROpcode.CJmp,
+    [],
+    new ConditionalEffectExpression(
+      new RegisterExpression(new IRRegister("zf", 1)),
+      [],
+    ),
+  );
+  for (const i of [cmp, store, use]) bb.addInstruction(i);
+  const currentInsts = bb.instructions;
+  const mapper = new InstructionMapper({
+    currentInsts,
+    exprMapper: new ExprMapper({
+      currentInsts,
+      localVarMap: new StackSlotNameMap(),
+      getArgRegisters: () => [],
+    }),
+    callArgRecovery: new CallArgRecovery(),
+  });
+  const saved = mapper.captureMemoryBranch(
+    bb,
+    0,
+    new Set(mode === "consumed" ? [4] : []),
+  );
+  assert(
+    "sample comparison before intervening " + mode,
+    mode === "store"
+      ? !!saved && saved.addrRange[0] === 0 &&
+        !!use.sourceCondition?.toString().includes(saved.name)
+      : !saved && !use.sourceCondition,
+  );
 }
