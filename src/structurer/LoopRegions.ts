@@ -396,8 +396,9 @@ function collapse(
   if (!latches.length) return false;
   // A break and a failed loop test can each go through a different
   // jump-only block. Keep their common continuation outside the loop.
+  let commonExit: number | undefined;
   if (exits.size > 1) {
-    const targets = new Set<number>();
+    const targets = new Map<number, number>();
     for (const exit of exits) {
       let target = exit;
       const seen = new Set<number>();
@@ -410,15 +411,20 @@ function collapse(
         target = r.edges[0];
       }
       if (members.has(target) || seen.has(target)) return false;
-      targets.add(target);
+      targets.set(exit, target);
     }
-    if (targets.size === 1) {
-      const [join] = targets;
-      for (const r of inner.values()) {
-        r.edges = r.edges.map((t) => exits.has(t) ? join : t);
-      }
+    // Merge each group even if a separate early return leaves the loop.
+    // Prefer the common continuation to the unrelated return below.
+    const joins = new Set(targets.values());
+    if (joins.size < exits.size) {
       exits.clear();
-      exits.add(join);
+      for (const r of inner.values()) {
+        r.edges = r.edges.map((t) => targets.get(t) ?? t);
+      }
+      for (const target of targets.values()) {
+        if (exits.has(target)) commonExit ??= target;
+        exits.add(target);
+      }
     }
   }
   const latch = latches.length === 1 ? latches[0] : undefined;
@@ -437,7 +443,7 @@ function collapse(
   const normal = shared
     ? out
     : [...exits].find((e) => !returnPath(graph, e, members)) ??
-      latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];
+      commonExit ?? latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];
   for (const id of exits) {
     if (id === normal) continue;
     if (shared) {

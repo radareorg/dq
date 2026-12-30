@@ -183,3 +183,26 @@ if (
   !/while \(more\).*found.*cleanup.*break.*step.*return 5/s.test(text) ||
   text.includes("continue")
 ) throw Error(text);
+
+// A third exit returns a different value. It must not split the shared
+// continuation of the failed loop test and the break.
+blocks.clear();
+for (const node of nodes) {
+  node.predecessors.clear();
+  node.successors.clear();
+}
+block(0, "more", 1, 3);
+block(1, "found", 4, 2);
+block(2, "error", 6, 0);
+block(3, "normal", 5);
+block(4, "early", 5);
+block(5, "finish");
+block(6, "failure");
+for (const id of [3, 4]) blocks.set(nodes[id], [new GotoNode([id, id + 1], 5)]);
+const mixed = structureLoopRegions(0, blocks, ring)!;
+simplifyRegionLoops(mixed);
+const exits = mixed.map((n) => n.toString()).join(" ");
+if (
+  exits.match(/return 5/g)?.length !== 1 ||
+  !/while \(more\).*found.*break.*error.*return 6.*return 5/s.test(exits)
+) throw Error(exits);
