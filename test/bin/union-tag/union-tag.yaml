@@ -1,9 +1,11 @@
 # Union reinterpret: v.i = argc*100 read back as int and as c[0] (low byte).
 # The constant materialized in a register and multiplied in place
-# (`w8 = 100; w8 = argc * w8`) folds to `argc * 100`.
+# (`w8 = 100; w8 = argc * w8`) folds to `argc * 100`. A wide
+# multiply can extend both operands before extracting the low byte.
 program: union-tag.c
 cflags: [-O1]
 checks:
   - has: "as int %d"
-  - matches: '\*\s*100\b'
+  - matches: '\bargc\s*\*\s*(?:\(uint64_t\)\s*)?100\b'
+  - matches: '\(u?int8_t\)|&\s*(?:0xff|255)\b'
   - lacks-match: '\bw8\s*=\s*\(argc \* w8\)'
