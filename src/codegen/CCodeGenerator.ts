@@ -780,7 +780,7 @@ ${pad}}`;
   }
 
   private storageName({ name }: VarRefExpr): string {
-    return /^(?:loc\.|global\.|str\.|sym\.|obj\.|reloc\.|fcn\.)/.test(name)
+    return /^(?:loc|global|str|sym|obj|reloc|fcn|aav)\./.test(name)
       ? this.cIdentifier(name)
       : name;
   }

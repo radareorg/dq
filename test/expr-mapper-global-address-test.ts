@@ -407,6 +407,14 @@ assert(
   elfConst.includes("&global_data_rel_ro_0"),
 );
 
+const analysisFlag = mappedConst(0x10000c0d4, {
+  getFlagAt: () => ({ name: "aav.0x10000c0d4", addr: 0x10000c0d4 }),
+});
+assert(
+  "analysis address flags use C identifiers",
+  analysisFlag.includes("&aav_0x10000c0d4"),
+);
+
 const symbolConst = mappedConst(0x10000c0d4, {
   getFlagAt: () => ({ name: "reloc.fixup.bs", addr: 0x10000c0d4 }),
 });
