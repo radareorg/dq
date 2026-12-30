@@ -11,6 +11,7 @@ import {
   recoverGuardedInitializers,
 } from "../structurer/GuardedInitializer.ts";
 import {
+  exposeStatusReturns,
   shareReturnGuard,
   shareTailCall,
 } from "../structurer/SharedTailCall.ts";
@@ -1174,6 +1175,7 @@ export class Structurer {
         recoverSharedReturnGuards(fnNode);
         recoverFlagDefaults(fnNode);
         recoverBooleanReturns(fnNode);
+        exposeStatusReturns(reduced);
         recoverSelectorCases(reduced);
         recoverFormatWrapper(fnNode, irf.addr, this.r2);
         if (

@@ -178,3 +178,50 @@ export function shareConstantReturns(body: AstNode[]) {
     arm.pop();
   }, "post");
 }
+
+// A shared register epilogue may hide distinct status returns. Only
+// distribute a return if every arm ends in a representable local write.
+export function exposeStatusReturns(stmts: AstNode[]) {
+  const end = stmts.at(-1), root = stmts.at(-2);
+  if (
+    !(end instanceof ReturnNode) || !(end.expr instanceof VarRefExpr) ||
+    end.synthetic || end.flowNull || end.flowUnreachable ||
+    !(root instanceof IfNode)
+  ) return;
+  const name = end.expr.name;
+  const facts = localFacts(stmts);
+  const local = facts.declarations.get(name);
+  if (
+    !local || !stmts.includes(local) || facts.addressTaken.has(name) ||
+    !/^(?:u?int(?:32|64)_t|int)$/.test(local.typeInfo.name)
+  ) return;
+  const leaves = new Map<BlockNode, ConstExpr>();
+  const collect = (block: BlockNode): boolean => {
+    const last = block.statements.at(-1);
+    if (last instanceof IfNode) {
+      return !!last.elseBlock && collect(last.thenBlock) &&
+        collect(last.elseBlock);
+    }
+    if (
+      !(last instanceof AssignmentNode) || last.indirectStore ||
+      !(last.target instanceof VarRefExpr) || last.target.name !== name ||
+      !(last.value instanceof ConstExpr) || last.value.address ||
+      last.value.literalKind ||
+      typeof last.value.value !== "number" ||
+      !Number.isInteger(last.value.value) ||
+      last.value.value < 0 || last.value.value > 0x7fffffff
+    ) return false;
+    leaves.set(block, last.value);
+    return true;
+  };
+  if (
+    !root.elseBlock || !collect(root.thenBlock) || !collect(root.elseBlock) ||
+    new Set([...leaves.values()].map((v) => v.value)).size < 2 ||
+    ![...leaves.keys()].some((b) => b.statements.length > 1)
+  ) return;
+  for (const [block, val] of leaves) {
+    const last = block.statements.at(-1)!;
+    block.statements.splice(-1, 1, new ReturnNode(last.addrRange, val));
+  }
+  stmts.pop();
+}

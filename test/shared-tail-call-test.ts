@@ -14,6 +14,7 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import {
+  exposeStatusReturns,
   shareReturnGuard,
   shareTailCall,
 } from "../src/structurer/SharedTailCall.ts";
@@ -164,5 +165,34 @@ for (
         branch.thenBlock.statements[0] !== work ||
         branch.condition.toString() !== "(!skip)")
       : before !== list.map((x) => x.toString()).join()
+  ) throw Error(mode);
+}
+
+for (
+  const mode of ["distinct", "same", "missing", "wide", "unknown", "indirect"]
+) {
+  const r: [number, number] = [0, 4], v = () => new VarRefExpr(r, "status");
+  const code = (n: number) => new AssignmentNode(r, v(), new ConstExpr(r, n));
+  const ret = new ReturnNode(r, v());
+  if (mode === "unknown") ret.markUnknownValue();
+  const last = code(mode === "wide" ? 0x100000000 : mode === "same" ? 0 : 2);
+  last.indirectStore = mode === "indirect";
+  const success = new BlockNode(r, [
+    new ExprStmtNode(r, new CallExpr(r, "release", [])),
+    code(0),
+  ]);
+  const fail = new BlockNode(r, mode === "missing" ? [] : [last]);
+  const branch = new IfNode(r, new VarRefExpr(r, "ok"), success, fail);
+  const body = [
+    new VariableDeclNode(r, "status", TypeInfo.integer(32)),
+    branch,
+    ret,
+  ];
+  exposeStatusReturns(body);
+  if (
+    mode === "distinct"
+      ? body.length !== 2 || !(fail.statements[0] instanceof ReturnNode) ||
+        !/release.*return 0/s.test(branch.toString())
+      : body.at(-1) !== ret || success.statements[1] instanceof ReturnNode
   ) throw Error(mode);
 }
