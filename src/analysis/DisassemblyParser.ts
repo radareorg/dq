@@ -157,6 +157,20 @@ export class DisassemblyParser {
     if (opJson.opex) {
       inst.opex = opJson.opex;
       if (!packet && !opJson.opex.simt) {
+        // The mnemonic alone loses LOCK. Require the encoded prefix and
+        // a decoded read/write memory destination before folding the RMW.
+        const [dst, src] = inst.opex.operands ?? [];
+        const op = opJson.type;
+        if (
+          /^(?:66|67|2e|36|3e|26|64|65|f2|f3)*f0/i.test(inst.bytes ?? "") &&
+          /^lock\s+(\w+)\s/i.exec(opJson.opcode ?? disasm)?.[1]
+              ?.toLowerCase() === op &&
+          (op === "add" || op === "sub" || op === "and" || op === "or" ||
+            op === "xor") &&
+          dst?.type === "mem" && dst.rw === 3 &&
+          [1, 2, 4, 8].includes(Number(dst.size)) &&
+          (src?.type === "imm" || src?.type === "reg")
+        ) inst.lockedRmw = op;
         const packed = decodePacked(inst, this.arch, mnemonicRaw);
         if (packed) inst.packed = packed;
       }

@@ -81,7 +81,12 @@ import {
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
-import { fixedStorage, sameRegisterRead, sameStorage } from "../ir/Storage.ts";
+import {
+  fixedStorage,
+  sameMemoryAddress,
+  sameRegisterRead,
+  sameStorage,
+} from "../ir/Storage.ts";
 
 import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -2087,6 +2092,27 @@ export class InstructionMapper {
     // Regular assignment
     const dst = this.ctx.exprMapper.mapAssignmentTarget(dstExpr);
     const src = this.mapLeaSource(inst) ?? this.ctx.exprMapper.mapExpr(srcExpr);
+    if (
+      inst.lockedRmw && dstExpr instanceof MemoryExpression &&
+      srcExpr instanceof BinaryOpExpression &&
+      srcExpr.left instanceof MemoryExpression &&
+      sameMemoryAddress(dstExpr.memref, srcExpr.left.memref) &&
+      memoryBitWidth(dstExpr.memref) === memoryBitWidth(srcExpr.left.memref) &&
+      src instanceof BinaryExpr &&
+      !src.floating &&
+      src.op ===
+        ({ add: "+", sub: "-", and: "&", or: "|", xor: "^" })[inst.lockedRmw] &&
+      dst.typeInfo?.size === Number(inst.opex?.operands?.[0]?.size) * 8
+    ) {
+      const rmw = new CallExpr(range, "__atomic_fetch_" + inst.lockedRmw, [
+        new UnaryExpr(range, UnaryOperator.AddressOf, dst),
+        src.right,
+        new VarRefExpr(range, "__ATOMIC_SEQ_CST"),
+      ], dst.typeInfo);
+      rmw.callKind = "atomic";
+      rmw.machineClobbers = ["cf", "of", "sf", "zf", "pf", "af"];
+      return new ExprStmtNode(range, rmw);
+    }
     return new AssignmentNode(range, dst, src);
   }
 

@@ -457,6 +457,8 @@ export class OpaqueValueExpression extends IRExpression {
 //  INSTRUCTIONS
 // -----------------------------------------------------------------------------
 export class IRInstruction {
+  /** An x86 LOCK operation is an indivisible update and a memory barrier. */
+  lockedRmw?: "add" | "sub" | "and" | "or" | "xor";
   /** Atomic packed integer operation when the target supplies complete lane semantics. */
   packed?: import("./Packed.ts").IRPackedOperation;
   analysisHint?: import("../r2/RadareInterface.ts").AnalysisHint;
@@ -918,7 +920,8 @@ export function expressionHasStateBarrier(expr: IRExpression): boolean {
 }
 
 export function instructionHasStateBarrier(inst: IRInstruction): boolean {
-  return instructionExprs(inst).some(expressionHasStateBarrier);
+  return !!inst.lockedRmw ||
+    instructionExprs(inst).some(expressionHasStateBarrier);
 }
 
 export function walkIR(fn: IRFunction, visitor: IRVisitor): void {
