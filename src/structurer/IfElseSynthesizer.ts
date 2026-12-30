@@ -38,6 +38,8 @@ import {
   gotoSites,
   someAst,
 } from "../ast/AstTraversal.ts";
+import { directBranch } from "../analysis/DirectBranch.ts";
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import { invertCondition } from "../ast/Condition.ts";
 import { BinaryOperator, UnaryOperator } from "../ir/IRTypes.ts";
 import { ConditionRecovery } from "../analysis/ConditionRecovery.ts";
@@ -130,6 +132,70 @@ export class IfElseSynthesizer {
   >();
 
   private log = new Logger("IfElseSynthesizer");
+  /** A compiler can place a cold arm after the return and jump back to
+   * the start of the fallthrough block. Put the arm in its guard before
+   * forward-skip recovery can turn the shared continuation into two copies.
+   * The first surviving statement may follow several folded instructions,
+   * so use the CFG's actual entry addresses to prove the join. */
+  recoverColdArm(stmts: AstNode[], fn: IRFunction, arch: ArchModel): boolean {
+    const back = stmts.at(-1);
+    if (
+      !(back instanceof GotoNode) ||
+      back.label !== labelNameForAddr(back.target)
+    ) return false;
+    const join = fn.basicBlocks.get(back.target);
+    if (
+      !join || join.predecessors.size !== 2 || join.successors.size ||
+      !join.instructions.at(-1)?.isReturn()
+    ) return false;
+    const cold = [...join.predecessors].find((b) => b.addr >= join.endAddr);
+    if (
+      !cold || cold.predecessors.size !== 1 || cold.successors.size !== 1 ||
+      cold.instructions.at(-1)?.addr !== back.addrRange[0] ||
+      !directBranch(cold, arch) ||
+      cold.instructions.at(-1)?.opcode !== IROpcode.Jmp
+    ) return false;
+    const [head] = cold.predecessors;
+    const branch = head.instructions.at(-1);
+    if (
+      branch?.opcode !== IROpcode.CJmp || branch.jump !== cold.addr ||
+      branch.fail !== join.addr || head.endAddr !== join.addr ||
+      !directBranch(head, arch)
+    ) return false;
+    const at = stmts.findIndex((s) =>
+      s.addrRange[0] === branch.addr &&
+      singleGotoBranch(s)?.target === cold.addr
+    );
+    const guard = stmts[at];
+    if (!(guard instanceof IfNode)) return false;
+    const start = stmts.findIndex((s, i) =>
+      i > at && s.addrRange[0] >= cold.addr
+    );
+    if (
+      start <= at + 1 || start >= stmts.length - 1 ||
+      stmts[start - 1].kind !== AstKind.Return
+    ) return false;
+    const suffix = stmts.slice(at + 1, start);
+    const body = stmts.slice(start, -1);
+    const belongs = (s: AstNode, b: IRBasicBlock) =>
+      s.addrRange[0] >= b.addr &&
+      s.addrRange[0] < b.endAddr && s.addrRange[1] <= b.endAddr;
+    if (
+      !suffix.every((s) => belongs(s, join)) ||
+      !body.every((s) => belongs(s, cold)) ||
+      [...suffix.slice(0, -1), ...body].some((s) =>
+        s.kind !== AstKind.Assignment && s.kind !== AstKind.ExprStmt
+      )
+    ) return false;
+    // Also reject entries represented solely by source-level jumps or labels.
+    if (entryCheck(stmts)(stmts.slice(at), [join.addr, cold.endAddr], -1)) {
+      return false;
+    }
+    stmts.splice(start);
+    guard.thenBlock = new BlockNode(this.rangeForStatements(body), body);
+    return true;
+  }
+
   /**
    * Replace gotos into a short straight-line region that ends in a return or
    * throw

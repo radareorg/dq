@@ -891,6 +891,9 @@ export class Structurer {
     // Recover implicit getter outputs before liveness can discard their ABI setup.
     const reduced = this.prologueFilter.reduceToMeaningful(filtered);
     this.trace("reduceToMeaningful", reduced);
+    if (simplifyNative) {
+      this.ifElseSynthesizer.recoverColdArm(reduced, irf, arch);
+    }
     this.ifElseSynthesizer.synthesizeForwardBranches(
       reduced,
       irf.javascriptVm === "hermes",
