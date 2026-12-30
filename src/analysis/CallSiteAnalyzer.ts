@@ -1172,7 +1172,10 @@ export class CallSiteAnalyzer {
     const coreFoundation = coreFoundationCallInfo(target);
     const jni = jniDispatchCallInfo(target);
     const dispatch = callInst.objcDispatch;
-    const probeArgs = dispatch || messageInfo?.embeddedSelector
+    const outgoing = this.arch.isRegister(target)
+      ? recovery.armOutgoingWord(scan, argRegNames, this.ctx.instructionBlocks)
+      : undefined;
+    const probeArgs = outgoing || dispatch || messageInfo?.embeddedSelector
       ? argRegNames.length
       : isObjCMessage
       ? objectiveCMessageProbeArgumentCount(target)
@@ -1340,6 +1343,10 @@ export class CallSiteAnalyzer {
         ? argRegNames.slice(0, indirectEntryArity)
         : argRegNames,
     );
+    if (outgoing && args.length === argRegNames.length) {
+      args.push(outgoing);
+      provenance.push("stack-stores");
+    }
     const message = isObjCMessage
       ? decodeObjectiveCMessage(
         new CallExpr([callInst.addr, callInst.endAddr], target, args),

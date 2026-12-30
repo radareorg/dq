@@ -18,6 +18,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
   operandLiteral,
   operandName,
@@ -102,6 +103,60 @@ export class CallArgRecovery {
     // Additional variadic spills are recovered independently.
     return !call?.callStorage?.argumentRegisters.length &&
       this.arch.usesStackArguments();
+  }
+
+  // At an untyped AAPCS call a store to [sp] alone could be a spill.
+  // Require it to be interleaved with a full register setup: the
+  // stored word frees an argument register for its final value.
+  armOutgoingWord(
+    scan: ArgumentScan,
+    slots: string[],
+    blocks?: ReadonlyMap<number, number>,
+  ): ExprNode | undefined {
+    if (!this.arch.arm.literalPool || slots.length !== 4 || scan.paramTypes) {
+      return;
+    }
+    const { insts, callIdx } = scan;
+    const local = localRegion(insts, callIdx, blocks);
+    const pending = new Set(slots);
+    const reads = new Set<string>();
+    let stack: { dst: MemoryExpression; inst: IRInstruction } | undefined;
+    for (let i = callIdx - 1; i >= Math.max(0, callIdx - 32); i--) {
+      const inst = insts[i];
+      if (
+        !local(inst) || inst.isCall() ||
+        someRegisterWrite(inst, (r) => this.arch.isStackPointer(r))
+      ) return;
+      const effects = instructionExprs(inst);
+      if (!effects.length) return;
+      for (const effect of effects) {
+        if (!(effect instanceof AssignExpression)) return;
+        const dst = effect.dst;
+        if (dst instanceof MemoryExpression) {
+          const ref = dst.memref;
+          if (
+            stack || effects.length !== 1 || !hasFixedBaseOffset(ref) ||
+            !this.arch.isStackPointer(ref.base.name) || ref.offset !== 0 ||
+            memoryBitWidth(ref) !== 32 ||
+            !(effect.src instanceof RegisterExpression) ||
+            !slots.includes(effect.src.register.name) ||
+            pending.has(effect.src.register.name)
+          ) return;
+          stack = { dst, inst };
+        } else if (
+          dst instanceof RegisterExpression && pending.delete(dst.register.name)
+        ) {
+          // A slot already used to prepare another argument may be scratch.
+          if (reads.has(dst.register.name) || dst.register.size !== 32) return;
+        }
+      }
+      if (!pending.size) {
+        // Read the stored word, not the register that has since been reused.
+        if (stack) return scan.mapExpr(stack.dst, true, stack.inst);
+        return;
+      }
+      collectRegisterReads(inst, reads);
+    }
   }
 
   /**

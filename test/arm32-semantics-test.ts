@@ -1,4 +1,6 @@
 // Independent ARM32/Thumb lifting examples, without firmware input.
+import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
+import { VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { recoverArmStackAlias } from "../src/semantics/ArmStackAlias.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
@@ -572,4 +574,62 @@ for (const mode of ["signed", "unsigned", "mismatch", "conditional", "other"]) {
         q.left.toString() === "r1" && q.right.toString() === "r2"
       : result instanceof ConditionalEffectExpression,
   );
+}
+
+for (
+  const mode of [
+    "mixed",
+    "scratch",
+    "incomplete",
+    "narrow",
+    "local",
+    "other arch",
+    "boundary",
+    "typed",
+    "no reuse",
+  ]
+) {
+  const recovery = new CallArgRecovery(
+    undefined,
+    mode === "other arch" ? other : scalar32,
+  );
+  const slots = ["r0", "r1", "r2", "r3"];
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 32));
+  const word = new MemoryExpression(
+    new IRMemoryRef(
+      new IRRegister("sp", 32),
+      mode === "local" ? 4 : 0,
+      undefined,
+      1,
+      mode === "narrow" ? 16 : 32,
+    ),
+  );
+  const insts = [
+    new AssignExpression(reg(mode === "incomplete" ? "r5" : "r2"), reg("r4")),
+    new AssignExpression(word, reg(mode === "no reuse" ? "r5" : "r3")),
+    new AssignExpression(reg("r3"), reg(mode === "scratch" ? "r2" : "r1")),
+    new AssignExpression(reg("r1"), reg("r5")),
+    new AssignExpression(reg("r0"), reg("r6")),
+  ].map((e, i) => new IRInstruction(i, i + 1, IROpcode.Assign, [], e));
+  insts.push(new IRInstruction(5, 6, IROpcode.Call, []));
+  const result = recovery.armOutgoingWord(
+    {
+      insts,
+      callIdx: 5,
+      paramTypes: mode === "typed" ? ["int"] : undefined,
+      mapExpr(e) {
+        if (e !== word) throw Error("reused source");
+        return new VarRefExpr([0, 1], "out");
+      },
+      mapOperand() {
+        throw Error("unexpected operand");
+      },
+    },
+    slots,
+    new Map(
+      insts.map((i) => [i.addr, mode === "boundary" && i.addr === 0 ? 0 : 1]),
+    ),
+  );
+  assert("outgoing stack word " + mode, !!result === (mode === "mixed"));
 }
