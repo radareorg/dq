@@ -1,3 +1,4 @@
+import { simplifyTlsStackProtector } from "../passes/TlsStackProtector.ts";
 import { simplifyDirectBranches } from "../passes/DirectBranchCleanup.ts";
 import { recoverPackedWords } from "../passes/PackedWords.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
@@ -173,6 +174,9 @@ function transformFunction(
     options.gotos !== "true" &&
     !rewrites(hooks, "ir")
   ) {
+    if (lang === "c" && !rewrites(hooks, "ast")) {
+      simplifyTlsStackProtector(irFn, arch);
+    }
     simplifyDirectBranches(irFn, arch);
   }
 
