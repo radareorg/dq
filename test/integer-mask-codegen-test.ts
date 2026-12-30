@@ -243,3 +243,40 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     "PASS raw register constants follow the signed destination width",
   );
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  for (
+    const [bits, raw, expected] of [
+      [8, 0xfe, "-2"],
+      [16, 0xfff7, "-9"],
+      [32, 0xfffffff7, "-9"],
+      [32, 0x80000000, "ST32_MIN"],
+      [64, 0xfffffffffffffff7n, "-9"],
+      [64, 0xfffffff7, "4294967287"],
+    ] as const
+  ) {
+    const value = new VarRefExpr(r, "value", TypeInfo.integer(bits));
+    const constant = new ConstExpr(r, raw);
+    for (const reversed of [false, true]) {
+      const compare = new BinaryExpr(
+        r,
+        BinaryOperator.Lt,
+        reversed ? constant : value,
+        reversed ? value : constant,
+      );
+      compare.integer = integerSemantics(bits, true);
+      const text = c.generateExpression(compare, 0);
+      if (!text.includes(reversed ? expected + " < " : " < " + expected)) {
+        throw Error(text);
+      }
+      compare.integer = integerSemantics(bits, false);
+      const unsigned = c.generateExpression(compare, 0);
+      if (unsigned.includes(" -9") || unsigned.includes("(-9")) {
+        throw Error(unsigned);
+      }
+    }
+    if (constant.value !== raw) throw Error("changed shared constant");
+  }
+  console.log("PASS signed comparisons use the machine width on both sides");
+}

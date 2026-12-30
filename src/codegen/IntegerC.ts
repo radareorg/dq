@@ -11,6 +11,7 @@ import {
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { integerPredicate } from "../ast/Condition.ts";
+import { TypeInfo } from "../ir/IR.ts";
 import { typeShape } from "../types/CTypeParser.ts";
 
 /** C lowering for machine bit vectors; never relies on signed overflow. */
@@ -244,6 +245,30 @@ export class IntegerC {
       // signed view for comparisons or an empty-stack test becomes >= 0
       // on an unsigned value, which is always true.
       const operand = (node: ExprNode, text: string) => {
+        // Constant propagation can replace a register by its unsigned
+        // bit pattern. In compact C that can widen a signed comparison.
+        if (
+          cast && node instanceof ConstExpr && !this.showCasts() &&
+          typeof node.value !== "string" && [8, 16, 32, 64].includes(bits) &&
+          (typeof node.value === "bigint" || Number.isSafeInteger(node.value))
+        ) {
+          const raw = BigInt(node.value);
+          const signed = BigInt.asIntN(bits, raw);
+          if (signed !== raw) {
+            if (
+              node.integerFormat || node.address || node.literalKind ||
+              node.typeInfo?.isPointer || node.asciiComment !== undefined ||
+              node.doubleValue !== undefined
+            ) return `(${s})${text}`;
+            return this.render(
+              new ConstExpr(
+                node.addrRange,
+                signed,
+                TypeInfo.integer(bits, true),
+              ),
+            );
+          }
+        }
         if (
           !this.showCasts() && ["<", "<=", ">", ">=", "==", "!="].includes(op)
         ) {
