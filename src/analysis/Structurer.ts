@@ -1,3 +1,4 @@
+import { recoverLoopPaths } from "../structurer/LoopPaths.ts";
 import { exposeGuardedReturn } from "../semantics/GuardedReturn.ts";
 import {
   recoverNestedGuards,
@@ -1166,6 +1167,7 @@ export class Structurer {
       recoverGuardedInitializers(fnNode);
       if (outputLanguage === "c") {
         removeForwardedLoads(fnNode);
+        recoverLoopPaths(reduced);
         recoverScaledCalls(fnNode);
         recoverLoopCallGuards(fnNode);
         recoverNestedGuards(fnNode);
