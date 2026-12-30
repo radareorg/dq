@@ -1,6 +1,15 @@
 import { Structurer } from "../src/analysis/Structurer.ts";
 import { AstFixup } from "../src/structurer/AstFixup.ts";
-import { GotoNode, LabelNode, ReturnNode } from "../src/ast/HighLevelAST.ts";
+import {
+  BlockNode,
+  CallExpr,
+  ExprStmtNode,
+  GotoNode,
+  IfNode,
+  LabelNode,
+  ReturnNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -307,4 +316,36 @@ for (const type of ["void", "int32_t"]) {
   if (ast.body.toString().includes("return") !== (type !== "void")) {
     throw new Error(type + ast.body.toString());
   }
+}
+
+for (const mode of ["then", "else", "value", "early", "target"]) {
+  const r: [number, number] = [0, 4];
+  const exit = new BlockNode(r, [
+    new ReturnNode(
+      r,
+      mode === "value" ? new VarRefExpr(r, "answer") : undefined,
+    ),
+  ]);
+  const work = new BlockNode(r, [
+    new ExprStmtNode(r, new CallExpr(r, "flush", [])),
+  ]);
+  const guard = new IfNode(
+    r,
+    new VarRefExpr(r, "done"),
+    mode === "then" ? exit : work,
+    mode === "then" ? work : exit,
+  );
+  const stmts = mode === "early"
+    ? [guard, work]
+    : mode === "target"
+    ? [new GotoNode(r, 0), guard]
+    : [guard];
+  new AstFixup().omitFinalVoidReturn(stmts);
+  const simplify = mode === "then" || mode === "else";
+  if (
+    !!guard.elseBlock === simplify ||
+    (simplify &&
+      (guard.thenBlock !== work ||
+        guard.condition.toString().includes("!") !== (mode === "then")))
+  ) throw Error("void exit " + mode);
 }

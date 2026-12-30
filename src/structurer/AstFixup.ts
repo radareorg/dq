@@ -1,4 +1,4 @@
-import { integerPredicate } from "../ast/Condition.ts";
+import { integerPredicate, negateExpression } from "../ast/Condition.ts";
 import {
   constantByteAddress,
   interiorAddress,
@@ -1692,15 +1692,37 @@ export class AstFixup {
   // Falling off the outer C block is equivalent to a bare void return.
   // A label still needs a statement, even if its jump was simplified away.
   omitFinalVoidReturn(stmts: AstNode[]): void {
+    const bare = (node: AstNode) =>
+      node instanceof ReturnNode && !node.expr && !node.flowUnreachable &&
+      !node.flowNull;
     const last = stmts.at(-1);
+    if (!last) return;
     if (
-      last instanceof ReturnNode && !last.expr && !last.flowUnreachable &&
-      !last.flowNull && stmts.at(-2)?.kind !== AstKind.Label &&
+      bare(last) && stmts.at(-2)?.kind !== AstKind.Label &&
       !someAst(
         stmts,
         (n) => n instanceof GotoNode && n.target === last.addrRange[0],
       )
-    ) stmts.pop();
+    ) {
+      stmts.pop();
+    }
+    // A final branch returning on just one side can also fall through.
+    // Preserve the predicate's evaluation and the other arm's scope.
+    const guard = stmts.at(-1);
+    if (
+      !(guard instanceof IfNode) || !guard.elseBlock ||
+      !(guard.condition instanceof ExprNode) ||
+      someAst(stmts, (n) => n instanceof GotoNode || n.kind === AstKind.Label)
+    ) return;
+    const exits = (b: BlockNode) =>
+      b.statements.length === 1 && bare(b.statements[0]);
+    const yes = exits(guard.thenBlock), no = exits(guard.elseBlock);
+    if (yes === no) return;
+    if (yes) {
+      guard.condition = negateExpression(guard.condition);
+      guard.thenBlock = guard.elseBlock;
+    }
+    guard.elseBlock = undefined;
   }
 
   private syntheticVoidReturn(endAddr: number): ReturnNode {
