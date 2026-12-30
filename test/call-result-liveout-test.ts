@@ -559,3 +559,30 @@ for (
       ["nested", "simple"].includes(mode),
   );
 }
+
+for (const barrier of [false, true]) {
+  const arm = new BlockNode(range, [new ExprStmtNode(range, producer())]);
+  const guarded = new IfNode(
+    range,
+    new BinaryExpr(
+      range,
+      BinaryOperator.Ne,
+      ref("x0"),
+      new ConstExpr(range, 0),
+    ),
+    arm,
+  );
+  filter.foldCallResultsIntoAssignments([
+    new AssignmentNode(range, ref("x0"), new MemExpr(range, ref("p"))),
+    new AssignmentNode(range, ref("x8"), new ConstExpr(range, 4)),
+    ...barrier ? [new LabelNode([0x1100, 0x1104], "join")] : [],
+    guarded,
+    new ReturnNode(range, ref("x0")),
+  ]);
+  assert(
+    "a prior local definition supplies the skipped branch up to a join " +
+      barrier,
+    arm.statements[0] instanceof AssignmentNode &&
+      !!guarded.elseBlock === barrier,
+  );
+}

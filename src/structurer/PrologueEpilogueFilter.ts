@@ -634,6 +634,7 @@ export class PrologueEpilogueFilter {
           : undefined;
         if (
           tested && this.arch.isRegister(tested.name) &&
+          !this.hasLocalDefinition(stmts, index, tested.name) &&
           this.arch.registerBank(tested.name) === "gpr" &&
           this.arch.registerBitWidth(tested.name) ===
             this.arch.registerBitWidth(
@@ -963,6 +964,30 @@ export class PrologueEpilogueFilter {
         if (idx <= i) i--;
       }
     }
+  }
+
+  // If the local already holds the tested value, the skipped arm
+  // naturally retains it. Only rely on a straight-line definition.
+  private hasLocalDefinition(
+    stmts: AstNode[],
+    index: number,
+    name: string,
+  ): boolean {
+    if (this.isJoinTarget(stmts[index])) return false;
+    for (let i = index - 1; i >= 0; i--) {
+      const stmt = stmts[i];
+      if (
+        !(stmt instanceof AssignmentNode || stmt instanceof VariableDeclNode)
+      ) break;
+      const write = variableWrite(stmt);
+      if (write?.value && write.name === name) return true;
+      if (
+        this.isJoinTarget(stmt) || containsCall(stmt) ||
+        containsStateBarrier(stmt) ||
+        write && this.arch.registerViews(name).has(write.name)
+      ) break;
+    }
+    return false;
   }
 
   private callResultEscapes(
