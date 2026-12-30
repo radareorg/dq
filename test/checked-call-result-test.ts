@@ -39,7 +39,10 @@ import {
   TypeInfo,
 } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
-import { recoverCheckedCallResults } from "../src/semantics/CheckedCallResult.ts";
+import {
+  recoverCheckedCallResults,
+  recoverCheckedZeroReturns,
+} from "../src/semantics/CheckedCallResult.ts";
 
 function sample(slot = "x0", mnemonic = "cbz", bits = 64, result = slot) {
   const arch = ArchModel.fromRegisterProfile({
@@ -581,4 +584,96 @@ for (
           (mode === "typed" ? "int32_t" : "void *"))
     ) throw Error("failed checked result: " + mode);
   } else if (first !== guard) throw Error("unsafe checked result: " + mode);
+}
+
+for (
+  const mode of [
+    "diamond",
+    "clobber",
+    "call",
+    "bypass",
+    "wide",
+    "explicit",
+    "opposite",
+    "synthetic",
+    "narrow",
+    "unknown-width",
+    "wider-write",
+  ]
+) {
+  const { fn, ir, arch, a, b, slot } = sample(
+    "x0",
+    mode === "opposite" ? "cbz" : "cbnz",
+  );
+  const fail = ir.createBlock(24),
+    left = ir.createBlock(32),
+    right = ir.createBlock(36),
+    join = ir.createBlock(40);
+  a.addSuccessor(fail);
+  if (["narrow", "unknown-width", "wider-write"].includes(mode)) {
+    a.instructions.at(-1)!.operands = [new IRRegister("w0", 32)];
+    if (mode !== "unknown-width") {
+      const dst = mode === "wider-write"
+        ? new IRRegister("x0", 64)
+        : new IRRegister("w0", 32);
+      fail.addInstruction(
+        new IRInstruction(
+          24,
+          28,
+          IROpcode.Assign,
+          [dst],
+          new AssignExpression(
+            new RegisterExpression(dst),
+            new ConstantExpression(new IRConstant(12, 32)),
+          ),
+          undefined,
+          "mov",
+        ),
+      );
+      fail.addInstruction(new IRInstruction(28, 32, IROpcode.Ret));
+    }
+  }
+  b.instructions.pop();
+  b.addSuccessor(left);
+  b.addSuccessor(right);
+  for (const block of [left, right]) {
+    const target = mode === "clobber" && block === right ? "w0" : "x1";
+    block.addInstruction(
+      new IRInstruction(
+        block.addr,
+        block.addr + 4,
+        IROpcode.Assign,
+        [],
+        new AssignExpression(
+          new RegisterExpression(new IRRegister(target, 32)),
+          new ConstantExpression(new IRConstant(9, 32)),
+        ),
+      ),
+    );
+    block.addSuccessor(join);
+  }
+  if (mode === "call") {
+    right.instructions[0] = new IRInstruction(36, 40, IROpcode.Call);
+  }
+  if (mode === "bypass") fail.addSuccessor(join);
+  if (mode === "wide") fn.signature.returnType = TypeInfo.integer(128);
+  join.addInstruction(new IRInstruction(40, 44, IROpcode.Ret));
+  const ret = new ReturnNode(
+    [40, 44],
+    new VarRefExpr([40, 44], mode === "explicit" ? "x1" : slot),
+  );
+  if (mode === "synthetic") {
+    ret.expr = new ConstExpr([0, 0], 0);
+    ret.synthetic = true;
+  }
+  fn.body.statements = [ret];
+  recoverCheckedZeroReturns(fn, ir, arch);
+  const recovered = ret.expr instanceof ConstExpr && ret.expr.value === 0 &&
+    !ret.synthetic;
+  if (
+    recovered !==
+      (mode === "diamond" || mode === "synthetic" || mode === "narrow")
+  ) {
+    throw Error("zero edge " + mode);
+  }
 }

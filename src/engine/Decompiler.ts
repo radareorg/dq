@@ -11,7 +11,10 @@ import { recoverByteSwapLoops } from "../passes/ByteSwapLoop.ts";
 import { recoverReadOnlyTables } from "../passes/ReadOnlyTablePass.ts";
 import { stackScalars } from "../passes/ScalarSROA.ts";
 import { simplifyIntegerLocals } from "../passes/IntegerCleanup.ts";
-import { recoverCheckedCallResults } from "../semantics/CheckedCallResult.ts";
+import {
+  recoverCheckedCallResults,
+  recoverCheckedZeroReturns,
+} from "../semantics/CheckedCallResult.ts";
 import { eliminateUnusedPureCalls } from "../analysis/CallEffects.ts";
 import { recoverGoRuntime } from "../semantics/GoRuntime.ts";
 import { finishGoValues, recoverGoValues } from "../semantics/GoRecovery.ts";
@@ -260,6 +263,7 @@ function transformFunction(
   const astFn = structurer.structure(irFn, snapshots, loops, arch, {
     stackRecovered: true,
   });
+  if (lang === "c") recoverCheckedZeroReturns(astFn, irFn, arch);
   const pointerBits = structurer.pointerBitWidth();
   const scalarResult = /^(?:u?int32_t|int)$/.test(
     astFn.signature.returnType.name,

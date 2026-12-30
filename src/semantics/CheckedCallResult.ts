@@ -400,3 +400,109 @@ export function recoverCheckedCallResults(
     }
   });
 }
+
+// A zero test can consume the only expression for a call result. If the
+// zero edge reaches a return without changing the result register, the
+// same fact holds there, even across a diamond with multiple predecessors.
+// Run before inferred return types pick up the physical register width.
+export function recoverCheckedZeroReturns(
+  fn: FunctionNode,
+  ir: IRFunction,
+  arch: ArchModel,
+) {
+  const sig = fn.signature,
+    type = sig.returnType,
+    storage = ir.returnRegister ?? arch.primaryReturnRegisterName();
+  if (
+    !storage || fn.hasCustomFrame || ir.observableRegisters ||
+    ir.exceptionHandlers.length ||
+    sig.indirectResultStorage || sig.returnTypes?.length || !type.size ||
+    type.isPointer ||
+    typeShape(type)?.scalar?.category !== "integer"
+  ) return;
+  const proven = new Set<number>();
+  const aliases = arch.registerViews(storage);
+  for (const head of ir.basicBlocks.values()) {
+    const test = checkedCallResult(head, arch);
+    if (
+      !test || !arch.sameRegister(storage, test.reg.name) ||
+      test.reg.size < type.size ||
+      !arch.sameRegister(test.reg.name, arch.primaryReturnRegisterName()) ||
+      head.successors.size !== 2 || test.branch.delaySlots
+    ) continue;
+    const addr = test.op === BinaryOperator.Eq
+      ? test.branch.jump
+      : test.branch.fail;
+    const first = ir.basicBlocks.get(addr!);
+    if (
+      !first || first === head || first.predecessors.size !== 1 ||
+      !first.predecessors.has(head) || !head.successors.has(first)
+    ) continue;
+    const returns = new Set<number>();
+    const ready = new Set<IRBasicBlock>();
+    const queue = [first];
+    for (const block of queue) {
+      if (block === ir.entryBlock || block === head || ready.has(block)) {
+        continue;
+      }
+      const last = block.instructions.at(-1);
+      if (
+        !last ||
+        block.instructions.some((i) =>
+          i.isCall() || i.delaySlots || i.unlifted?.length ||
+          i.sourceStatement !== undefined || instructionHasStateBarrier(i) ||
+          someRegisterWrite(i, (r) => aliases.has(r))
+        )
+      ) continue;
+      if (last.isReturn()) {
+        if (last.sourceReturn === undefined) returns.add(last.addr);
+        continue;
+      }
+      ready.add(block);
+      for (const next of block.successors) {
+        if (
+          next.predecessors.has(block) &&
+          [...next.predecessors].every((p) => ready.has(p))
+        ) queue.push(next);
+      }
+    }
+    if (!returns.size) continue;
+    // Testing a subregister does not clear the high bits. A default ABI
+    // type needs independent width evidence from the other return paths.
+    if (
+      test.reg.size < arch.registerBitWidth(storage) && !ir.returnType &&
+      sig.returnTypeSource !== "r2"
+    ) {
+      const other = [...ir.basicBlocks.values()].filter((b) => {
+        const ret = b.instructions.at(-1);
+        return ret?.isReturn() && !returns.has(ret.addr);
+      });
+      if (
+        !other.length || !other.every((b) => {
+          const write = b.instructions.at(-2), dst = write?.operands[0];
+          return write?.mnemonic === "mov" && !write.unlifted?.length &&
+            dst instanceof IRRegister && dst.name === test.reg.name &&
+            dst.size === test.reg.size &&
+            arch.registerWriteDefines(dst.name, storage) &&
+            write.expr instanceof AssignExpression &&
+            write.expr.dst instanceof RegisterExpression &&
+            arch.sameRegister(write.expr.dst.register.name, storage);
+        })
+      ) continue;
+    }
+    for (const addr of returns) proven.add(addr);
+  }
+  if (!proven.size) return;
+  walkAst(fn.body, (node) => {
+    if (!(node instanceof ReturnNode) || !proven.has(node.addrRange[0])) return;
+    if (
+      !node.synthetic &&
+      !(node.expr instanceof VarRefExpr && node.expr.name === storage)
+    ) return;
+    node.expr = new ConstExpr(node.addrRange, 0, type);
+    node.synthetic = undefined;
+    node.confidence = undefined;
+    node.annotation = undefined;
+    node.provenance = ["checked-call-zero"];
+  });
+}
