@@ -572,6 +572,8 @@ export interface Radare2Interface {
   getBinLang?(): string;
   /** Active decoder, including manual architecture overrides. */
   getArchitecture?(): string;
+  /** ARM program entry confirmed by the initial stack and exception vectors. */
+  isArmResetEntry?(addr: number): boolean;
 
   /** Global flags including amiga.* library slots, undefined outside Amiga Hunk input. */
   getAmigaGlobals?(): ReadonlyMap<number, string> | undefined;

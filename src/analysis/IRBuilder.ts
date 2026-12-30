@@ -1388,6 +1388,13 @@ export class IRBuilder {
       !signature?.reflowReturnRegister &&
       /^(?:c|cpp|c\+\+|cxx)$/i.test(this.sourceLanguage)
     ) {
+      if (
+        this.sourceLanguage === "c" && info.callconv === "arm16" &&
+        !fn.returnType && !signature?.ret && !signature?.returnType &&
+        this.r2.isArmResetEntry?.(addr)
+      ) {
+        fn.returnType = new TypeInfo("void", 0);
+      }
       recoverVoidReturn(fn, this.arch, this.r2);
       if (
         inferInputs && this.sourceLanguage === "c" && !fn.returnType &&

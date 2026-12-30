@@ -1014,6 +1014,37 @@ export class Radare2Client implements Radare2Interface {
     return typeof names === "string" ? [names] : names ?? [];
   }
 
+  // The Cortex-M reset vector is a hardware entry with no C caller.
+  // Thumb ELF alone is insufficient: require an aligned initial stack,
+  // the exact ELF entry and executable NMI and HardFault vectors.
+  isArmResetEntry(addr: number): boolean {
+    if (!isAddress(addr) || addr % 2 !== 0) return false;
+    const bin = this.cmdJson("ij")?.bin;
+    if (
+      bin?.arch !== "arm" || bin.bits !== 16 || bin.bintype !== "elf" ||
+      bin.endian !== "little" || !isAddress(bin.baddr)
+    ) return false;
+    const entries = this.cmdJson("iej");
+    if (
+      !Array.isArray(entries) ||
+      !entries.some((e) => e?.type === "program" && e.vaddr === addr)
+    ) return false;
+    const vectors = this.readPointerTable(bin.baddr, 4, 4);
+    if (
+      vectors.length !== 4 || vectors[1].value !== addr + 1 ||
+      !vectors[0].value || vectors[0].value % 4 !== 0
+    ) return false;
+    const sections = this.cmdJson("iSj");
+    if (!Array.isArray(sections)) return false;
+    const code = (at: number) =>
+      sections.some((s) =>
+        s?.perm?.includes("x") && isAddress(s.vaddr) &&
+        Number.isSafeInteger(s.size) && at >= s.vaddr && at - s.vaddr < s.size
+      );
+    return !code(vectors[0].value) &&
+      vectors.slice(1).every(({ value }) => value % 2 === 1 && code(value - 1));
+  }
+
   getArchitecture(): string {
     return this.query("e asm.arch").trim();
   }
