@@ -1,3 +1,4 @@
+import { exposeGuardedReturn } from "../semantics/GuardedReturn.ts";
 import { recoverNestedGuards } from "../structurer/NestedGuard.ts";
 import { recoverGuardedSkips } from "../structurer/GuardedSkip.ts";
 import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
@@ -1131,6 +1132,11 @@ export class Structurer {
       this.prologueFilter.simplifyCallSetup(reduced, calls);
     }
     this.trace("finishDeclarations", reduced);
+    if (
+      !customFrame && !irf.javascriptVm && !hasJumps(reduced)
+    ) {
+      exposeGuardedReturn(fnNode, irf, arch, this.currentFunctionReturnStorage);
+    }
 
     if (regions) simplifyRegionLoops(reduced);
     if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
