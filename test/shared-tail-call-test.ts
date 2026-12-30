@@ -228,3 +228,34 @@ for (const mode of ["same", "different", "declaration"]) {
     !/early.*!skip.*trace.*second.*last.*return finish/s.test(text)
   ) throw Error(mode + text);
 }
+
+for (const mode of ["same", "different", "distinct site", "empty"]) {
+  const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+  const finish = () => new ReturnNode(r, new CallExpr(r, "finish", []));
+  const release = (other = false) =>
+    new ExprStmtNode(
+      other && mode === "distinct site" ? [8, 12] : r,
+      new CallExpr(r, "release", [
+        v(other && mode === "different" ? "other" : "file"),
+      ]),
+    );
+  const guard = new IfNode(
+    r,
+    new CallExpr(r, "enabled", []),
+    new BlockNode(r, [
+      ...(mode === "empty"
+        ? []
+        : [new ExprStmtNode(r, new CallExpr(r, "record", []))]),
+      release(),
+      finish(),
+    ]),
+  );
+  const list: AstNode[] = [guard, release(true), finish()];
+  shareTailCall(list);
+  const text = new BlockNode(r, list).toString();
+  if (
+    text.split("release(").length !== (mode === "same" ? 2 : 3) ||
+    text.split("enabled(").length !== 2 || text.split("finish(").length !== 2 ||
+    mode === "same" && !/record.*\}.*release.*return finish/s.test(text)
+  ) throw Error(mode + text);
+}

@@ -52,7 +52,24 @@ export function shareTailCall(stmts: AstNode[]): void {
         n instanceof AssignmentNode || n instanceof ExprStmtNode
       )
     ) return;
-    const common: AssignmentNode[] = [];
+    const common: AstNode[] = [];
+    // Inlining a jump to the epilogue may duplicate the call immediately
+    // before it. Rejoin copies from the same instruction. Leave work in
+    // at least one arm so the condition is still evaluated.
+    const left = yes.at(-1), right = no.at(-1);
+    if (
+      (yes.length > 1 || no.length > 1) &&
+      left instanceof ExprStmtNode && right instanceof ExprStmtNode &&
+      left.addrRange[0] === right.addrRange[0] &&
+      left.expr instanceof CallExpr && right.expr instanceof CallExpr &&
+      !left.expr.doesNotReturn && !right.expr.doesNotReturn &&
+      left.expr.callKind !== "unknown-value" &&
+      sameAstValue(left.expr, right.expr, "copy")
+    ) {
+      common.push(left);
+      yes.pop();
+      no.pop();
+    }
     // A register copy on both paths may precede unrelated stores. Never
     // cross a call, another access to either register or a possible alias.
     const facts = localFacts(stmts);
@@ -74,7 +91,7 @@ export function shareTailCall(stmts: AstNode[]): void {
         ) {
           yes.pop();
           no.splice(j, 1);
-          common.push(copy);
+          common.unshift(copy);
           break;
         }
         if (n instanceof IfNode) break;
