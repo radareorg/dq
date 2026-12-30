@@ -22,6 +22,21 @@ export class IntegerC {
     private storage?: (node: VarRefExpr) => Parameters<typeof typeShape>[0],
   ) {}
 
+  // Hiding a subregister read changes comparisons when the declared
+  // variable holds more bits than the view being tested.
+  narrowsStorage(node: CastExpr): boolean {
+    const input = node.expr;
+    const source = typeShape(
+      input instanceof VarRefExpr
+        ? this.storage?.(input) ?? input.typeInfo
+        : input.typeInfo,
+    );
+    const target = typeShape(node.toType);
+    return source?.scalar?.category === "integer" && !source.pointerDepth &&
+      target?.scalar?.category === "integer" && !target.pointerDepth &&
+      target.scalar.bits > 0 && target.scalar.bits < source.scalar.bits;
+  }
+
   private cast(type: string, value: string): string {
     return this.showCasts() ? `(${type})${value}` : value;
   }
@@ -232,6 +247,12 @@ export class IntegerC {
         if (
           !this.showCasts() && ["<", "<=", ">", ">=", "==", "!="].includes(op)
         ) {
+          if (
+            node instanceof CastExpr && node.expr instanceof VarRefExpr &&
+            this.narrowsStorage(node)
+          ) {
+            return `(${node.toType.name})${text}`;
+          }
           // A C assignment expression has the converted type of its lvalue.
           const ref = node instanceof AssignmentNode && !node.indirectStore
             ? node.target

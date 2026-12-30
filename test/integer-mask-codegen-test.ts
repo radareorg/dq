@@ -205,8 +205,11 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
       new ReturnNode(r, guard),
     ]),
   );
-  const code = c.generateFunction(fn);
-  if (!code.includes("(uint32_t)saved != UT32_MAX")) throw Error(code);
+  for (const width of [undefined, integerSemantics(32)]) {
+    guard.integer = width;
+    const code = c.generateFunction(fn);
+    if (!code.includes("(uint32_t)saved != UT32_MAX")) throw Error(code);
+  }
   const call = new CallExpr(r, "read_wide", []);
   call.typeInfo = TypeInfo.integer(64);
   const view = c.generateExpression(new CastExpr(r, word, call), 0);

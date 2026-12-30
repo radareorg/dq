@@ -661,6 +661,15 @@ ${pad}}`;
             const literal = value.doubleLiteral;
             if (literal !== undefined) return literal;
           }
+          if (
+            !this.showCasts() && isComparisonOperator(n.op) &&
+            value instanceof CastExpr && value.expr instanceof VarRefExpr &&
+            this.integerC.narrowsStorage(value)
+          ) {
+            return `(${value.toType.name})${
+              this.generateExpression(value.expr, indentLevel)
+            }`;
+          }
           if (ordered && value instanceof VarRefExpr) {
             const view = this.narrowView(value);
             if (view) {
@@ -696,7 +705,7 @@ ${pad}}`;
         if (
           n.registerTruncation && n.address ||
           !this.showCasts() && !typeShape(n.toType)?.pointerDepth &&
-            !this.narrowsIntegerStorage(n)
+            !(n.expr instanceof CallExpr && this.integerC.narrowsStorage(n))
         ) {
           return this.generateExpression(n.expr, indentLevel);
         }
@@ -796,24 +805,6 @@ ${pad}}`;
     return node instanceof VarRefExpr
       ? this.storageName(node)
       : this.generateExpression(node, indent);
-  }
-
-  // Hiding a subregister read changes comparisons when the declared
-  // variable holds more bits than the view being tested.
-  private narrowsIntegerStorage(node: CastExpr): boolean {
-    const input = node.expr;
-    if (!(input instanceof VarRefExpr || input instanceof CallExpr)) {
-      return false;
-    }
-    const source = typeShape(
-      input instanceof VarRefExpr
-        ? this.storageType(input) ?? input.typeInfo
-        : input.typeInfo,
-    );
-    const target = typeShape(node.toType);
-    return source?.scalar?.category === "integer" && !source.pointerDepth &&
-      target?.scalar?.category === "integer" && !target.pointerDepth &&
-      target.scalar.bits > 0 && target.scalar.bits < source.scalar.bits;
   }
 
   protected storageType(node: VarRefExpr): TypeInfo | string | undefined {
