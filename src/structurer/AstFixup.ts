@@ -1706,23 +1706,54 @@ export class AstFixup {
     ) {
       stmts.pop();
     }
-    // A final branch returning on just one side can also fall through.
-    // Preserve the predicate's evaluation and the other arm's scope.
-    const guard = stmts.at(-1);
     if (
-      !(guard instanceof IfNode) || !guard.elseBlock ||
-      !(guard.condition instanceof ExprNode) ||
+      !(stmts.at(-1) instanceof IfNode) ||
       someAst(stmts, (n) => n instanceof GotoNode || n.kind === AstKind.Label)
     ) return;
     const exits = (b: BlockNode) =>
       b.statements.length === 1 && bare(b.statements[0]);
-    const yes = exits(guard.thenBlock), no = exits(guard.elseBlock);
-    if (yes === no) return;
-    if (yes) {
-      guard.condition = negateExpression(guard.condition);
-      guard.thenBlock = guard.elseBlock;
-    }
-    guard.elseBlock = undefined;
+    // Follow only arms that fall off the end of the function. Inside
+    // such an arm, a guard skipping the remaining straight-line work
+    // can guard that work directly. A loop or switch has its own exit.
+    const simplify = (list: AstNode[]) => {
+      const guard = list.at(-1);
+      if (
+        !(guard instanceof IfNode) || !(guard.condition instanceof ExprNode)
+      ) return;
+      if (guard.elseBlock) {
+        const yes = exits(guard.thenBlock), no = exits(guard.elseBlock);
+        if (yes !== no) {
+          if (yes) {
+            guard.condition = negateExpression(guard.condition);
+            guard.thenBlock = guard.elseBlock;
+          }
+          guard.elseBlock = undefined;
+        }
+      }
+      for (const arm of [guard.thenBlock, guard.elseBlock]) {
+        if (!arm) continue;
+        const body = arm.statements;
+        let i = body.length - 1;
+        while (
+          i >= 0 &&
+          (body[i] instanceof AssignmentNode || body[i] instanceof ExprStmtNode)
+        ) i--;
+        const skip = body[i];
+        if (
+          i < body.length - 1 && skip instanceof IfNode && !skip.elseBlock &&
+          skip.condition instanceof ExprNode && exits(skip.thenBlock)
+        ) {
+          const work = body.splice(i + 1);
+          skip.condition = negateExpression(skip.condition);
+          skip.thenBlock = new BlockNode([
+            work[0].addrRange[0],
+            work.at(-1)!.addrRange[1],
+          ], work);
+        }
+        simplify(body);
+      }
+    };
+    simplify(stmts);
   }
 
   private syntheticVoidReturn(endAddr: number): ReturnNode {

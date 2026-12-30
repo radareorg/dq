@@ -349,3 +349,36 @@ for (const mode of ["then", "else", "value", "early", "target"]) {
         guard.condition.toString().includes("!") !== (mode === "then")))
   ) throw Error("void exit " + mode);
 }
+
+for (const mode of ["tail", "after", "jump", "value", "both"]) {
+  const r: [number, number] = [0, 4];
+  const test = new CallExpr(r, "failed", []);
+  const exit = new ReturnNode(
+    r,
+    mode === "value" ? new VarRefExpr(r, "value") : undefined,
+  );
+  const inner = new IfNode(r, test, new BlockNode(r, [exit]));
+  const work = new ExprStmtNode(r, new CallExpr(r, "finish", []));
+  const branch = new BlockNode(r, [inner, work]);
+  const outer = new IfNode(
+    r,
+    new VarRefExpr(r, "enabled"),
+    branch,
+    mode === "both" ? new BlockNode(r, [new ReturnNode(r)]) : undefined,
+  );
+  const body = mode === "jump"
+    ? [new GotoNode(r, 0), outer]
+    : mode === "after"
+    ? [outer, work]
+    : [outer];
+  new AstFixup().omitFinalVoidReturn(body);
+  const changed = mode === "tail" || mode === "both";
+  if (
+    changed
+      ? (branch.statements.length !== 1 ||
+        inner.thenBlock.statements[0] !== work ||
+        inner.condition.toString() !== "(!failed())")
+      : (inner.thenBlock.statements[0] !== exit ||
+        branch.statements[1] !== work)
+  ) throw Error("nested void guard " + mode + outer.toString());
+}
