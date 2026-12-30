@@ -11,6 +11,7 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   containsCall,
+  forEachStatementList,
   localFacts,
   variableNames,
 } from "../ast/AstTraversal.ts";
@@ -85,4 +86,37 @@ export function shareTailCall(stmts: AstNode[]): void {
     stmts.splice(i + 1, stmts.length - i - 2, ...common);
     return;
   }
+}
+
+// A guard that jumps to the final return can acquire a copy of that
+// return during region inlining. Guard just the intervening work instead.
+export function shareReturnGuard(body: AstNode[]) {
+  forEachStatementList(body, (list) => {
+    const end = list.at(-1);
+    if (!(end instanceof ReturnNode) || !(end.expr instanceof VarRefExpr)) {
+      return;
+    }
+    let i = list.length - 2;
+    while (
+      i >= 0 &&
+      (list[i] instanceof AssignmentNode || list[i] instanceof ExprStmtNode)
+    ) i--;
+    const guard = list[i];
+    if (
+      i === list.length - 2 || !(guard instanceof IfNode) || guard.elseBlock ||
+      !(guard.condition instanceof ExprNode) ||
+      guard.thenBlock.statements.length !== 1
+    ) return;
+    const early = guard.thenBlock.statements[0];
+    if (
+      !(early instanceof ReturnNode) || !(early.expr instanceof VarRefExpr) ||
+      !sameAstValue(early.expr, end.expr, "storage")
+    ) return;
+    const work = list.splice(i + 1, list.length - i - 2);
+    guard.condition = negateExpression(guard.condition);
+    guard.thenBlock = new BlockNode([
+      work[0].addrRange[0],
+      work.at(-1)!.addrRange[1],
+    ], work);
+  }, "post");
 }

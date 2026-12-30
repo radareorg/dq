@@ -2,7 +2,10 @@ import { recoverNestedGuards } from "../structurer/NestedGuard.ts";
 import { recoverGuardedSkips } from "../structurer/GuardedSkip.ts";
 import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
 import { recoverGuardedInitializers } from "../structurer/GuardedInitializer.ts";
-import { shareTailCall } from "../structurer/SharedTailCall.ts";
+import {
+  shareReturnGuard,
+  shareTailCall,
+} from "../structurer/SharedTailCall.ts";
 import { recoverCountedLoops } from "../structurer/CountedLoop.ts";
 import type { ScalarSlot } from "../passes/ScalarSROA.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
@@ -1130,6 +1133,7 @@ export class Structurer {
       recoverLoopLatch(reduced);
       recoverCountedLoops(fnNode);
       shareTailCall(reduced);
+      shareReturnGuard(reduced);
       recoverGuardedInitializers(fnNode);
       if (outputLanguage === "c") {
         recoverLoopCallGuards(fnNode);

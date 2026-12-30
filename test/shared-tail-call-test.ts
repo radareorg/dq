@@ -10,7 +10,10 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { shareTailCall } from "../src/structurer/SharedTailCall.ts";
+import {
+  shareReturnGuard,
+  shareTailCall,
+} from "../src/structurer/SharedTailCall.ts";
 
 for (
   const mode of [
@@ -61,4 +64,34 @@ for (
     (mode === "same" &&
       !/!ready.*prepare.*\}.*x = y;.*return finish/s.test(code))
   ) throw Error(mode + code);
+}
+
+for (const mode of ["same", "other", "scope", "empty", "else", "update"]) {
+  const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+  const early = new ReturnNode(r, v(mode === "other" ? "other" : "result"));
+  const guard = new IfNode(r, v("skip"), new BlockNode(r, [early]));
+  if (mode === "else") guard.elseBlock = new BlockNode(r, []);
+  const work = mode === "scope"
+    ? new VariableDeclNode(r, "result", TypeInfo.integer(32))
+    : new AssignmentNode(
+      r,
+      v(mode === "update" ? "result" : "tmp"),
+      v("value"),
+    );
+  const tail = new ReturnNode(r, v("result"));
+  const arm = new BlockNode(r, [
+    guard,
+    ...(mode === "empty" ? [] : [work]),
+    tail,
+  ]);
+  const root = new IfNode(r, v("failed"), arm);
+  const before = root.toString();
+  shareReturnGuard([root]);
+  if (mode === "same" || mode === "update") {
+    if (
+      arm.statements.length !== 2 || arm.statements[1] !== tail ||
+      guard.thenBlock.statements[0] !== work ||
+      !guard.condition.toString().includes("!skip")
+    ) throw Error(root.toString());
+  } else if (root.toString() !== before) throw Error(mode);
 }
