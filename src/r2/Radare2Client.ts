@@ -1,3 +1,4 @@
+import { installsSignalHandler } from "../semantics/SignalHandler.ts";
 import { tailPointerReturn } from "../analysis/TailReturn.ts";
 import { readFactDocument } from "./FactDocument.ts";
 import { entryViews, type ExternalFacts } from "../analysis/ExternalFacts.ts";
@@ -1316,6 +1317,34 @@ export class Radare2Client implements Radare2Interface {
     return this.readBytes(addr, length);
   }
 
+  isSignalHandler(addr: number): boolean {
+    if (!isAddress(addr)) return false;
+    const refs = this.cmdJson(`axtj @ 0x${addr.toString(16)}`);
+    if (
+      !Array.isArray(refs) || refs.length !== 1 || refs[0]?.type !== "DATA" ||
+      !isAddress(refs[0].fcn_addr)
+    ) return false;
+    const imports = this.cmdJson("iij");
+    if (!Array.isArray(imports)) return false;
+    const bin = this.cmdJson("ij")?.bin;
+    if (bin?.arch !== "x86" || bin.bits !== 64 || bin.os !== "linux") {
+      return false;
+    }
+    let blocks: AnalyzedBlockInfo[] | undefined;
+    for (const imp of imports) {
+      if (
+        !["signal", "sigaction"].includes(imp?.name) || !isAddress(imp.plt) ||
+        !this.isGnuLibcImport(imp.plt, imp.name)
+      ) continue;
+      blocks ??= this.analyzedBlocksAt(refs[0].fcn_addr, 512);
+      if (
+        blocks &&
+        installsSignalHandler(blocks, addr, imp.plt, imp.name === "sigaction")
+      ) return true;
+    }
+    return false;
+  }
+
   // Resolve the dynamic symbol's own version. A binary may link libc but
   // import a same-named function from a different library.
   isGnuLibcImport(addr: number, name: string): boolean {
@@ -1601,7 +1630,10 @@ export class Radare2Client implements Radare2Interface {
   }
 
   /** Some r2 builds omit zero-address functions from agfj despite valid afbj. */
-  private analyzedBlocksAt(addr: number): AnalyzedBlockInfo[] | undefined {
+  private analyzedBlocksAt(
+    addr: number,
+    budget = Infinity,
+  ): AnalyzedBlockInfo[] | undefined {
     if (this.getFunctionAt(addr)?.addr !== addr) return;
     const rows = this.cmdJson(`afbj @ 0x${addr.toString(16)}`);
     if (!Array.isArray(rows) || !rows.length) return;
@@ -1611,6 +1643,8 @@ export class Radare2Client implements Radare2Interface {
         !isReadRange(block?.addr, block?.size) ||
         !Number.isSafeInteger(block.ninstr) || block.ninstr <= 0
       ) return;
+      budget -= block.ninstr;
+      if (budget < 0) return;
       const ops = this.getOpsAt(block.addr, block.ninstr);
       if (ops.length !== block.ninstr) return;
       let next = block.addr;

@@ -1453,6 +1453,21 @@ export class IRBuilder {
       ) {
         fn.returnType = new TypeInfo("void", 0);
       }
+      if (
+        this.sourceLanguage === "c" && info.callconv === "amd64" &&
+        !fn.args.length && !fn.returnType && !signature?.ret &&
+        !signature?.returnType &&
+        !fn.attributes.thunk && !fn.attributes.noreturn &&
+        this.r2.isSignalHandler?.(addr)
+      ) {
+        fn.args.push({
+          name: "signum",
+          type: new TypeInfo("int", 32),
+          ref: "rdi",
+        });
+        fn.returnType = new TypeInfo("void", 0);
+        fn.factNotes.push("signal handler registered through GNU libc");
+      }
       recoverVoidReturn(fn, this.arch, this.r2);
       if (
         inferInputs && this.sourceLanguage === "c" && !fn.returnType &&
