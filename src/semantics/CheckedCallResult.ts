@@ -537,8 +537,10 @@ export function recoverCheckedZeroReturns(
     if (
       !(node instanceof BinaryExpr) ||
       node.op !== BinaryOperator.Eq && node.op !== BinaryOperator.Ne ||
-      !(node.left instanceof CallExpr && node.right instanceof ConstExpr &&
-        node.right.value === 0)
+      !(node.left instanceof CallExpr ||
+        node.left instanceof VarRefExpr &&
+          arch.sameRegister(node.left.name, storage)) ||
+      !(node.right instanceof ConstExpr && node.right.value === 0)
     ) return;
     const test = partialTests.get(node.addrRange[0]);
     if (

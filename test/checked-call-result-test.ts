@@ -721,6 +721,7 @@ for (
     "unlifted",
     "clobber",
     "bad-edge",
+    "bound",
   ]
 ) {
   const { fn, ir, arch, a, b, producer, branch } = sample("x0", "cbnz");
@@ -743,6 +744,11 @@ for (
     new IfNode([8, 20], guard, new BlockNode([12, 20], [ret])),
   ];
 
+  if (mode === "bound") {
+    const saved = new VarRefExpr([4, 8], "x0");
+    fn.body.statements.unshift(new AssignmentNode([4, 8], saved, guard.left));
+    guard.left = new VarRefExpr([4, 8], "x0");
+  }
   const source = new IRFunction("produce", mode === "mismatch" ? 96 : 100);
   const head = source.createBlock(100),
     left = source.createBlock(104),
@@ -780,7 +786,7 @@ for (
     ? new IRInstruction(112, 116, IROpcode.Nop)
     : mode === "clobber"
     ? new IRInstruction(112, 116, IROpcode.Call)
-    : write(112, mode === "wide");
+    : write(112, mode === "wide" || mode === "bound");
   if (mode === "unlifted") alt.unlifted = ["opaque"];
   right.addInstruction(alt);
   right.addSuccessor(exit);
@@ -807,7 +813,9 @@ for (
     mode !== "all" &&
     !(guard.left instanceof BinaryExpr &&
       guard.left.op === BinaryOperator.And &&
-      guard.left.left instanceof CallExpr &&
+      (mode === "bound"
+        ? guard.left.left instanceof VarRefExpr
+        : guard.left.left instanceof CallExpr) &&
       guard.left.left.integer?.bits === 64 &&
       guard.left.right instanceof ConstExpr &&
       guard.left.right.value === 0xffffffff)
