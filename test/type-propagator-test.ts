@@ -1518,7 +1518,18 @@ for (
 }
 
 for (
-  const mode of ["mixed", "extended", "strong", "pointer", "zero", "local"]
+  const mode of [
+    "mixed",
+    "extended",
+    "strong",
+    "pointer",
+    "zero",
+    "local",
+    "mask",
+    "test",
+    "step",
+    "strongMask",
+  ]
 ) {
   const r: [number, number] = [0, 4], name = mode === "local" ? "local" : "rax";
   const ptr = typeInfoFromCType("FILE *")!;
@@ -1528,8 +1539,29 @@ for (
     ptr,
     new CallExpr(r, "open_stream", [], ptr),
   );
-  reg.weakType = mode !== "strong";
-  const value = mode === "pointer"
+  reg.weakType = mode !== "strong" && mode !== "strongMask";
+  const value = mode === "mask" || mode === "strongMask"
+    ? new BinaryExpr(
+      r,
+      BinaryOperator.Or,
+      new VarRefExpr(r, "status"),
+      new ConstExpr(r, 1),
+    )
+    : mode === "test"
+    ? new BinaryExpr(
+      r,
+      BinaryOperator.Eq,
+      new VarRefExpr(r, "status"),
+      new ConstExpr(r, 2),
+    )
+    : mode === "step"
+    ? new BinaryExpr(
+      r,
+      BinaryOperator.Add,
+      new VarRefExpr(r, name),
+      new ConstExpr(r, 1),
+    )
+    : mode === "pointer"
     ? new CallExpr(r, "open_stream", [], ptr)
     : mode === "zero"
     ? new ConstExpr(r, 0)
@@ -1551,9 +1583,11 @@ for (
   }, body);
   new TypePropagator({ isRegister: (n) => n === "rax" }).propagate(f);
   assert(
-    "a register reused for a narrow load needs integer storage " + mode,
+    "storage after a pointer return " + mode,
     reg.typeInfo.name ===
-      (mode === "mixed" || mode === "extended" ? "uintptr_t" : ptr.name),
+      (["mixed", "extended", "mask", "test"].includes(mode)
+        ? "uintptr_t"
+        : ptr.name),
   );
 }
 

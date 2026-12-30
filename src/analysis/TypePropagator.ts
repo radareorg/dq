@@ -272,9 +272,21 @@ export class TypePropagator {
       if (
         this.typeSize(declaration.typeInfo) < 64 &&
           value?.typeInfo?.isPointer ||
-        declaration.typeInfo.isPointer && source instanceof MemExpr &&
-          this.isPlainInteger(source.typeInfo) &&
-          this.typeSize(source.typeInfo) < this.pointerBits()
+        declaration.typeInfo.isPointer && (
+            source instanceof MemExpr && this.isPlainInteger(source.typeInfo) &&
+              this.typeSize(source.typeInfo) < this.pointerBits() ||
+            // Integer results can also overwrite a call's pointer return
+            // register. Keep pointer arithmetic and null assignments distinct.
+            source instanceof BinaryExpr && !source.address &&
+              (isBooleanOperator(source.op) || [
+                BinaryOperator.And,
+                BinaryOperator.Or,
+                BinaryOperator.Xor,
+                BinaryOperator.Shl,
+                BinaryOperator.Shr,
+                BinaryOperator.UShr,
+              ].includes(source.op))
+          )
       ) {
         declaration.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
       }
