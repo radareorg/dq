@@ -487,7 +487,18 @@ export class Structurer {
     const hasTrap = layout.some((b) =>
       b.instructions.at(-1)?.opcode === IROpcode.Trap
     );
-    const needsRegions = nativeRegions || (native || swift) && hasTrap ||
+    // A terminal call shared by multiple branches is a real continuation.
+    // Keep it outside the arms, especially when cold blocks follow it.
+    const exits = native && !loops?.length && layout.length <= 64 &&
+        !irf.exceptionHandlers.length
+      ? layout.filter((b) => !b.successors.size)
+      : [];
+    const sharedCall = exits.length === 1 && exits[0].predecessors.size >= 2 &&
+      exits[0].instructions.some((i) =>
+        i.isCall() || i.tailCall || i.opcode === IROpcode.Jmp
+      );
+    const needsRegions = nativeRegions || sharedCall ||
+      (native || swift) && hasTrap ||
       swift &&
         (loops?.length || irf.locals.some((local) => local.sourceValue) ||
           layout.some((b) =>
