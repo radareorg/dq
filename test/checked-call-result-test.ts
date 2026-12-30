@@ -707,3 +707,92 @@ for (
     throw Error("zero edge " + mode);
   }
 }
+
+// A direct callee can establish the upper half even when its caller only
+// tests w0. Two predecessors share one ret. Both must supply a full write.
+for (
+  const mode of [
+    "all",
+    "wide",
+    "missing",
+    "unknown",
+    "indirect",
+    "mismatch",
+    "unlifted",
+    "clobber",
+    "bad-edge",
+  ]
+) {
+  const { fn, ir, arch, a, b, producer, branch } = sample("x0", "cbnz");
+  producer.opType = mode === "indirect" ? "ucall" : "call";
+  producer.callTargetAddr = producer.jump = 100;
+  const fail = ir.createBlock(24);
+  a.addSuccessor(fail);
+  branch.operands = [new IRRegister("w0", 32)];
+  b.instructions.pop();
+  b.addInstruction(new IRInstruction(16, 20, IROpcode.Ret));
+  const ret = new ReturnNode([16, 20]);
+  ret.markUnknownValue();
+  fn.body.statements = [ret];
+
+  const source = new IRFunction("produce", mode === "mismatch" ? 96 : 100);
+  const head = source.createBlock(100),
+    left = source.createBlock(104),
+    right = source.createBlock(112),
+    exit = source.createBlock(116);
+  const split = new IRInstruction(100, 104, IROpcode.CJmp);
+  split.jump = 112;
+  split.fail = 104;
+  head.addInstruction(split);
+  head.addSuccessor(left);
+  if (mode !== "bad-edge") head.addSuccessor(right);
+  function write(addr: number, wide = false) {
+    const dst = new IRRegister(wide ? "x0" : "w0", wide ? 64 : 32);
+    return new IRInstruction(
+      addr,
+      addr + 4,
+      IROpcode.Assign,
+      [dst],
+      new AssignExpression(
+        new RegisterExpression(dst),
+        new ConstantExpression(
+          new IRConstant(wide ? 0x100000000 : 3, dst.size),
+        ),
+      ),
+      undefined,
+      "mov",
+    );
+  }
+  left.addInstruction(write(104));
+  const jump = new IRInstruction(108, 112, IROpcode.Jmp);
+  jump.jump = 116;
+  left.addInstruction(jump);
+  left.addSuccessor(exit);
+  const alt = mode === "missing"
+    ? new IRInstruction(112, 116, IROpcode.Nop)
+    : mode === "clobber"
+    ? new IRInstruction(112, 116, IROpcode.Call)
+    : write(112, mode === "wide");
+  if (mode === "unlifted") alt.unlifted = ["opaque"];
+  right.addInstruction(alt);
+  right.addSuccessor(exit);
+  exit.addInstruction(
+    new IRInstruction(116, 120, IROpcode.Ret, [], undefined, undefined, "ret"),
+  );
+  recoverCheckedZeroReturns(
+    fn,
+    ir,
+    arch,
+    (addr) => addr === 100 && mode !== "unknown" ? source : undefined,
+  );
+  if (
+    mode === "all"
+      ? !(ret.expr instanceof ConstExpr && ret.expr.value === 0 &&
+        ret.provenance?.includes("callee-zero-extension"))
+      : !(ret.expr instanceof CallExpr &&
+        ret.expr.callKind === "unknown-value" &&
+        ret.annotation?.includes("upper bits"))
+  ) {
+    throw Error("direct result extension: " + mode);
+  }
+}

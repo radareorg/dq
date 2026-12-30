@@ -267,7 +267,29 @@ function transformFunction(
   });
   // The checked bits belong to the native result register regardless of
   // how the recovered function will be printed.
-  if (!irFn.javascriptVm) recoverCheckedZeroReturns(astFn, irFn, arch);
+  if (!irFn.javascriptVm) {
+    const callees = new Map<number, IRFunction | undefined>();
+    recoverCheckedZeroReturns(astFn, irFn, arch, (address) => {
+      if (callees.has(address)) return callees.get(address);
+      if (callees.size >= 8 || rewrites(hooks, "ir")) return;
+      callees.set(address, undefined);
+      try {
+        const info = r2Client.getFunctionAt?.(address);
+        if (
+          info?.addr === address && info.size > 0 && info.size <= 512 &&
+          !info.attributes?.library && !info.attributes?.thunk
+        ) {
+          const ir = new IRBuilder(r2Client, lang).buildIRForFunctionAt(
+            address,
+          );
+          if (ir) callees.set(address, ir);
+        }
+      } catch (error) {
+        log.debug(`Cannot check result of 0x${address.toString(16)}: ${error}`);
+      }
+      return callees.get(address);
+    });
+  }
   if (
     lang === "c" && options.deadCode && !astFn.hasCustomFrame &&
     !irFn.observableRegisters

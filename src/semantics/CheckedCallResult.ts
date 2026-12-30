@@ -43,6 +43,7 @@ import {
 } from "../ir/IR.ts";
 import { sameRegisterRead } from "../ir/Storage.ts";
 import { typeShape } from "../types/CTypeParser.ts";
+import { returnsZeroExtended } from "../analysis/ResultExtension.ts";
 
 /** A narrower write may zero-extend, but it cannot supply a wider pointer. */
 function coversView(
@@ -409,6 +410,7 @@ export function recoverCheckedZeroReturns(
   fn: FunctionNode,
   ir: IRFunction,
   arch: ArchModel,
+  callee?: (address: number) => IRFunction | undefined,
 ) {
   const sig = fn.signature,
     type = sig.returnType,
@@ -421,7 +423,10 @@ export function recoverCheckedZeroReturns(
     type.isPointer ||
     typeShape(type)?.scalar?.category !== "integer"
   ) return;
-  const proven = new Map<number, IRRegister>();
+  const proven = new Map<
+    number,
+    { reg: IRRegister; producer: IRInstruction }
+  >();
   const aliases = arch.registerViews(storage);
   for (const head of ir.basicBlocks.values()) {
     const test = checkedCallResult(head, arch);
@@ -466,13 +471,14 @@ export function recoverCheckedZeroReturns(
         ) queue.push(next);
       }
     }
-    for (const address of returns) proven.set(address, test.reg);
+    for (const address of returns) proven.set(address, test);
   }
   if (!proven.size) return;
   walkAst(fn.body, (node) => {
     if (!(node instanceof ReturnNode)) return;
-    const reg = proven.get(node.addrRange[0]);
-    if (!reg) return;
+    const proof = proven.get(node.addrRange[0]);
+    if (!proof) return;
+    const { reg, producer } = proof;
     // Some frontends nest the return before top-level register recovery.
     // A bare exit there is subject to the same IR proof.
     if (
@@ -486,15 +492,29 @@ export function recoverCheckedZeroReturns(
         ? type.size
         : arch.registerBitWidth(storage));
     if (!bits || reg.size < bits) {
-      node.markUnknownValue(
-        reg.name + " == 0, upper bits of " + storage + " unknown",
-      );
-      return;
+      const target = producer.callTargetAddr;
+      const body = target !== undefined && target !== ir.addr &&
+          producer.jump === target && producer.opType === "call" &&
+          !producer.sampledCallee &&
+          arch.registerWriteDefines(reg.name, storage)
+        ? callee?.(target)
+        : undefined;
+      if (
+        !body || body.addr !== target ||
+        !returnsZeroExtended(body, arch, storage, reg.size)
+      ) {
+        node.markUnknownValue(
+          reg.name + " == 0, upper bits of " + storage + " unknown",
+        );
+        return;
+      }
     }
     node.expr = new ConstExpr(node.addrRange, 0, type);
     node.synthetic = undefined;
     node.confidence = undefined;
     node.annotation = undefined;
-    node.provenance = ["checked-call-zero"];
+    node.provenance = reg.size < bits
+      ? ["checked-call-zero", "callee-zero-extension"]
+      : ["checked-call-zero"];
   });
 }
