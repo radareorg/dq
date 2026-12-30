@@ -98,6 +98,7 @@ import {
 } from "../structurer/InputBuffers.ts";
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
 import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
+import { recoverStackRecord } from "../structurer/StackRecords.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -1126,6 +1127,7 @@ export class Structurer {
       !irf.observableRegisters
     ) {
       recoverUnlockedOutput(reduced, arch);
+      recoverStackRecord(reduced, irf, arch, parameterNames, this.r2);
     }
     const bufferNames = simplifyNative
       ? recoverInputBuffers(reduced, irf, this.currentInsts, arch)
