@@ -6,6 +6,7 @@ import {
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
   localRegion,
+  overwritesInputs,
   readsStaleValue,
   registerDefinitionBefore,
   registerWriteIndex,
@@ -62,7 +63,7 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { someAst } from "../ast/AstTraversal.ts";
+import { containsObservableEffect, someAst } from "../ast/AstTraversal.ts";
 import {
   type CallSiteConfidence,
   type CallSiteFact,
@@ -744,6 +745,28 @@ export class CallSiteAnalyzer {
     const recovered = scanned.provenance.includes("stack-stores")
       ? scanned
       : this.mergeArguments(this.recoverSnapshotArgs(...inputs), scanned);
+    const entry = callInst.callTargetAddr;
+    const count = params?.types.length;
+    if (
+      count && !params.exact && !variadic && !messageInfo &&
+      entry !== undefined && callInst.jump === entry &&
+      !callInst.sampledCallee &&
+      !callInst.conditionalCall && recovered.args.length > count &&
+      recovered.args.length <= argRegNames.length &&
+      !recovered.provenance.includes("stack-stores") &&
+      !recovered.args.slice(count).some((arg) =>
+        containsObservableEffect(arg, () => false, true)
+      ) &&
+      this.ctx.r2?.getOpsAt &&
+      overwritesInputs(
+        this.arch,
+        entry,
+        this.ctx.r2.getOpsAt(entry, 8),
+        argRegNames.slice(count, recovered.args.length),
+      )
+    ) {
+      recovered.args.length = count;
+    }
     const completePrintf = format?.index === 0 && onStack === undefined &&
       !registers;
     if (completePrintf) {

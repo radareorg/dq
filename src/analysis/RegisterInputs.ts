@@ -488,3 +488,46 @@ export function writesMemory(
       i >= start && someIRExpression(e, aliases)
     );
 }
+
+// A caller may use the remaining argument registers as scratch storage.
+// A definite write before the first read in a straight-line callee prefix
+// rules out an incoming value. A partial write or branch proves nothing.
+export function overwritesInputs(
+  arch: ArchModel,
+  entry: number,
+  ops: readonly InstructionInfo[],
+  registers: readonly string[],
+): boolean {
+  const pending = new Set(registers);
+  let next = entry;
+  for (const op of ops) {
+    if (
+      op.addr !== next || !op.size || op.size < 0 || op.delay ||
+      op.opex?.packet || op.opex?.simt || op.cond && op.cond !== "al" ||
+      op.esil?.includes("?{") || !op.regs_read || !op.regs_write ||
+      !/^(?:mov|movs|movzx|movsx|movsxd|lea|ldr|ldrb|ldrh)(?:\.w)?$/.test(
+        extractMnemonic(op),
+      )
+    ) return false;
+    next += op.size;
+    const dest = op.opex?.operands?.[0];
+    if (
+      dest?.type !== "reg" || typeof dest.value !== "string" ||
+      !op.regs_write.includes(dest.value)
+    ) return false;
+    for (const reg of pending) {
+      const aliases = arch.registerViews(reg);
+      if (
+        op.regs_read.some((read) => aliases.has(read)) ||
+        op.opex?.operands?.slice(1).some((operand) =>
+          [operand.base, operand.index, operand.value].some((name) =>
+            typeof name === "string" && aliases.has(name)
+          )
+        )
+      ) return false;
+      if (arch.registerWriteDefines(dest.value, reg)) pending.delete(reg);
+    }
+    if (!pending.size) return true;
+  }
+  return false;
+}

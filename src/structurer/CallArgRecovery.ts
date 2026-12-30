@@ -351,6 +351,7 @@ export class CallArgRecovery {
     }
     return {
       types,
+      exact: sig.reflowExactSignature === true,
       variadic: types.length < sig.args.length,
       takesNoArguments: !sig.args.length && !call.callSummary?.variadic,
     };

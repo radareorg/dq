@@ -3,6 +3,7 @@
 // never from invented int32 defaults.
 
 import { completeSwiftArgs } from "../src/semantics/SwiftSignature.ts";
+import { overwritesInputs } from "../src/analysis/RegisterInputs.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
@@ -378,3 +379,38 @@ assert(
   "typed multiword Swift inputs occupy both slots",
   wide.args.length === 1,
 );
+
+{
+  const arch = ArchModel.fromRegisterProfile(arm64Profile);
+  const load = (addr: number, dst: string, base: string) => ({
+    addr,
+    size: 4,
+    opcode: "ldr " + dst + ", [" + base + "]",
+    type: "load",
+    regs_read: [base],
+    regs_write: [dst],
+    opex: { operands: [{ type: "reg", value: dst }, { type: "mem", base }] },
+  });
+  const a = load(4, "x2", "sp");
+  const b = load(8, "x1", "x2");
+  const discarded = (ops: typeof a[]) =>
+    overwritesInputs(arch, 4, ops, ["x1", "x2"]);
+  assert(
+    "a register reused after its full overwrite is no longer an input",
+    discarded([a, b]),
+  );
+  assert(
+    "a narrow incoming read prevents trimming",
+    !discarded([load(4, "x2", "w1"), b]),
+  );
+  assert("an unknown prefix cannot prove a discard", !discarded([b]));
+  assert("all candidate registers need definite writes", !discarded([a]));
+  assert(
+    "a predicated write cannot prove a discard",
+    !discarded([Object.assign({}, a, { cond: "ne" }), b]),
+  );
+  assert(
+    "retain inputs when operand and register-read metadata disagree",
+    !discarded([{ ...load(4, "x2", "x1"), regs_read: [] }, b]),
+  );
+}
