@@ -51,6 +51,7 @@ import {
   containsObservableEffect,
   forEachStatementList,
   isStateBarrier,
+  localFacts,
   machineReads,
   MAX_DUPLICATED_NODES,
   replaceVariableReads,
@@ -724,6 +725,9 @@ export class AstFixup {
       }
     }
     // Only track copies of immutable parameters, keyed by register view.
+    // Stack arguments are writable slots. A copy made before an update
+    // must keep its old value, even across a loop edge or an indirect write.
+    const { assigned, addressTaken } = localFacts(stmts);
     const values = new Map<string, { name: string; bits?: number }>();
 
     // Argument registers hold their incoming parameter only until a call
@@ -856,7 +860,10 @@ export class AstFixup {
                 : paramNameFor(v);
             }
             kill(arch.overlappingRegisters(target.name));
-            if (paramName) {
+            if (
+              paramName && !assigned.has(paramName) &&
+              !addressTaken.has(paramName)
+            ) {
               for (const alias of arch.aliasesOf(target.name)) {
                 if (canForwardWrite(arch, target.name, alias)) {
                   values.set(alias, { name: paramName, bits });

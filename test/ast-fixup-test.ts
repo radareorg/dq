@@ -1880,3 +1880,38 @@ for (const mode of ["unused", "observed", "partial mask", "argument"]) {
     body.includes(setup) === (mode !== "unused"),
   );
 }
+
+for (const mode of ["mutable", "escaped", "branch", "unchanged"]) {
+  const r: [number, number] = [0, 4];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [{ name: "eax", size: 32 }],
+  });
+  const v = (s: string) => new VarRefExpr(r, s);
+  const dec = new AssignmentNode(
+    r,
+    v("count"),
+    new BinaryExpr(r, BinaryOperator.Sub, v("eax"), new ConstExpr(r, 1)),
+  );
+  const ret = new ReturnNode(r, v("eax"));
+  const body: AstNode[] = [new AssignmentNode(r, v("eax"), v("count"))];
+  if (mode === "mutable") body.push(dec);
+  if (mode === "branch") {
+    body.push(new IfNode(r, v("enabled"), new BlockNode(r, [dec])));
+  }
+  if (mode === "escaped") {
+    body.push(
+      new ExprStmtNode(
+        r,
+        new UnaryExpr(r, UnaryOperator.AddressOf, v("count")),
+      ),
+    );
+  }
+  body.push(ret);
+  new AstFixup().propagateParameterCopies(body, arch, [{ name: "count" }]);
+  assert(
+    "preserve snapshots of stack inputs, " + mode,
+    ret.expr instanceof VarRefExpr &&
+      ret.expr.name === (mode === "unchanged" ? "count" : "eax"),
+  );
+}
