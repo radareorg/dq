@@ -7,6 +7,7 @@ import {
   ExprStmtNode,
   FunctionNode,
   IfNode,
+  MemExpr,
   ReturnNode,
   UnaryExpr,
   VariableDeclNode,
@@ -190,3 +191,70 @@ for (
   } else if (before !== fn.toString()) throw Error(mode);
 }
 console.log("PASS short-circuit guards keep dependent writes and shared exits");
+
+for (
+  const mode of [
+    "same",
+    "different",
+    "width",
+    "escaping",
+    "unresolved",
+    "separate",
+  ]
+) {
+  const cleanup = (other = false) => {
+    const ret = new ReturnNode(r, new ConstExpr(r, 0));
+    if (other && mode === "unresolved") ret.markUnknownValue();
+    return new BlockNode(r, [
+      new ExprStmtNode(
+        other && mode === "separate" ? [10, 12] : r,
+        new CallExpr(r, other && mode === "different" ? "cancel" : "finish", [
+          v("handle"),
+        ]),
+      ),
+      ret,
+    ]);
+  };
+  const branch = new IfNode(
+    r,
+    v("skip"),
+    cleanup(),
+    new BlockNode(r, [
+      new AssignmentNode(r, v("tmp"), new CallExpr(r, "location", [])),
+      new AssignmentNode(r, v("tmp"), new MemExpr(r, v("tmp"), int)),
+      new IfNode(
+        r,
+        new BinaryExpr(r, BinaryOperator.Eq, v("tmp"), new ConstExpr(r, 7)),
+        cleanup(true),
+        new BlockNode(r, [new ReturnNode(r, new ConstExpr(r, 2))]),
+      ),
+    ]),
+  );
+  const fn = new FunctionNode(
+    r,
+    "sample",
+    { name: "sample", parameters: [], returnType: int },
+    new BlockNode(r, [
+      new VariableDeclNode(r, "tmp", TypeInfo.integer(64)),
+      ...(mode === "escaping"
+        ? [
+          new ExprStmtNode(
+            r,
+            new UnaryExpr(r, UnaryOperator.AddressOf, v("tmp")),
+          ),
+        ]
+        : []),
+      branch,
+    ]),
+  );
+  const before = fn.toString();
+  recoverSharedReturnGuards(fn, mode === "width" ? 32 : 64);
+  const code = new CCodeGenerator().generateFunction(fn);
+  if (
+    mode === "same"
+      ? !/skip.*\|\|.*location\(\)/.test(code) ||
+        code.split("finish(").length !== 2 ||
+        code.split("location(").length !== 2
+      : before !== fn.toString()
+  ) throw Error(mode + code);
+}

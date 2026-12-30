@@ -1172,10 +1172,10 @@ export class Structurer {
         recoverScaledCalls(fnNode);
         recoverLoopCallGuards(fnNode);
         recoverNestedGuards(fnNode);
-        recoverSharedReturnGuards(fnNode);
         recoverFlagDefaults(fnNode);
         recoverBooleanReturns(fnNode);
         exposeStatusReturns(reduced);
+        recoverSharedReturnGuards(fnNode, this.pointerBitWidth());
         recoverSelectorCases(reduced);
         recoverFormatWrapper(fnNode, irf.addr, this.r2);
         if (

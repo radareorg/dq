@@ -3,12 +3,15 @@ import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  CallExpr,
   CastExpr,
   cloneAst,
   ConstExpr,
   ExprNode,
+  ExprStmtNode,
   type FunctionNode,
   IfNode,
+  MemExpr,
   ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -84,7 +87,10 @@ export function recoverNestedGuards(fn: FunctionNode) {
 // When two checks branch to the same return, keep the second check's
 // private computations on the right of ||. Preserve the assignments so
 // the success path still observes the converted values.
-export function recoverSharedReturnGuards(fn: FunctionNode) {
+export function recoverSharedReturnGuards(
+  fn: FunctionNode,
+  pointerBits?: number,
+) {
   let facts: ReturnType<typeof localFacts> | undefined;
   function local(ref: VarRefExpr) {
     facts ??= localFacts(fn.body.statements);
@@ -118,6 +124,75 @@ export function recoverSharedReturnGuards(fn: FunctionNode) {
     write.typeInfo = type;
     return write;
   }
+  // If both tests jump to the same cleanup, emit its calls once.
+  // Any work evaluating the second condition stays on the short-circuit path.
+  walkAst(fn.body, (first) => {
+    if (
+      !(first instanceof IfNode) || first.swiftPattern ||
+      !(first.condition instanceof ExprNode) || !first.elseBlock
+    ) return;
+    const branch = first.elseBlock.statements;
+    const second = branch.at(-1);
+    if (
+      !(second instanceof IfNode) || second.swiftPattern || !second.elseBlock ||
+      !(second.condition instanceof ExprNode) || branch.length > 3
+    ) return;
+    const a = first.thenBlock.statements, b = second.thenBlock.statements;
+    if (
+      a.length < 2 || a.length !== b.length || !a.every((x, i) => {
+        const y = b[i];
+        if (x.addrRange[0] !== y.addrRange[0]) return false;
+        if (i === a.length - 1) {
+          return x instanceof ReturnNode && y instanceof ReturnNode &&
+            !x.synthetic && !y.synthetic && !x.flowNull && !y.flowNull &&
+            !x.flowUnreachable && !y.flowUnreachable &&
+            x.expr instanceof ConstExpr && y.expr instanceof ConstExpr &&
+            sameAstValue(x.expr, y.expr);
+        }
+        return x instanceof ExprStmtNode && y instanceof ExprStmtNode &&
+          x.expr instanceof CallExpr && y.expr instanceof CallExpr &&
+          sameAstValue(x.expr, y.expr, "copy");
+      })
+    ) return;
+    const test = cloneAst(second.condition);
+    if (branch.length > 1) {
+      if (
+        !(test instanceof BinaryExpr) || !isComparisonOperator(test.op) ||
+        test.floating || test.floatCompareBits ||
+        !(test.right instanceof ConstExpr)
+      ) return;
+      const write = bind(branch[branch.length - 2], test.left);
+      if (!write) return;
+      if (branch.length === 3) {
+        // A non-escaping pointer temporary may be overwritten by its own
+        // load. Consume the producer once, before the final assignment.
+        if (
+          !(write.value instanceof MemExpr) || write.value.hardwareRegister ||
+          write.value.symbol
+        ) return;
+        const ptr = bind(branch[0], write.value.expr);
+        if (
+          !ptr || !(ptr.value instanceof CallExpr) ||
+          !(ptr.target instanceof VarRefExpr) ||
+          !(write.target instanceof VarRefExpr) ||
+          ptr.target.name !== write.target.name ||
+          !pointerBits || ptr.typeInfo?.size !== pointerBits ||
+          !/^(?:u?int(?:32|64)_t|uintptr_t)$/.test(ptr.typeInfo.name)
+        ) return;
+        const load = cloneAst(write.value);
+        load.expr = ptr.value;
+        write.value = load;
+      }
+      test.left = write;
+    }
+    first.condition = new BinaryExpr(
+      first.addrRange,
+      BinaryOperator.LogOr,
+      first.condition,
+      test,
+    );
+    first.elseBlock = second.elseBlock;
+  }, "post");
   forEachStatementList(fn.body, (list) => {
     for (let i = 0; i + 1 < list.length; i++) {
       const first = list[i], a = exit(first);
