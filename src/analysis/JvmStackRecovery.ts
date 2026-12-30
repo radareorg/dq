@@ -19,6 +19,34 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { walkAst } from "../ast/AstTraversal.ts";
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
+import type { FunctionType } from "../ir/IRTypes.ts";
+
+// JVM local indexes are fixed by the descriptor. The order of inferred
+// register arguments depends on their first use and can omit unused slots.
+export function applyJvmSignature(
+  sig: FunctionType,
+  raw: string | undefined,
+  isStatic: boolean,
+) {
+  const method = parseJavaMethodDescriptor(raw);
+  if (!method) return false;
+  const type = (name: string, desc: string) =>
+    new TypeInfo(
+      name,
+      desc === "J" || desc === "D" ? 64 : /^[ZBCSIF]$/.test(desc) ? 32 : 0,
+    );
+  sig.jvmStatic = isStatic;
+  sig.parameters = method.parameterSlots.map((slot, i) => ({
+    name: "l" + (slot + Number(!isStatic)),
+    type: type(method.parameterTypes[i], method.parameterDescriptors[i]),
+  }));
+  if (!isStatic) {
+    sig.parameters.unshift({ name: "l0", type: new TypeInfo(method.owner, 0) });
+  }
+  sig.returnType = type(method.returnType, method.returnDescriptor);
+  sig.returnTypeSource = "r2";
+  return true;
+}
 
 const arithmetic: Record<string, Op> = {
   add: Op.Add,

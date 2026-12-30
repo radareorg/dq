@@ -107,7 +107,7 @@ export function parseJavaMethodDescriptor(
 /** Map DEX parameter slots to logical parameters, skipping wide high words. */
 export function jvmFunctionLayout(fn: FunctionNode, rawMethod = fn.name) {
   const method = parseJavaMethodDescriptor(rawMethod);
-  const isStatic = hasMethodFlag(fn.name, "static");
+  const isStatic = fn.signature.jvmStatic ?? hasMethodFlag(fn.name, "static");
   const isClassInit = method?.name === "<clinit>" ||
     /\.method\._clinit_/.test(fn.name);
   const isConstructor = !isClassInit &&
@@ -117,8 +117,9 @@ export function jvmFunctionLayout(fn: FunctionNode, rawMethod = fn.name) {
   if (method && !isStatic && !isClassInit && machineParams.length > 0) {
     receiverRegister = machineParams.shift()!.name;
   }
-  const parameterRegisters =
-    (method?.parameterSlots ?? machineParams.map((_, i) => i))
+  const parameterRegisters = fn.signature.jvmStatic !== undefined
+    ? machineParams.map((p) => p.name)
+    : (method?.parameterSlots ?? machineParams.map((_, i) => i))
       .map((slot, index) => machineParams[slot]?.name || `arg${index}`);
   return {
     method,

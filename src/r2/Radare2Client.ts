@@ -1386,7 +1386,11 @@ export class Radare2Client implements Radare2Interface {
               typeof m.signature !== "string"
             ) continue;
             const raw = "L" + cls.name + ";.method." + m.name + m.signature;
-            if (parseJavaMethodDescriptor(raw)) cache.set(m.addr, raw);
+            if (!parseJavaMethodDescriptor(raw)) continue;
+            cache.set(m.addr, raw);
+            if (typeof m.is_static === "boolean") {
+              this.cache.javaStatic.set(m.addr, m.is_static);
+            }
           }
         }
       } catch (e) {
@@ -1412,6 +1416,11 @@ export class Radare2Client implements Radare2Interface {
     }
     cache.set(addr, result);
     return result;
+  }
+
+  getJavaStaticAt(addr: number): boolean | undefined {
+    this.getJavaMethodAt(addr);
+    return this.cache.javaStatic.get(addr);
   }
 
   /** Exact canonical CLR method metadata at a managed method body address. */

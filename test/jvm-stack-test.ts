@@ -1,5 +1,8 @@
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
-import { recoverJvmStack } from "../src/analysis/JvmStackRecovery.ts";
+import {
+  applyJvmSignature,
+  recoverJvmStack,
+} from "../src/analysis/JvmStackRecovery.ts";
 import {
   AssignmentNode,
   BinaryExpr,
@@ -9,7 +12,8 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
 import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
-import { IRFunction } from "../src/ir/IR.ts";
+import type { FunctionType } from "../src/ir/IRTypes.ts";
+import { IRFunction, TypeInfo } from "../src/ir/IR.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import type { R2Pipe } from "../src/r2pipe.ts";
@@ -134,8 +138,8 @@ const pipe = {
       return JSON.stringify({
         name: "pkg/Demo",
         methods: [
-          { addr: 256, name: "f", signature: "(II)I" },
-          { addr: 280, name: "f", signature: "()V" },
+          { addr: 256, name: "f", signature: "(II)I", is_static: true },
+          { addr: 280, name: "f", signature: "()V", is_static: false },
         ],
       });
     }
@@ -145,6 +149,22 @@ const pipe = {
 const r2 = new Radare2Client(new MetadataContext(pipe));
 if (
   r2.getJavaMethodAt(256) !== "Lpkg/Demo;.method.f(II)I" ||
-  r2.getJavaMethodAt(280) !== "Lpkg/Demo;.method.f()V" || reads !== 1
+  r2.getJavaMethodAt(280) !== "Lpkg/Demo;.method.f()V" ||
+  r2.getJavaStaticAt(256) !== true || r2.getJavaStaticAt(280) !== false ||
+  reads !== 1
 ) throw Error("overloaded class methods");
 console.log("PASS JVM declaration and stack facts");
+
+for (const isStatic of [false, true]) {
+  const sig: FunctionType = {
+    name: "entry0",
+    parameters: [{ name: "l5", type: TypeInfo.integer(32) }],
+    returnType: TypeInfo.integer(32),
+  };
+  if (
+    !applyJvmSignature(sig, "Lpkg/Demo;.method.example(JDI)V", isStatic) ||
+    sig.jvmStatic !== isStatic || sig.returnType.name !== "void" ||
+    sig.parameters.map((p) => p.name).join(",") !==
+      (isStatic ? "l0,l2,l4" : "l0,l1,l3,l5")
+  ) throw Error("wrong method slots");
+}

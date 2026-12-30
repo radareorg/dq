@@ -129,6 +129,7 @@ class MetadataCache {
   dexStringCache = new Map<number, string | undefined>();
   javaClassLoaded = false;
   javaMethodCache = new Map<number, string | undefined>();
+  javaStatic = new Map<number, boolean>();
   csharpMethodCache = new Map<number, string | undefined>();
   exceptionHandlers?: ExceptionHandlerInfo[];
   exceptionHandlersByFunction?: Map<number, ExceptionHandlerInfo[]>;

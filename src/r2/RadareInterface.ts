@@ -567,6 +567,7 @@ export interface Radare2Interface {
 
   /** Exact DEX method name at an address, including its JVM descriptor. */
   getJavaMethodAt?(addr: number): string | undefined;
+  getJavaStaticAt?(addr: number): boolean | undefined;
 
   /** Loader-reported source language of the binary (`ij` bin.lang). */
   getBinLang?(): string;

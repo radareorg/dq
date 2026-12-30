@@ -117,6 +117,7 @@ import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
 import { isAbiWidthFallbackParameter } from "./TypeProvenance.ts";
 import { CilStackRecovery } from "./CilStackRecovery.ts";
+import { applyJvmSignature } from "./JvmStackRecovery.ts";
 import {
   bindForwardedDoubles,
   functionParameterIndexForRegister,
@@ -1257,6 +1258,15 @@ export class Structurer {
       })),
     };
     sig.returnTypeSource = irf.returnType ? "r2" : "default";
+    if (
+      this.settings.language === "java" || this.settings.language === "kotlin"
+    ) {
+      const isStatic = this.r2?.getJavaStaticAt?.(irf.addr);
+      if (
+        isStatic !== undefined &&
+        applyJvmSignature(sig, this.r2?.getJavaMethodAt?.(irf.addr), isStatic)
+      ) return sig;
+    }
 
     if (
       this.settings.language === "c" && !customFrame && !irf.returnType &&

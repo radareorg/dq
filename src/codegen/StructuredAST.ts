@@ -69,6 +69,7 @@ const TYPE_FIELDS = [
   "returnTypes",
   "parameters",
   "returnTypeSource",
+  "jvmStatic",
   "returnRegisterWriteWidth",
   "conflictingPointerTypes",
 ] as const;

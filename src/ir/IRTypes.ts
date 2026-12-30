@@ -174,6 +174,8 @@ export interface FunctionParameter {
 }
 
 export interface FunctionType {
+  /** JVM classfile parameters already occupy their first local slots. */
+  jvmStatic?: boolean;
   name: string;
   size?: BitSize;
   returnType: TypeInfo;
