@@ -1,10 +1,11 @@
 import {
   type AstNode,
+  BinaryExpr,
   CallExpr,
   ConstExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { someAst, variableWrite } from "../ast/AstTraversal.ts";
+import { someAst, variableWrite, walkAst } from "../ast/AstTraversal.ts";
 import {
   collectRegisterReads,
   instructionHasStateBarrier,
@@ -12,7 +13,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
-import type { FunctionType } from "../ir/IRTypes.ts";
+import { BinaryOperator, type FunctionType } from "../ir/IRTypes.ts";
 import {
   formatArguments,
   formatCall,
@@ -243,5 +244,47 @@ export function refineWordInputs(
     if (words.has(p.name) && candidates.has(p.name)) {
       p.type = TypeInfo.integer(32, !p.type.name.startsWith("u"));
     }
+  }
+}
+
+// A wide register copy can feed only byte or halfword comparisons. Wait
+// until copies have been propagated, then require every use of the input
+// to observe exactly the same low bits. Equality gives no signedness.
+export function refineEqualityInputs(
+  sig: FunctionType,
+  body: readonly AstNode[],
+  arch: ArchModel,
+): void {
+  if (sig.returnTypeSource !== "default") return;
+  const candidates = new Map(
+    sig.parameters.filter((p) =>
+      p.weakType && typeof p.storage === "string" &&
+      arch.isGeneralPurposeRegister(p.storage) &&
+      !arch.isFloatRegister(p.storage) &&
+      /^u?int(?:32|64)_t$/.test(p.type.name)
+    ).map((p) => [p.name, p]),
+  );
+  if (!candidates.size) return;
+  const widths = new Map<string, number>();
+  walkAst(body, (node, parent) => {
+    if (!(node instanceof VarRefExpr)) return;
+    const param = candidates.get(node.name);
+    if (!param) return;
+    const bits = parent instanceof BinaryExpr && !parent.floating &&
+        (parent.op === BinaryOperator.Eq || parent.op === BinaryOperator.Ne)
+      ? parent.integer?.bits
+      : undefined;
+    if (
+      (bits !== 8 && bits !== 16) ||
+      (widths.has(node.name) && widths.get(node.name) !== bits)
+    ) {
+      candidates.delete(node.name);
+      return;
+    }
+    widths.set(node.name, bits);
+  });
+  for (const [name, p] of candidates) {
+    const bits = widths.get(name);
+    if (bits) p.type = TypeInfo.integer(bits, false);
   }
 }

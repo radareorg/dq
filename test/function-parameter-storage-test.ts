@@ -8,6 +8,7 @@ import {
   bindForwardedDoubles,
   functionParameterForRegister,
   functionParameterIndexForRegister,
+  refineEqualityInputs,
   refineWordInputs,
 } from "../src/analysis/FunctionParameterStorage.ts";
 
@@ -85,6 +86,7 @@ assert(
 
 import {
   AssignmentNode,
+  BinaryExpr,
   CallExpr,
   ConstExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -96,7 +98,8 @@ import {
   RegisterExpression,
   TypeInfo,
 } from "../src/ir/IR.ts";
-import { type FunctionType } from "../src/ir/IRTypes.ts";
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
+import { BinaryOperator, type FunctionType } from "../src/ir/IRTypes.ts";
 
 for (const sharedPositions of [false, true]) {
   const fn = new IRFunction("wrapper", 8);
@@ -230,3 +233,64 @@ for (
     sig.parameters[0].type.size === (mode === "word" ? 32 : 64),
   );
 }
+
+for (
+  const mode of [
+    "byte",
+    "half",
+    "mixed",
+    "explicit",
+    "declared",
+    "other",
+    "ordered",
+    "unused",
+    "pointer",
+    "missing",
+  ]
+) {
+  const r: [number, number] = [4, 8];
+  const sig: FunctionType = {
+    name: "compare",
+    returnType: TypeInfo.integer(32),
+    returnTypeSource: mode === "declared" ? "r2" : "default",
+    parameters: [{
+      name: "arg1",
+      storage: "x0",
+      type: mode === "pointer"
+        ? new TypeInfo("char *", 64, true)
+        : TypeInfo.integer(64),
+      weakType: mode !== "explicit",
+    }],
+  };
+  const input = () => new VarRefExpr(r, "arg1");
+  const check = (bits: number) => {
+    const expr = new BinaryExpr(
+      r,
+      mode === "ordered" ? BinaryOperator.Lt : BinaryOperator.Eq,
+      new VarRefExpr(r, "other"),
+      input(),
+    );
+    if (mode !== "missing") expr.integer = integerSemantics(bits);
+    return new ReturnNode(r, expr);
+  };
+  const bits = mode === "half" ? 16 : 8;
+  const body = mode === "unused" ? [] : [
+    check(bits),
+    mode === "other"
+      ? new ReturnNode(r, input())
+      : check(mode === "mixed" ? 32 : bits),
+  ];
+  refineEqualityInputs(sig, body, arch);
+  assert(
+    "narrow equality input " + mode,
+    sig.parameters[0].type.name ===
+      (mode === "pointer"
+        ? "char *"
+        : mode === "byte"
+        ? "uint8_t"
+        : mode === "half"
+        ? "uint16_t"
+        : "int64_t"),
+  );
+}
+console.log("PASS narrow comparison inputs and conflicting evidence");

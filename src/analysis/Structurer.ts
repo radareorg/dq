@@ -126,6 +126,7 @@ import { applyJvmSignature } from "./JvmStackRecovery.ts";
 import {
   bindForwardedDoubles,
   functionParameterIndexForRegister,
+  refineEqualityInputs,
   refineWordInputs,
 } from "./FunctionParameterStorage.ts";
 
@@ -1161,6 +1162,12 @@ export class Structurer {
         recoverNestedGuards(fnNode);
         recoverSharedReturnGuards(fnNode);
         recoverFlagDefaults(fnNode);
+        if (
+          !irf.attributes.variadic && !irf.attributes.interrupt &&
+          !containsCall(reduced)
+        ) {
+          refineEqualityInputs(fnNode.signature, reduced, arch);
+        }
       }
     }
     if (native) {
