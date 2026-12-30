@@ -1,3 +1,4 @@
+import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { shareConstantReturns } from "../src/structurer/SharedTailCall.ts";
 import {
   AssignmentNode,
@@ -258,4 +259,35 @@ for (const mode of ["same", "different", "distinct site", "empty"]) {
     text.split("enabled(").length !== 2 || text.split("finish(").length !== 2 ||
     mode === "same" && !/record.*\}.*release.*return finish/s.test(text)
   ) throw Error(mode + text);
+}
+
+for (const mode of ["unrelated", "read alias", "write alias"]) {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [
+      { name: "x8", offset: 0, size: 64 },
+      { name: "w8", offset: 0, size: 32 },
+      { name: "x9", offset: 64, size: 64 },
+      { name: "w9", offset: 64, size: 32 },
+    ],
+  });
+  const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+  const finish = () => new ReturnNode(r, new CallExpr(r, "finish", [v("x8")]));
+  const copy = () => new AssignmentNode(r, v("x8"), v("x9"));
+  const guard = new IfNode(r, v("skip"), new BlockNode(r, [copy(), finish()]));
+  const list: AstNode[] = [
+    guard,
+    copy(),
+    new AssignmentNode(
+      r,
+      v(mode === "write alias" ? "w9" : "dest"),
+      v(mode === "read alias" ? "w8" : "other"),
+    ),
+    finish(),
+  ];
+  shareTailCall(list, arch);
+  const text = new BlockNode(r, list).toString();
+  if (text.split("x8 = x9").length !== (mode === "unrelated" ? 2 : 3)) {
+    throw Error(mode + text);
+  }
 }

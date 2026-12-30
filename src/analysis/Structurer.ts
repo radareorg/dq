@@ -1140,7 +1140,7 @@ export class Structurer {
     ) {
       // Group common call exits before local declarations attach to their
       // first assignments and split the conditional region.
-      shareTailCall(reduced);
+      shareTailCall(reduced, arch);
       recoverUnlockedOutput(reduced, arch);
       recoverStackRecord(reduced, irf, arch, parameterNames, this.r2);
     }
@@ -1171,7 +1171,7 @@ export class Structurer {
     if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
       recoverLoopLatch(reduced);
       recoverCountedLoops(fnNode);
-      shareTailCall(reduced);
+      shareTailCall(reduced, arch);
       shareReturnGuard(reduced);
       recoverGuardedInitializers(fnNode);
       if (outputLanguage === "c") {

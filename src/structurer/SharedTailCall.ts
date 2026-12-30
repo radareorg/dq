@@ -1,3 +1,4 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignmentNode,
   type AstNode,
@@ -22,7 +23,7 @@ import { negateExpression } from "../ast/Condition.ts";
 // The compiler can duplicate a tail call into each arm of a diamond.
 // Move only matching return expressions past the join. Keep all argument
 // producers in their original arms unless the same copy can safely sink.
-export function shareTailCall(stmts: AstNode[]): void {
+export function shareTailCall(stmts: AstNode[], arch?: ArchModel): void {
   const end = stmts.at(-1);
   if (
     !(end instanceof ReturnNode) || !(end.expr instanceof CallExpr) ||
@@ -73,8 +74,13 @@ export function shareTailCall(stmts: AstNode[]): void {
     // A register copy on both paths may precede unrelated stores. Never
     // cross a call, another access to either register or a possible alias.
     const facts = localFacts(stmts);
+    // Register names are available before declaration recovery. Check
+    // all overlapping views at both stages, including address escapes.
+    const uses = (name: string, names: ReadonlySet<string>) =>
+      names.has(name) || arch?.isRegister(name) && arch.isRead(name, names);
     const local = (name: string) =>
-      facts.declarations.has(name) && !facts.addressTaken.has(name);
+      (facts.declarations.has(name) || arch?.isRegister(name)) &&
+      !uses(name, facts.addressTaken);
     const copy = yes.at(-1);
     if (
       copy instanceof AssignmentNode && !copy.indirectStore &&
@@ -96,7 +102,9 @@ export function shareTailCall(stmts: AstNode[]): void {
         }
         if (n instanceof IfNode) break;
         const used = variableNames(n);
-        if (containsCall(n) || used.has(dst.name) || used.has(src.name)) break;
+        if (containsCall(n) || uses(dst.name, used) || uses(src.name, used)) {
+          break;
+        }
       }
     }
     if (!yes.length && !no.length) return;
