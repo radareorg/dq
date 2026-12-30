@@ -29,6 +29,7 @@ import {
   ExprNode,
   ExprStmtNode,
   type FunctionNode,
+  GotoNode,
   IfNode,
   LoopNode,
   LoopType,
@@ -1686,6 +1687,20 @@ export class AstFixup {
     ) return;
     ret.expr = def.initializer;
     stmts.splice(stmts.length - 3, 1);
+  }
+
+  // Falling off the outer C block is equivalent to a bare void return.
+  // A label still needs a statement, even if its jump was simplified away.
+  omitFinalVoidReturn(stmts: AstNode[]): void {
+    const last = stmts.at(-1);
+    if (
+      last instanceof ReturnNode && !last.expr && !last.flowUnreachable &&
+      !last.flowNull && stmts.at(-2)?.kind !== AstKind.Label &&
+      !someAst(
+        stmts,
+        (n) => n instanceof GotoNode && n.target === last.addrRange[0],
+      )
+    ) stmts.pop();
   }
 
   private syntheticVoidReturn(endAddr: number): ReturnNode {

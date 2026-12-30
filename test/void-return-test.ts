@@ -1,4 +1,6 @@
 import { Structurer } from "../src/analysis/Structurer.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
+import { GotoNode, LabelNode, ReturnNode } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -264,6 +266,23 @@ check(
     fixture.fn.basicBlocks.get(20)!.instructions.unshift(write("w1", 16));
   },
 );
+
+// Only a jump to the exit itself requires keeping the final statement.
+for (const target of [4, 8]) {
+  const exit = new ReturnNode([8, 12]);
+  const stmts = [
+    new LabelNode([4, 4], "again"),
+    new GotoNode([4, 8], target),
+    exit,
+  ];
+  new AstFixup().omitFinalVoidReturn(stmts);
+  if (stmts.includes(exit) !== (target === 8)) throw Error("wrong goto target");
+}
+{
+  const stmts = [new LabelNode([4, 4], "done"), new ReturnNode([8, 12])];
+  new AstFixup().omitFinalVoidReturn(stmts);
+  if (stmts.length !== 2) throw Error("left a dangling label");
+}
 
 // A final void exit may fall through, but keep a real result or raw return.
 for (const type of ["void", "int32_t"]) {
