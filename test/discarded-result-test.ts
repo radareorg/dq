@@ -389,3 +389,111 @@ for (const opcode of ["cpsid i", "isb sy", "cpsid if", "unrecognized"]) {
     throw Error("system effect " + opcode);
   }
 }
+
+for (
+  const mode of [
+    "all",
+    "read",
+    "callee",
+    "missing",
+    "partial",
+    "copy",
+    "opaque",
+    "cycle",
+    "owner",
+    "narrow",
+  ]
+) {
+  const invoke = (addr: number, jump: number) => ({
+    addr,
+    jump,
+    opcode: "bl",
+    size: 4,
+    type: "call",
+  });
+  const cfg: FunctionCFG = {
+    blocks: [
+      {
+        addr: 16,
+        succs: [32, 40],
+        ops: [
+          invoke(16, 256),
+          {
+            addr: 20,
+            opcode: "mov",
+            type: "mov",
+            opex: {
+              operands: [reg("r3", 2), reg(mode === "copy" ? "r2" : "r0", 1)],
+            },
+          },
+          {
+            addr: 22,
+            opcode: "cmp",
+            type: "cmp",
+            opex: { operands: [reg("r3", 1), { type: "imm", value: 0 }] },
+          },
+          { addr: 24, opcode: "bne", type: "cjmp", jump: 40 },
+        ],
+      },
+      { addr: 32, succs: [40], ops: [invoke(32, 272)] },
+      {
+        addr: 40,
+        succs: [],
+        ops: [{ addr: 40, type: "ret", opcode: "bx lr" }],
+      },
+    ],
+  };
+  const kill = (addr: number): InstructionInfo => ({
+    addr,
+    type: "mov",
+    opcode: "movs",
+    size: 2,
+    regs_read: [],
+    regs_write: ["r0"],
+    opex: { operands: [reg("r0", 2), { type: "imm", value: 1 }] },
+  });
+  const uncertain = kill(148);
+  if (mode === "read") uncertain.regs_read = ["r0"];
+  if (mode === "opaque") delete uncertain.regs_read;
+  if (mode === "partial") uncertain.cond = "eq";
+  if (mode === "narrow") uncertain.opcode = "movt";
+  if (mode === "callee") Object.assign(uncertain, invoke(148, 512));
+  if (mode === "cycle") {
+    Object.assign(uncertain, { type: "jmp", opcode: "b", jump: 148 });
+  }
+  const ops: InstructionInfo[] = [
+    invoke(96, 16),
+    {
+      addr: 100,
+      type: "ret",
+      opcode: "bx lr",
+      size: 2,
+      regs_read: ["lr"],
+      regs_write: ["pc"],
+    },
+    invoke(112, 80),
+    kill(116),
+    invoke(144, 80),
+    uncertain,
+  ];
+  const inferred = discardedResult(cfg, 16, "r0", arm, {
+    getIncomingDirectCallsAt: (a, all) =>
+      !all
+        ? []
+        : a === 16
+        ? [96]
+        : a === 80 && mode !== "missing"
+        ? [112, 144]
+        : [],
+    getFunctionAt: (a) => ({
+      name: "wrapper",
+      callconv: "arm32",
+      addr: a === 100 && mode === "owner" ? 82 : 80,
+      size: 22,
+    }),
+    getOpsAt: (a, count) => ops.filter((o) => o.addr >= a).slice(0, count),
+  });
+  if (inferred !== (mode === "all")) {
+    throw Error("forwarded ARM result " + mode);
+  }
+}

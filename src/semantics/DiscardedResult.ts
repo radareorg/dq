@@ -1,3 +1,4 @@
+import { discardedThroughArmReturns } from "./ArmResultUse.ts";
 import { armSystemEffect } from "./ArmSystem.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
@@ -5,7 +6,10 @@ import type { FunctionCFG, Radare2Interface } from "../r2/RadareInterface.ts";
 
 type Host = Pick<
   Radare2Interface,
-  "getIncomingDirectCallsAt" | "getOpsAt" | "getFunctionSignature"
+  | "getIncomingDirectCallsAt"
+  | "getOpsAt"
+  | "getFunctionSignature"
+  | "getFunctionAt"
 >;
 
 // A read, partial write or ambiguous path gives no evidence of a discard.
@@ -249,6 +253,17 @@ export function discardedResult(
           }
         } else if (operands.some((o) => o.type === "reg" && matches(o.value))) {
           tested = true;
+        } else if (result === "r0") {
+          // A copy immediately following BL may feed the predicate.
+          const copy = block.ops[i - 1], args = copy?.opex?.operands;
+          if (
+            block.ops[i - 2]?.type === "call" && copy.type === "mov" &&
+            (!copy.cond || copy.cond === "al") &&
+            /^mov(?:\.w)?$/.test(extractMnemonic(copy)) &&
+            args?.length === 2 && args[0].type === "reg" &&
+            args[1].type === "reg" && args[1].value === "r0" &&
+            operands.some((o) => o.type === "reg" && o.value === args[0].value)
+          ) tested = true;
         }
         continue;
       }
@@ -313,6 +328,7 @@ export function discardedResult(
   };
   return callers.length > 0 &&
     callers.every((from) =>
-      overwritten(host, from, entry, result, arch, noFeedback)
+      overwritten(host, from, entry, result, arch, noFeedback) ||
+      result === "r0" && discardedThroughArmReturns(host, from, entry)
     );
 }
