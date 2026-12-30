@@ -315,13 +315,14 @@ export class IntegerC {
       ["<<", ">>", ">>>"].includes(op) &&
       this.boundedCount(expression.right, bits)
     ) {
-      const value = expression.left instanceof ConstExpr && bits > 32 &&
-          !left.startsWith("(")
-        ? `(${u})${left}`
-        : left;
-      return `(${value} ${op === ">>>" ? ">>" : op} ${
+      // The left operand determines the C shift width and signedness.
+      // A signed left shift may overflow and a signed >> replicates bit 31.
+      let value = left;
+      if (!value.startsWith(`(${u})`)) value = `(${u})${value}`;
+      const shift = `(${value} ${op === ">>>" ? ">>" : op} ${
         this.render(expression.right)
       })`;
+      return bits < 32 ? `(${u})${shift}` : shift;
     }
     const operation = ({
       "<<": "shl",

@@ -120,3 +120,25 @@ for (
     code,
   );
 }
+
+for (const casts of [true, false]) {
+  GlobalConfig.set("casts", casts);
+  for (const bits of [8, 16, 32, 64]) {
+    for (const op of ["<<", ">>"]) {
+      const code = gen(
+        new BinaryOpExpression(
+          op,
+          reg("value", bits),
+          konst(bits - 1, 64),
+          integerSemantics(bits),
+        ),
+      );
+      assert(
+        `logical ${op} uses unsigned ${bits}-bit input with casts=${casts}`,
+        code.includes(`(uint${bits}_t)value`) &&
+          (bits >= 32 || code.startsWith(`(uint${bits}_t)(`)),
+        code,
+      );
+    }
+  }
+}
