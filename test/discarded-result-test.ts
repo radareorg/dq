@@ -611,3 +611,68 @@ for (
   });
   if (inferred !== (mode === "argument")) throw Error("float result " + mode);
 }
+for (
+  const mode of [
+    "saved",
+    "used",
+    "narrow",
+    "other",
+    "always",
+    "straight",
+    "indexed",
+  ]
+) {
+  const cfg: FunctionCFG = {
+    blocks: [
+      {
+        addr: 16,
+        succs: mode === "always" ? [24] : [24, 40],
+        ops: [{ addr: 16, type: "cjmp" }],
+      },
+      { addr: 24, succs: [32], ops: [{ addr: 24, type: "call" }] },
+      {
+        addr: 32,
+        succs: mode === "straight" ? [40] : [24, 40],
+        ops: [
+          {
+            addr: 32,
+            type: "add",
+            opcode: "add",
+            opex: { operands: [reg("rax", 3), { type: "imm", value: 1 }] },
+          },
+          {
+            addr: 34,
+            type: "mov",
+            opcode: "mov",
+            opex: {
+              operands: [{
+                type: "mem",
+                base: mode === "indexed" ? "rax" : "rbx",
+                rw: 2,
+                size: mode === "narrow" ? 4 : 8,
+              }, reg(mode === "other" ? "rcx" : "rax", 1)],
+            },
+          },
+          { addr: 37, type: "cjmp" },
+        ],
+      },
+      { addr: 40, succs: [], ops: [{ addr: 40, type: "ret" }] },
+    ],
+  };
+  const notes: string[] = [];
+  const got = discardedResult(
+    cfg,
+    16,
+    "rax",
+    arch,
+    {
+      getIncomingDirectCallsAt: () => [96],
+      getOpsAt: () => [call, move(mode === "used" ? "rbx" : "rax")],
+    },
+    false,
+    notes,
+  );
+  if (
+    got !== (mode === "saved") || got !== notes.join().includes("undefined")
+  ) throw Error("saved step " + mode);
+}

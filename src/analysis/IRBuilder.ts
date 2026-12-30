@@ -1485,6 +1485,7 @@ export class IRBuilder {
           this.arch,
           this.r2,
           fn.args.length === 0,
+          fn.factNotes,
         )
       ) {
         fn.discardedResult = true;

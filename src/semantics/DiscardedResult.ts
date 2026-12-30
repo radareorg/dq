@@ -261,6 +261,7 @@ export function discardedResult(
   arch: ArchModel,
   host: Host,
   noArguments = false,
+  notes?: string[],
 ): boolean {
   if (
     !host.getIncomingDirectCallsAt || !host.getOpsAt ||
@@ -331,6 +332,7 @@ export function discardedResult(
   };
   const seen = new Set<string>();
   let incidental = false;
+  let unassigned = false, storedStep = false;
   paths: while (pending.length) {
     const path = pending.pop()!;
     const addr = path.addr;
@@ -408,6 +410,22 @@ export function discardedResult(
           matches(t) && /^(?:[-+*^|&]|<<|>>)?=$/.test(ts[i + 1])
         )
       ) {
+        // An in-place pointer advance can leave RAX at the epilogue.
+        // Require the updated value to be committed to memory, a loop
+        // back edge and another exit with no result definition at all.
+        const store = block.ops[i + 1], to = store?.opex?.operands;
+        if (
+          result === "rax" && /^(?:add|sub)$/.test(extractMnemonic(op)) &&
+          operands[0]?.value === "rax" && operands[1]?.type === "imm" &&
+          operands[1].value === 1 && extractMnemonic(store) === "mov" &&
+          to?.[0]?.type === "mem" && to[0].size === 8 && to[0].rw === 2 &&
+          to[1]?.value === "rax" && to[1].rw === 1 &&
+          !matches(to[0].base) && !matches(to[0].index) &&
+          block.succs.length === 2 && block.succs.some((s) => reaches(s, addr))
+        ) {
+          storedStep = true;
+          continue paths;
+        }
         if (
           !tested || !["mov", "load"].includes(op.type ?? "") ||
           operands[1]?.type !== "mem" ||
@@ -419,13 +437,14 @@ export function discardedResult(
     }
     if (addr === entry) {
       if (i386) return false;
+      unassigned = true;
       incidental = true;
     } else if (!parents.has(addr)) return false;
     for (const pred of parents.get(addr) ?? []) {
       pending.push({ addr: pred, tested });
     }
   }
-  if (!incidental) return false;
+  if (!incidental || storedStep && !unassigned) return false;
   const callers = host.getIncomingDirectCallsAt(entry, true);
   if (
     floatMoves &&
@@ -461,10 +480,14 @@ export function discardedResult(
     }
     return true;
   };
-  return callers.length > 0 &&
+  const discarded = callers.length > 0 &&
     callers.every((from) =>
       overwritten(host, from, entry, result, arch, noFeedback) ||
       result === "rax" && discardedThroughAmd64Calls(host, from, entry) ||
       result === "r0" && discardedThroughArmReturns(host, from, entry)
     );
+  if (discarded && storedStep) {
+    notes?.push("RAX is undefined on a path that skips the loop");
+  }
+  return discarded;
 }
