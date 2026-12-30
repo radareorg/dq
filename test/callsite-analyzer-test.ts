@@ -1056,6 +1056,24 @@ const assignExpr = (
     new AssignExpression(dst, src),
   );
 {
+  const producer = call(0x3104, "lookup");
+  const consumer = call(0x3114, "emit");
+  const facts = analyzer([
+    assignReg(0x3100, "x0", new RegisterExpression(reg("x8"))),
+    producer,
+    assignReg(0x3108, "x1", new RegisterExpression(reg("x0"))),
+    assignReg(0x310c, "x8", numberConst(0)),
+    assignReg(0x3110, "x0", numberConst(3)),
+    consumer,
+  ]).analyze();
+  const use = facts.get(consumer.addr)!;
+  assert(
+    "a saved call result cannot replay its producer with a new input",
+    use.args[1] instanceof VarRefExpr && use.args[1].name === "x1" &&
+      !use.consumedAddrs?.includes(producer.addr),
+  );
+}
+{
   const producer = call(0x3104, "getenv");
   const consumer = call(0x3110, "printf");
   const copied = analyzer([

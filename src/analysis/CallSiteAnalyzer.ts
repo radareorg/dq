@@ -5,6 +5,7 @@ import {
 } from "../semantics/JavaTypes.ts";
 import { mayAlias, sameMemoryAddress, sameStorage } from "../ir/Storage.ts";
 import {
+  inputsChanged,
   localRegion,
   overwritesInputs,
   readsStaleValue,
@@ -63,7 +64,11 @@ import {
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { containsObservableEffect, someAst } from "../ast/AstTraversal.ts";
+import {
+  containsObservableEffect,
+  machineReads,
+  someAst,
+} from "../ast/AstTraversal.ts";
 import {
   type CallSiteConfidence,
   type CallSiteFact,
@@ -2499,6 +2504,7 @@ export class CallSiteAnalyzer {
       instructionBlocks?.get(previous.addr) !==
         instructionBlocks?.get(currentInsts[callIdx].addr) ||
       !this.returnsIn(previous, source) ||
+      this.callInputsChanged(copy.idx - 1, callIdx) ||
       this.readsBetween([register, source], copy.idx + 1, callIdx)
     ) return;
     return previous;
@@ -2587,6 +2593,17 @@ export class CallSiteAnalyzer {
     return movesStack && pushes;
   }
 
+  // Moving the producer into a later call re-evaluates its inputs there.
+  // A saved copy of the result does not preserve the producer's arguments.
+  private callInputsChanged(from: number, until: number): boolean {
+    const insts = this.ctx.currentInsts;
+    const value = this.facts?.get(insts[from].addr)?.returnValue;
+    const reads = machineReads(value, this.arch).filter((name) =>
+      this.arch.isRegister(name)
+    );
+    return inputsChanged(insts, this.arch, from + 1, until, reads, true, true);
+  }
+
   /** A shared result may still be read as a register. Only move the
    * call itself into a single consumer that runs unconditionally. */
   private findPreviousCallResult(
@@ -2601,6 +2618,7 @@ export class CallSiteAnalyzer {
     return {
       producer,
       shared: !!call.conditionalCall ||
+        this.callInputsChanged(j, callIdx) ||
         this.readsBetween([retReg], j + 1, callIdx),
     };
   }
