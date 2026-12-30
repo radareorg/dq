@@ -255,4 +255,18 @@ for (const reverse of [false, true]) {
   );
 }
 
+for (const operand of ['""', "0x1234", '"unterminated']) {
+  const result = recover([
+    { disasm: "ldstr " + operand, type: "load", size: 5 },
+    { disasm: "ret", type: "ret" },
+  ])[1].sourceReturn;
+  assert(
+    "CIL ldstr retains only decoded literals: " + operand,
+    operand === '""'
+      ? result instanceof ConstExpr && result.value === ""
+      : result instanceof CallExpr && result.callKind === "unknown-value" &&
+        result.addrRange[0] === 0x1000 && result.typeInfo?.name === "string",
+  );
+}
+
 console.log("cil-stack-recovery: all assertions passed");

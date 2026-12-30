@@ -198,7 +198,9 @@ export class CilStackRecovery {
       right,
     );
     if (
-      !someAst(expr, (n) => n instanceof VarRefExpr && n.name === "unknown")
+      !someAst(expr, (n) =>
+        n instanceof VarRefExpr && n.name === "unknown" ||
+        n instanceof CallExpr && n.callKind === "unknown-value")
     ) CilStackRecovery.annotated.set(fn, new ReturnNode(range, expr));
   }
 
@@ -261,7 +263,15 @@ export class CilStackRecovery {
     }
     if (mnemonic === "ldstr") {
       const value = this.stringFor(inst, disasm);
-      stack.push(new ConstExpr(range, value, managedTypeInfo("string")));
+      const literal = value === undefined
+        ? CallExpr.unknownValue(
+          range,
+          "unresolved CIL string",
+          ...inst.ptr === undefined ? [] : [new ConstExpr(range, inst.ptr)],
+        )
+        : new ConstExpr(range, value);
+      literal.typeInfo = managedTypeInfo("string");
+      stack.push(literal);
       inst.sourceStatement = null;
       return;
     }
@@ -570,7 +580,7 @@ export class CilStackRecovery {
     }
   }
 
-  private stringFor(inst: IRInstruction, disasm: string): string {
+  private stringFor(inst: IRInstruction, disasm: string): string | undefined {
     // CIL's inline string operand is already decoded from the #US heap and
     // preserves the complete UTF-16 value.  A generic address lookup may
     // instead interpret that heap entry as a C string and stop at its first
@@ -579,8 +589,8 @@ export class CilStackRecovery {
     if (quote >= 0) {
       try {
         return JSON.parse(disasm.slice(quote));
-      } catch (_e) {
-        return disasm.slice(quote + 1, -1);
+      } catch {
+        return undefined;
       }
     }
     const ptr = inst.ptr;
@@ -588,7 +598,6 @@ export class CilStackRecovery {
       const result = this.r2?.getStringAt?.(ptr);
       if (typeof result?.string === "string") return result.string;
     }
-    return "";
   }
 
   private mergeStacks(
