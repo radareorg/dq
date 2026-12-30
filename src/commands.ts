@@ -1,3 +1,4 @@
+import { stackLocations } from "./export/StackLocations.ts";
 import { parseScriptCommand } from "./api/ScriptCommand.ts";
 import { type RenderOptions, SourceRenderer } from "./codegen/Renderers.ts";
 import { JvmCodeGenerator } from "./codegen/JvmCodeGenerator.ts";
@@ -181,6 +182,9 @@ function decompileOne(
         object: irFn.attributes.object,
         code: code,
         lineAddresses,
+        stackLocations: !custom && lang === "c"
+          ? stackLocations(irFn, astFn)
+          : undefined,
         ...(diagnostics.length ? { diagnostics } : {}),
       },
       null,
