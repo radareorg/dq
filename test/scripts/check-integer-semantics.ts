@@ -36,6 +36,7 @@ interface Sample {
   name: string;
   bytes?: string;
   recompile?: boolean;
+  compact?: boolean;
   dce?: boolean;
   singleReturn?: boolean;
   arch?: "arm";
@@ -298,6 +299,32 @@ samples.push(
     expected: "((__uint128_t)(uint64_t)(a * b) * b) >> 64",
   },
   {
+    name: "compact_mul_high64",
+    compact: true,
+    bytes: "4889f848f7e64889d0c3",
+    bits: 64,
+    args: "uint64_t a, uint64_t b",
+    expected: "((__uint128_t)a * b) >> 64",
+  },
+  {
+    name: "compact_smull",
+    compact: true,
+    arch: "arm",
+    bytes: "207c209bc0035fd6",
+    bits: 64,
+    args: "int32_t a, int32_t b",
+    expected: "(int64_t)(int32_t)a * (int32_t)b",
+  },
+  {
+    name: "compact_umull",
+    compact: true,
+    arch: "arm",
+    bytes: "207ca09bc0035fd6",
+    bits: 64,
+    args: "uint32_t a, uint32_t b",
+    expected: "(uint64_t)(uint32_t)a * (uint32_t)b",
+  },
+  {
     name: "mul_high64",
     bytes: "4889f848f7e64889d0c3",
     bits: 64,
@@ -411,7 +438,7 @@ try {
           "-i",
           plugin,
           "-c",
-          "pdqe.casts=true > /dev/null" +
+          `pdqe.casts=${!sample.compact} > /dev/null` +
           (sample.dce ? ";pdqe.passes=ConstProp,DCE > /dev/null" : "") +
           (sample.recompile ? ";pdqe.recompile=true > /dev/null" : ""),
           "-qc",

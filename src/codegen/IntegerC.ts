@@ -216,9 +216,39 @@ export class IntegerC {
     const type = expression.integer;
     if (!type) return undefined;
     const bits = type.bits, u = this.type(bits), s = this.type(bits, true);
+    const op = String(expression.op);
+    // Widen the operands before the product. Casting the completed
+    // expression cannot recover a high half already lost to C promotion.
+    if (
+      !this.showCasts() && op === "*" && !expression.floating && bits >= 64 &&
+      (bits === 128 ||
+        [expression.left, expression.right].some((n) =>
+          (n.integer?.bits ?? bits) < bits ||
+          n instanceof BinaryExpr && n.op === "signext" ||
+          n instanceof CastExpr && n.toType.size < bits
+        ))
+    ) {
+      const factor = (node: ExprNode) => {
+        let value: string;
+        const width = node.integer?.bits;
+        if (
+          node instanceof CastExpr &&
+          !node.toType.isPointer && !node.toType.isArray &&
+          typeShape(node.toType)?.scalar?.category === "integer"
+        ) {
+          value = `(${node.toType.name})${this.render(node.expr)}`;
+        } else {
+          value = this.render(node);
+          if (width && width < bits && [8, 16, 32, 64].includes(width)) {
+            value = `(${this.type(width)})${value}`;
+          }
+        }
+        return `(${u})${value}`;
+      };
+      return `(${factor(expression.left)} * ${factor(expression.right)})`;
+    }
     let left = this.unsigned(expression.left, bits);
     const right = this.unsigned(expression.right, bits);
-    const op = String(expression.op);
     // ESIL can evaluate a logical shift at word width after reading a
     // narrower register. Widening signed C storage directly shifts in ones.
     if (!this.showCasts() && (op === ">>" || op === ">>>")) {
