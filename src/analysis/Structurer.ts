@@ -1,3 +1,4 @@
+import { recoverCountedLoops } from "../structurer/CountedLoop.ts";
 import type { ScalarSlot } from "../passes/ScalarSROA.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { bindPairedSelect } from "../structurer/PairedSelect.ts";
@@ -1118,6 +1119,9 @@ export class Structurer {
     this.trace("finishDeclarations", reduced);
 
     if (regions) simplifyRegionLoops(reduced);
+    if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
+      recoverCountedLoops(fnNode);
+    }
     if (native) {
       this.astFixup.materializeIndirectResults(
         reduced,
