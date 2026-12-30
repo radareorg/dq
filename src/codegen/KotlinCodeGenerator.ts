@@ -1874,8 +1874,6 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
           args.map((arg) => this.generateExpression(arg)).join(", ")
         })`;
       }
-      case "__const_string":
-        return `/* string @ ${this.generateExpression(args[0])} */ ""`;
       case "__fill_array_data":
         return this.generateExpression(args[0]);
       default:

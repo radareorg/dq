@@ -157,9 +157,13 @@ export function dalvikOpaqueToAst(
         : ctx.stringAt(expr.payload);
       return value === undefined
         ? annotate(
-          new CallExpr(range, "__const_string", [
-            new ConstExpr(range, expr.payload ?? 0),
-          ]),
+          CallExpr.unknownValue(
+            range,
+            "unresolved DEX string",
+            ...expr.payload === undefined
+              ? []
+              : [new ConstExpr(range, expr.payload)],
+          ),
           "Ljava/lang/String;",
         )
         : annotate(new ConstExpr(range, value), "Ljava/lang/String;");

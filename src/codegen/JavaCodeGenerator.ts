@@ -484,8 +484,6 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
         }) {}`;
       case "__monitor_exit":
         return `/* monitor-exit ${this.generateExpression(args[0])} */`;
-      case "__const_string":
-        return `/* string @ ${this.generateExpression(args[0])} */ ""`;
       case "__fill_array_data":
         return this.generateExpression(args[0]);
       case "__string_template":

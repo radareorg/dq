@@ -981,8 +981,12 @@ export class ExprMapper {
     return {
       range,
       mapOperand: (operand) => this.mapExpr(operand),
+      // The DEX address points at a length prefix. A failed DEX decode
+      // cannot be retried as a NUL-terminated string at that address.
       stringAt: (ptr) =>
-        r2?.getDexStringAt?.(ptr) ?? r2?.getStringAt?.(ptr)?.string,
+        r2?.getDexStringAt
+          ? r2.getDexStringAt(ptr)
+          : r2?.getStringAt?.(ptr)?.string,
       readBytes: (addr, length) => r2?.readBytes?.(addr, length),
       arrayTypeOf: (register) => this.dalvikArrayTypeOf(register),
     };

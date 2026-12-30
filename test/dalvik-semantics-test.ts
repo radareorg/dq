@@ -28,6 +28,8 @@ import {
   ConstExpr,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
+import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
@@ -270,6 +272,40 @@ function assert(name: string, ok: boolean): void {
     "const-string resolves through the DEX string reader",
     text instanceof ConstExpr && text.value === "zero" &&
       text.javaType === "java.lang.String",
+  );
+  for (const address of [undefined, 0, 0x1234]) {
+    const unresolved = dalvikOpaqueToAst(
+      new OpaqueValueExpression("const-string", "", [], address),
+      ctx,
+    );
+    assert(
+      "missing DEX string keeps only known address evidence",
+      unresolved instanceof CallExpr &&
+        unresolved.callKind === "unknown-value" &&
+        unresolved.args.length === (address === undefined ? 2 : 3) &&
+        (address === undefined ||
+          (unresolved.args[2] as ConstExpr).value === address),
+    );
+    for (
+      const renderer of [new JavaCodeGenerator(), new KotlinCodeGenerator()]
+    ) {
+      const rendered = renderer.generateExpression(unresolved);
+      assert(
+        "unknown string is never an empty literal",
+        rendered.includes("unresolved DEX string") && !rendered.includes('""'),
+      );
+    }
+  }
+  const empty = dalvikOpaqueToAst(
+    new OpaqueValueExpression("const-string", "", [], 0),
+    {
+      ...ctx,
+      stringAt: () => "",
+    },
+  );
+  assert(
+    "known empty DEX string",
+    empty instanceof ConstExpr && empty.value === "",
   );
   const test = dalvikOpaqueToAst(
     new OpaqueValueExpression("instance-of", "Lcom/example/sample/Point;", [
