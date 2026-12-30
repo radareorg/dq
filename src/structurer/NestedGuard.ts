@@ -3,6 +3,7 @@ import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   CastExpr,
   cloneAst,
@@ -13,6 +14,7 @@ import {
   IfNode,
   MemExpr,
   ReturnNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -21,7 +23,11 @@ import {
   variableNames,
   walkAst,
 } from "../ast/AstTraversal.ts";
-import { booleanValue, isComparisonOperator } from "../ast/Condition.ts";
+import {
+  booleanValue,
+  isComparisonOperator,
+  negateExpression,
+} from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TestAssignment } from "./TestAssignment.ts";
 
@@ -84,6 +90,40 @@ export function recoverNestedGuards(fn: FunctionNode) {
   }, "post");
 }
 
+// Two error checks may select different status values before the
+// same cleanup and return. Keep both stores at their original widths.
+function sameCleanup(left: AstNode[], right: AstNode[]) {
+  if (left.length < 3 || left.length !== right.length) return false;
+  let call = false;
+  for (let i = 1; i < left.length; i++) {
+    const a = left[i], b = right[i];
+    if (i === left.length - 1) {
+      return call && a instanceof ReturnNode && b instanceof ReturnNode &&
+        !a.synthetic && !b.synthetic && !a.flowNull && !b.flowNull &&
+        !a.flowUnreachable && !b.flowUnreachable &&
+        a.expr instanceof VarRefExpr && b.expr instanceof VarRefExpr &&
+        sameAstValue(a.expr, b.expr, "copy");
+    }
+    if (
+      a instanceof ExprStmtNode && b instanceof ExprStmtNode &&
+      a.expr instanceof CallExpr && b.expr instanceof CallExpr &&
+      a.expr.targetAddr !== undefined && sameAstValue(a.expr, b.expr, "copy")
+    ) {
+      call = true;
+      continue;
+    }
+    if (
+      !(a instanceof AssignmentNode && b instanceof AssignmentNode &&
+        !a.indirectStore && !b.indirectStore &&
+        a.target instanceof VarRefExpr && b.target instanceof VarRefExpr &&
+        a.value instanceof VarRefExpr && b.value instanceof VarRefExpr &&
+        sameAstValue(a.target, b.target, "copy") &&
+        sameAstValue(a.value, b.value, "copy"))
+    ) return false;
+  }
+  return false;
+}
+
 // When two checks branch to the same return, keep the second check's
 // private computations on the right of ||. Preserve the assignments so
 // the success path still observes the converted values.
@@ -124,6 +164,82 @@ export function recoverSharedReturnGuards(
     write.typeInfo = type;
     return write;
   }
+  // The second test initializes a local only on the success edge of
+  // the first. Leave the assignment on that edge. The first predicate
+  // can be repeated because the only intervening write is to a fresh local.
+  forEachStatementList(fn.body, (list) => {
+    for (let i = 0; i + 2 < list.length; i++) {
+      const first = list[i], temp = list[i + 1], second = list[i + 2];
+      if (
+        !(first instanceof IfNode && second instanceof IfNode &&
+          temp instanceof VariableDeclNode &&
+          temp.initializer instanceof VarRefExpr) ||
+        first.elseBlock || second.elseBlock || first.swiftPattern ||
+        second.swiftPattern ||
+        temp.immutable || temp.initializer.name === temp.name
+      ) continue;
+      const test = first.condition, next = second.condition;
+      if (
+        !(test instanceof BinaryExpr && next instanceof BinaryExpr &&
+          test.left instanceof VarRefExpr && next.left instanceof VarRefExpr &&
+          test.right instanceof ConstExpr && next.right instanceof ConstExpr) ||
+        !isComparisonOperator(test.op) || !isComparisonOperator(next.op) ||
+        test.floating || next.floating || test.floatCompareBits ||
+        next.floatCompareBits ||
+        test.left.name === temp.name || next.left.name !== temp.name ||
+        variableNames(first.thenBlock).has(temp.name)
+      ) continue;
+      const source = local(test.left), slot = local(next.left);
+      const scalar = /^(?:u?int(?:32|64)_t|int)$/;
+      if (
+        !source || !slot || !scalar.test(source.name) || !scalar.test(slot.name)
+      ) continue;
+      const left = first.thenBlock.statements,
+        right = second.thenBlock.statements;
+      const copy = left[0], fallback = right[0];
+      if (
+        !(copy instanceof AssignmentNode &&
+          fallback instanceof AssignmentNode &&
+          copy.target instanceof VarRefExpr &&
+          fallback.target instanceof VarRefExpr &&
+          copy.value instanceof VarRefExpr &&
+          fallback.value instanceof ConstExpr) ||
+        copy.indirectStore || fallback.indirectStore ||
+        copy.value.name !== test.left.name ||
+        copy.target.name === test.left.name ||
+        copy.target.name !== fallback.target.name
+      ) continue;
+      const saved = local(copy.target);
+      if (
+        !saved || !scalar.test(saved.name) || saved.size < source.size ||
+        !sameCleanup(left, right)
+      ) continue;
+      const write = new TestAssignment(
+        temp.addrRange,
+        cloneAst(next.left),
+        temp.initializer,
+      );
+      write.typeInfo = slot;
+      temp.initializer = undefined;
+      next.left = write;
+      first.condition = new BinaryExpr(
+        first.addrRange,
+        BinaryOperator.LogOr,
+        test,
+        next,
+      );
+      left.splice(
+        1,
+        0,
+        new IfNode(
+          second.addrRange,
+          negateExpression(cloneAst(test)),
+          new BlockNode(fallback.addrRange, [fallback]),
+        ),
+      );
+      list.splice(i, 3, temp, first);
+    }
+  }, "post");
   // If both tests jump to the same cleanup, emit its calls once.
   // Any work evaluating the second condition stays on the short-circuit path.
   walkAst(fn.body, (first) => {

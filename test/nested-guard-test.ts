@@ -258,3 +258,84 @@ for (
       : before !== fn.toString()
   ) throw Error(mode + code);
 }
+
+for (
+  const mode of [
+    "share",
+    "call",
+    "args",
+    "alias",
+    "volatile",
+    "escape",
+    "synthetic",
+    "other",
+    "result",
+    "effect",
+  ]
+) {
+  const literal = (n: number) => new ConstExpr(r, n);
+  const x = v("status"), y = v("out");
+  const check = (first: boolean) => {
+    const call = new CallExpr(r, "report", [
+      literal(!first && mode === "args" ? 5 : 3),
+    ]);
+    call.targetAddr = (!first && mode === "call") ? 32 : 16;
+    const ret = new ReturnNode(
+      r,
+      v(!first && mode === "result" ? "another" : "saved"),
+    );
+    if (mode === "synthetic" && !first) ret.markUnknownValue();
+    const test = new BinaryExpr(
+      r,
+      first ? BinaryOperator.Lt : BinaryOperator.Eq,
+      first ? (mode === "effect" ? new CallExpr(r, "test", []) : x) : y,
+      literal(0),
+    );
+    return new IfNode(
+      r,
+      test,
+      new BlockNode(r, [
+        new AssignmentNode(
+          r,
+          v(mode === "alias" ? "status" : "saved"),
+          first ? v(mode === "other" ? "unknown" : "status") : literal(7),
+        ),
+        new ExprStmtNode(r, call),
+        ret,
+      ]),
+    );
+  };
+  const slot = new VariableDeclNode(r, "out", int, v("value"));
+  const body = new BlockNode(r, [
+    new VariableDeclNode(
+      r,
+      "status",
+      mode === "volatile" ? new TypeInfo("volatile int", 32) : int,
+    ),
+    new VariableDeclNode(r, "saved", int),
+    check(true),
+    slot,
+    check(false),
+    new ReturnNode(r, v("out")),
+  ]);
+  if (mode === "escape") {
+    body.statements.unshift(
+      new ExprStmtNode(r, new UnaryExpr(r, UnaryOperator.AddressOf, x)),
+    );
+  }
+  const fn = new FunctionNode(r, "cleanup", {
+    name: "cleanup",
+    parameters: [],
+    returnType: int,
+  }, body);
+  const before = fn.toString();
+  recoverSharedReturnGuards(fn);
+  const code = new CCodeGenerator().generateFunction(fn);
+  if (
+    mode === "share"
+      ? slot.initializer || code.split("report(").length !== 2 ||
+        !/status.*< 0.*\|\|.*out = value/.test(code) ||
+        !code.includes("status >= 0")
+      : before !== fn.toString()
+  ) throw Error(mode + code);
+}
