@@ -78,7 +78,8 @@ export function simplifyRegionLoops(statements: AstNode[]): void {
       if (!(tail instanceof IfNode) || !tail.elseBlock) break;
       const yes = tail.thenBlock, no = tail.elseBlock;
       const stops = (arm: BlockNode, other: BlockNode) =>
-        justBreak(arm) || (isFunctionExit(arm.statements.at(-1)) &&
+        justBreak(arm) || ((isFunctionExit(arm.statements.at(-1)) ||
+          arm.statements.at(-1) instanceof BreakNode) &&
           other.statements.at(-1) instanceof ContinueNode);
       const invert = stops(no, yes);
       if (!invert && !stops(yes, no)) break;
@@ -421,10 +422,29 @@ function collapse(
     }
   }
   const latch = latches.length === 1 ? latches[0] : undefined;
-  const normal = [...exits].find((e) => !returnPath(graph, e, members)) ??
-    latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];
+  // If the header exits directly to the common continuation, keep
+  // straight-line side-exit work inside the loop before a break. Copying
+  // the epilogue into the header instead can split a single return.
+  const out = inner.get(header)?.edges.find((e) => exits.has(e));
+  const shared = out !== undefined && exits.size > 1 &&
+    [...exits].every((e) => {
+      if (e === out) return true;
+      const r = graph.get(e);
+      return r && !r.test && !r.dispatch && r.edges.length === 1 &&
+        r.edges[0] === out &&
+        !r.body.some((n) => n instanceof LoopNode);
+    });
+  const normal = shared
+    ? out
+    : [...exits].find((e) => !returnPath(graph, e, members)) ??
+      latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];
   for (const id of exits) {
     if (id === normal) continue;
+    if (shared) {
+      const region = graph.get(id)!;
+      inner.set(id, { body: region.body.slice(), edges: [normal] });
+      continue;
+    }
     const body = returnPath(graph, id, members);
     if (!body) return false;
     inner.set(id, { body, edges: [] });

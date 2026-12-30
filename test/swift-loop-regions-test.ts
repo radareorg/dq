@@ -166,3 +166,20 @@ blocks.set(nodes[4], [
 const withWork = structureLoopRegions(0, blocks, ring)?.map((n) => n.toString())
   .join(" ");
 if (!withWork?.includes("cleanup")) throw Error("lost side exit work");
+
+// A header failure goes to the epilogue directly. A successful search
+// also reaches that epilogue, after recording the result on its exit edge.
+nodes[0].successors.delete(nodes[3]);
+nodes[3].predecessors.delete(nodes[0]);
+nodes[3].successors.clear();
+nodes[5].predecessors.delete(nodes[3]);
+blocks.delete(nodes[3]);
+block(0, "more", 1, 5);
+const cleaned = structureLoopRegions(0, blocks, ring)!;
+simplifyRegionLoops(cleaned);
+const text = cleaned.map((n) => n.toString()).join(" ");
+if (
+  text.match(/return 5/g)?.length !== 1 ||
+  !/while \(more\).*found.*cleanup.*break.*step.*return 5/s.test(text) ||
+  text.includes("continue")
+) throw Error(text);
