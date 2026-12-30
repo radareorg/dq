@@ -680,3 +680,92 @@ for (
     got !== (mode === "saved") || got !== notes.join().includes("undefined")
   ) throw Error("saved step " + mode);
 }
+
+for (
+  const mode of [
+    "discard",
+    "used",
+    "forward",
+    "conditional",
+    "unmarked",
+    "restored",
+    "defined",
+    "reads",
+  ]
+) {
+  const ops: InstructionInfo[] = [
+    {
+      addr: 24,
+      type: "rcall",
+      opcode: "blx r3",
+      cond: mode === "conditional" ? "ne" : "al",
+      opex: { operands: [reg("r3", 1)] },
+    },
+    {
+      addr: 26,
+      type: "mov",
+      opcode: "movs r2, 1",
+      regs_read: [],
+      regs_write: ["r2"],
+      opex: { operands: [reg("r2", 2), { type: "imm", value: 1 }] },
+    },
+    {
+      addr: 28,
+      type: "store",
+      opcode: "strb r2, [r5]",
+      regs_read: mode === "reads" ? ["r2", "r0"] : ["r2", "r5"],
+      regs_write: [],
+      opex: {
+        operands: [reg(mode === "unmarked" ? "r3" : "r2", 1), {
+          type: "mem",
+          base: "r5",
+        }],
+      },
+    },
+    {
+      addr: 30,
+      type: "ret",
+      opcode: "pop {pc}",
+      regs_read: ["sp"],
+      regs_write: mode === "restored" ? ["r0", "pc"] : ["pc"],
+    },
+  ];
+  if (mode === "forward") ops.splice(1, 2);
+  const cfg: FunctionCFG = {
+    blocks: [
+      { addr: 16, succs: [22, 24], ops: [{ addr: 16, type: "cjmp" }] },
+      { addr: 22, succs: [], ops: [{ addr: 22, type: "ret" }] },
+      { addr: 24, succs: [], ops },
+    ],
+  };
+  if (mode === "defined") {
+    cfg.blocks[0].ops.unshift({ addr: 16, type: "mov", regs_write: ["r0"] });
+  }
+  const notes: string[] = [];
+  const got = discardedResult(
+    cfg,
+    16,
+    "r0",
+    arm,
+    {
+      getIncomingDirectCallsAt: () => [96],
+      getOpsAt: () => [
+        { addr: 96, size: 4, type: "call", opcode: "bl", jump: 16 },
+        {
+          addr: 100,
+          size: 2,
+          type: "mov",
+          opcode: "mov",
+          regs_write: ["r0"],
+          regs_read: mode === "used" ? ["r0"] : ["r4"],
+          opex: { operands: [reg("r0", 2), reg("r4", 1)] },
+        },
+      ],
+    },
+    false,
+    notes,
+  );
+  if (
+    got !== (mode === "discard") || got !== notes.join().includes("undefined")
+  ) throw Error("callback store " + mode);
+}

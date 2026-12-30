@@ -256,6 +256,35 @@ function integerExit(cfg: FunctionCFG, entry: number, host: Host): boolean {
   return false;
 }
 
+// An indirect initializer may set a completion flag after calling a
+// callback. Only recognize an immediate store through a callee-saved
+// base followed by a return. A callback alone could forward its result.
+function armCallbackStore(ops: InstructionInfo[], index: number) {
+  const [call, set, store, ret] = ops.slice(index);
+  if (
+    index + 4 !== ops.length || call.type !== "rcall" ||
+    extractMnemonic(call) !== "blx" ||
+    call.opex?.operands?.[0]?.type !== "reg" ||
+    !/^movs?$/.test(extractMnemonic(set)) ||
+    !/^str[bh]?$/.test(extractMnemonic(store)) ||
+    store.type !== "store" || ret.type !== "ret" ||
+    [call, set, store, ret].some((op) =>
+      op.cond && op.cond !== "al" || op.opex?.packet || op.delay
+    ) ||
+    [set, store, ret].some((op) =>
+      !op.regs_read || !op.regs_write ||
+      op.regs_read.includes("r0") || op.regs_write.includes("r0")
+    )
+  ) return false;
+  const value = set.opex?.operands, dst = store.opex?.operands;
+  return value?.length === 2 && value[0].type === "reg" &&
+    value[1].type === "imm" && dst?.length === 2 &&
+    dst[0].type === "reg" && dst[0].value === value[0].value &&
+    dst[1].type === "mem" && !dst[1].index &&
+    /^(?:r[4-9]|r1[01]|sb|sl|fp)$/.test(dst[1].base ?? "") &&
+    dst[1].base !== value[0].value;
+}
+
 // A discarded return at one call site is common even for non-void functions.
 // Require additional evidence at the callee: a path that leaves the result
 // unassigned or uses it as a branch predicate, with only incidental call
@@ -338,7 +367,7 @@ export function discardedResult(
   };
   const seen = new Set<string>();
   let incidental = false;
-  let unassigned = false, storedStep = false;
+  let unassigned = false, storedStep = false, callbackStore = false;
   paths: while (pending.length) {
     const path = pending.pop()!;
     const addr = path.addr;
@@ -352,6 +381,13 @@ export function discardedResult(
       if (op.type === "call") {
         if (i386) return false;
         incidental ||= tested;
+        continue paths;
+      }
+      if (
+        result === "r0" && op.type === "rcall" && !block.succs.length &&
+        armCallbackStore(block.ops, i)
+      ) {
+        callbackStore = true;
         continue paths;
       }
       if (op.type?.includes("call")) return false;
@@ -450,7 +486,7 @@ export function discardedResult(
       pending.push({ addr: pred, tested });
     }
   }
-  if (!incidental || storedStep && !unassigned) return false;
+  if (!incidental || (storedStep || callbackStore) && !unassigned) return false;
   const callers = host.getIncomingDirectCallsAt(entry, true);
   if (
     floatMoves &&
@@ -494,6 +530,9 @@ export function discardedResult(
     );
   if (discarded && storedStep) {
     notes?.push("RAX is undefined on a path that skips the loop");
+  }
+  if (discarded && callbackStore) {
+    notes?.push("R0 is undefined as a result on an early return");
   }
   return discarded;
 }
