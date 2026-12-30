@@ -2,7 +2,10 @@
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { VarRefExpr } from "../src/ast/HighLevelAST.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
-import { recoverArmStackAlias } from "../src/semantics/ArmStackAlias.ts";
+import {
+  beforeArmAllocation,
+  recoverArmStackAlias,
+} from "../src/semantics/ArmStackAlias.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -632,4 +635,42 @@ for (
     ),
   );
   assert("outgoing stack word " + mode, !!result === (mode === "mixed"));
+}
+
+{
+  const push = new IRInstruction(0, 2, IROpcode.Assign, []);
+  push.mnemonic = "push";
+  const sp = new IRRegister("sp", 32);
+  const sub = new IRInstruction(
+    2,
+    4,
+    IROpcode.Sub,
+    [],
+    new AssignExpression(
+      new RegisterExpression(sp),
+      new BinaryOpExpression(
+        "-",
+        new RegisterExpression(sp),
+        new ConstantExpression(new IRConstant(12, 32)),
+      ),
+    ),
+  );
+  const slots = [push, sub];
+  const ref = new IRMemoryRef(sp, 8);
+  assert(
+    "entry push at a local displacement precedes its allocation",
+    beforeArmAllocation(scalar32, slots, push, ref),
+  );
+  assert(
+    "save offset outside allocation",
+    !beforeArmAllocation(scalar32, slots, push, new IRMemoryRef(sp, 12)),
+  );
+  assert(
+    "push with no separate allocation",
+    !beforeArmAllocation(scalar32, [push], push, ref),
+  );
+  assert(
+    "ordinary local access after setup",
+    !beforeArmAllocation(scalar32, slots, sub, ref),
+  );
 }

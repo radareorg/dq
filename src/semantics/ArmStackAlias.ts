@@ -9,6 +9,7 @@ import {
   instructionHasStateBarrier,
   type IRExpression,
   type IRFunction,
+  type IRInstruction,
   type IRMemoryRef,
   IRRegister,
   memoryBitWidth,
@@ -125,4 +126,31 @@ export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
     }
     return;
   }
+}
+
+// A register save before allocating the locals uses a different SP.
+// Keep it as a raw stack store so the prologue filter can handle it.
+export function beforeArmAllocation(
+  arch: ArchModel,
+  ops: readonly IRInstruction[],
+  at: IRInstruction | undefined,
+  ref: IRMemoryRef,
+): boolean {
+  if (
+    !arch.arm.literalPool || !at || at !== ops[0] || at.mnemonic !== "push" ||
+    !hasFixedBaseOffset(ref) || !arch.isStackPointer(ref.base.name) ||
+    ref.offset < 0
+  ) return false;
+  const next = ops[1];
+  if (!next || at.endAddr !== next.addr || next.unlifted?.length) return false;
+  const allocation = next.expr;
+  if (
+    !(allocation instanceof AssignExpression) ||
+    !(allocation.dst instanceof RegisterExpression) ||
+    allocation.dst.register.name !== ref.base.name
+  ) return false;
+  const change = constantAdjustment(word(allocation.src));
+  return change?.base instanceof RegisterExpression &&
+    change.base.register.name === ref.base.name &&
+    change.offset !== undefined && ref.offset < -change.offset;
 }

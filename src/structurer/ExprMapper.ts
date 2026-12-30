@@ -1,3 +1,4 @@
+import { beforeArmAllocation } from "../semantics/ArmStackAlias.ts";
 import type { ReceiverLayout } from "../analysis/ReceiverLayout.ts";
 import { snapshotBefore } from "../passes/DefinitionState.ts";
 import { interiorAddress } from "../semantics/MemoryAddress.ts";
@@ -549,7 +550,13 @@ export class ExprMapper {
       if (local) return local;
       // Try to resolve to a local variable name if known: (base:offset) -> local name
       try {
-        const localVarMap = this.ctx.preserveStackMemory && mr.base &&
+        const localVarMap = write &&
+              beforeArmAllocation(
+                this.archModel(),
+                this.ctx.currentInsts,
+                this.ctx.currentInstruction,
+                mr,
+              ) || this.ctx.preserveStackMemory && mr.base &&
             this.archModel().isStackBase(mr.base.name)
           ? undefined
           : this.ctx.localVarMap;
