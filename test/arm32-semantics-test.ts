@@ -6,6 +6,7 @@ import {
   AssignExpression,
   BinaryOpExpression,
   ConditionalEffectExpression,
+  ConditionalExpression,
   ConstantExpression,
   ConversionExpression,
   IRConstant,
@@ -524,5 +525,40 @@ for (
   assert(
     "frame alias " + mode,
     ref.base?.name === (mode === "fixed" || width < 32 ? "sp" : "r7"),
+  );
+}
+
+for (const mode of ["signed", "unsigned", "mismatch", "conditional", "other"]) {
+  const signed = mode === "signed";
+  const mnemonic = signed ? "sdiv" : "udiv";
+  const divide = signed ? "32,r2,~,32,r1,~,~/,0xffffffff,&" : "r2,r1,/";
+  const esil = (mode === "mismatch" ? "r1" : "r2") + ",!,?{,0,r0,=,}{," +
+    divide + ",r0,=,}";
+  const op: InstructionInfo = {
+    addr: 0x1000,
+    size: 4,
+    mnemonic,
+    opcode: mnemonic + " r0, r1, r2",
+    type: "div",
+    esil: mode === "conditional" ? "r3,?{," + esil + ",}" : esil,
+  };
+  const client = armClient(
+    [op],
+    "little",
+    [],
+    mode === "other" ? "other" : "arm",
+    "pc",
+  );
+  const result = new IRBuilder(client).buildIRForFunctionAt(0x1000)?.entryBlock
+    .instructions[0]?.expr;
+  const src = result instanceof AssignExpression ? result.src : undefined;
+  const q = src instanceof ConditionalExpression ? src.whenFalse : undefined;
+  assert(
+    "guarded word division " + mode,
+    mode === "signed" || mode === "unsigned"
+      ? q instanceof BinaryOpExpression && q.op === (signed ? "~/" : "/") &&
+        q.integer?.bits === 32 && q.integer.signed === signed &&
+        q.left.toString() === "r1" && q.right.toString() === "r2"
+      : result instanceof ConditionalEffectExpression,
   );
 }

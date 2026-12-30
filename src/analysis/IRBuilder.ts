@@ -1,3 +1,4 @@
+import { armWordDivision } from "../semantics/ArmDivision.ts";
 import {
   recoverDartCall,
   recoverDartStackGuard,
@@ -1030,6 +1031,10 @@ export class IRBuilder {
                 effect.dst instanceof RegisterExpression &&
                 this.arch.isZeroRegister(effect.dst.register.name))
             );
+            if (
+              this.arch.arm.literalPool && lift.complete &&
+              exprs.length === 1 && !packet
+            ) exprs[0] = armWordDivision(inst.mnemonic, exprs[0]);
             const pool = literalPoolAddress(insInfo, this.arch);
             if (pool !== undefined) {
               for (const effect of exprs) {
