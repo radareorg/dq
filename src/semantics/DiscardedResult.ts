@@ -1,3 +1,4 @@
+import { discardedThroughAmd64Calls } from "./Amd64ResultUse.ts";
 import { discardedThroughArmReturns } from "./ArmResultUse.ts";
 import { armSystemEffect } from "./ArmSystem.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
@@ -16,6 +17,7 @@ type Host =
     | "getIncomingDirectCallsAt"
     | "getOpsAt"
     | "getFunctionSignature"
+    | "getFunctionType"
     | "getFunctionAt"
   >;
 
@@ -462,6 +464,7 @@ export function discardedResult(
   return callers.length > 0 &&
     callers.every((from) =>
       overwritten(host, from, entry, result, arch, noFeedback) ||
+      result === "rax" && discardedThroughAmd64Calls(host, from, entry) ||
       result === "r0" && discardedThroughArmReturns(host, from, entry)
     );
 }
