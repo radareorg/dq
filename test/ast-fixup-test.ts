@@ -349,6 +349,22 @@ function assert(name: string, ok: boolean): void {
   }
 
   for (const location of ["initializer", "body", "iteration"] as const) {
+    const copy = new AssignmentNode(r, reg("x8"), reg("x9"));
+    const clobber = new AssignmentNode(r, reg("x9"), new ConstExpr(r, 3));
+    const repeated = new LoopNode(
+      r,
+      LoopType.For,
+      location === "initializer" ? clobber : undefined,
+      reg("x8"),
+      location === "iteration" ? clobber : undefined,
+      new BlockNode(r, location === "body" ? [clobber] : []),
+    );
+    fixup.propagateRegisterTemporaries([copy, repeated], arch);
+    assert(
+      "loop condition keeps a copy across source writes in " + location,
+      repeated.condition instanceof VarRefExpr &&
+        repeated.condition.name === "x8",
+    );
     const definition = savedLoad();
     const loop = new LoopNode(
       r,

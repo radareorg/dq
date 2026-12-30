@@ -249,6 +249,18 @@ export class AstFixup {
           ? !arch.isRegister(write.name)
           : child instanceof AssignmentNode;
       });
+    const invalidateWrites = (
+      values: Map<string, ExprNode>,
+      writes: ReadonlySet<string>,
+    ) => {
+      if (!writes.size) return;
+      for (const [name, value] of values) {
+        if (
+          writes.has(name) ||
+          [...variableReadNames(value)].some((r) => writes.has(r))
+        ) values.delete(name);
+      }
+    };
     const invalidateMemory = (values: Map<string, ExprNode>): void => {
       for (const [name, value] of values) {
         if (readsMemory(value)) values.delete(name);
@@ -452,14 +464,10 @@ export class AstFixup {
         if (stmt.kind === AstKind.Loop) {
           const node = stmt as LoopNode;
           if (node.condition) {
-            // The condition is re-evaluated after every iteration (and for a
-            // do/while only after the body), so a pre-loop value is valid in
-            // it only when the loop body never redefines that register.
-            for (
-              const name of this.assignedRegisters(arch, node.body, node.iter)
-            ) {
-              values.delete(name);
-            }
+            // Initialization runs before the first test. Every later
+            // test also observes body and iteration writes. A cached
+            // expression depends on its inputs as well as its destination.
+            invalidateWrites(values, this.assignedRegisters(arch, node));
             // Inlining a saved load into a repeated condition would read it
             // again after stores in the body or iteration expression.
             if (containsCall(node)) values.clear();
@@ -506,12 +514,7 @@ export class AstFixup {
             if (!writes) entry = values;
             else if (writes.size) {
               if (entry === values) entry = new Map(values);
-              for (const [name, value] of entry) {
-                if (
-                  writes.has(name) ||
-                  [...variableReadNames(value)].some((r) => writes.has(r))
-                ) entry.delete(name);
-              }
+              invalidateWrites(entry, writes);
             }
           }
           values.clear();
