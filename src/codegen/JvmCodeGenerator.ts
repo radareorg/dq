@@ -541,7 +541,10 @@ export abstract class JvmCodeGenerator implements CodeGenerator {
     }
     const limit = namedIntegerLimit(n, type, "jvm");
     if (limit) return limit;
-    if (type === this.sourceType("J") && Number.isInteger(n.value)) {
+    if (
+      type === this.sourceType("J") &&
+      (typeof n.value === "bigint" || Number.isInteger(n.value))
+    ) {
       return `${n.value}L`;
     }
     if (type === this.sourceType("F") || type === this.sourceType("D")) {

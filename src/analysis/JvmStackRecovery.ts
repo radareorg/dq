@@ -99,16 +99,42 @@ function lift(inst: IRInstruction, stack: ExprNode[]) {
   if (/^(?:bipush|sipush|ldc|ldc_w|ldc2_w)$/.test(op)) {
     const literal = text.slice(op.length).trim();
     if (/^-?(?:0x[\da-f]+|\d+)$/i.test(literal)) {
-      let n = Number.parseInt(literal, 0);
-      if (op === "bipush") n = (n << 24) >> 24;
-      if (op === "sipush") n = (n << 16) >> 16;
-      push(Number.isSafeInteger(n) ? new ConstExpr(range, n) : unknown());
+      const negative = literal.startsWith("-");
+      const magnitude = BigInt(negative ? literal.slice(1) : literal);
+      let value = negative ? -magnitude : magnitude;
+      // radare2 displays resolved constant pool integers in hexadecimal.
+      // Keep all bits until after interpreting the signed JVM value.
+      const bits = op === "bipush"
+        ? 8
+        : op === "sipush"
+        ? 16
+        : op === "ldc2_w"
+        ? 64
+        : 32;
+      if (
+        value !== BigInt.asIntN(bits, value) &&
+        value !== BigInt.asUintN(bits, value)
+      ) {
+        push(unknown("invalid JVM immediate"));
+        return;
+      }
+      value = BigInt.asIntN(bits, value);
+      const constant = new ConstExpr(
+        range,
+        Number.isSafeInteger(Number(value)) ? Number(value) : value,
+      );
+      constant.javaType = bits === 64 ? "long" : "int";
+      push(constant);
     } else {
       try {
         const s = JSON.parse(literal);
-        push(typeof s === "string" ? new ConstExpr(range, s) : unknown());
+        push(
+          typeof s === "string"
+            ? new ConstExpr(range, s)
+            : unknown("unresolved JVM constant"),
+        );
       } catch {
-        push(unknown());
+        push(unknown("unresolved JVM constant"));
       }
     }
     return;

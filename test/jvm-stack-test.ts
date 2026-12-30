@@ -1,6 +1,8 @@
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import { recoverJvmStack } from "../src/analysis/JvmStackRecovery.ts";
 import { BinaryExpr, CallExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
+import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
+import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import { IRFunction } from "../src/ir/IR.ts";
 import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
@@ -45,6 +47,40 @@ if (
   throw Error("stale operand");
 }
 
+for (
+  const [op, value] of [
+    ["bipush 0", 0],
+    ["ldc 0xffffffff", -1],
+    ["ldc_w 0x80000000", -2147483648],
+    ["ldc2_w 0xffffffffffffffff", -1],
+    ["ldc2_w 0x8000000000000000", -9223372036854775808n],
+    ["ldc2_w #5", undefined],
+    ["sipush 0xffff", -1],
+    ["bipush 0xff", -1],
+    ["bipush 256", undefined],
+    ["sipush 0x10000", undefined],
+    ["ldc2_w 9007199254740993", 9007199254740993n],
+    ["ldc2_w -9223372036854775808", -9223372036854775808n],
+    ["ldc2_w 18446744073709551616", undefined],
+  ] as const
+) {
+  const expr =
+    recover(op, op.startsWith("ldc2_w") ? "lreturn" : "ireturn").sourceReturn;
+  if (
+    value === undefined
+      ? !(expr instanceof CallExpr && expr.callKind === "unknown-value")
+      : !(expr instanceof ConstExpr && expr.value === value)
+  ) throw Error(op);
+}
+
+for (const generator of [new JavaCodeGenerator(), new KotlinCodeGenerator()]) {
+  const expr = recover("ldc2_w 0x20000000000001", "lreturn").sourceReturn!;
+  if (generator.generateExpression(expr) !== "9007199254740993L") {
+    throw Error(
+      "inexact long rendering: " + generator.generateExpression(expr),
+    );
+  }
+}
 let reads = 0;
 const pipe = {
   fload: () => "",
