@@ -1,5 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
-// Synthesize V850 instructions in memory, compile their recovered C, and run it.
+// Synthesize V850 and Thumb instructions in memory, compile their recovered C, and run it.
 const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({ prefix: "reflow-division-" });
 async function run(command: string, args: string[]): Promise<string> {
@@ -81,19 +81,40 @@ const cases = [
     remainder: true,
     zero: "dividend",
   },
+  // udiv/sdiv r0, r0, r1 followed by bx lr. The destination aliases
+  // the dividend. With divide traps disabled a zero divisor yields zero.
+  {
+    name: "thumb_udiv",
+    thumb: "b0fbf1f07047",
+    signed: false,
+    half: false,
+    remainder: false,
+    zero: "0",
+  },
+  {
+    name: "thumb_sdiv",
+    thumb: "90fbf1f07047",
+    signed: true,
+    half: false,
+    remainder: false,
+    zero: "0",
+  },
 ] as const;
 try {
   for (const spec of cases) {
-    // Standard ABI wrapper moves r6/r7 into the instruction's r1/tp operands.
-    const bytes = `06080728${spec.opcode}${spec.result}7f00`;
+    const thumb = "thumb" in spec;
+    // The V850 ABI wrapper moves r6/r7 into the instruction's r1/tp operands.
+    const bytes = thumb
+      ? spec.thumb
+      : `06080728${spec.opcode}${spec.result}7f00`;
     const code = await run(Deno.env.get("R2") || "r2", [
       "-N",
       "-w",
       "-n",
       "-a",
-      "v850",
+      thumb ? "arm" : "v850",
       "-b",
-      "32",
+      thumb ? "16" : "32",
       "-e",
       "scr.color=0",
       "-i",
@@ -101,7 +122,9 @@ try {
       "-c",
       "pdqe.casts=true > /dev/null",
       "-qc",
-      `wx ${bytes};af;afc stdc;afs uint32_t ${spec.name}(uint32_t dividend, uint32_t divisor);pdq`,
+      `wx ${bytes};af;${
+        thumb ? "" : "afc stdc;"
+      }afs uint32_t ${spec.name}(uint32_t dividend, uint32_t divisor);pdq`,
       "malloc://64",
     ]);
     const source = `
