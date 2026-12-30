@@ -1,3 +1,4 @@
+import { Structurer } from "../src/analysis/Structurer.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -263,3 +264,28 @@ check(
     fixture.fn.basicBlocks.get(20)!.instructions.unshift(write("w1", 16));
   },
 );
+
+// A final void exit may fall through, but keep a real result or raw return.
+for (const type of ["void", "int32_t"]) {
+  const fn = new IRFunction(
+    "example",
+    0,
+    new TypeInfo(type, type === "void" ? 0 : 32),
+  );
+  fn.returnRegister = "x0";
+  fn.addInstruction(write("x0", 0), 0);
+  fn.addInstruction(
+    new IRInstruction(4, 8, IROpcode.Ret, [], undefined, undefined, "ret"),
+    0,
+  );
+  const arch = new ArchModel().forFunction({ args: [], ret: "x0" });
+  const ast = new Structurer(undefined, { sourceLanguage: "c" }).structure(
+    fn,
+    undefined,
+    [],
+    arch,
+  );
+  if (ast.body.toString().includes("return") !== (type !== "void")) {
+    throw new Error(type + ast.body.toString());
+  }
+}

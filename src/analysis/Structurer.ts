@@ -58,6 +58,7 @@ import {
   ExprNode,
   FunctionNode,
   GotoNode,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
@@ -1116,6 +1117,14 @@ export class Structurer {
         cpp: outputLanguage !== "c",
       });
     }
+    // A void C function can fall through at the end of its outer block.
+    // Preserve early exits, labelled targets and explicit control markers.
+    const last = reduced.at(-1);
+    if (
+      simplifyNative && outputLanguage === "c" && returnsVoid &&
+      last instanceof ReturnNode && !last.expr && !last.flowUnreachable &&
+      !last.flowNull && !hasJumps(reduced)
+    ) reduced.pop();
     if (native) bindPairedSelect(fnNode, irf);
 
     const managedReturn = CilStackRecovery.returnDiamond(irf);
