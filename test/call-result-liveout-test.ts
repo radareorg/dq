@@ -510,3 +510,52 @@ for (const managed of [false, true]) {
       countAst(body, (node) => node === call) === 1,
   );
 }
+
+// A nested call can consume arithmetic on a previous result even when
+// the instruction that set up that argument has already been removed.
+for (
+  const mode of [
+    "nested",
+    "simple",
+    "other",
+    "void",
+    "duplicate",
+    "join",
+    "sibling",
+  ]
+) {
+  const value = producer(
+    mode === "void" ? new TypeInfo("void", 0) : TypeInfo.integer(64),
+  );
+  const size = new BinaryExpr(
+    range,
+    BinaryOperator.Add,
+    ref(mode === "other" ? "x8" : "x0"),
+    new ConstExpr(range, 1),
+  );
+  const alloc = new CallExpr([0x1010, 0x1014], "allocate", [size]);
+  const use = new CallExpr(
+    [0x1020, 0x1024],
+    "initialize",
+    mode === "simple" ? [size] : [alloc],
+  );
+  if (mode === "duplicate") use.args.push(value);
+  if (mode === "sibling") {
+    use.args.push(new CallExpr([0x1008, 0x100c], "other", []));
+  }
+  const start: AstNode[] = mode === "join" ? [new GotoNode(range, 0x1020)] : [];
+  const first = start.length;
+  const stmts = [
+    ...start,
+    new ExprStmtNode(range, value),
+    new ExprStmtNode(use.addrRange, use),
+  ];
+  filter.foldCallResultsIntoAssignments(stmts);
+  const anchor = stmts[first];
+  assert(
+    "argument arithmetic retains the reaching call result: " + mode,
+    (anchor instanceof AssignmentNode && anchor.value === value &&
+      anchor.target.toString() === "x0") ===
+      ["nested", "simple"].includes(mode),
+  );
+}

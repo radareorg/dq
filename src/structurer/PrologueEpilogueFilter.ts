@@ -694,6 +694,18 @@ export class PrologueEpilogueFilter {
       ) continue;
       const aliases = this.callResultAliases(call);
       if (!aliases.size) continue;
+      // Argument recovery can consume the setup instruction while leaving
+      // e.g. allocate(result + 1) nested inside a later call. Preserve
+      // the producer in place before the next call clobbers its register.
+      if (
+        !this.managedCalls && calls.get(call.addrRange[0]) === 1 &&
+        next instanceof ExprStmtNode && next.expr instanceof CallExpr &&
+        !this.isJoinTarget(next) &&
+        this.argumentReadsResult(next.expr, call)
+      ) {
+        this.anchorCallResult(stmts, i, call);
+        continue;
+      }
       const liveAliases = [...aliases].filter((alias) => liveOut.has(alias));
       if (
         liveAliases.length > 0 && calls.get(call.addrRange[0]) === 1 &&
@@ -1042,6 +1054,31 @@ export class PrologueEpilogueFilter {
       this.recordLiveness(stmt, live);
     }
     return live;
+  }
+
+  private argumentReadsResult(consumer: CallExpr, producer: CallExpr): boolean {
+    const storage = this.callResultStorage(producer);
+    if (!storage) return false;
+    // Only the innermost call in a single chain has an unambiguous
+    // reaching definition. Sibling calls may replace it in either order.
+    let use = consumer;
+    while (
+      use.addrRange[0] > producer.addrRange[0] && !use.callee &&
+      !use.receiver && !use.syscall
+    ) {
+      const nested = use.args.filter(containsCall);
+      if (!nested.length) {
+        return use.args.some((arg) =>
+          arg instanceof BinaryExpr && variableReadNames(arg).has(storage)
+        );
+      }
+      if (
+        nested.length !== 1 || !(nested[0] instanceof CallExpr) ||
+        nested[0].addrRange[0] >= use.addrRange[0]
+      ) break;
+      use = nested[0];
+    }
+    return false;
   }
 
   private anchorCallResult(
