@@ -13,6 +13,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  someRegisterRead,
   TypeInfo,
   UnaryOpExpression,
 } from "../ir/IR.ts";
@@ -132,6 +133,43 @@ export function scalarFloatLoad(
   return new ConstantExpression(literal);
 }
 
+// A VFP value crossing a call is not enough to reconstruct its full
+// prototype. Surface the disagreement with integer-only call recovery.
+function reportUnresolvedVfpCalls(fn: IRFunction): void {
+  const sites: string[] = [];
+  for (const block of fn.basicBlocks.values()) {
+    const insts = block.instructions;
+    for (let i = 1; i + 1 < insts.length; i++) {
+      const call = insts[i];
+      if (
+        !call.isCall() || call.conditionalCall ||
+        call.callSummary?.doesNotReturn
+      ) continue;
+      const before = insts[i - 1].expr;
+      if (
+        !(before instanceof AssignExpression) ||
+        !(before.dst instanceof RegisterExpression)
+      ) continue;
+      const name = before.dst.register.name;
+      if (
+        (name !== "s0" && name !== "d0") ||
+        call.callStorage?.returnRegister === name ||
+        !instructionExprs(insts[i + 1]).some((effect) =>
+          someRegisterRead(effect, (reg) => reg.name === name)
+        )
+      ) continue;
+      sites.push(name + " at 0x" + call.addr.toString(16));
+    }
+  }
+  if (sites.length) {
+    fn.diagnostics.push(
+      "/* reflow: unresolved hard-float call storage (" +
+        sites.slice(0, 4).join(", ") + (sites.length > 4 ? ", …" : "") +
+        "). Integer arguments and results may be incorrect. */",
+    );
+  }
+}
+
 /** Recover a leaf body or a typed message's scalar return computation. */
 export function recoverScalarFloat(
   fn: IRFunction,
@@ -144,6 +182,7 @@ export function recoverScalarFloat(
 ): void {
   const vfp = (convention === "arm16" || convention === "arm32") &&
     r2.usesArmHardFloat?.() === true;
+  if (vfp) reportUnresolvedVfpCalls(fn);
   const arm = convention === "arm64" || vfp;
   const maxArgs = convention === "ms" ? 4 : 8;
   if (

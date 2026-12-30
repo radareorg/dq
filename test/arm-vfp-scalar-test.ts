@@ -119,3 +119,14 @@ for (const mode of ["saved", "mixed", "gap", "indirect", "exact", "effects"]) {
     throw Error(mode);
   }
 }
+
+for (const storage of ["s0", "r0"]) {
+  const fn = leaf([add, ["vmovf32", "s0,s4,="]]);
+  const call = new IRInstruction(0x1002, 0x1004, IROpcode.Call);
+  call.callStorage = { argumentRegisters: [storage], returnRegister: storage };
+  fn.entryBlock.instructions.splice(1, 0, call);
+  recoverScalarFloat(fn, "arm16", false, hard);
+  if ((storage === "r0") !== !!fn.diagnostics[0]?.includes("s0 at 0x1002")) {
+    throw Error("missing or spurious VFP diagnostic");
+  }
+}
