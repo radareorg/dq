@@ -1288,6 +1288,47 @@ export class Radare2Client implements Radare2Interface {
     return this.readBytes(addr, length);
   }
 
+  // Resolve the dynamic symbol's own version. A binary may link libc but
+  // import a same-named function from a different library.
+  isGnuLibcImport(addr: number, name: string): boolean {
+    const bin = this.cmdJson("ij")?.bin;
+    if (bin?.bintype !== "elf" || !["little", "big"].includes(bin.endian)) {
+      return false;
+    }
+    const imports = this.cmdJson("iij");
+    if (!Array.isArray(imports)) return false;
+    const ordinal = imports.find((imp) =>
+      imp?.type === "FUNC" && imp.name === name && imp.plt === addr
+    )?.ordinal;
+    if (!Number.isSafeInteger(ordinal) || ordinal <= 0) return false;
+    const sections = this.cmdJson("iSj");
+    if (!Array.isArray(sections)) return false;
+    const table = sections.find((s) => s?.type === "GNU_VERSYM");
+    if (!table || !(2 * ordinal + 2 <= table.size)) return false;
+    const raw = this.readBytes(table.vaddr + 2 * ordinal, 2);
+    if (raw?.length !== 2) return false;
+    const version =
+      (bin.endian === "little" ? raw[0] | raw[1] << 8 : raw[1] | raw[0] << 8) &
+      0x7fff;
+    if (version < 2) return false;
+    const needs = this.cmdJson("iVj")?.[0]?.verneed;
+    return Array.isArray(needs) &&
+      needs.some((section) =>
+        Array.isArray(section?.entries) &&
+        section.entries.some((
+          lib: {
+            file_name: string;
+            vernaux: { version: number; name: string }[];
+          },
+        ) =>
+          lib?.file_name === "libc.so.6" && Array.isArray(lib.vernaux) &&
+          lib.vernaux.some((v) =>
+            v?.version === version && /^GLIBC_[0-9]/.test(v.name)
+          )
+        )
+      );
+  }
+
   // ARM EABI ELF e_flags declares the procedure call standard. VFP
   // instructions alone also occur in softfp code passing values in GPRs.
   usesArmHardFloat(): boolean {

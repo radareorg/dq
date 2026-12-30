@@ -170,6 +170,7 @@ import {
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 import { Logger } from "../utils/Logger.ts";
 import { isVariadicParameter } from "./FunctionAttributes.ts";
+import { recoverGnuErrorExits } from "../semantics/GnuError.ts";
 import { pruneNonReturningCalls } from "./FunctionSummary.ts";
 
 export class IRBuilder {
@@ -1399,6 +1400,9 @@ export class IRBuilder {
         );
         last.exprs = undefined;
       }
+    }
+    if (!managedInstructions && !go) {
+      recoverGnuErrorExits(fn, this.arch, this.r2);
     }
     pruneNonReturningCalls(fn);
     if (!managedInstructions) recoverRegisterReturns(fn, this.arch);

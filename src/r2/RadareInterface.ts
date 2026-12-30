@@ -599,6 +599,7 @@ export interface Radare2Interface {
   readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
   usesArmHardFloat?(): boolean;
+  isGnuLibcImport?(addr: number, name: string): boolean;
   getByteOrder?(): "little" | "big" | undefined;
 
   /** Exact CLR method name at an address, including named source types. */
