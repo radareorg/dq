@@ -597,6 +597,7 @@ for (
     "opposite",
     "synthetic",
     "narrow",
+    "declared-narrow",
     "unknown-width",
     "wider-write",
   ]
@@ -610,7 +611,10 @@ for (
     right = ir.createBlock(36),
     join = ir.createBlock(40);
   a.addSuccessor(fail);
-  if (["narrow", "unknown-width", "wider-write"].includes(mode)) {
+  if (mode === "declared-narrow") ir.returnType = fn.signature.returnType;
+  if (
+    ["narrow", "declared-narrow", "unknown-width", "wider-write"].includes(mode)
+  ) {
     a.instructions.at(-1)!.operands = [new IRRegister("w0", 32)];
     if (mode !== "unknown-width") {
       const dst = mode === "wider-write"
@@ -663,16 +667,20 @@ for (
     new VarRefExpr([40, 44], mode === "explicit" ? "x1" : slot),
   );
   if (mode === "synthetic") {
-    ret.expr = new ConstExpr([0, 0], 0);
-    ret.synthetic = true;
+    ret.markUnknownValue();
   }
   fn.body.statements = [ret];
   recoverCheckedZeroReturns(fn, ir, arch);
   const recovered = ret.expr instanceof ConstExpr && ret.expr.value === 0 &&
     !ret.synthetic;
   if (
+    ["narrow", "unknown-width", "wider-write"].includes(mode) &&
+    (!(ret.expr instanceof CallExpr) || ret.expr.callKind !== "unknown-value" ||
+      !ret.annotation?.includes("w0 == 0, upper bits of x0 unknown"))
+  ) throw Error("missing partial return: " + mode);
+  if (
     recovered !==
-      (mode === "diamond" || mode === "synthetic" || mode === "narrow")
+      (mode === "diamond" || mode === "synthetic" || mode === "declared-narrow")
   ) {
     throw Error("zero edge " + mode);
   }

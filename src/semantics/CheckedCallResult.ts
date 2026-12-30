@@ -420,7 +420,7 @@ export function recoverCheckedZeroReturns(
     type.isPointer ||
     typeShape(type)?.scalar?.category !== "integer"
   ) return;
-  const proven = new Set<number>();
+  const proven = new Map<number, IRRegister>();
   const aliases = arch.registerViews(storage);
   for (const head of ir.basicBlocks.values()) {
     const test = checkedCallResult(head, arch);
@@ -466,39 +466,29 @@ export function recoverCheckedZeroReturns(
         ) queue.push(next);
       }
     }
-    if (!returns.size) continue;
-    // Testing a subregister does not clear the high bits. A default ABI
-    // type needs independent width evidence from the other return paths.
-    if (
-      test.reg.size < arch.registerBitWidth(storage) && !ir.returnType &&
-      sig.returnTypeSource !== "r2"
-    ) {
-      const other = [...ir.basicBlocks.values()].filter((b) => {
-        const ret = b.instructions.at(-1);
-        return ret?.isReturn() && !returns.has(ret.addr);
-      });
-      if (
-        !other.length || !other.every((b) => {
-          const write = b.instructions.at(-2), dst = write?.operands[0];
-          return write?.mnemonic === "mov" && !write.unlifted?.length &&
-            dst instanceof IRRegister && dst.name === test.reg.name &&
-            dst.size === test.reg.size &&
-            arch.registerWriteDefines(dst.name, storage) &&
-            write.expr instanceof AssignExpression &&
-            write.expr.dst instanceof RegisterExpression &&
-            arch.sameRegister(write.expr.dst.register.name, storage);
-        })
-      ) continue;
-    }
-    for (const addr of returns) proven.add(addr);
+    for (const address of returns) proven.set(address, test.reg);
   }
   if (!proven.size) return;
   walkAst(fn.body, (node) => {
-    if (!(node instanceof ReturnNode) || !proven.has(node.addrRange[0])) return;
+    if (!(node instanceof ReturnNode)) return;
+    const reg = proven.get(node.addrRange[0]);
+    if (!reg) return;
     if (
       !node.synthetic &&
       !(node.expr instanceof VarRefExpr && node.expr.name === storage)
     ) return;
+    // A test only reads bits. A narrow write on another path or a guessed
+    // int return type says nothing about the remaining bits on this path.
+    const bits = ir.returnType?.size ??
+      (sig.returnTypeSource === "r2"
+        ? type.size
+        : arch.registerBitWidth(storage));
+    if (!bits || reg.size < bits) {
+      node.markUnknownValue(
+        reg.name + " == 0, upper bits of " + storage + " unknown",
+      );
+      return;
+    }
     node.expr = new ConstExpr(node.addrRange, 0, type);
     node.synthetic = undefined;
     node.confidence = undefined;
