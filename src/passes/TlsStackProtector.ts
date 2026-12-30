@@ -179,7 +179,11 @@ export function simplifyTlsStackProtector(fn: IRFunction, arch: ArchModel) {
       failure.instructions.length !== 1 ||
       !success.instructions.at(-1)?.isReturn() ||
       branch.fail !== branch.endAddr ||
-      (taken ? success : failure).endAddr !== branch.jump ||
+      // Only the success block is appended to the head. A taken failure
+      // edge can target cold code beyond other blocks or alignment padding.
+      (taken
+        ? success.endAddr > failure.addr
+        : failure.endAddr !== success.addr) ||
       success.instructions.slice(0, -1).some((i) =>
         !["add", "pop", "leave", "mov"].includes(i.mnemonic ?? "")
       )

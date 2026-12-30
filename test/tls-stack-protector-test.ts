@@ -24,7 +24,7 @@ const mem = (base: string, offset: number) =>
   new MemoryExpression(
     new IRMemoryRef(new IRRegister(base, 64), offset, undefined, 1, 64),
   );
-function sample(taken: boolean) {
+function sample(taken: boolean, target = 7) {
   const fn = new IRFunction("example", 0);
   const result = reg(taken ? "rax" : "rdx");
   const load = new IRInstruction(
@@ -79,7 +79,7 @@ function sample(taken: boolean) {
   const zf = reg("zf", 1);
   const cond = new ConditionalEffectExpression(
     taken ? new UnaryOpExpression("!", zf) : zf,
-    [new AssignExpression(reg("pc"), num(7))],
+    [new AssignExpression(reg("pc"), num(target))],
   );
   const branch = new IRInstruction(
     5,
@@ -90,10 +90,10 @@ function sample(taken: boolean) {
     undefined,
     taken ? "jne" : "je",
   );
-  branch.jump = 7;
+  branch.jump = target;
   branch.fail = 6;
-  const bad = taken ? 7 : 6;
-  const ok = taken ? 6 : 7;
+  const bad = taken ? target : 6;
+  const ok = taken ? 6 : target;
   const fail = new IRInstruction(bad, bad + 1, IROpcode.Call);
   fail.jump = 512;
   fail.callTarget = "__stack_chk_fail";
@@ -121,6 +121,27 @@ for (const taken of [true, false]) {
       zero.expr.src instanceof ConstantExpression &&
       zero.expr.src.constant.value === 0)
   ) throw new Error("incorrect successful edge");
+}
+
+{
+  const { fn, ret } = sample(true, 20);
+  const other = new IRInstruction(9, 10, IROpcode.Ret);
+  fn.addInstruction(other, 9);
+  simplifyTlsStackProtector(fn, arch);
+  if (
+    fn.entryBlock.instructions.at(-1) !== ret || fn.basicBlocks.has(20) ||
+    fn.basicBlocks.get(9)?.instructions[0] !== other ||
+    fn.entryBlock.endAddr !== ret.endAddr
+  ) {
+    throw Error("a distant failure block must not absorb intervening code");
+  }
+}
+{
+  const { fn, branch } = sample(false, 20);
+  simplifyTlsStackProtector(fn, arch);
+  if (!fn.entryBlock.instructions.includes(branch)) {
+    throw Error("cannot extend the entry block across unrelated code");
+  }
 }
 
 const negative: Record<string, (x: ReturnType<typeof sample>) => void> = {
