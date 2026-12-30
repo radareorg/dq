@@ -62,27 +62,28 @@ export function simplifyRegionLoops(statements: AstNode[]): void {
       }
     }
     const body = loop.body.statements;
-    const tail = body.at(-1);
-    // Keep an early return in its arm and let the next iteration follow
-    // naturally. Avoid moving declarations out of a nested scope.
-    if (tail instanceof IfNode && tail.elseBlock) {
+    // Expose successive exits as guards. Only the arm staying in the loop
+    // can fall through, and its declarations must keep their original scope.
+    while (true) {
+      const tail = body.at(-1);
+      if (!(tail instanceof IfNode) || !tail.elseBlock) break;
       const yes = tail.thenBlock, no = tail.elseBlock;
-      const invert = yes.statements.at(-1) instanceof ContinueNode &&
-        isFunctionExit(no.statements.at(-1));
+      const stops = (arm: BlockNode, other: BlockNode) =>
+        justBreak(arm) || (isFunctionExit(arm.statements.at(-1)) &&
+          other.statements.at(-1) instanceof ContinueNode);
+      const invert = stops(no, yes);
+      if (!invert && !stops(yes, no)) break;
       const step = invert ? yes : no;
-      const stop = invert ? no : yes;
       if (
-        step.statements.at(-1) instanceof ContinueNode &&
-        isFunctionExit(stop.statements.at(-1)) &&
-        !step.statements.some((s) => s instanceof VariableDeclNode)
-      ) {
-        if (invert) {
-          tail.condition = negateExpression(tail.condition as ExprNode);
-        }
-        tail.thenBlock = stop;
-        tail.elseBlock = undefined;
-        body.push(...step.statements);
+        !step.statements.length ||
+        step.statements.some((s) => s instanceof VariableDeclNode)
+      ) break;
+      if (invert) {
+        tail.condition = negateExpression(tail.condition as ExprNode);
+        tail.thenBlock = no;
       }
+      tail.elseBlock = undefined;
+      body.push(...step.statements);
     }
     if (body.at(-1) instanceof ContinueNode) body.pop();
   }, "post");

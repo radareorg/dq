@@ -8,7 +8,10 @@ import {
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { IRBasicBlock } from "../src/ir/IR.ts";
-import { structureLoopRegions } from "../src/structurer/LoopRegions.ts";
+import {
+  simplifyRegionLoops,
+  structureLoopRegions,
+} from "../src/structurer/LoopRegions.ts";
 
 const blocks = new Map<IRBasicBlock, AstNode[]>();
 const nodes = Array.from({ length: 9 }, (_, i) => new IRBasicBlock(i));
@@ -145,6 +148,17 @@ const shared = structureLoopRegions(0, blocks, ring)?.map((n) => n.toString())
 if (shared?.match(/return 5/g)?.length !== 1 || !shared.includes("step")) {
   throw Error(shared);
 }
+// Even with work before the header test, the two checks can be
+// sequential guards. The update stays after both checks, exactly once.
+blocks.get(nodes[0])!.unshift(new VarRefExpr([0, 1], "read"));
+const guarded = structureLoopRegions(0, blocks, ring)!;
+simplifyRegionLoops(guarded);
+const guards = guarded.map((n) => n.toString()).join(" ");
+if (
+  !/read.*more.*break.*found.*break.*step/s.test(guards) ||
+  /else|continue/.test(guards) || guards.match(/step/g)?.length !== 1
+) throw Error(guards);
+blocks.get(nodes[0])!.shift();
 blocks.set(nodes[4], [
   new VarRefExpr([4, 5], "cleanup"),
   new GotoNode([4, 5], 5),
