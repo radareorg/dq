@@ -4,6 +4,7 @@ import {
   zeroBranchOperator,
 } from "../arch/Instructions.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -425,7 +426,7 @@ export function recoverCheckedZeroReturns(
   ) return;
   const proven = new Map<
     number,
-    { reg: IRRegister; producer: IRInstruction }
+    { reg: IRRegister; producer: IRInstruction; branch: IRInstruction }
   >();
   const aliases = arch.registerViews(storage);
   for (const head of ir.basicBlocks.values()) {
@@ -474,6 +475,7 @@ export function recoverCheckedZeroReturns(
     for (const address of returns) proven.set(address, test);
   }
   if (!proven.size) return;
+  const partialTests = new Map<number, { call: number; bits: number }>();
   walkAst(fn.body, (node) => {
     if (!(node instanceof ReturnNode)) return;
     const proof = proven.get(node.addrRange[0]);
@@ -491,6 +493,13 @@ export function recoverCheckedZeroReturns(
       (sig.returnTypeSource === "r2"
         ? type.size
         : arch.registerBitWidth(storage));
+    const width = arch.registerBitWidth(storage);
+    if (reg.size < width && bits && reg.size >= bits) {
+      partialTests.set(proof.branch.addr, {
+        call: producer.addr,
+        bits: reg.size,
+      });
+    }
     if (!bits || reg.size < bits) {
       const target = producer.callTargetAddr;
       const body = target !== undefined && target !== ir.addr &&
@@ -506,6 +515,10 @@ export function recoverCheckedZeroReturns(
         node.markUnknownValue(
           reg.name + " == 0, upper bits of " + storage + " unknown",
         );
+        partialTests.set(proof.branch.addr, {
+          call: producer.addr,
+          bits: reg.size,
+        });
         return;
       }
     }
@@ -516,5 +529,32 @@ export function recoverCheckedZeroReturns(
     node.provenance = reg.size < bits
       ? ["checked-call-zero", "callee-zero-extension"]
       : ["checked-call-zero"];
+  });
+  if (!partialTests.size) return;
+  // Keep the tested view when the call has been folded into the guard.
+  // A nonzero high word can reach the zero edge just like a full zero.
+  walkAst(fn.body, (node) => {
+    if (
+      !(node instanceof BinaryExpr) ||
+      node.op !== BinaryOperator.Eq && node.op !== BinaryOperator.Ne ||
+      !(node.left instanceof CallExpr && node.right instanceof ConstExpr &&
+        node.right.value === 0)
+    ) return;
+    const test = partialTests.get(node.addrRange[0]);
+    if (
+      !test || node.left.addrRange[0] !== test.call ||
+      ![8, 16, 32].includes(test.bits)
+    ) return;
+    const width = arch.registerBitWidth(storage);
+    if (width <= test.bits || width > 128) return;
+    // The inferred C type may itself be narrow. The mask operates on
+    // the machine register, whose upper bits are still unknown.
+    node.left.integer = integerSemantics(width);
+    node.left = new BinaryExpr(
+      node.left.addrRange,
+      BinaryOperator.And,
+      node.left,
+      new ConstExpr(node.addrRange, 2 ** test.bits - 1),
+    );
   });
 }

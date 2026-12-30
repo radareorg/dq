@@ -733,7 +733,15 @@ for (
   b.addInstruction(new IRInstruction(16, 20, IROpcode.Ret));
   const ret = new ReturnNode([16, 20]);
   ret.markUnknownValue();
-  fn.body.statements = [ret];
+  const guard = new BinaryExpr(
+    [8, 12],
+    BinaryOperator.Eq,
+    new CallExpr([4, 8], "source", []),
+    new ConstExpr([8, 12], 0),
+  );
+  fn.body.statements = [
+    new IfNode([8, 20], guard, new BlockNode([12, 20], [ret])),
+  ];
 
   const source = new IRFunction("produce", mode === "mismatch" ? 96 : 100);
   const head = source.createBlock(100),
@@ -795,4 +803,13 @@ for (
   ) {
     throw Error("direct result extension: " + mode);
   }
+  if (
+    mode !== "all" &&
+    !(guard.left instanceof BinaryExpr &&
+      guard.left.op === BinaryOperator.And &&
+      guard.left.left instanceof CallExpr &&
+      guard.left.left.integer?.bits === 64 &&
+      guard.left.right instanceof ConstExpr &&
+      guard.left.right.value === 0xffffffff)
+  ) throw Error("lost tested width: " + mode);
 }
