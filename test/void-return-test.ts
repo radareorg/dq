@@ -382,3 +382,32 @@ for (const mode of ["tail", "after", "jump", "value", "both"]) {
         branch.statements[1] !== work)
   ) throw Error("nested void guard " + mode + outer.toString());
 }
+
+for (const mode of ["paired", "unpaired", "jump", "else", "after"]) {
+  const r: [number, number] = [4, 8];
+  function effect(name: string) {
+    const call = new CallExpr(r, name, []);
+    call.callKind = "system-effect";
+    return new ExprStmtNode(r, call);
+  }
+  const action = new ExprStmtNode(r, new CallExpr(r, "update", []));
+  const region = new BlockNode(r, [effect("enter"), action]);
+  if (mode !== "unpaired") region.statements.push(effect("leave"));
+  const guard = new IfNode(
+    r,
+    new CallExpr(r, "ready", []),
+    region,
+    mode === "else" ? new BlockNode(r, [action]) : undefined,
+  );
+  const body: (GotoNode | IfNode | ExprStmtNode)[] = [guard];
+  if (mode === "jump") body.unshift(new GotoNode(r, 4));
+  if (mode === "after") body.push(action);
+  new AstFixup().omitFinalVoidReturn(body);
+  if (
+    mode === "paired"
+      ? (body.length !== 4 || body[2] !== action ||
+        guard.condition.toString() !== "(!ready())" ||
+        !(guard.thenBlock.statements[0] instanceof ReturnNode))
+      : guard.thenBlock !== region
+  ) throw Error("critical section " + mode);
+}
