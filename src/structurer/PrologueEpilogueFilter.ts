@@ -1524,24 +1524,44 @@ export class PrologueEpilogueFilter {
     return undefined;
   }
 
-  // The CFG-aware checked-call pass handles forwarding across branches
-  // and into subsequent calls. Only bind definite straight-line uses here.
+  // A tested call can feed another guard before the value is consumed.
+  // Follow forward conditional jumps without crossing unrelated labels
+  // or assuming an intervening call preserves the result.
   private fallthroughReadsResult(
     list: AstNode[],
     start: number,
     aliases: Set<string>,
   ): boolean {
-    for (let i = start; i < list.length; i++) {
+    const pending = [start];
+    const seen = new Set<number>();
+    while (pending.length) {
+      const i = pending.pop()!;
+      if (i >= list.length || seen.has(i)) continue;
+      seen.add(i);
       const stmt = list[i];
-      if (this.isJoinTarget(stmt) || containsStateBarrier(stmt)) break;
-      if (stmt instanceof ReturnNode) {
-        return this.exprUsesAnyReturnAlias(stmt.expr, aliases);
+      if (containsStateBarrier(stmt) || containsCall(stmt)) continue;
+      if (
+        stmt instanceof IfNode && !stmt.elseBlock &&
+        stmt.thenBlock.statements.length === 1 &&
+        stmt.thenBlock.statements[0] instanceof GotoNode
+      ) {
+        const jump = stmt.thenBlock.statements[0];
+        if (this.exprUsesAnyReturnAlias(stmt.condition, aliases)) return true;
+        const dest = list.findIndex((s) => s.addrRange[0] === jump.target);
+        if (dest > i) pending.push(dest);
+        pending.push(i + 1);
+        continue;
       }
-      if (!(stmt instanceof AssignmentNode) || containsCall(stmt)) break;
+      if (stmt instanceof ReturnNode) {
+        if (this.exprUsesAnyReturnAlias(stmt.expr, aliases)) return true;
+        continue;
+      }
+      if (!(stmt instanceof AssignmentNode)) continue;
       if (this.exprUsesAnyReturnAlias(stmt.value, aliases)) return true;
       if (stmt.target instanceof VarRefExpr) {
-        if (this.writesAnyName(stmt.target.name, aliases)) break;
-      } else if (this.exprUsesAnyReturnAlias(stmt.target, aliases)) break;
+        if (this.writesAnyName(stmt.target.name, aliases)) continue;
+      } else if (this.exprUsesAnyReturnAlias(stmt.target, aliases)) continue;
+      pending.push(i + 1);
     }
     return false;
   }

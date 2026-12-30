@@ -3044,6 +3044,38 @@ const flag = (name: string, v: number) =>
             cast.expr instanceof VarRefExpr && cast.expr.name === "x0"),
     );
   }
+  for (const clobber of [true, false]) {
+    const branch = new IfNode(
+      [0x818, 0x81c],
+      new VarRefExpr(r, "enabled"),
+      new BlockNode(r, [new GotoNode([0x818, 0x81c], 0x830)]),
+    );
+    const list: AstNode[] = [
+      new ExprStmtNode(r, lookup()),
+      check(lookup()),
+      branch,
+      new ReturnNode([0x81c, 0x820], new ConstExpr(r, 0)),
+      new AssignmentNode(
+        [0x830, 0x834],
+        new VarRefExpr(r, clobber ? "x0" : "x8"),
+        new ConstExpr(r, 3),
+      ),
+      new AssignmentNode(
+        [0x834, 0x838],
+        new VarRefExpr(r, "saved"),
+        new VarRefExpr(r, "x0"),
+      ),
+    ];
+    resultFilter.removeCallsConsumedByLaterExpressions(list);
+    assert(
+      "guarded call feeds a forward target until its result is overwritten " +
+        clobber,
+      clobber ? list[0] instanceof IfNode : list[0] instanceof AssignmentNode &&
+        list[0].target.toString() === "x0" &&
+        list[1] instanceof IfNode &&
+        list[1].condition.toString() === "(x0 != 0)",
+    );
+  }
   const guardedLoad: AstNode[] = [
     new ExprStmtNode(r, lookup()),
     check(lookup()),
