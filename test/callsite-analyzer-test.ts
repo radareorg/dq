@@ -1186,6 +1186,29 @@ for (const operands of [[], [new IRConstant(12, 64)]]) {
   );
 }
 
+for (const variadic of [false, true]) {
+  const invoke = call(0x2010, "emit");
+  invoke.callTarget = "emit";
+  const args = [{ type: "int" }, { type: "int" }, { type: "const char *" }];
+  if (variadic) args.push({ type: "..." });
+  const site = analyzer(
+    [
+      assignReg(0x2000, "x2", stringConst("message")),
+      assignReg(0x2004, "x1", numberConst(12)),
+      assignReg(0x2008, "x0", numberConst(42)),
+      invoke,
+    ],
+    undefined,
+    { ...arm64R2, getCallableSignature: () => ({ return: "void", args }) },
+  );
+  const fact = site.analyze().get(invoke.addr)!;
+  assert(
+    "scan all fixed parameters in reverse setup order, variadic " + variadic,
+    fact.args.length === 3 && fact.args[2] instanceof ConstExpr &&
+      fact.args[2].value === "message",
+  );
+}
+
 const indirectObjCR2 = {
   ...arm64R2,
   getNameAt: (addr: number) => addr === 0x4008 ? "reloc.objc_msgSend" : null,

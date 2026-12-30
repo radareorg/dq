@@ -1157,7 +1157,10 @@ export class CallSiteAnalyzer {
       ? coreFoundation.argumentCount
       : jni
       ? jni.argumentCount
-      : 2;
+      // The first two slots may be the last ones set. A later source
+      // register can already be stale in the snapshot, so scan through
+      // the fixed parameters even when the call has a variadic tail.
+      : Math.max(2, Math.min(paramTypes?.length ?? 0, argRegNames.length));
     let found = recovery.recoverRegisterArgs(scan, {
       candidateRegisters: argRegNames,
       minimumArgs: probeArgs,
