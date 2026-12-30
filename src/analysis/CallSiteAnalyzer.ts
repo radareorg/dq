@@ -1669,6 +1669,20 @@ export class CallSiteAnalyzer {
       if (!expr) break;
       // A copy of a still-live load is the argument, not another memory access.
       if (expr instanceof MemoryExpression) {
+        if (
+          this.ctx.callArgRecovery.testedLoad(
+            this.ctx.currentInsts,
+            callIdx,
+            reg,
+          )
+        ) {
+          args.push(
+            this.ctx.exprMapper.mapOperand(
+              new IRRegister(reg, this.arch.registerBitWidth(reg)),
+            ),
+          );
+          continue;
+        }
         const copy = this.previousRegisterDefinition(reg, callIdx)?.src;
         if (
           copy instanceof RegisterExpression && !copy.register.entry &&

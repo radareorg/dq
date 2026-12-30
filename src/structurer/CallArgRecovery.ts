@@ -21,6 +21,7 @@ import {
   operandName,
   RegisterExpression,
   someExpressionRegisterWrite,
+  someRegisterWrite,
   storeReference,
 } from "../ir/IR.ts";
 import {
@@ -396,6 +397,25 @@ export class CallArgRecovery {
     return false;
   }
 
+  // Reloading a tested pointer at the call could pass a different
+  // value from the one which selected this path.
+  testedLoad(insts: IRInstruction[], call: number, name: string): boolean {
+    for (let i = call - 1; i >= Math.max(0, call - 32); i--) {
+      const inst = insts[i];
+      if (inst.isCall() || inst.isReturn()) break;
+      if (
+        insts[i + 1]?.opcode === IROpcode.CJmp &&
+        inst.opcode === IROpcode.Cmp && inst.operands.some((o) =>
+          this.arch.sameRegister(operandName(o), name)
+        )
+      ) return true;
+      if (someRegisterWrite(inst, (r) => this.arch.sameRegister(r, name))) {
+        break;
+      }
+    }
+    return false;
+  }
+
   /**
    * Recover call arguments by scanning backward for register assignments
    */
@@ -513,7 +533,11 @@ export class CallArgRecovery {
                   ? scan.mapExpr(src, suppressString, prev)
                   : scan.mapOperand(address, suppressString),
               );
-            } else if (readsStaleValue(src, insts, callIdx, this.arch, j)) {
+            } else if (
+              src instanceof MemoryExpression &&
+                this.testedLoad(insts, callIdx, rname) ||
+              readsStaleValue(src, insts, callIdx, this.arch, j)
+            ) {
               // The definition reads a register rewritten before the call
               // (`add x0, x1, 0x68; add x1, x8, 0x68; bl strcoll`): inlined
               // here it would read the NEW value. Keep the register; the

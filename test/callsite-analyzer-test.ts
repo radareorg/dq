@@ -2076,3 +2076,33 @@ for (const guarded of ["producer", "consumer", "both"]) {
       !site.consumedAddrs?.includes(source.addr),
   );
 }
+
+for (const mode of ["tested", "other", "reloaded"]) {
+  const load = new MemoryExpression(
+    new IRMemoryRef(new IRRegister("x8", 64), 0, undefined, 1, 64),
+  );
+  const comparison = new IRInstruction(4, 8, IROpcode.Cmp, [
+    new IRRegister(mode === "other" ? "x1" : "x0", 64),
+    new IRConstant(0, 64),
+  ]);
+  const branch = new IRInstruction(8, 12, IROpcode.CJmp);
+  branch.jump = 32;
+  branch.fail = 12;
+  const invoke = call(16, "puts");
+  const insts = [assignReg(0, "x0", load), comparison, branch];
+  if (mode === "reloaded") insts.push(assignReg(12, "x0", load));
+  insts.push(invoke);
+  for (const snapshot of [true, false]) {
+    const fact = analyzer(
+      insts,
+      snapshot
+        ? new Map([[16, { regs: new Map([["x0", load]]), mem: new Map() }]])
+        : undefined,
+    ).analyze().get(16)!;
+    const arg = fact.args[0];
+    assert(
+      "guarded load " + mode + " snapshot " + snapshot,
+      !!arg && (arg.toString() === "x0") === (mode === "tested"),
+    );
+  }
+}
