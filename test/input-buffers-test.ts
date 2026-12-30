@@ -225,3 +225,33 @@ for (const mode of ["saved", "clobbered", "join", "collision", "cpp"]) {
     after.args[0].toString() !== "x19"
   ) throw Error("snapshot " + mode);
 }
+
+{
+  const cgen = new CCodeGenerator();
+  const ptr = new TypeInfo("int *", 64, true);
+  const accessor = new CallExpr(r, "errno_location", [], ptr);
+  if (cgen.generateExpression(accessor, 0) !== "errno_location()") {
+    throw Error("local accessor misidentified");
+  }
+  accessor.functionSummary = {
+    address: 4,
+    name: "sym.imp.__errno_location",
+    attributes: new IRFunction("example", 4).attributes,
+    doesNotReturn: false,
+    variadic: false,
+    forwardTarget: { name: "__errno_location", slot: 64, chain: [4] },
+  };
+  if (
+    cgen.generateExpression(accessor, 0) !== "(&errno)" ||
+    cgen.generateExpression(
+        new MemExpr(r, accessor, TypeInfo.integer(32)),
+        0,
+      ) !== "errno"
+  ) {
+    throw Error("lost imported errno pointer");
+  }
+  accessor.args.push(v("x0"));
+  if (cgen.generateExpression(accessor, 0).includes("&errno")) {
+    throw Error("lost call argument");
+  }
+}

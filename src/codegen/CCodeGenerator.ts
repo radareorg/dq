@@ -114,6 +114,15 @@ export class CSourceContext {
   readonly signatures = new Map<number, FunctionType>();
 }
 
+// Symbol cleanup can strip leading underscores. Trust a verified import
+// target, never a lookalike local function called error or errno_location.
+function errnoAccessor(call: CallExpr): boolean {
+  const name = call.functionSummary?.forwardTarget?.name ?? call.func;
+  return !call.callee && !call.receiver && !call.args.length &&
+    /^(?:sym\.imp\.)?__(?:error|errno_location)$/.test(name) &&
+    /^int\s*\*$/.test(call.typeInfo?.name ?? "");
+}
+
 export class CCodeGenerator implements CodeGenerator {
   private indentSize = 4;
   private hardwareDefinitions = new Map<string, string>();
@@ -759,9 +768,7 @@ ${pad}}`;
         const n = node as MemExpr;
         if (n.symbol) return n.symbol;
         if (
-          n.expr instanceof CallExpr && !n.expr.callee && !n.expr.args.length &&
-          /^(?:sym\.imp\.)?__(?:error|errno_location)$/.test(n.expr.func) &&
-          /^int\s*\*$/.test(n.expr.typeInfo?.name ?? "") &&
+          n.expr instanceof CallExpr && errnoAccessor(n.expr) &&
           (n.integer?.bits ?? n.typeInfo?.size) === 32 && !n.hardwareRegister
         ) return "errno";
         if (n.hardwareRegister) {
@@ -1077,6 +1084,7 @@ ${pad}}`;
    * replace a language runtime call while inheriting every other C construct.
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
+    if (errnoAccessor(n)) return "(&errno)";
     if (n.callKind === "unaligned-load" && n.args.length === 1) {
       const match = /^reflow_load(16|32|64)(le|be)$/.exec(n.func);
       if (match) {
