@@ -112,8 +112,12 @@ export class CallArgRecovery {
     scan: ArgumentScan,
     slots: string[],
     blocks?: ReadonlyMap<number, number>,
+    direct?: number,
   ): ExprNode | undefined {
-    if (!this.arch.arm.literalPool || slots.length !== 4 || scan.paramTypes) {
+    if (
+      !this.arch.arm.literalPool || slots.length !== 4 ||
+      direct === undefined && scan.paramTypes
+    ) {
       return;
     }
     const { insts, callIdx } = scan;
@@ -150,7 +154,37 @@ export class CallArgRecovery {
           if (reads.has(dst.register.name) || dst.register.size !== 32) return;
         }
       }
+      if (direct !== undefined && !stack) {
+        // A variadic callee saves its trailing argument registers
+        // contiguously with the caller's stack arguments. Accept an
+        // immediately preceding store only after four independent moves.
+        if (
+          effects.length !== 1 || !(effects[0] instanceof AssignExpression) ||
+          !(effects[0].dst instanceof RegisterExpression) ||
+          !(effects[0].src instanceof RegisterExpression) ||
+          slots.includes(effects[0].src.register.name) || callIdx - i > 4
+        ) return;
+        if (!pending.size && callIdx - i === 4) continue;
+      }
       if (!pending.size) {
+        if (direct !== undefined) {
+          if (
+            !stack || callIdx - i !== 5 ||
+            scan.paramTypes && scan.paramTypes.length >= slots.length ||
+            this.callParameters(insts[callIdx])?.exact
+          ) return;
+          const save = this.r2?.getOpsAt?.(direct, 1)?.[0];
+          const args = save?.opex?.operands;
+          if (
+            !save || save.addr !== direct || save.type !== "push" ||
+            save.cond && save.cond !== "al" ||
+            !args || !args.length || args.length >= slots.length ||
+            !args.every((a, k) =>
+              a.type === "reg" &&
+              a.value === slots[slots.length - args.length + k]
+            )
+          ) return;
+        }
         // Read the stored word, not the register that has since been reused.
         if (stack) return scan.mapExpr(stack.dst, true, stack.inst);
         return;

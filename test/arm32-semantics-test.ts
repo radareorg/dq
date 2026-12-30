@@ -674,3 +674,70 @@ for (
     !beforeArmAllocation(scalar32, slots, sub, ref),
   );
 }
+
+for (
+  const mode of [
+    "saved",
+    "wrong order",
+    "link",
+    "fixed",
+    "different address",
+    "scratch",
+    "conditional",
+  ]
+) {
+  const slots = ["r0", "r1", "r2", "r3"];
+  const saved = mode === "wrong order"
+    ? ["r2", "r1", "r3"]
+    : mode === "link"
+    ? ["r2", "r3", "lr"]
+    : slots.slice(1);
+  const r2 = {
+    getOpsAt: () => [{
+      addr: mode === "different address" ? 50 : 40,
+      type: "push",
+      cond: mode === "conditional" ? "ne" : "al",
+      opex: { operands: saved.map((value) => ({ type: "reg", value })) },
+    }],
+    getCallableSignature: () => ({
+      args: [{ type: "int" }],
+      reflowExactSignature: mode === "fixed",
+    }),
+  } as unknown as Radare2Interface;
+  const recovery = new CallArgRecovery(r2, scalar32);
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 32));
+  const word = new MemoryExpression(
+    new IRMemoryRef(new IRRegister("sp", 32), 0, undefined, 1, 32),
+  );
+  const insts = [
+    new AssignExpression(word, reg("r0")),
+    ...slots.map((dst, i) =>
+      new AssignExpression(
+        reg(dst),
+        reg(mode === "scratch" && i === 0 ? "r2" : "r" + (4 + i)),
+      )
+    ),
+  ].map((e, i) => new IRInstruction(i, i + 1, IROpcode.Assign, [], e));
+  const call = new IRInstruction(5, 6, IROpcode.Call, []);
+  call.callTarget = "notify";
+  insts.push(call);
+  const result = recovery.armOutgoingWord(
+    {
+      insts,
+      callIdx: 5,
+      paramTypes: ["int"],
+      mapExpr(e) {
+        if (e !== word) throw Error("reused source");
+        return new VarRefExpr([0, 1], "out");
+      },
+      mapOperand() {
+        throw Error("unexpected operand");
+      },
+    },
+    slots,
+    undefined,
+    40,
+  );
+  assert("AAPCS saved argument bank " + mode, !!result === (mode === "saved"));
+}

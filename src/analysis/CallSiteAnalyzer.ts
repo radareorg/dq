@@ -1172,8 +1172,15 @@ export class CallSiteAnalyzer {
     const coreFoundation = coreFoundationCallInfo(target);
     const jni = jniDispatchCallInfo(target);
     const dispatch = callInst.objcDispatch;
-    const outgoing = this.arch.isRegister(target)
-      ? recovery.armOutgoingWord(scan, argRegNames, this.ctx.instructionBlocks)
+    const entry = callInst.callTargetAddr;
+    const outgoing = this.arch.isRegister(target) ||
+        entry !== undefined && entry === callInst.jump
+      ? recovery.armOutgoingWord(
+        scan,
+        argRegNames,
+        this.ctx.instructionBlocks,
+        entry,
+      )
       : undefined;
     const probeArgs = outgoing || dispatch || messageInfo?.embeddedSelector
       ? argRegNames.length
