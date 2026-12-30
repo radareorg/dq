@@ -1306,11 +1306,20 @@ export class ExprMapper {
       if (/\[\d+\]$/.test(type.name)) return local;
       if (
         (pointerArgument && kind === "local" && confidence === "high") ||
-        this.structLayouts().has(type.name)
+        this.localRecord(type)
       ) {
         return new UnaryExpr([0, 0], UnaryOperator.AddressOf, local);
       }
     }
+  }
+
+  // afvj may use either a typedef or the tagged C spelling. Only a
+  // by-value record occupies its member offsets in the current frame.
+  private localRecord(type?: TypeInfo): string | undefined {
+    if (!type || type.isPointer || type.isArray) return;
+    const shape = typeShape(type);
+    if (!shape || shape.pointerDepth || shape.arraySuffix) return;
+    if (this.structLayouts().has(shape.catalogBase)) return shape.catalogBase;
   }
 
   private structLayouts(): StructLayouts {
@@ -1416,10 +1425,10 @@ export class ExprMapper {
     const layouts = this.structLayouts();
     const baseName = mr.base.name;
     for (const fact of facts) {
-      const structName = fact.type?.name;
-      if (!structName || !layouts.has(structName)) continue;
       const storage = fact.storage;
       if (storage.kind !== "stack") continue;
+      const structName = this.localRecord(fact.type);
+      if (!structName) continue;
       if (!this.archModel().sameRegister(storage.base, baseName)) {
         continue;
       }

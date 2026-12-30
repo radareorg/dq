@@ -412,3 +412,67 @@ assert(
   localVarMap.setSlot(slot, "other");
   assert("conflicting slot identity remains unresolved", !masked(0xffffffff));
 }
+
+{
+  const sp = new IRRegister("sp", 64);
+  const localVarMap = new StackSlotNameMap(arch);
+  const slot = {
+    kind: "stack",
+    baseRole: "stack",
+    base: "sp",
+    offset: 16,
+  } as const;
+  localVarMap.setSlot(slot, "pair");
+  const layouts = new Map([["Pair", [
+    { name: "x", type: "int", size: 4, offset: 0 },
+    { name: "y", type: "int", size: 4, offset: 4 },
+  ]]]);
+  const fact = {
+    name: "pair",
+    kind: "local",
+    confidence: "high",
+    type: new TypeInfo("struct Pair", 64),
+    source: "afvj",
+    storage: slot,
+  } as const;
+  const mapper = new ExprMapper({
+    arch,
+    currentInsts: [],
+    localVarMap,
+    getArgRegisters: () => [],
+    r2: {
+      getStructLayouts: () => layouts,
+    } as import("../src/r2/RadareInterface.ts").Radare2Interface,
+    localVarFacts: [fact],
+  });
+  const read = (offset: number, bits: number) =>
+    mapper.mapExpr(
+      new MemoryExpression(new IRMemoryRef(sp, offset, undefined, 1, bits)),
+    ).toString();
+  const addr = new BinaryOpExpression(
+    BinaryOperator.Add,
+    new RegisterExpression(sp),
+    new ConstantExpression(new IRConstant(16, 64)),
+  );
+  assert(
+    "a tagged local at a member-sized access resolves to its field",
+    read(16, 32) === "pair.x" && read(20, 32) === "pair.y",
+  );
+  assert("a full record copy keeps its base", read(16, 64) === "pair");
+  assert(
+    "the stack address denotes the record itself",
+    mapper.stackObjectAddress(addr) instanceof UnaryExpr,
+  );
+  for (const name of ["struct Pair *", "struct Pair[2]"]) {
+    mapper.updateContext({
+      localVarFacts: [{ ...fact, type: new TypeInfo(name, 64) }],
+    });
+    assert(
+      "a " + name + " is not an embedded record",
+      read(16, 32) !== "pair.x" &&
+        (name.endsWith("]")
+          ? mapper.stackObjectAddress(addr) instanceof VarRefExpr
+          : mapper.stackObjectAddress(addr) === undefined),
+    );
+  }
+}
