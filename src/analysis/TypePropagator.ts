@@ -256,6 +256,19 @@ export class TypePropagator {
         value instanceof BinaryExpr && value.op === BinaryOperator.SignExt
           ? value.left
           : value;
+      // An incoming argument can be narrower than the register reused
+      // for a subsequent load, including an as-yet untyped address.
+      if (
+        value instanceof MemExpr && this.isPlainInteger(value.typeInfo) &&
+        this.isPlainInteger(declaration.typeInfo) &&
+        this.typeSize(value.typeInfo) > this.typeSize(declaration.typeInfo) &&
+        this.typeSize(value.typeInfo) === this.registerBitWidth(name)
+      ) {
+        declaration.typeInfo = TypeInfo.integer(
+          this.registerBitWidth(name),
+          false,
+        );
+      }
       if (
         this.typeSize(declaration.typeInfo) < 64 &&
           value?.typeInfo?.isPointer ||

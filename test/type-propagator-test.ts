@@ -1556,3 +1556,43 @@ for (
       (mode === "mixed" || mode === "extended" ? "uintptr_t" : ptr.name),
   );
 }
+
+for (
+  const [weak, width, load, expected] of [
+    [true, 64, 64, 64],
+    [true, 64, 32, 32],
+    [false, 64, 64, 32],
+    [true, 32, 64, 32],
+  ] as const
+) {
+  const saved = new VariableDeclNode(
+    [0, 0],
+    "r",
+    int32,
+    new VarRefExpr([0, 0], "arg", int32),
+  );
+  saved.weakType = weak;
+  const reload = new AssignmentNode(
+    [4, 8],
+    new VarRefExpr([4, 8], "r"),
+    new MemExpr(
+      [4, 8],
+      new VarRefExpr([4, 8], "p"),
+      TypeInfo.integer(load, false),
+    ),
+  );
+  new TypePropagator({
+    isRegister: (name) => name === "r",
+    registerBitWidth: () => width,
+  }).propagate(
+    new FunctionNode([0, 8], "reuse", {
+      name: "reuse",
+      returnType: int32,
+      parameters: [{ name: "arg", type: int32 }],
+    }, new BlockNode([0, 8], [saved, reload])),
+  );
+  assert(
+    `reused register after ${load}-bit load (weak=${weak}, width=${width})`,
+    saved.typeInfo.size === expected,
+  );
+}
