@@ -228,3 +228,18 @@ for (
   });
   if (inferred !== (mode === "both")) throw Error("branch and helper " + mode);
 }
+
+for (const noreturn of [true, false, undefined]) {
+  const cfg = structuredClone(guard);
+  const exit = cfg.blocks[1];
+  exit.succs = [];
+  exit.ops[0].jump = 64;
+  const got = discardedResult(cfg, 16, "rax", arch, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt: () => [call, move("eax")],
+    getFunctionSignature: (at) => at === 64 ? { noreturn } : null,
+  });
+  if (got !== (noreturn === true)) {
+    throw Error("non-returning exit " + noreturn);
+  }
+}

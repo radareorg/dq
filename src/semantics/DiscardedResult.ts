@@ -126,8 +126,16 @@ export function discardedResult(
   let effects = false;
   for (const block of cfg.blocks) {
     if (!block.succs.length) {
-      if (block.ops.at(-1)?.type !== "ret") return false;
-      pending.push({ addr: block.addr, tested: false });
+      const last = block.ops.at(-1);
+      if (last?.type === "ret") {
+        pending.push({ addr: block.addr, tested: false });
+      } else if (
+        last?.type !== "call" || last.jump === undefined ||
+        !host.getFunctionSignature?.(last.jump)?.noreturn
+      ) {
+        // A missing successor is not itself proof of a non-returning call.
+        return false;
+      }
     }
     for (const op of block.ops) {
       if (
