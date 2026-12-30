@@ -7,6 +7,7 @@ import {
   scalarFloatLoad,
 } from "../semantics/ScalarFloat.ts";
 import { recoverFloatReturn } from "../semantics/FloatReturn.ts";
+import { sysvScrub } from "../semantics/X86RegisterScrub.ts";
 import { recoverVoidReturn } from "../semantics/VoidReturn.ts";
 import {
   arm64ScalarFloatEsil,
@@ -634,7 +635,26 @@ export class IRBuilder {
         ...fn.args.filter((arg) => typeof arg.ref === "object"),
       ];
     } else if (inferInputs) {
-      this.extendArgsFromEsilInputs(fn, addr, cfg);
+      const scrub = this.sourceLanguage === "c" && info.callconv === "amd64" &&
+          fn.returnRegister === "rax" && !fn.attributes.naked &&
+          !fn.observableRegisters && !fn.callsPreserveRegisters &&
+          !signature?.reflowReturnRegister
+        ? sysvScrub(cfg)
+        : undefined;
+      if (
+        scrub?.clearsResult && !fn.returnType && !signature?.ret &&
+        !signature?.returnType
+      ) {
+        fn.returnType = new TypeInfo("void", 0);
+      }
+      // aeafj lists the XOR operands as inputs. Only extend a guessed
+      // signature when a read also reaches entry before the scrub.
+      this.extendArgsFromEsilInputs(
+        fn,
+        addr,
+        cfg,
+        scrub && registerInputs(scrub.body, addr, this.arch),
+      );
       // A host-generated register list may contain scratch registers read
       // through a different alias, or duplicate a later argument. Only
       // replace guesses in scalar leaves with a complete ABI input prefix.
@@ -1696,6 +1716,7 @@ export class IRBuilder {
     fn: IRFunction,
     addr: number,
     cfg?: FunctionCFG,
+    bodyInputs?: ReadonlySet<string>,
   ): void {
     // Stack ABIs (notably i386 cdecl) expose general-purpose registers in the
     // A0/A1 profile roles even though parameters live on the stack.  Treating
@@ -1721,6 +1742,9 @@ export class IRBuilder {
       ) break;
       used++;
     }
+    while (
+      bodyInputs && used > fn.args.length && !bodyInputs.has(argRegs[used - 1])
+    ) used--;
     // A read of a narrow alias after a full write can look like an input
     // in aeafj. Never trim a declared argument or close a positional gap.
     if (cfg && used > fn.args.length && this.sourceLanguage === "c") {
