@@ -657,6 +657,16 @@ ${pad}}`;
         ].includes(n.op);
         const ordered = !n.floating && ["<", "<=", ">", ">="].includes(n.op);
         const operand = (value: ExprNode, original: ExprNode) => {
+          if (
+            !this.showCasts() && value === n.left &&
+            (n.op === BinaryOperator.Shr || n.op === BinaryOperator.UShr) &&
+            value instanceof CastExpr &&
+            typeShape(value.toType)?.scalar?.unsigned
+          ) {
+            return `(${value.toType.name})${
+              this.generateExpression(value.expr, indentLevel)
+            }`;
+          }
           if (n.floating && value instanceof ConstExpr) {
             const literal = value.doubleLiteral;
             if (literal !== undefined) return literal;

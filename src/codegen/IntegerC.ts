@@ -216,9 +216,20 @@ export class IntegerC {
     const type = expression.integer;
     if (!type) return undefined;
     const bits = type.bits, u = this.type(bits), s = this.type(bits, true);
-    const left = this.unsigned(expression.left, bits),
-      right = this.unsigned(expression.right, bits);
+    let left = this.unsigned(expression.left, bits);
+    const right = this.unsigned(expression.right, bits);
     const op = String(expression.op);
+    // ESIL can evaluate a logical shift at word width after reading a
+    // narrower register. Widening signed C storage directly shifts in ones.
+    if (!this.showCasts() && (op === ">>" || op === ">>>")) {
+      const input = expression.left;
+      const view = input instanceof CastExpr
+        ? typeShape(input.toType)?.scalar
+        : undefined;
+      if (view?.unsigned && view.bits < bits && view.bits > 0) {
+        left = `(${this.type(view.bits)})${left}`;
+      }
+    }
     // Drop the subtraction around a loaded or returned value being tested
     // for zero. Keep the machine-width conversion and evaluate it once.
     if (

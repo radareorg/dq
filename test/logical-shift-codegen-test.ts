@@ -1,3 +1,4 @@
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
@@ -32,3 +33,27 @@ for (const bits of [8, 16, 32, 64]) {
   }
 }
 console.log("PASS logical ESIL shifts preserve unsigned operand width in C");
+
+GlobalConfig.set("casts", false);
+for (const bits of [8, 16, 32]) {
+  for (const word of [undefined, 64]) {
+    for (const variable of [false, true]) {
+      const expr = new BinaryOpExpression(
+        ">>",
+        new RegisterExpression(new IRRegister("value", bits)),
+        variable
+          ? new RegisterExpression(new IRRegister("count", 32))
+          : new ConstantExpression(new IRConstant(1, 8)),
+        word ? integerSemantics(word) : undefined,
+      );
+      const code = new CCodeGenerator().generateExpression(
+        mapper.mapExpr(expr),
+        0,
+      );
+      if (!code.includes(`(uint${bits}_t)value`)) throw Error(code);
+    }
+  }
+}
+console.log(
+  "PASS logical right shifts zero-extend narrow inputs before widening",
+);
