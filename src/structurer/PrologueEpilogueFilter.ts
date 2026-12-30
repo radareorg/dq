@@ -99,8 +99,25 @@ export class PrologueEpilogueFilter {
         if (list !== stmts) this.removeBranchFrame(list);
       });
     }
+    // The ABI's frame register can be an ordinary callee-saved pointer.
+    // Only classify it as a stack base after seeing a setup from SP.
+    let frame: string | undefined;
+    let entry = true;
     for (let i = 0; i < stmts.length; i++) {
       const s = stmts[i];
+      if (
+        s instanceof GotoNode || s instanceof LabelNode ||
+        s instanceof ReturnNode || childStatementLists(s).length
+      ) entry = false;
+      if (
+        frame && childStatementLists(s).length &&
+        someAst(
+          s,
+          (n) =>
+            n instanceof AssignmentNode && n.target instanceof VarRefExpr &&
+            this.arch.isFramePointer(n.target.name),
+        )
+      ) frame = undefined;
 
       if (s.kind === AstKind.Assignment) {
         const a = s as AssignmentNode;
@@ -111,6 +128,10 @@ export class PrologueEpilogueFilter {
         // Remove stack/frame pointer manipulations
         if (a.target instanceof VarRefExpr) {
           const name = (a.target as VarRefExpr).name;
+          if (this.arch.isFramePointer(name)) {
+            const base = constantByteAddress(a.value)?.base.name;
+            frame = entry && this.arch.isStackPointer(base) ? name : undefined;
+          }
           if (
             this.arch.isPrologueOrSpecialRegister(name) &&
             !(retained && this.arch.isStackPointer(name)) &&
@@ -125,7 +146,7 @@ export class PrologueEpilogueFilter {
           }
         }
 
-        // Remove stores to stack locals or lr/wzr saves
+        // Saving LR on the stack is different from writing through LR.
         const storeAddress = storeAddressExpression(a.target as ExprNode);
         if (storeAddress) {
           if (retained || containsObservableEffect(a.value)) {
@@ -136,8 +157,8 @@ export class PrologueEpilogueFilter {
           const base = constantByteAddress(storeAddress)?.base.name;
           if (
             !hasSyscall && base && (
-              this.arch.isStackBase(base) || this.arch.isLinkRegister(base) ||
-              this.arch.isZeroRegister(base)
+              this.arch.isStackPointer(base) ||
+              frame && this.arch.sameRegister(base, frame)
             )
           ) {
             continue;
