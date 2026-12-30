@@ -35,12 +35,17 @@ export function recoverArm64Remainders(
   arch = ArchModel.fromRegisterProfile(),
   successors?: ReadonlySet<IRBasicBlock>,
 ): void {
-  for (let i = 2; i + 5 < insts.length; i++) {
+  for (let i = 2; i + 4 < insts.length; i++) {
     if (insts[i].mnemonic !== "smull") continue;
-    const run = insts.slice(i - 2, i + 6);
+    // Either add the product's top bit or subtract the arithmetic
+    // sign mask of the original dividend. The multiplier is positive.
+    const addSign = insts[i + 2].mnemonic === "lsr";
+    const end = i + (addSign ? 6 : 5);
+    if (end > insts.length) continue;
+    const run = insts.slice(i - 2, end);
     if (
       run[0].mnemonic !== "mov" || run[1].mnemonic !== "movk" ||
-      run[3].mnemonic !== "lsr" || run[4].mnemonic !== "lsr" ||
+      run[3].mnemonic !== "lsr" ||
       run.some((inst, j) =>
         inst.setsFlags || inst.unlifted?.length ||
         inst.sourceStatement || instructionExprs(inst).length !== 1 ||
@@ -49,14 +54,19 @@ export function recoverArm64Remainders(
       )
     ) continue;
     const effects = run.map((inst) => inst.expr as AssignExpression);
-    const [lo, hi, product, sign, high, correction, scale, sub] = effects
-      .map((e) => e.src);
-    const q = reg(effects[1].dst), tmp = reg(effects[3].dst);
-    if (!q || !/^w\d+$/.test(q) || !tmp || !/^x\d+$/.test(tmp)) continue;
-    const wide = "x" + q.slice(1), bit = "w" + tmp.slice(1);
-    const destinations = [q, q, wide, tmp, wide, q, q, q];
+    const [lo, hi, product] = effects.map((e) => e.src);
+    const [high, correction, scale, sub] = effects.slice(-4).map((e) => e.src);
+    const q = reg(effects[1].dst);
+    const dst = effects.at(-1)!.dst;
     if (
-      wide === tmp || destinations.some((r, j) => reg(effects[j].dst) !== r)
+      !q || !/^w\d+$/.test(q) || !(dst instanceof RegisterExpression) ||
+      !/^w\d+$/.test(dst.register.name)
+    ) continue;
+    const wide = "x" + q.slice(1);
+    if (
+      reg(effects[0].dst) !== q || reg(effects[2].dst) !== wide ||
+      reg(effects.at(-4)!.dst) !== wide || reg(effects.at(-3)!.dst) !== q ||
+      reg(effects.at(-2)!.dst) !== q
     ) continue;
     if (
       imm(lo) === undefined || !binary(product, "*") ||
@@ -64,24 +74,33 @@ export function recoverArm64Remainders(
       !binary(product.right, "signext") || imm(product.right.right) !== 32 ||
       reg(product.right.left) !== q
     ) continue;
-    if (
-      !binary(sign, ">>") ||
-      reg(sign.left) !== wide || imm(sign.right) !== 63 ||
-      !binary(high, ">>") || reg(high.left) !== wide ||
-      imm(high.right) !== 32 ||
-      !binary(correction, "+") || reg(correction.left) !== q ||
-      reg(correction.right) !== bit
-    ) continue;
-    if (
-      !binary(scale, "+") || reg(scale.left) !== q ||
-      !binary(scale.right, "<<") ||
-      reg(scale.right.left) !== q || !binary(sub, "-") || reg(sub.right) !== q
-    ) continue;
     const x = reg(product.left.left);
     if (
-      !x || !/^w\d+$/.test(x) || x === q || x === bit || reg(sub.left) !== x
+      !x || !/^w\d+$/.test(x) || x === q ||
+      !binary(high, ">>") || reg(high.left) !== wide ||
+      imm(high.right) !== 32 ||
+      !binary(correction, addSign ? "+" : "-") || reg(correction.left) !== q ||
+      !binary(scale, "+") || reg(scale.left) !== q ||
+      !binary(scale.right, "<<") || reg(scale.right.left) !== q ||
+      !binary(sub, "-") || reg(sub.left) !== x || reg(sub.right) !== q
     ) continue;
-    if (!scratchDead(arch, [tmp], insts.slice(i + 6), successors)) continue;
+    const scratch = dst.register.name === q ? [] : [wide];
+    if (addSign) {
+      const tmp = reg(effects[3].dst), sign = effects[3].src;
+      if (
+        !tmp || !/^x\d+$/.test(tmp) || tmp === wide ||
+        !binary(sign, ">>") || reg(sign.left) !== wide || imm(sign.right) !== 63
+      ) continue;
+      const bit = "w" + tmp.slice(1);
+      if (bit === x || reg(correction.right) !== bit) continue;
+      if (dst.register.name !== bit) scratch.push(tmp);
+    } else {
+      const sign = correction.right;
+      if (
+        !binary(sign, "asr") || reg(sign.left) !== x || imm(sign.right) !== 31
+      ) continue;
+    }
+    if (!scratchDead(arch, scratch, insts.slice(end), successors)) continue;
     const shift = imm(scale.right.right), magic = imm(hi);
     if (
       !Number.isInteger(shift) || !shift || shift < 1 || shift > 30 ||
@@ -97,13 +116,12 @@ export function recoverArm64Remainders(
       new ConstantExpression(divisor),
       integerSemantics(32, true),
     );
-    const dst = effects[7].dst as RegisterExpression;
     insts.splice(
       i - 2,
-      8,
+      run.length,
       new IRInstruction(
         run[0].addr,
-        run[7].endAddr,
+        run.at(-1)!.endAddr,
         IROpcode.Mod,
         [dst.register, (sub.left as RegisterExpression).register, divisor],
         new AssignExpression(dst, expr),

@@ -307,6 +307,16 @@ samples.push(
     expected: "((__uint128_t)a * b) >> 64",
   },
   {
+    name: "signed_remainder_mask",
+    compact: true,
+    arch: "arm",
+    bytes:
+      "c1aa8a52a1aaaa72017c219b21fc60d3217c804b2104010b0000014b010080d2c0035fd6",
+    bits: 32,
+    args: "int32_t a, int32_t b",
+    expected: "(int32_t)a % 3",
+  },
+  {
     name: "compact_smull",
     compact: true,
     arch: "arm",

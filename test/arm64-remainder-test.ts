@@ -61,3 +61,44 @@ for (
   recoverArm64Remainders(test);
   if (test.length !== 9) throw Error("changed a non-equivalent sequence");
 }
+
+function subtractSign(shift = 31, source = "w1", overwrite = "x5") {
+  const ops = sequence();
+  ops.splice(3, 1);
+  ops[4].mnemonic = "sub";
+  ops[4].expr = new AssignExpression(
+    reg("w5"),
+    op("-", reg("w5"), op("asr", reg(source), imm(shift))),
+  );
+  ops[6].expr = new AssignExpression(reg("w1"), op("-", reg("w1"), reg("w5")));
+  ops[7].expr = new AssignExpression(reg(overwrite), reg("x3"));
+  return ops.map((item, i) =>
+    new IRInstruction(
+      i * 4,
+      i * 4 + 4,
+      item.opcode,
+      [],
+      item.expr,
+      undefined,
+      item.mnemonic,
+    )
+  );
+}
+const subtract = subtractSign();
+recoverArm64Remainders(subtract);
+if (
+  subtract.length !== 2 || subtract[0].expr?.toString() !== "w1 = (w1 ~% 3)" ||
+  subtract[0].endAddr !== subtract[1].addr
+) throw Error("missing sign-mask correction");
+for (
+  const invalid of [
+    subtractSign(30),
+    subtractSign(31, "w2"),
+    subtractSign(31, "w1", "x6"),
+  ]
+) {
+  recoverArm64Remainders(invalid);
+  if (invalid.length !== 8) {
+    throw Error("misidentified sign correction or live quotient");
+  }
+}
