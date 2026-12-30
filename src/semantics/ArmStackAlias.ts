@@ -1,0 +1,113 @@
+import type { ArchModel } from "../arch/ArchUtils.ts";
+import { constantAdjustment } from "../ir/ConstantFolding.ts";
+import {
+  AssignExpression,
+  BinaryOpExpression,
+  ConstantExpression,
+  hasFixedBaseOffset,
+  instructionExprs,
+  instructionHasStateBarrier,
+  type IRExpression,
+  type IRFunction,
+  type IRMemoryRef,
+  IRRegister,
+  memoryBitWidth,
+  MemoryExpression,
+  RegisterExpression,
+  someRegisterWrite,
+} from "../ir/IR.ts";
+import { BinaryOperator } from "../ir/IRTypes.ts";
+
+// An AArch32 word assignment already truncates to 32 bits.
+function word(expr: IRExpression) {
+  if (
+    expr instanceof BinaryOpExpression && expr.op === BinaryOperator.And &&
+    expr.left instanceof ConstantExpression &&
+    Number(expr.left.constant.value) === 0xffffffff
+  ) return expr.right;
+  return expr;
+}
+
+// Thumb often uses a saved register as a second name for the allocated SP.
+// Do not change the register profile: it may be a general-purpose register
+// in the next function. Confirm the slot at each instruction against afvxj.
+export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
+  const entry = fn.entryBlock;
+  if (
+    !arch.arm.literalPool || !entry || entry.predecessors.size ||
+    !fn.localVarFacts.length || fn.exceptionHandlers.length
+  ) return;
+  for (const setup of entry.instructions) {
+    if (
+      setup.isCall() || setup.isJump() || setup.isReturn() ||
+      setup.unlifted?.length
+    ) return;
+    const def = setup.expr;
+    if (
+      instructionExprs(setup).length !== 1 ||
+      !(def instanceof AssignExpression) ||
+      !(def.dst instanceof RegisterExpression) || def.dst.register.size !== 32
+    ) continue;
+    const frame = def.dst.register.name;
+    if (!arch.isCalleeSavedRegister(frame)) continue;
+    const src = word(def.src);
+    const adjustment = constantAdjustment(src);
+    const base = adjustment?.base ?? src;
+    if (
+      !(base instanceof RegisterExpression) || base.register.size !== 32 ||
+      !arch.isStackPointer(base.register.name) ||
+      adjustment && adjustment.offset !== 0
+    ) continue;
+    const sp = base.register.name;
+    const slots = new Map<string, { offset: number; width: number }>();
+    for (const { kind, storage, name, confidence } of fn.localVarFacts) {
+      if (
+        kind === "local" && confidence === "high" && storage.kind === "stack" &&
+        storage.width && arch.sameRegister(storage.base, sp)
+      ) {
+        slots.set(name, { offset: storage.offset, width: storage.width });
+      }
+    }
+    const refs: IRMemoryRef[] = [];
+    // A clobber on any path reaching another block invalidates the alias.
+    // In a terminal epilogue, stop as soon as the restore begins.
+    for (const block of fn.basicBlocks.values()) {
+      if (block !== entry && !block.predecessors.size) return;
+      const start = block === entry ? block.instructions.indexOf(setup) + 1 : 0;
+      for (const inst of block.instructions.slice(start)) {
+        if (
+          inst.unlifted?.length || instructionHasStateBarrier(inst) ||
+          inst.isCall() && !arch.isPreservedByCall(inst, frame) ||
+          someRegisterWrite(
+            inst,
+            (r) => arch.sameRegister(r, frame) || arch.sameRegister(r, sp),
+          )
+        ) {
+          if (block.successors.size) return;
+          break;
+        }
+        const access = inst.variableAccess, expr = inst.expr;
+        if (
+          !access || !(expr instanceof AssignExpression) ||
+          instructionExprs(inst).length !== 1
+        ) continue;
+        const store = expr.dst instanceof MemoryExpression;
+        const mem = store ? expr.dst : word(expr.src);
+        if (!(mem instanceof MemoryExpression)) continue;
+        const ref = mem.memref;
+        if (
+          !hasFixedBaseOffset(ref) || ref.hardwareRegister ||
+          ref.base.name !== frame
+        ) continue;
+        const names = store ? access.writes : access.reads;
+        const slot = names.length === 1 && slots.get(names[0]);
+        if (
+          slot && slot.offset === ref.offset &&
+          slot.width === memoryBitWidth(ref)
+        ) refs.push(ref);
+      }
+    }
+    for (const ref of refs) ref.base = new IRRegister(sp, 32);
+    return;
+  }
+}

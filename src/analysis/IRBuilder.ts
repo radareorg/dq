@@ -14,6 +14,7 @@ import {
   arm64ScalarFloatEsil,
   arm64ScalarWidth,
 } from "../semantics/Arm64FloatEsil.ts";
+import { recoverArmStackAlias } from "../semantics/ArmStackAlias.ts";
 import { recoverArm64ObjectiveC } from "../semantics/Arm64ObjectiveC.ts";
 import { markWrapperTail } from "../passes/WrapperTail.ts";
 import { markArm64TailBranch } from "../semantics/Arm64Frame.ts";
@@ -1254,6 +1255,7 @@ export class IRBuilder {
       this.sourceLanguage === "c" && !managedInstructions && !go &&
       !fn.attributes.interrupt && !fn.observableRegisters
     ) {
+      recoverArmStackAlias(fn, this.arch);
       if (inferInputs && !signature?.ret && !signature?.returnType) {
         discardProductScratch(fn, this.arch);
       }

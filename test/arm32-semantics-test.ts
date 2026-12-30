@@ -1,5 +1,6 @@
 // Independent ARM32/Thumb lifting examples, without firmware input.
 import { ArchModel } from "../src/arch/ArchUtils.ts";
+import { recoverArmStackAlias } from "../src/semantics/ArmStackAlias.ts";
 import { IRBuilder } from "../src/analysis/IRBuilder.ts";
 import {
   AssignExpression,
@@ -8,6 +9,11 @@ import {
   ConstantExpression,
   ConversionExpression,
   IRExpression,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
   MemoryExpression,
   RegisterExpression,
   UnaryOpExpression,
@@ -430,5 +436,71 @@ for (
         expr.src instanceof RegisterExpression &&
         expr.src.register.name === "r3"
       : !!inst?.unlifted?.length,
+  );
+}
+
+for (
+  const mode of [
+    "fixed",
+    "moved",
+    "clobbered",
+    "partial",
+    "wrong slot",
+    "unknown",
+    "other arch",
+  ]
+) {
+  const fn = new IRFunction("example", 0);
+  const reg = (name: string) =>
+    new RegisterExpression(new IRRegister(name, 32));
+  const assign = (addr: number, dst: RegisterExpression, src: IRExpression) =>
+    new IRInstruction(
+      addr,
+      addr + 2,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(dst, src),
+    );
+  fn.localVarFacts = [{
+    name: "slot",
+    kind: "local",
+    source: "afvj",
+    confidence: "high",
+    storage: {
+      kind: "stack",
+      base: "sp",
+      baseRole: "stack",
+      offset: 4,
+      width: 32,
+    },
+  }];
+  fn.addInstruction(assign(0, reg("r7"), reg("sp")), 0);
+  if (mode === "moved" || mode === "clobbered") {
+    fn.addInstruction(
+      assign(2, reg(mode === "moved" ? "sp" : "r7"), reg("r3")),
+      0,
+    );
+  }
+  const ref = new IRMemoryRef(
+    new IRRegister("r7", 32),
+    4,
+    undefined,
+    1,
+    mode === "partial" ? 16 : 32,
+  );
+  const load = assign(4, reg("r0"), new MemoryExpression(ref));
+  if (mode !== "unknown") {
+    load.variableAccess = {
+      source: "afvxj",
+      reads: [mode === "wrong slot" ? "another" : "slot"],
+      writes: [],
+    };
+  }
+  fn.addInstruction(load, 4);
+  fn.addEdge(0, 4);
+  recoverArmStackAlias(fn, mode === "other arch" ? other : scalar32);
+  assert(
+    "frame alias " + mode,
+    ref.base?.name === (mode === "fixed" ? "sp" : "r7"),
   );
 }
