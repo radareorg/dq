@@ -515,10 +515,13 @@ export class JavaCodeGenerator extends JvmCodeGenerator {
       return `new ${this.sourceType(descriptor)}(${args.join(", ")})`;
     }
     if (descriptor.startsWith("[")) {
+      const length = args[0] ?? this.generateExpression(
+        CallExpr.unknownValue(call.addrRange, "missing array length"),
+      );
       const type = this.sourceType(descriptor);
       const dimensions = (type.match(/\[\]/g) || []).length;
       const element = type.replace(/\[\]/g, "");
-      return `new ${element}[${args[0] || "0"}]${"[]".repeat(dimensions - 1)}`;
+      return `new ${element}[${length}]${"[]".repeat(dimensions - 1)}`;
     }
     return `new ${this.sourceType(descriptor)}(${args.join(", ")})`;
   }

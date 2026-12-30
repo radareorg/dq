@@ -1931,12 +1931,15 @@ export class KotlinCodeGenerator extends JvmCodeGenerator {
     }
     const args = call.args.map((arg) => this.generateExpression(arg));
     if (descriptor.startsWith("[")) {
+      const length = args[0] ?? this.generateExpression(
+        CallExpr.unknownValue(call.addrRange, "missing array length"),
+      );
       const element = descriptor.slice(1);
       const scalar = kotlinScalarType(this.sourceType(element));
       if (scalar && element.length === 1) {
-        return `${scalar}Array(${args[0] || "0"})`;
+        return `${scalar}Array(${length})`;
       }
-      return `arrayOfNulls<${this.typeText(element)}>(${args[0] || "0"})`;
+      return `arrayOfNulls<${this.typeText(element)}>(${length})`;
     }
     return `${this.typeReference(descriptor)}(${args.join(", ")})`;
   }

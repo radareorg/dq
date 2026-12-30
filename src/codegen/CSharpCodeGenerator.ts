@@ -453,8 +453,11 @@ export class CSharpCodeGenerator implements CodeGenerator {
       const type = csharpSourceType(call.allocationType);
       const args = call.args.map((arg) => this.generateExpression(arg));
       if (type.endsWith("[]")) {
+        const length = args[0] ?? this.generateExpression(
+          CallExpr.unknownValue(call.addrRange, "missing array length"),
+        );
         const element = type.replace(/\[,*\]$/, "");
-        return `new ${element}[${args[0] || "0"}]`;
+        return `new ${element}[${length}]`;
       }
       return `new ${type}(${args.join(", ")})`;
     }
