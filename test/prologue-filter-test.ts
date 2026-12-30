@@ -1112,6 +1112,27 @@ const primaryStatements = [
   primaryConsumer,
 ];
 const resultFilter = new PrologueEpilogueFilter(multiReturnArch);
+for (const indirect of [true, false]) {
+  const count = () => new VarRefExpr([4, 8], "count");
+  const call = new CallExpr([4, 8], "flush", [new MemExpr([4, 8], count())]);
+  const clear = new AssignmentNode(
+    [8, 12],
+    indirect ? count() : new MemExpr([8, 12], count()),
+    new ConstExpr([8, 12], 0),
+  );
+  clear.indirectStore = indirect;
+  const ret = new ReturnNode([12, 16], new VarRefExpr([12, 16], "x0"));
+  const body: AstNode[] = [new ExprStmtNode(call.addrRange, call), clear, ret];
+  resultFilter.foldReturnRegisterUses(body);
+  assert(
+    "call reads the old count before the store " + indirect,
+    body.length === 3 && body[0] instanceof AssignmentNode &&
+      body[0].value === call &&
+      body[1] === clear && ret.expr instanceof VarRefExpr &&
+      ret.expr.name === "x0",
+  );
+}
+
 for (const reg of ["x1", "w0"]) {
   const call = new CallExpr([0, 4], "f", []);
   call.returnStorage = "x0";

@@ -565,7 +565,9 @@ export class PrologueEpilogueFilter {
       }
       const aliases = this.callResultAliases(producer.call);
       const uses = this.countAliasReads(r.expr, aliases);
-      if (uses > 1) {
+      // Even a single use cannot move a call across another statement.
+      // A store may change a load in its arguments or observe its effects.
+      if (uses > 1 || uses === 1 && producer.index !== i - 1) {
         this.anchorCallResult(stmts, producer.index, producer.call);
       } else if (uses === 1 && r.expr) {
         r.expr = this.replaceReturnAliasesWithCall(
@@ -1516,11 +1518,12 @@ export class PrologueEpilogueFilter {
         }
       }
 
-      // Do not associate a return with a call from another side-effect or
-      // control-flow region.  A standalone call above is handled before this
-      // boundary check and is therefore always the nearest producer.
+      // A store can separate the call and its use without killing the
+      // register. The caller must keep such a producer at its original site.
       if (
-        containsObservableEffect(prev) || this.isControlBoundary(prev) ||
+        containsCall(prev) ||
+        (!(prev instanceof AssignmentNode) && containsObservableEffect(prev)) ||
+        this.isControlBoundary(prev) ||
         prev.kind === AstKind.Break || prev.kind === AstKind.Continue
       ) {
         break;
