@@ -755,11 +755,11 @@ export class IRBuilder {
     if (dalvikReturnDescriptor === "V" && !signature?.reflowExactSignature) {
       fn.returnType = new TypeInfo("void", 0);
     }
-    const managedInstructions = this.isDalvik || !!fn.javascriptVm ||
+    const binLanguage = this.r2.getBinLang?.() ?? "";
+    const jvm = /^java(?:\s|$)/i.test(binLanguage);
+    const managedInstructions = this.isDalvik || jvm || !!fn.javascriptVm ||
       !!signature?.reflowCSharpSignature ||
-      /^(?:dalvik|java|cil|msil|dotnet|csharp|hbc|hermes)$/i.test(
-        this.r2.getBinLang?.() ?? "",
-      );
+      /^(?:dalvik|cil|msil|dotnet|csharp|hbc|hermes)$/i.test(binLanguage);
     xtensaLoops?.prepare(fn);
     const sparc = isSparc32(this.arch);
     const arm64 = this.arch.arm.aarch64;
@@ -784,7 +784,13 @@ export class IRBuilder {
           if (esil) insInfo.esil = esil;
         }
         // Disassemble into IRInstruction
-        const inst = disasm.parseOp(insInfo);
+        // JVM constants and local indexes are not addresses. The decorated
+        // disassembly can replace either with an unrelated symbol name.
+        const inst = disasm.parseOp(
+          jvm && insInfo.opcode
+            ? { ...insInfo, disasm: insInfo.opcode }
+            : insInfo,
+        );
         const site = accesses?.get(inst.addr);
         if (site) {
           inst.variableAccess = {
