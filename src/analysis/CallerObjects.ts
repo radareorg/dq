@@ -198,3 +198,65 @@ export function recoverCallerObjects(
     (fn.factNotes ??= []).push(p.name + " points to a libc stat output object");
   }
 }
+
+// Preserve C truth semantics for a weak integer input. Every caller
+// supplies a zero-extended byte, and only its truth value is observed.
+// Reject wider inputs: converting 0x100 to bool would change a DL test.
+export function recoverBytePredicates(
+  fn: FunctionNode,
+  entry: number,
+  arch: ArchModel,
+  host: Pick<Radare2Interface, "getIncomingDirectCallsAt" | "getCallSetupAt">,
+) {
+  if (!host.getIncomingDirectCallsAt || !host.getCallSetupAt) return;
+  for (const p of fn.signature.parameters) {
+    if (
+      !p.weakType || !/^u?int(32|64)_t$/.test(p.type.name) ||
+      typeof p.storage !== "string"
+    ) continue;
+    const uses: VarRefExpr[] = [];
+    walkAst(fn.body, (n) => {
+      if (
+        n instanceof BinaryExpr && (n.op === "==" || n.op === "!=") &&
+        !n.floating &&
+        n.integer?.bits === 8 && n.left instanceof VarRefExpr &&
+        n.left.name === p.name &&
+        n.left.integer?.bits === 8 && n.right instanceof ConstExpr &&
+        n.right.value === 0
+      ) uses.push(n.left);
+    });
+    if (
+      !uses.length ||
+      uses.length !==
+        countAst(fn.body, (n) => n instanceof VarRefExpr && n.name === p.name)
+    ) continue;
+    const sites = host.getIncomingDirectCallsAt(entry, true);
+    const reg = p.storage;
+    if (
+      !sites.length || !sites.every((site) => {
+        const setup = host.getCallSetupAt!(site, 12);
+        for (let i = setup.length - 1; i >= 0; i--) {
+          const op = setup[i];
+          if (!clobbers(op, reg, arch)) continue;
+          const [dst, src] = op.opex?.operands ?? [];
+          if (
+            dst?.type !== "reg" || typeof dst.value !== "string" ||
+            !arch.registerWriteDefines(dst.value, reg)
+          ) return false;
+          if (
+            extractMnemonic(op) === "movzx" && src?.size === 1 &&
+            (src.type === "reg" || src.type === "mem")
+          ) return true;
+          return extractMnemonic(op) === "mov" && src?.type === "imm" &&
+            (src.value === 1 || src.value === 0);
+        }
+        return false;
+      })
+    ) continue;
+    p.type = new TypeInfo("bool", 8);
+    for (const use of uses) use.typeInfo = p.type;
+    (fn.factNotes ??= []).push(
+      p.name + " is inferred as bool from byte inputs used only in zero tests",
+    );
+  }
+}

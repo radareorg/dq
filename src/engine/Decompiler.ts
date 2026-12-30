@@ -1,4 +1,7 @@
-import { recoverCallerObjects } from "../analysis/CallerObjects.ts";
+import {
+  recoverBytePredicates,
+  recoverCallerObjects,
+} from "../analysis/CallerObjects.ts";
 import { recoverScaledPredicates } from "../passes/IntegerSelection.ts";
 import { shareConstantReturns } from "../structurer/SharedTailCall.ts";
 import { simplifyTlsStackProtector } from "../passes/TlsStackProtector.ts";
@@ -379,7 +382,10 @@ function transformFunction(
   if (
     lang === "c" && irFn.callingConvention?.name === "amd64" &&
     pointerBits === 64 && !irFn.observableRegisters
-  ) recoverCallerObjects(astFn, irFn.addr, arch, r2Client);
+  ) {
+    recoverCallerObjects(astFn, irFn.addr, arch, r2Client);
+    recoverBytePredicates(astFn, irFn.addr, arch, r2Client);
+  }
   if (lang === "c") recoverIndirectCursors(astFn, pointerBits);
   if (lang === "dart" && arch.arm.aarch64 && r2Client.isDartSnapshot()) {
     recoverDartSdkCalls(astFn.body, r2Client);
