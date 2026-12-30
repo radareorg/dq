@@ -2296,3 +2296,56 @@ for (
       : result.length === 0,
   );
 }
+
+for (const mapped of [true, false]) {
+  const consume = call(0x4104, "consume");
+  const currentInsts = [
+    assignReg(0x4100, "x0", new RegisterExpression(new IRRegister("sp", 64))),
+    consume,
+  ];
+  const client = testClient({
+    ...arm64R2,
+    getCallableSignature: () => ({
+      return: "void",
+      args: [{ name: "slot", type: "int64_t" }],
+    }),
+  });
+  const recovery = new CallArgRecovery(client);
+  const localVarMap = new StackSlotNameMap();
+  const slot = {
+    kind: "stack",
+    baseRole: "stack",
+    base: "sp",
+    offset: 0,
+  } as const;
+  if (mapped) localVarMap.setSlot(slot, "out");
+  const site = new CallSiteAnalyzer({
+    currentInsts,
+    localVarMap,
+    sourceLanguage: "c",
+    instructionBlocks: new Map(currentInsts.map((i) => [i.addr, 0x4100])),
+    callArgRecovery: recovery,
+    exprMapper: new ExprMapper({
+      r2: client,
+      currentInsts,
+      localVarMap,
+      localVarFacts: [{
+        name: "out",
+        kind: "local",
+        confidence: "high",
+        type: TypeInfo.integer(64),
+        source: "afvj",
+        storage: slot,
+      }],
+      getArgRegisters: () => recovery.getArgRegisters(),
+    }),
+  });
+  const result = site.recoverCallArgs(consume).args[0];
+  assert(
+    "a direct SP copy needs a mapped local at offset zero: " + mapped,
+    mapped
+      ? result instanceof UnaryExpr && result.op === "&" &&
+        result.operand instanceof VarRefExpr && result.operand.name === "out"
+      : result instanceof VarRefExpr && result.name === "sp",
+  );
+}

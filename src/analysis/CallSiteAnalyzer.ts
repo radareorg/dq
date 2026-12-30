@@ -781,13 +781,11 @@ export class CallSiteAnalyzer {
     if (completePrintf) {
       this.completePrintfArgs(idx, recovered);
     }
-    if (
-      this.ctx.sourceLanguage === "c" &&
-      recovered.args.some((a) => a instanceof BinaryExpr)
-    ) {
+    if (this.ctx.sourceLanguage === "c") {
       recovered.args.forEach((arg, i) => {
         if (
-          arg instanceof BinaryExpr && argRegNames[i]
+          argRegNames[i] && (arg instanceof BinaryExpr ||
+            arg instanceof VarRefExpr && this.arch.isStackPointer(arg.name))
         ) {
           const pointer = !!parseCTypeShape(params?.types[i])?.pointerDepth;
           // Even without a prototype, an exact frame address can refer
@@ -1772,6 +1770,15 @@ export class CallSiteAnalyzer {
           (pointerArgument && effect.src instanceof BinaryOpExpression
             ? exprMapper.stackObjectAddress(effect.src, pointerArgument)
             : undefined);
+        // A direct SP copy addresses the slot at offset zero. Require a
+        // named object so the argument agrees with loads and stores.
+        if (
+          pointerArgument && effect.src instanceof RegisterExpression &&
+          effect.src.register.size === dst.size &&
+          arch.isStackPointer(effect.src.register.name)
+        ) {
+          return exprMapper.stackObjectAddress(effect.src, "mapped");
+        }
         if (address) return address;
         if (
           !(effect.src instanceof RegisterExpression) ||
