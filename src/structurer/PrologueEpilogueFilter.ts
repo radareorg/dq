@@ -9,6 +9,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   cloneAst,
   ConstExpr,
   ExprNode,
@@ -1497,7 +1498,8 @@ export class PrologueEpilogueFilter {
           !(branch instanceof IfNode && branch.condition instanceof BinaryExpr)
         ) continue;
         const test = branch.condition;
-        const call = test.left;
+        const cast = test.left instanceof CastExpr ? test.left : undefined;
+        const call = cast?.expr ?? test.left;
         if (
           !(call instanceof CallExpr && test.right instanceof ConstExpr) ||
           call.addrRange[1] <= call.addrRange[0] || call.callee ||
@@ -1508,6 +1510,11 @@ export class PrologueEpilogueFilter {
         const storage = this.callResultStorage(call);
         if (!storage) continue;
         const aliases = new Set(this.arch.returnStorageAliases(storage));
+        const useResult = (name: string) => {
+          const ref = new VarRefExpr(call.addrRange, name, call.typeInfo);
+          if (cast) cast.expr = ref;
+          else test.left = ref;
+        };
         for (let j = i - 1; j >= 0; j--) {
           const stmt = list[j];
           const producer = stmt instanceof ExprStmtNode
@@ -1525,34 +1532,13 @@ export class PrologueEpilogueFilter {
               stmt.target instanceof VarRefExpr &&
               aliases.has(stmt.target.name)
             ) {
-              test.left = new VarRefExpr(
-                call.addrRange,
-                stmt.target.name,
-                call.typeInfo,
-              );
+              useResult(stmt.target.name);
             } else if (stmt instanceof ExprStmtNode && j === i - 1) {
-              // A null check can be followed by a load through the same
-              // physical pointer. Keep a definition for that second use.
-              let read = false;
-              for (let k = i + 1; k < list.length; k++) {
-                const next = list[k];
-                if (
-                  !(next instanceof AssignmentNode) || this.isJoinTarget(next)
-                ) break;
-                read = this.exprUsesAnyReturnAlias(next.value, aliases);
-                if (
-                  read || !(next.target instanceof VarRefExpr) ||
-                  this.writesAnyName(next.target.name, aliases) ||
-                  containsObservableEffect(next) || containsStateBarrier(next)
-                ) break;
-              }
-              if (read) {
+              // Stores and unrelated computations can intervene before a
+              // later read (including a return) of this same result.
+              if (this.callResultEscapes(list, i + 1, new Set(), aliases)) {
                 this.anchorCallResult(list, j, producer);
-                test.left = new VarRefExpr(
-                  call.addrRange,
-                  storage,
-                  call.typeInfo,
-                );
+                useResult(storage);
               } else {
                 list.splice(j, 1);
                 i--;

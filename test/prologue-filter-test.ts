@@ -10,6 +10,7 @@ import {
   BlockNode,
   BreakNode,
   CallExpr,
+  CastExpr,
   ConstExpr,
   ContinueNode,
   ExprStmtNode,
@@ -3005,6 +3006,44 @@ const flag = (name: string, v: number) =>
     conditional.length === 2 && guarded.toString().includes("getenv(") &&
       loop.toString().includes("getenv("),
   );
+  for (const overwritten of [false, true]) {
+    const call = () => {
+      const result = new CallExpr(r, "read_value", []);
+      result.returnStorage = "x0";
+      return result;
+    };
+    const cast = new CastExpr(r, TypeInfo.integer(32, false), call());
+    const test = new BinaryExpr(
+      r,
+      BinaryOperator.Ne,
+      cast,
+      new ConstExpr(r, 7),
+    );
+    const list: AstNode[] = [
+      new ExprStmtNode(r, call()),
+      new IfNode([0x814, 0x818], test, new BlockNode(r, [])),
+      new AssignmentNode(
+        r,
+        new MemExpr(r, new VarRefExpr(r, "p")),
+        new ConstExpr(r, 1),
+      ),
+      ...overwritten
+        ? [new AssignmentNode(r, new VarRefExpr(r, "x0"), new ConstExpr(r, 3))]
+        : [],
+      new ReturnNode(r, new VarRefExpr(r, "x0")),
+    ];
+    resultFilter.removeCallsConsumedByLaterExpressions(list);
+    assert(
+      "a casted guard preserves the call only while its result is live: " +
+        overwritten,
+      test.left === cast &&
+        (overwritten
+          ? list[0] instanceof IfNode && cast.expr instanceof CallExpr
+          : list[0] instanceof AssignmentNode &&
+            list[0].target.toString() === "x0" &&
+            cast.expr instanceof VarRefExpr && cast.expr.name === "x0"),
+    );
+  }
   const guardedLoad: AstNode[] = [
     new ExprStmtNode(r, lookup()),
     check(lookup()),
