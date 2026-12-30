@@ -8,6 +8,7 @@ import {
   bindForwardedDoubles,
   functionParameterForRegister,
   functionParameterIndexForRegister,
+  refineWordInputs,
 } from "../src/analysis/FunctionParameterStorage.ts";
 
 function assert(name: string, ok: boolean): void {
@@ -87,7 +88,14 @@ import {
   CallExpr,
   ConstExpr,
 } from "../src/ast/HighLevelAST.ts";
-import { IRFunction, IRInstruction, IROpcode, TypeInfo } from "../src/ir/IR.ts";
+import {
+  IRFunction,
+  IRInstruction,
+  IROpcode,
+  IRRegister,
+  RegisterExpression,
+  TypeInfo,
+} from "../src/ir/IR.ts";
 import { type FunctionType } from "../src/ir/IRTypes.ts";
 
 for (const sharedPositions of [false, true]) {
@@ -158,3 +166,67 @@ for (const sharedPositions of [false, true]) {
   assert("additional calls need a clobber proof", params.length === 1);
 }
 console.log("PASS direct and copied floating input storage");
+
+for (
+  const mode of [
+    "word",
+    "pointer",
+    "wide",
+    "mixed",
+    "explicit",
+    "unmapped",
+    "after-call",
+    "unmapped-wide",
+  ]
+) {
+  const fn = new IRFunction("test", 8);
+  const sig: FunctionType = {
+    name: "test",
+    parameters: [{
+      name: "arg1",
+      storage: "x0",
+      weakType: mode !== "explicit",
+      type: TypeInfo.integer(64),
+    }],
+    returnType: TypeInfo.integer(32),
+  };
+  const read = (addr: number, wide = false) => {
+    const inst = new IRInstruction(addr, addr + 4, IROpcode.Cmp);
+    inst.variableAccess = { source: "afvxj", reads: ["arg1"], writes: [] };
+    inst.opex = {
+      operands: [{
+        type: "reg",
+        size: wide ? 8 : 4,
+        rw: 1,
+        value: wide ? "x0" : "w0",
+      }],
+    };
+    if (mode === "pointer") {
+      inst.opex.operands!.push({ type: "mem", base: "x0", size: 4 });
+    }
+    if (mode === "unmapped") inst.opex = undefined;
+    fn.addInstruction(inst, 8);
+  };
+  if (mode === "after-call") {
+    fn.addInstruction(new IRInstruction(8, 12, IROpcode.Call), 8);
+  }
+  read(12, mode === "wide");
+  if (mode === "mixed") read(16, true);
+  if (mode === "unmapped-wide") {
+    fn.addInstruction(
+      new IRInstruction(
+        16,
+        20,
+        IROpcode.Cmp,
+        [],
+        new RegisterExpression(new IRRegister("x0", 64)),
+      ),
+      8,
+    );
+  }
+  refineWordInputs(fn, sig, arch);
+  assert(
+    "narrow only consistent live word inputs: " + mode,
+    sig.parameters[0].type.size === (mode === "word" ? 32 : 64),
+  );
+}

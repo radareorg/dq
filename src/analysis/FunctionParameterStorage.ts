@@ -6,10 +6,12 @@ import {
 } from "../ast/HighLevelAST.ts";
 import { someAst, variableWrite } from "../ast/AstTraversal.ts";
 import {
+  collectRegisterReads,
   instructionHasStateBarrier,
   type IRFunction,
   TypeInfo,
 } from "../ir/IR.ts";
+import { visitEntryReads } from "./EntryRegisters.ts";
 import type { FunctionType } from "../ir/IRTypes.ts";
 import {
   formatArguments,
@@ -178,4 +180,68 @@ export function bindForwardedDoubles(
     }
     return true;
   });
+}
+
+// A full-width calling-convention slot need not be a full-width scalar.
+// Require decoded word reads of a still-live input, corroborated by the
+// variable access map. Leave pointers, mixed views and unknown uses alone.
+export function refineWordInputs(
+  fn: IRFunction,
+  sig: FunctionType,
+  arch: ArchModel,
+): void {
+  const candidates = new Map<string, string>();
+  for (const p of sig.parameters) {
+    if (
+      p.weakType && typeof p.storage === "string" &&
+      /^u?int64_t$/.test(p.type.name) &&
+      arch.registerBitWidth(p.storage) === 64 &&
+      !arch.isFloatRegister(p.storage)
+    ) {
+      candidates.set(p.name, p.storage);
+    }
+  }
+  if (!candidates.size) return;
+  const live = visitEntryReads(fn, arch, candidates.values());
+  const words = new Set<string>();
+  for (const block of fn.basicBlocks.values()) {
+    for (const inst of block.instructions) {
+      const inputs = live.get(inst.addr);
+      // The variable map can omit a use, including a memory base.
+      if (inputs?.size) {
+        const used = new Set<string>();
+        collectRegisterReads(inst, used);
+        for (const [name, storage] of candidates) {
+          if (inputs.has(storage) && used.has(storage)) candidates.delete(name);
+        }
+      }
+      for (const name of inst.variableAccess?.reads ?? []) {
+        const storage = candidates.get(name);
+        if (!storage) continue;
+        const operands = inst.opex?.operands;
+        const reads = operands?.filter((o) =>
+          o.type === "reg" && typeof o.value === "string" &&
+          arch.sameRegister(o.value, storage) && o.rw !== 2
+        );
+        if (
+          !inputs?.has(storage) || !reads?.length ||
+          reads.some((o) =>
+            o.implicit || o.size !== 4 ||
+            arch.registerBitWidth(String(o.value)) !== 32
+          ) ||
+          operands?.some((o) =>
+            arch.sameRegister(o.base, storage) ||
+            typeof o.index === "string" && arch.sameRegister(o.index, storage)
+          )
+        ) {
+          candidates.delete(name);
+        } else words.add(name);
+      }
+    }
+  }
+  for (const p of sig.parameters) {
+    if (words.has(p.name) && candidates.has(p.name)) {
+      p.type = TypeInfo.integer(32, !p.type.name.startsWith("u"));
+    }
+  }
 }

@@ -107,6 +107,7 @@ import { CilStackRecovery } from "./CilStackRecovery.ts";
 import {
   bindForwardedDoubles,
   functionParameterIndexForRegister,
+  refineWordInputs,
 } from "./FunctionParameterStorage.ts";
 
 export interface MultiRegisterReturnSemantics {
@@ -1200,6 +1201,13 @@ export class Structurer {
     };
     sig.returnTypeSource = irf.returnType ? "r2" : "default";
 
+    if (
+      this.settings.language === "c" && !customFrame && !irf.returnType &&
+      !irf.attributes.interrupt && !irf.attributes.variadic &&
+      !irf.observableRegisters
+    ) {
+      refineWordInputs(irf, sig, this.arch);
+    }
     applySwiftSignature(sig, irf, swift, this.arch, this.r2);
     // Canonical signature for main
     if (this.isMainName(irf.name) && !customFrame) {
