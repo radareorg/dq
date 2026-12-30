@@ -444,6 +444,8 @@ for (
 for (
   const mode of [
     "fixed",
+    "biased",
+    "unadjusted slot",
     "byte",
     "halfword",
     "mixed",
@@ -476,11 +478,18 @@ for (
       kind: "stack",
       base: "sp",
       baseRole: "stack",
-      offset: 4,
+      offset: mode === "biased" ? 12 : 4,
       width,
     },
   }];
-  fn.addInstruction(assign(0, reg("r7"), reg("sp")), 0);
+  const frame = mode === "biased" || mode === "unadjusted slot"
+    ? new BinaryOpExpression(
+      "+",
+      new ConstantExpression(new IRConstant(8, 32)),
+      reg("sp"),
+    )
+    : reg("sp");
+  fn.addInstruction(assign(0, reg("r7"), frame), 0);
   if (mode === "moved" || mode === "clobbered") {
     fn.addInstruction(
       assign(2, reg(mode === "moved" ? "sp" : "r7"), reg("r3")),
@@ -524,7 +533,9 @@ for (
   recoverArmStackAlias(fn, mode === "other arch" ? other : scalar32);
   assert(
     "frame alias " + mode,
-    ref.base?.name === (mode === "fixed" || width < 32 ? "sp" : "r7"),
+    ref.base?.name ===
+        (mode === "fixed" || mode === "biased" || width < 32 ? "sp" : "r7") &&
+      ref.offset === (mode === "biased" ? 12 : 4),
   );
 }
 

@@ -57,7 +57,7 @@ export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
     if (
       !(base instanceof RegisterExpression) || base.register.size !== 32 ||
       !arch.isStackPointer(base.register.name) ||
-      adjustment && adjustment.offset !== 0
+      adjustment && adjustment.offset === undefined
     ) continue;
     const sp = base.register.name;
     const slots = new Map<string, { offset: number; width: number }>();
@@ -69,7 +69,10 @@ export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
         slots.set(name, { offset: storage.offset, width: storage.width });
       }
     }
-    const refs: IRMemoryRef[] = [];
+    // The frame may skip an outgoing argument area below the locals.
+    // afvj offsets are relative to the allocated SP, not the frame.
+    const delta = adjustment?.offset ?? 0;
+    const refs = new Map<IRMemoryRef, number>();
     // A clobber on any path reaching another block invalidates the alias.
     // In a terminal epilogue, stop as soon as the restore begins.
     for (const block of fn.basicBlocks.values()) {
@@ -110,12 +113,16 @@ export function recoverArmStackAlias(fn: IRFunction, arch: ArchModel) {
         const names = store ? access.writes : access.reads;
         const slot = names.length === 1 && slots.get(names[0]);
         if (
-          slot && slot.offset === ref.offset &&
+          slot && Number.isSafeInteger(slot.offset) &&
+          slot.offset === ref.offset + delta &&
           slot.width === memoryBitWidth(ref)
-        ) refs.push(ref);
+        ) refs.set(ref, slot.offset);
       }
     }
-    for (const ref of refs) ref.base = new IRRegister(sp, 32);
+    for (const [ref, offset] of refs) {
+      ref.base = new IRRegister(sp, 32);
+      ref.offset = offset;
+    }
     return;
   }
 }
