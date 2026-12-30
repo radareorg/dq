@@ -2,13 +2,18 @@ import {
   eliminateUnusedPureCalls,
   verifyPureLeaf,
 } from "../src/analysis/CallEffects.ts";
+import { AstFixup } from "../src/structurer/AstFixup.ts";
 import { functionAttributes } from "../src/analysis/FunctionAttributes.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
+  AssignmentNode,
   BlockNode,
   CallExpr,
   ExprStmtNode,
   FunctionNode,
+  IfNode,
+  ReturnNode,
+  VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { containsObservableEffect } from "../src/ast/AstTraversal.ts";
 import {
@@ -194,6 +199,48 @@ discarded.functionSummary = {
   variadic: false,
   effects,
 };
+for (const mode of ["saved", "volatile", "explicit", "condition", "system"]) {
+  const name = mode === "saved" || mode === "system" ? "rbx" : "rdx";
+  const ref = () => new VarRefExpr([0, 1], name);
+  const seed = new AssignmentNode(
+    [0, 1],
+    ref(),
+    new VarRefExpr([0, 1], "param"),
+  );
+  const invoke = new CallExpr([1, 2], "leaf", [ref()]);
+  invoke.functionSummary = discarded.functionSummary;
+  const site = new IRInstruction(1, 2, IROpcode.Call);
+  if (mode === "explicit") {
+    site.callStorage = { argumentRegisters: [], preservedRegisters: ["rdx"] };
+  }
+  if (mode === "system") {
+    invoke.callKind = "system-effect";
+    invoke.machineClobbers = ["rbx"];
+  }
+  const ret = new ReturnNode([2, 3], ref());
+  const stmts = [
+    seed,
+    mode === "condition"
+      ? new IfNode([1, 3], invoke, new BlockNode([2, 3], [ret]))
+      : new ExprStmtNode([1, 2], invoke),
+    ...(mode === "condition" ? [] : [ret]),
+  ];
+  const fixup = new AstFixup();
+  fixup.propagateParameterCopies(
+    stmts,
+    arch,
+    [{ name: "param" }],
+    new Map([[1, site]]),
+  );
+  fixup.propagateRegisterTemporaries(stmts, arch);
+  assert(
+    "call setup precedes register effects: " + mode,
+    invoke.args[0] instanceof VarRefExpr && invoke.args[0].name === "param" &&
+      ret.expr instanceof VarRefExpr &&
+      ret.expr.name ===
+        (mode === "saved" || mode === "explicit" ? "param" : name),
+  );
+}
 fn.body.statements = [new ExprStmtNode([0, 1], discarded)];
 assert(
   "a verified call retains observable argument evaluation",

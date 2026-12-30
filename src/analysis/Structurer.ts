@@ -834,6 +834,7 @@ export class Structurer {
       filtered,
       this.arch,
       sig.parameters,
+      calls,
     );
     if (!customFrame) {
       this.prologueFilter.fixReturnExpression(

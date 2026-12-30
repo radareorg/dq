@@ -47,6 +47,7 @@ import {
   astChildren,
   childStatementLists,
   collectBranchTargets,
+  containsCall,
   containsObservableEffect,
   forEachStatementList,
   isStateBarrier,
@@ -204,6 +205,12 @@ export class AstFixup {
     removeDeadAssignments = true,
     joinAddrs: ReadonlySet<number> = new Set(),
   ): void {
+    // A summary about memory effects says nothing about ABI clobbers.
+    const breaksPropagation = (node: AstNode) =>
+      containsObservableEffect(
+        node,
+        (call) => call.callKind === "pure-intrinsic",
+      );
     const readsAddressMemory = (node: ExprNode): boolean => {
       const address = storeAddressExpression(node);
       if (address) return readsMemory(address);
@@ -420,13 +427,14 @@ export class AstFixup {
           // Both the value and the destination address observe memory before
           // this write. Later uses must keep the value of any saved load.
           if (writesMemory(assignment)) invalidateMemory(values);
-          if (containsObservableEffect(assignment.value)) values.clear();
+          if (breaksPropagation(assignment.value)) values.clear();
           continue;
         }
 
         if (stmt.kind === AstKind.If) {
           const node = stmt as IfNode;
           node.condition = substitute(node.condition);
+          if (breaksPropagation(node.condition)) values.clear();
           processList(node.thenBlock.statements, values);
           if (node.elseBlock) processList(node.elseBlock.statements, values);
           values.clear();
@@ -446,7 +454,8 @@ export class AstFixup {
             }
             // Inlining a saved load into a repeated condition would read it
             // again after stores in the body or iteration expression.
-            if (
+            if (containsCall(node)) values.clear();
+            else if (
               (node.init && writesMemory(node.init)) ||
               writesMemory(node.body) ||
               (node.iter && writesMemory(node.iter)) ||
@@ -470,7 +479,8 @@ export class AstFixup {
           node.expr = substitute(node.expr);
           // A case can fall through after storing into memory another case
           // reads. Its saved register values must not become fresh loads.
-          if (writesMemory(node) || containsObservableEffect(node)) {
+          if (containsCall(node)) values.clear();
+          else if (writesMemory(node) || containsObservableEffect(node)) {
             invalidateMemory(values);
           }
           for (const caseNode of node.cases) {
@@ -485,7 +495,8 @@ export class AstFixup {
           processList(node.tryBlock.statements, values);
           if (node.catchBlock) {
             const catchValues = new Map(values);
-            if (
+            if (containsCall(node.tryBlock)) catchValues.clear();
+            else if (
               writesMemory(node.tryBlock) ||
               containsObservableEffect(node.tryBlock)
             ) invalidateMemory(catchValues);
@@ -504,7 +515,7 @@ export class AstFixup {
         }
         substitute(stmt);
         if (writesMemory(stmt)) invalidateMemory(values);
-        if (containsObservableEffect(stmt) || stmt.kind === AstKind.Goto) {
+        if (breaksPropagation(stmt) || stmt.kind === AstKind.Goto) {
           values.clear();
         }
       }
@@ -699,6 +710,7 @@ export class AstFixup {
     stmts: AstNode[],
     arch: ArchModel,
     parameters: ReadonlyArray<{ name: string; storage?: VariableReference }>,
+    calls?: ReadonlyMap<number, IRInstruction>,
   ): void {
     // Before structuring, a jump can bypass a copy and re-enter the
     // statement list without a label. Resolve gaps left by removed setup.
@@ -763,6 +775,42 @@ export class AstFixup {
         return value;
       });
 
+    // A parameter may be saved in any register, including a volatile
+    // scratch register outside the argument bank. Even a memory-pure
+    // call can change these registers.
+    const invalidateCalls = (node: AstNode) => {
+      if (!values.size && !paramLive.size) return;
+      walkAst(node, (call) => {
+        if (
+          !(call instanceof CallExpr) || call.callKind === "pure-intrinsic" ||
+          call.callKind === "unknown-value"
+        ) return;
+        if (
+          call.callKind === "opaque-effect" || call.machineClobbers === "all"
+        ) {
+          values.clear();
+          paramLive.clear();
+          return;
+        }
+        if (call.machineClobbers || call.callKind === "system-effect") {
+          for (const reg of call.machineClobbers ?? []) {
+            kill(arch.overlappingRegisters(reg));
+          }
+          return;
+        }
+        const inst = calls?.get(call.addrRange[0]);
+        const preserved = (reg: string) =>
+          !arch.sameRegister(reg, call.returnStorage) &&
+          (inst
+            ? arch.isPreservedByCall(inst, reg)
+            : arch.isPreservedAcrossCalls(reg));
+        for (const reg of values.keys()) {
+          if (!preserved(reg)) values.delete(reg);
+        }
+        for (const reg of paramLive) if (!preserved(reg)) paramLive.delete(reg);
+      });
+    };
+
     const walkBranches = (blocks: BlockNode[]) => {
       // A copy learned on one arm cannot reach its sibling or the join.
       const writes = blocks.map((block) => this.assignedRegisters(arch, block));
@@ -788,29 +836,12 @@ export class AstFixup {
           paramLive.clear();
           continue;
         }
-        const clobbersArguments = containsObservableEffect(stmt);
-        const finishStatement = () => {
-          if (
-            someAst(stmt, (n) =>
-              n instanceof CallExpr &&
-              (n.callKind === "opaque-effect" || n.machineClobbers === "all"))
-          ) {
-            values.clear();
-            paramLive.clear();
-            return;
-          }
-          if (!clobbersArguments) return;
-          // Call arguments still read their setup values. Once the statement
-          // has been rewritten, the call clobbers those caller-saved
-          // registers, so none of their parameter aliases may escape it.
-          kill(argAliases);
-        };
         if (stmt.kind === AstKind.Assignment) {
           const assignment = stmt as AssignmentNode;
           assignment.value = substitute(assignment.value);
           const target = assignment.target;
           if (assignment.indirectStore) {
-            finishStatement();
+            invalidateCalls(stmt);
             continue;
           }
           if (target instanceof VarRefExpr && arch.isRegister(target.name)) {
@@ -835,18 +866,19 @@ export class AstFixup {
           } else {
             assignment.target = substitute(assignment.target);
           }
-          finishStatement();
+          invalidateCalls(stmt);
           continue;
         }
 
         if (stmt instanceof IfNode) {
           stmt.condition = substitute(stmt.condition);
+          invalidateCalls(stmt.condition);
           walkBranches(
             stmt.elseBlock
               ? [stmt.thenBlock, stmt.elseBlock]
               : [stmt.thenBlock],
           );
-          finishStatement();
+          invalidateCalls(stmt);
           continue;
         }
         if (stmt instanceof LoopNode) {
@@ -854,18 +886,22 @@ export class AstFixup {
           // Repeated tests can see writes from a previous iteration.
           const written = this.assignedRegisters(arch, stmt.body, stmt.iter);
           kill(written);
+          invalidateCalls(stmt.body);
+          if (stmt.iter) invalidateCalls(stmt.iter);
+          if (stmt.condition) invalidateCalls(stmt.condition);
           if (stmt.condition) stmt.condition = substitute(stmt.condition);
           walk(stmt.body.statements);
           walkPart(stmt.iter);
           // Zero trips or an early exit can bypass those same writes.
           kill(written);
-          finishStatement();
+          invalidateCalls(stmt);
           continue;
         }
         if (stmt instanceof SwitchNode) {
           stmt.expr = substitute(stmt.expr);
+          invalidateCalls(stmt.expr);
           walkBranches(stmt.cases.map((c) => c.body));
-          finishStatement();
+          invalidateCalls(stmt);
           continue;
         }
         if (stmt instanceof TryNode) {
@@ -874,11 +910,11 @@ export class AstFixup {
           walkPart(stmt.catchBlock);
           walkPart(stmt.finallyBlock);
           values.clear();
-          finishStatement();
+          invalidateCalls(stmt);
           continue;
         }
         substitute(stmt);
-        finishStatement();
+        invalidateCalls(stmt);
       }
     };
 
