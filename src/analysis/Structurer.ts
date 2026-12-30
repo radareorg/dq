@@ -97,6 +97,7 @@ import {
   recoverInputBuffers,
 } from "../structurer/InputBuffers.ts";
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
+import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
 
 // Import extracted helper modules
@@ -1119,6 +1120,12 @@ export class Structurer {
       this.astFixup.ensureReturn(reduced, end, sig.returnType);
     }
     this.trace("ensureReturn", reduced);
+    if (
+      simplifyNative && outputLanguage === "c" && !hasJumps(reduced) &&
+      !irf.observableRegisters
+    ) {
+      recoverUnlockedOutput(reduced, arch);
+    }
     const bufferNames = simplifyNative
       ? recoverInputBuffers(reduced, irf, this.currentInsts, arch)
       : undefined;
