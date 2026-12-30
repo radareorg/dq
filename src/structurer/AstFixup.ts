@@ -51,6 +51,7 @@ import {
   containsCall,
   containsObservableEffect,
   forEachStatementList,
+  isFunctionExit,
   isStateBarrier,
   localFacts,
   machineReads,
@@ -1291,6 +1292,18 @@ export class AstFixup {
         : [];
     });
     const captures = new Map<string, typeof storedParameters[number]>();
+    // A returning arm cannot supply register state at the join. Keep
+    // both analyses below on the same set of reaching paths, and retain
+    // conservative merging for unstructured jumps.
+    const structured = !someAst(
+      stmts,
+      (n) => n.kind === AstKind.Goto || n.kind === AstKind.Label,
+    );
+    const exits = (block?: BlockNode) =>
+      structured &&
+      isFunctionExit(block?.statements.at(-1)) &&
+      !someAst(block, (n) =>
+        n.kind === AstKind.Break || n.kind === AstKind.Continue);
     const scanConditionalWrites = (
       list: AstNode[],
       incoming: ReadonlySet<string>,
@@ -1306,6 +1319,11 @@ export class AstFixup {
             node.elseBlock?.statements ?? [],
             defined,
           );
+          if (exits(node.thenBlock) || exits(node.elseBlock)) {
+            const reaching = exits(node.thenBlock) ? elseDefined : thenDefined;
+            for (const name of reaching) defined.add(name);
+            continue;
+          }
           // A one-sided write needs incoming storage only when no earlier
           // definition already supplies it on every path to this branch.
           for (const entry of storedParameters) {
@@ -1425,7 +1443,10 @@ export class AstFixup {
         overwritten.clear();
         for (const name of before) overwritten.add(name);
         visit(node.elseBlock);
-        for (const name of afterThen) overwritten.add(name);
+        if (exits(node.elseBlock)) overwritten.clear();
+        if (!exits(node.thenBlock)) {
+          for (const name of afterThen) overwritten.add(name);
+        }
         return;
       }
       if (node instanceof LoopNode && node.loopType === LoopType.DoWhile) {

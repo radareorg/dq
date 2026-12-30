@@ -1944,3 +1944,43 @@ for (const mode of ["mutable", "escaped", "branch", "unchanged"]) {
     );
   }
 }
+
+{
+  const r: [number, number] = [8, 12];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "A0", reg: "x0" }, { role_str: "R0", reg: "x0" }],
+    reg_info: [{ name: "x0", size: 64, offset: 0 }],
+  });
+  const input = () => new VarRefExpr(r, "x0");
+  for (const first of [true, false]) {
+    for (const liveWrite of [true, false]) {
+      const done = new BlockNode(r, [
+        new AssignmentNode(r, input(), new ConstExpr(r, 7)),
+        new ReturnNode(r, input()),
+      ]);
+      const live = new BlockNode(
+        r,
+        liveWrite ? [new AssignmentNode(r, input(), new ConstExpr(r, 3))] : [],
+      );
+      const join = new ReturnNode(r, input());
+      const body = [
+        new IfNode(r, input(), first ? done : live, first ? live : done),
+        join,
+      ];
+      const branch = body[0] as IfNode;
+      new AstFixup().renameInputRegisters(body, [{
+        name: "count",
+        storage: "x0",
+      }], arch);
+      assert(
+        "only reaching arms change argument registers at a join " + first +
+          " " + liveWrite,
+        body.length === 2 && branch.condition instanceof VarRefExpr &&
+          branch.condition.name === "count" &&
+          join.expr instanceof VarRefExpr &&
+          join.expr.name === (liveWrite ? "x0" : "count") &&
+          done.statements[1].toString().includes("return x0"),
+      );
+    }
+  }
+}
