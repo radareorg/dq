@@ -3133,6 +3133,46 @@ for (const same of [true, false]) {
         list[1].condition.toString() === "(x0 != 0)",
     );
   }
+  for (const overwrite of [false, true]) {
+    const copy = new AssignmentNode(
+      [0x814, 0x818],
+      new VarRefExpr(r, "x1"),
+      new VarRefExpr(r, "x19"),
+    );
+    const second = new IfNode(
+      [0x824, 0x828],
+      new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        new VarRefExpr(r, "x0"),
+        new ConstExpr(r, 1),
+      ),
+      new BlockNode(r, [new ExprStmtNode(r, lookup(0x828))]),
+    );
+    const first = check(lookup());
+    const list: AstNode[] = [
+      new ExprStmtNode(r, lookup()),
+      copy,
+      first,
+      new AssignmentNode(
+        [0x820, 0x824],
+        new VarRefExpr(r, overwrite ? "x0" : "x1"),
+        new VarRefExpr(r, "x20"),
+      ),
+      second,
+    ];
+    resultFilter.removeCallsConsumedByLaterExpressions(list);
+    assert(
+      "preserve a tested call across copies until a second guard or a kill " +
+        overwrite,
+      overwrite
+        ? list[0] === copy && first.condition.toString().includes("getenv(")
+        : list[0] instanceof AssignmentNode &&
+          list[0].target.toString() === "x0" &&
+          list[0].value instanceof CallExpr && list[1] === copy &&
+          first.condition.toString() === "(x0 != 0)",
+    );
+  }
   const guardedLoad: AstNode[] = [
     new ExprStmtNode(r, lookup()),
     check(lookup()),

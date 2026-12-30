@@ -1547,6 +1547,13 @@ export class PrologueEpilogueFilter {
       if (i >= list.length || seen.has(i)) continue;
       seen.add(i);
       const stmt = list[i];
+      // The guard reads the previous result before either arm can
+      // clobber it. Only inspect the condition for this use.
+      if (
+        stmt instanceof IfNode && !containsStateBarrier(stmt.condition) &&
+        !containsCall(stmt.condition) &&
+        this.exprUsesAnyReturnAlias(stmt.condition, aliases)
+      ) return true;
       if (containsStateBarrier(stmt) || containsCall(stmt)) continue;
       if (
         stmt instanceof IfNode && !stmt.elseBlock &&
@@ -1554,7 +1561,6 @@ export class PrologueEpilogueFilter {
         stmt.thenBlock.statements[0] instanceof GotoNode
       ) {
         const jump = stmt.thenBlock.statements[0];
-        if (this.exprUsesAnyReturnAlias(stmt.condition, aliases)) return true;
         const dest = list.findIndex((s) => s.addrRange[0] === jump.target);
         if (dest > i) pending.push(dest);
         pending.push(i + 1);
@@ -1641,13 +1647,13 @@ export class PrologueEpilogueFilter {
               aliases.has(stmt.target.name)
             ) {
               useResult(stmt.target.name);
-            } else if (stmt instanceof ExprStmtNode && j === i - 1) {
-              // Stores and unrelated computations can intervene before a
-              // later read (including a return) of this same result.
+            } else if (stmt instanceof ExprStmtNode) {
+              // Preserve the result at its producer even when unrelated
+              // register copies separate the call from its first test.
               if (this.fallthroughReadsResult(list, i + 1, aliases)) {
                 this.anchorCallResult(list, j, producer);
                 useResult(storage);
-              } else {
+              } else if (j === i - 1) {
                 list.splice(j, 1);
                 i--;
               }
