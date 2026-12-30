@@ -1587,6 +1587,14 @@ export class ExprMapper {
       /^section\.\d+\.[^.]+\.(_*)([A-Za-z0-9_]+)$/,
     );
     if (section) return `global.${section[2]}${delta}`;
+    // ELF section flags keep the leading dot of the section name. Raw
+    // names such as section..data are not C member expressions.
+    const elf = flagName.match(
+      /^section\.\.([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)$/,
+    );
+    if (elf && delta >= 0) {
+      return `global.${elf[1].replace(/\./g, "_")}_${delta}`;
+    }
     const segment = flagName.match(/^segment\.(_*)([A-Za-z0-9_]+)$/);
     if (segment) return `global.${segment[2]}${delta}`;
     return undefined;

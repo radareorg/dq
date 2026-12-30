@@ -399,6 +399,14 @@ assert(
   sectionConst.includes("&global_common0") && !sectionConst.includes("0x10000"),
 );
 
+const elfConst = mappedConst(0x10000c000, {
+  getFlagAt: () => ({ name: "section..data.rel.ro", addr: 0x10000c000 }),
+});
+assert(
+  "ELF section names are valid C identifiers",
+  elfConst.includes("&global_data_rel_ro_0"),
+);
+
 const symbolConst = mappedConst(0x10000c0d4, {
   getFlagAt: () => ({ name: "reloc.fixup.bs", addr: 0x10000c0d4 }),
 });
