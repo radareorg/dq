@@ -101,6 +101,7 @@ import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
 import { recoverStackRecord } from "../structurer/StackRecords.ts";
 import { recoverBooleanReturns } from "../structurer/BooleanReturn.ts";
 import { recoverSelectorCases } from "../structurer/SelectorCases.ts";
+import { recoverScaledCalls } from "../structurer/ScaledCall.ts";
 import { removeForwardedLoads } from "../structurer/ForwardedLoad.ts";
 import { recoverFormatWrapper } from "./FormatWrapper.ts";
 import { structureDalvikExceptions } from "../semantics/DalvikExceptions.ts";
@@ -1165,6 +1166,7 @@ export class Structurer {
       recoverGuardedInitializers(fnNode);
       if (outputLanguage === "c") {
         removeForwardedLoads(fnNode);
+        recoverScaledCalls(fnNode);
         recoverLoopCallGuards(fnNode);
         recoverNestedGuards(fnNode);
         recoverSharedReturnGuards(fnNode);
