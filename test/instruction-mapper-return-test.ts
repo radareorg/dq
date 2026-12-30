@@ -27,6 +27,7 @@ import {
   RegisterExpression,
   TypeInfo,
   UnknownEffectExpression,
+  UnknownValueExpression,
 } from "../src/ir/IR.ts";
 import { combineSwiftSmallStringReturn } from "../src/semantics/SwiftABI.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -250,6 +251,26 @@ function mapperFor(
     "conditional moves resolve mixed-ABI parameters by explicit storage",
     result.value instanceof ConditionalExpr &&
       result.value.condition.toString() === "(enabled == 1)",
+  );
+}
+
+{
+  const producer = assign(0x1000, "x0", 1);
+  (producer.expr as AssignExpression).src = new BinaryOpExpression(
+    "+",
+    new UnknownValueExpression("missing operand", 0x1000),
+    constant(1),
+  );
+  const ret = new IRInstruction(0x1004, 0x1008, IROpcode.Ret);
+  const block = blockWith(producer, ret);
+  const result = mapperFor(block.instructions).mapInstruction(
+    ret,
+    block,
+    1,
+  ) as ReturnNode;
+  assert(
+    "unknown operands are evaluated only at their producer",
+    result.expr?.toString() === "x0",
   );
 }
 

@@ -35,6 +35,7 @@ import {
   operandLiteral,
   operandName,
   RegisterExpression,
+  someIRExpression,
   someRegisterWrite,
   storeFromOperands,
   SystemEffectExpression,
@@ -987,6 +988,16 @@ export class InstructionMapper {
           if (storage && arch.sameRegister(storage, name)) {
             return this.ctx.exprMapper.mapOperand(dst.register);
           }
+        }
+        // A missing value belongs to the instruction that produced it.
+        // Replaying the expression would create a second unknown at return.
+        if (
+          someIRExpression(
+            effect.src,
+            (e) => e instanceof UnknownValueExpression,
+          )
+        ) {
+          return this.ctx.exprMapper.mapOperand(dst.register);
         }
         // Map at the producer's program point: scanning back from the ret
         // itself would see epilogue register restores (e.g. "ldp x20, x19")
