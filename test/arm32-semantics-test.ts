@@ -491,7 +491,7 @@ for (
   const load = assign(4, reg("r0"), new MemoryExpression(ref));
   if (mode !== "unknown") {
     load.variableAccess = {
-      source: "afvxj",
+      source: "afvxj" as const,
       reads: [mode === "wrong slot" ? "another" : "slot"],
       writes: [],
     };
