@@ -497,3 +497,41 @@ for (
     throw Error("forwarded ARM result " + mode);
   }
 }
+for (const mode of ["cbz", "cbnz", "other", "wrong target", "used"]) {
+  const cfg = structuredClone(guard);
+  cfg.blocks[0].ops = [
+    { addr: 16, type: "call", opcode: "bl", jump: 64, size: 4 },
+    {
+      addr: 20,
+      type: "cjmp",
+      opcode: mode === "cbnz" ? "cbnz" : "cbz",
+      jump: mode === "wrong target" ? 80 : 32,
+      opex: {
+        operands: [reg(mode === "other" ? "r1" : "r0", 1), {
+          type: "imm",
+          value: 32,
+        }],
+      },
+    },
+  ];
+  const inferred = discardedResult(cfg, 16, "r0", arm, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt: () => [call, {
+      addr: 101,
+      size: 2,
+      opcode: "ldrh",
+      type: "load",
+      regs_read: [mode === "used" ? "r0" : "r4"],
+      regs_write: ["r0"],
+      opex: {
+        operands: [reg("r0", 2), {
+          type: "mem",
+          base: mode === "used" ? "r0" : "r4",
+        }],
+      },
+    }],
+  });
+  if (inferred !== ["cbz", "cbnz"].includes(mode)) {
+    throw Error("combined branch " + mode);
+  }
+}

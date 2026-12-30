@@ -231,6 +231,19 @@ export function discardedResult(
       }
       if (op.type?.includes("call")) return false;
       const operands = op.opex?.operands ?? [];
+      // Thumb CBZ/CBNZ includes the comparison in the branch itself.
+      // Keep requiring a real producer and a discard at every caller.
+      if (
+        result === "r0" && op.type === "cjmp" &&
+        /^(cbz|cbnz)$/.test(extractMnemonic(op)) &&
+        operands[0]?.type === "reg" && operands[0].value === result &&
+        op.jump !== undefined && block.succs.length === 2 &&
+        block.succs.includes(op.jump) &&
+        block.ops[i - 1]?.type === "call"
+      ) {
+        tested = true;
+        continue;
+      }
       if (op.type === "cmp" || op.type === "acmp") {
         if (block.ops[i + 1]?.type !== "cjmp") continue;
         if (i386) {
