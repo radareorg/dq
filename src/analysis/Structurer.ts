@@ -1337,7 +1337,8 @@ export class Structurer {
     }
 
     if (
-      this.settings.language === "c" && !customFrame && !irf.returnType &&
+      this.settings.language === "c" && !customFrame &&
+      (!irf.returnType || sig.returnTypeSource === "discarded") &&
       !irf.attributes.interrupt && !irf.attributes.variadic &&
       !irf.observableRegisters
     ) {

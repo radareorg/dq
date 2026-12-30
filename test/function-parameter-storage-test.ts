@@ -294,3 +294,25 @@ for (
   );
 }
 console.log("PASS narrow comparison inputs and conflicting evidence");
+
+import { Structurer } from "../src/analysis/Structurer.ts";
+for (const inferred of [true, false]) {
+  const fn = new IRFunction("update", 8, new TypeInfo("void", 0));
+  fn.discardedResult = inferred;
+  fn.args.push({ name: "arg1", ref: "x0", type: TypeInfo.integer(64) });
+  const use = new IRInstruction(8, 12, IROpcode.Cmp);
+  use.variableAccess = { source: "afvxj", reads: ["arg1"], writes: [] };
+  use.opex = { operands: [{ type: "reg", size: 4, rw: 1, value: "w0" }] };
+  fn.addInstruction(use, 8);
+  fn.addInstruction(new IRInstruction(12, 16, IROpcode.Ret), 8);
+  const ast = new Structurer(undefined, { sourceLanguage: "c" }).structure(
+    fn,
+    undefined,
+    [],
+    arch,
+  );
+  assert(
+    "inferred void preserves word evidence " + inferred,
+    ast.signature.parameters[0]?.type.size === (inferred ? 32 : 64),
+  );
+}
