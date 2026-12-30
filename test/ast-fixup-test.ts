@@ -2030,3 +2030,35 @@ for (const mode of ["mutable", "escaped", "branch", "unchanged"]) {
     }
   }
 }
+
+{
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [],
+    reg_info: [{ name: "r7", size: 32, offset: 0 }],
+  });
+  for (const mode of ["saved", "indirect", "number", "managed", "distinct"]) {
+    const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+    const one = new AssignmentNode(r, v("r7"), new ConstExpr(r, "one"));
+    const two = new AssignmentNode(
+      r,
+      v(mode === "distinct" ? "r8" : "r7"),
+      new ConstExpr(r, mode === "number" ? 2 : "two"),
+    );
+    two.indirectStore = mode === "indirect";
+    const list: AstNode[] = [
+      new IfNode(r, v("ok"), new BlockNode(r, [one]), new BlockNode(r, [two])),
+    ];
+    new AstFixup().foldBranchAssignments(
+      list,
+      arch,
+      mode === "managed" ? "argument" : "string",
+    );
+    assert(
+      "string selection " + mode,
+      mode === "saved"
+        ? list[0] instanceof AssignmentNode &&
+          list[0].value instanceof ConditionalExpr
+        : list[0] instanceof IfNode,
+    );
+  }
+}

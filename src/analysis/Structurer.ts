@@ -1141,6 +1141,7 @@ export class Structurer {
       // Group common call exits before local declarations attach to their
       // first assignments and split the conditional region.
       shareTailCall(reduced, arch);
+      this.astFixup.foldBranchAssignments(reduced, arch, "string");
       recoverUnlockedOutput(reduced, arch);
       recoverStackRecord(reduced, irf, arch, parameterNames, this.r2);
     }

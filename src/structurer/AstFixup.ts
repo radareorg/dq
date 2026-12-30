@@ -157,7 +157,11 @@ export class AstFixup {
    * branch form of a conditional move: fold it to `r = c ? a : b` so the
    * temporary can then travel into its use like any other.
    */
-  foldBranchAssignments(stmts: AstNode[], arch: ArchModel): void {
+  foldBranchAssignments(
+    stmts: AstNode[],
+    arch: ArchModel,
+    selection: "argument" | "string" = "argument",
+  ): void {
     forEachStatementList(stmts, (list) => {
       for (let i = 0; i < list.length; i++) {
         const stmt = list[i];
@@ -174,13 +178,21 @@ export class AstFixup {
         }
         const first = whenTrue as AssignmentNode;
         const second = whenFalse as AssignmentNode;
-        // Only an ABI argument register: that is the value a call consumes
-        // right after the diamond. Other registers (Dalvik locals, Swift
-        // scratch) keep their if/else, which later language passes expect.
+        // A C string selection can live in a saved register across
+        // other calls. Preserve managed-language branch shapes and
+        // wait for labels before folding these longer live ranges.
         if (
           !(first.target instanceof VarRefExpr) ||
           !(second.target instanceof VarRefExpr) ||
-          arch.argumentIndex(first.target.name) < 0 ||
+          (selection === "argument"
+            ? arch.argumentIndex(first.target.name) < 0
+            : !arch.isRegister(first.target.name) ||
+              first.target.name !== second.target.name ||
+              ![first.value, second.value].every((v) =>
+                v instanceof ConstExpr && typeof v.value === "string" &&
+                !v.literalKind
+              )) ||
+          first.indirectStore || second.indirectStore ||
           !arch.sameRegister(first.target.name, second.target.name) ||
           containsObservableEffect(first) ||
           containsObservableEffect(second)
