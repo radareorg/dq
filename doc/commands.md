@@ -57,14 +57,24 @@ pdq main
 
 | `pdqe.lang` | Output |
 | --- | --- |
-| `C` | C (default). |
+| `c` | C (default). |
 | `cpp`, `objc`, `vala` | [C++](cplusplus.md), [Objective-C messages](swift.md#objective-c-calls-in-swift) or [Vala](vala.md). |
 | `swift` | [Swift](swift.md), including supported ARM64 values, errors and switches. |
 | `go` | [Go](go.md). Run `i:go apply` after analysis to install native Go symbols. |
 | `rust` | Rust, including supported `print!` and `println!` calls. |
 | `java`, `kotlin` | Java or [Kotlin](kotlin.md) with recovery of kotlinc idioms. |
 | `csharp`, `dart`, `js`, `python` | C#, Dart, JavaScript or Python. |
+| `ts`, `typescript` | TypeScript with recovered parameter, return and local types. |
 | `json`, `sexp` | [Abstract syntax tree](structured-output.md) as JSON or Scheme-readable S-expressions. Use `pdq` to read it directly. |
+
+Use `pdqe.lang=ts` for JavaScript syntax with type annotations. For example,
+`int main(int argc, char **argv)` becomes
+`function main(argc: number, argv: string[]): number`. TypeScript infers
+temporary types when only the register width is known. Dynamic VM values
+use `any` and unrecognized types use `unknown`. Native calls and memory
+helpers such as `addressOf`, `load` and `store` may need declarations before
+the output can be type-checked. As in JavaScript output, integer operations
+use `number`, which can lose precision for large 64-bit values.
 
 ### Analysis and export
 
@@ -118,7 +128,7 @@ final return. Exception regions are not expanded.
 
 ### Gotos and shared returns
 
-`pdqe.gotos=auto` eliminates local jumps for Swift, Python, JavaScript, Java,
+`pdqe.gotos=auto` eliminates local jumps for Swift, Python, JavaScript, TypeScript, Java,
 Kotlin, Dart, Rust and Vala. Other renderers keep their usual output. Set
 `pdqe.gotos=false` to request the same pass for any renderer, including C.
 Set `pdqe.gotos=true` to inspect the jumps left by normal structuring.
@@ -179,5 +189,7 @@ bits of the result unknown. The marker reports which bits were tested.
 A known void return remains `return;`, and a proven zero remains `return 0;`.
 
 Structural JSON and S-expressions retain the `unknown-value` call kind and
-`unknown-return-value` provenance. JavaScript uses `return undefined;` with
-a comment describing the missing value or the bits still unknown.
+`unknown-return-value` provenance. JavaScript and TypeScript use
+`return undefined;` with a comment describing the missing value or the bits
+still unknown. TypeScript includes `undefined` in the recovered result type
+when needed.

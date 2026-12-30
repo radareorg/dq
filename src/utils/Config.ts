@@ -65,6 +65,7 @@ export class Config {
       "java",
       "kotlin",
       "js",
+      "ts",
       "csharp",
       "vala",
       "json",

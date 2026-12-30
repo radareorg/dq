@@ -1,8 +1,10 @@
 // VM-neutral JavaScript backend. VM-specific bytecode semantics are lifted
 // before this stage; the renderer only turns the shared high-level AST into
-// syntactically valid JavaScript.
+// JavaScript or TypeScript.
 
+import { isComparisonOperator } from "../ast/Condition.ts";
 import { renderBoolean } from "./BooleanLiterals.ts";
+import { typescriptResult, typescriptType } from "./TypeScriptTypes.ts";
 import { CodeGenerator, renderCallCallee } from "./codegen.ts";
 import {
   ArrayAccessExpr,
@@ -29,6 +31,8 @@ import {
   SwitchNode,
   ThrowNode,
   TryNode,
+  TupleAssignmentNode,
+  TupleExpr,
   UnaryExpr,
   VariableDeclNode,
   VarRefExpr,
@@ -115,13 +119,21 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   private returnIsBool = false;
   private indentSize = 2;
 
-  constructor(private humanizeSymbols = true) {}
+  constructor(
+    private humanizeSymbols = true,
+    private dialect: "js" | "ts" = "js",
+  ) {}
 
   generateFunction(fn: FunctionNode): string {
     const signature = fn.signature;
-    const parameters = signature.parameters.map((parameter) =>
+    const names = signature.parameters.map((parameter) =>
       javascriptIdentifier(parameter.name)
     );
+    const parameters = this.dialect === "ts"
+      ? signature.parameters.map((p, i) =>
+        `${names[i]}: ${typescriptType(p.type)}`
+      )
+      : names;
     let output = "";
     if (fn.annotation) output += `// ${fn.annotation}\n`;
     const isAsync = fn.isAsync || this.containsHelper(fn.body, "__await");
@@ -129,20 +141,24 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       this.containsHelper(fn.body, "__yield");
     const asyncModifier = isAsync ? "async " : "";
     const generatorMarker = isGenerator ? "*" : "";
+    const result = this.dialect === "ts"
+      ? ": " + typescriptResult(fn, isAsync, isGenerator)
+      : "";
     output += `${asyncModifier}function${generatorMarker} ${
       this.declarationName(fn.name)
-    }(${parameters.join(", ")}) {\n`;
+    }(${parameters.join(", ")})${result} {\n`;
 
     const registers = this.assignedRegisters(fn.body);
-    for (const parameter of parameters) registers.delete(parameter);
+    for (const name of names) registers.delete(name);
     if (registers.size > 0) {
       output += `${" ".repeat(this.indentSize)}let ${
         [...registers].sort(registerOrder).join(", ")
       };\n`;
     }
-    this.returnIsBool = ["bool", "boolean", "int1_t"].includes(
-      signature.returnType.name,
-    );
+    this.returnIsBool = this.dialect === "ts"
+      ? (signature.returnTypes?.length ?? 0) < 2 &&
+        typescriptType(signature.returnType) === "boolean"
+      : ["bool", "boolean", "int1_t"].includes(signature.returnType.name);
     output += this.generateBlock(fn.body, 1);
     this.returnIsBool = false;
     output += "}\n";
@@ -160,11 +176,24 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
     switch (node.kind) {
       case AstKind.VariableDecl: {
         const declaration = node as VariableDeclNode;
+        const typed = this.dialect === "ts";
+        const binding =
+          typed && declaration.immutable && declaration.initializer
+            ? "const"
+            : "let";
+        const type = typed && !declaration.weakType
+          ? typescriptType(declaration.typeInfo)
+          : undefined;
         const initializer = declaration.initializer
-          ? ` = ${this.generateExpression(declaration.initializer as ExprNode)}`
+          ? ` = ${
+            this.generateValue(
+              declaration.initializer as ExprNode,
+              type === "boolean",
+            )
+          }`
           : "";
-        return `${pad}let ${
-          javascriptIdentifier(declaration.name)
+        return `${pad}${binding} ${javascriptIdentifier(declaration.name)}${
+          type ? ": " + type : ""
         }${initializer};`;
       }
       case AstKind.Return: {
@@ -178,11 +207,7 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
           return pad + "return undefined; /* " +
             reason.replace(/\*\//g, "* /") + " */";
         }
-        // Logical operands can produce non-boolean values in JavaScript.
-        const bit = this.returnIsBool
-          ? renderBoolean(expr, (v) => `!!(${this.generateExpression(v)})`)
-          : undefined;
-        return `${pad}return ${bit ?? this.generateExpression(expr)};`;
+        return `${pad}return ${this.generateValue(expr, this.returnIsBool)};`;
       }
       case AstKind.Throw: {
         const statement = node as ThrowNode;
@@ -231,10 +256,24 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       }
       case AstKind.ExprStmt:
         return `${pad}${this.generateExpression((node as any).expr)};`;
+      case AstKind.TupleAssignment: {
+        if (this.dialect === "js") {
+          return `${pad}// unsupported TupleAssignment`;
+        }
+        const { targets, value } = node as TupleAssignmentNode;
+        const names = targets.map((target) => this.generateExpression(target));
+        return `${pad}[${names.join(", ")}] = ${
+          this.generateExpression(value)
+        };`;
+      }
       case AstKind.Assignment: {
         const assignment = node as AssignmentNode;
         const target = assignment.target as ExprNode;
-        const value = this.generateExpression(assignment.value as ExprNode);
+        const value = this.generateValue(
+          assignment.value as ExprNode,
+          this.dialect === "ts" && !!target.typeInfo &&
+            typescriptType(target.typeInfo) === "boolean",
+        );
         const address = storeAddressExpression(target);
         return address === undefined
           ? `${pad}${this.generateExpression(target)} = ${value};`
@@ -265,6 +304,13 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
 
   generateExpression(node: ExprNode): string {
     switch (node.kind) {
+      case AstKind.Tuple:
+        if (this.dialect === "ts") {
+          return "[" + (node as TupleExpr).values.map((value) =>
+            this.generateExpression(value)
+          ).join(", ") + "]";
+        }
+        return node.toString();
       case AstKind.Const:
         return this.generateConstant(node as ConstExpr);
       case AstKind.EnumConst:
@@ -284,14 +330,34 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       case AstKind.Unary: {
         const unary = node as UnaryExpr;
         if (String(unary.op) === "*") return this.renderLoad(unary.operand);
-        return `(${unary.op}${this.generateExpression(unary.operand)})`;
+        const operand = this.generateExpression(unary.operand);
+        if (this.dialect === "ts") {
+          switch (unary.op) {
+            case "&":
+              return `addressOf(${operand})`;
+            case "bswap":
+            case "bitreverse":
+            case "popcnt":
+              return `__${unary.op}(${operand})`;
+          }
+        }
+        return `(${unary.op}${operand})`;
       }
       case AstKind.Binary:
         return this.generateBinary(node as BinaryExpr);
       case AstKind.Call:
         return this.generateCall(node as CallExpr);
-      case AstKind.Cast:
-        return this.generateExpression((node as CastExpr).expr as ExprNode);
+      case AstKind.Cast: {
+        const cast = node as CastExpr;
+        const value = this.generateExpression(cast.expr);
+        if (this.dialect === "js" || cast.registerTruncation || cast.safeCast) {
+          return value;
+        }
+        const type = typescriptType(cast.toType);
+        if (type === "boolean") return `!!(${value})`;
+        if (type === "void") return `void (${value})`;
+        return type === "unknown" ? value : `(${value} as ${type})`;
+      }
       case AstKind.Deref:
         return this.renderLoad((node as any).expr as ExprNode);
       case AstKind.Conditional: {
@@ -303,6 +369,26 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       default:
         return node.toString();
     }
+  }
+
+  private generateValue(expr: ExprNode, asBoolean: boolean): string {
+    if (asBoolean) {
+      // Logical operands can produce non-boolean values in JavaScript.
+      const bit = renderBoolean(
+        expr,
+        (v) => `!!(${this.generateExpression(v)})`,
+      );
+      if (bit !== undefined) return bit;
+      if (
+        this.dialect === "ts" &&
+        !(expr instanceof BinaryExpr && isComparisonOperator(expr.op)) &&
+        !(expr instanceof VarRefExpr && expr.typeInfo &&
+          typescriptType(expr.typeInfo) === "boolean")
+      ) {
+        return `!!(${this.generateExpression(expr)})`;
+      }
+    }
+    return this.generateExpression(expr);
   }
 
   private generateLoop(loop: LoopNode, indentLevel: number): string {
@@ -446,6 +532,11 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
       case "signext":
         return left;
       default:
+        if (
+          this.dialect === "ts" && (binary.op === "ctz" || binary.op === "clz")
+        ) {
+          return `__${binary.op}(${left}, ${right})`;
+        }
         return `(${left} ${binary.op} ${right})`;
     }
   }
@@ -497,12 +588,16 @@ export class JavaScriptCodeGenerator implements CodeGenerator {
   private assignedRegisters(body: BlockNode): Set<string> {
     const result = new Set<string>();
     const declared = new Set<string>();
+    const record = (target: AstNode) => {
+      if (target instanceof VarRefExpr && /^r\d+$/.test(target.name)) {
+        result.add(target.name);
+      }
+    };
     walkAst(body, (node) => {
       if (node instanceof AssignmentNode) {
-        if (node.target instanceof VarRefExpr) {
-          const name = node.target.name;
-          if (/^r\d+$/.test(name)) result.add(name);
-        }
+        record(node.target);
+      } else if (this.dialect === "ts" && node instanceof TupleAssignmentNode) {
+        node.targets.forEach(record);
       } else if (node instanceof VariableDeclNode) {
         declared.add(javascriptIdentifier(node.name));
       }

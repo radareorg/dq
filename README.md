@@ -51,7 +51,7 @@ branches, values and side effects by address.
 ## Choose the output
 
 C is the default. You can also render C++, Objective-C, Swift, Go, Rust,
-Vala, Java, Kotlin, C#, Dart, JavaScript and Python. Use `pdqe.lang=?` to
+Vala, Java, Kotlin, C#, Dart, JavaScript, TypeScript and Python. Use `pdqe.lang=?` to
 list the [language settings](doc/commands.md#output-languages).
 
 The language setting guides recovery. For example, `pdqe.lang=swift` can

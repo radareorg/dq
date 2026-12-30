@@ -95,6 +95,7 @@ const ALIASES = new Map([
   ["objective-c", "objc"],
   ["kt", "kotlin"],
   ["js", "javascript"],
+  ["ts", "typescript"],
   ["cs", "csharp"],
 ]);
 export function normalizeLanguage(language: string): string {
@@ -109,7 +110,9 @@ export function gotoStrategy(
 ): "scoped" | "portable" | undefined {
   if (gotos === "true") return;
   const lang = normalizeLanguage(language);
-  if (["swift", "javascript", "java", "dart", "rust"].includes(lang)) {
+  if (
+    ["swift", "javascript", "typescript", "java", "dart", "rust"].includes(lang)
+  ) {
     return "scoped";
   }
   if (gotos === "false" || ["python", "kotlin", "vala"].includes(lang)) {
@@ -166,6 +169,7 @@ const RENDERERS: Record<
       options.recompile,
     ),
   javascript: (humanize) => new JavaScriptCodeGenerator(humanize),
+  typescript: (humanize) => new JavaScriptCodeGenerator(humanize, "ts"),
   csharp: (humanize, client) =>
     new CSharpCodeGenerator(
       humanize,
@@ -204,6 +208,7 @@ export function createRenderer(
       "java",
       "kotlin",
       "javascript",
+      "typescript",
       "csharp",
       "cpp",
       "vala",

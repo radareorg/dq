@@ -1,0 +1,7 @@
+binary: hello-{platform}
+lang: ts
+analyze-tail-calls: false
+checks:
+  - has: "function main(argc: number, argv: string[]): number {"
+  - has: "argv[1]"
+  - has: "return 0;"
