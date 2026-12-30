@@ -2,7 +2,10 @@ import { extractMnemonic } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import type { FunctionCFG, Radare2Interface } from "../r2/RadareInterface.ts";
 
-type Host = Pick<Radare2Interface, "getIncomingDirectCallsAt" | "getOpsAt">;
+type Host = Pick<
+  Radare2Interface,
+  "getIncomingDirectCallsAt" | "getOpsAt" | "getFunctionSignature"
+>;
 
 // Follow a bounded straight-line continuation, including an unconditional
 // jump to a common continuation. A read, partial write or ambiguous path
@@ -13,6 +16,7 @@ function overwritten(
   entry: number,
   result: string,
   arch: ArchModel,
+  noFeedback: () => boolean,
 ): boolean {
   const ops = host.getOpsAt!(from, 10);
   const call = ops[0];
@@ -36,6 +40,9 @@ function overwritten(
       op.type === "jmp" && !jumped && op.jump !== undefined &&
       /^(?:jmp|b|b\.w)$/.test(extractMnemonic(op))
     ) {
+      // An unconditional polling loop can have no consumer other than
+      // the next invocation. R0 may still be a loop-carried argument.
+      if (op.jump === from) return noFeedback();
       jumped = true;
       path = host.getOpsAt!(op.jump, 8).slice();
       next = op.jump;
@@ -89,6 +96,7 @@ export function discardedResult(
   result: string,
   arch: ArchModel,
   host: Host,
+  noArguments = false,
 ): boolean {
   if (
     !host.getIncomingDirectCallsAt || !host.getOpsAt ||
@@ -176,6 +184,37 @@ export function discardedResult(
   }
   if (!incidental) return false;
   const callers = host.getIncomingDirectCallsAt(entry, true);
+  // Follow every path on which a result could feed the next invocation.
+  // A nested call can consume R0 even without an explicit register read.
+  const noFeedback = () => {
+    if (!noArguments || result !== "r0") return false;
+    const visited = new Set<number>();
+    const live = [entry];
+    paths: while (live.length) {
+      const addr = live.pop()!;
+      if (visited.has(addr)) continue;
+      visited.add(addr);
+      const block = blocks.get(addr);
+      if (!block) return false;
+      for (const op of block.ops) {
+        if (!op.regs_read || op.regs_read.some(matches)) return false;
+        if (op.type === "call" && op.jump !== undefined) {
+          const sig = host.getFunctionSignature?.(op.jump);
+          if (sig?.argc !== 0 || sig.args?.length) return false;
+          continue paths;
+        }
+        if (op.type?.includes("call")) return false;
+        if (
+          op.regs_write?.some(matches) && (!op.cond || op.cond === "al") &&
+          /^(mov|movs|ldr|ldrb|ldrh)(\.w)?$/.test(extractMnemonic(op))
+        ) continue paths;
+      }
+      live.push(...block.succs);
+    }
+    return true;
+  };
   return callers.length > 0 &&
-    callers.every((from) => overwritten(host, from, entry, result, arch));
+    callers.every((from) =>
+      overwritten(host, from, entry, result, arch, noFeedback)
+    );
 }

@@ -117,3 +117,49 @@ for (const read of [true, false]) {
   });
   if (inferred === read) throw new Error("ARM result liveness");
 }
+
+// A caller may consist entirely of a call and a back edge. Its result
+// remains live if the next iteration reads it or forwards it as an input.
+const arm = new ArchModel().forFunction({ args: ["r0", "r1"], ret: "r0" });
+const poll: FunctionCFG = {
+  blocks: [
+    {
+      addr: 16,
+      succs: [24, 32],
+      ops: [{ addr: 16, type: "cjmp", regs_read: ["r1"] }],
+    },
+    {
+      addr: 24,
+      succs: [32],
+      ops: [{
+        addr: 24,
+        type: "call",
+        opcode: "bl",
+        jump: 64,
+        regs_read: ["pc"],
+      }],
+    },
+    {
+      addr: 32,
+      succs: [],
+      ops: [{ addr: 32, type: "ret", regs_read: ["lr"] }],
+    },
+  ],
+};
+for (
+  const mode of ["idle", "argument", "forward", "read", "unknown", "opaque"]
+) {
+  const cfg = structuredClone(poll);
+  if (mode === "opaque") delete cfg.blocks[0].ops[0].regs_read;
+  if (mode === "read") {
+    cfg.blocks[0].ops.unshift({ addr: 15, type: "mov", regs_read: ["r0"] });
+  }
+  const inferred = discardedResult(cfg, 16, "r0", arm, {
+    getIncomingDirectCallsAt: () => [96],
+    getOpsAt:
+      () => [call, { addr: 101, size: 2, type: "jmp", opcode: "b", jump: 96 }],
+    getFunctionSignature: () =>
+      mode === "unknown" ? null : { argc: mode === "forward" ? 1 : 0 },
+  }, mode !== "argument");
+  if (inferred !== (mode === "idle")) throw new Error("polling " + mode);
+}

@@ -1424,7 +1424,14 @@ export class IRBuilder {
         !fn.observableRegisters &&
         !fn.callsPreserveRegisters && fn.returnRegister &&
         /^(amd64|arm16|arm32)$/.test(info.callconv ?? "") &&
-        discardedResult(cfg, addr, fn.returnRegister, this.arch, this.r2)
+        discardedResult(
+          cfg,
+          addr,
+          fn.returnRegister,
+          this.arch,
+          this.r2,
+          fn.args.length === 0,
+        )
       ) {
         fn.returnType = new TypeInfo("void", 0);
       }
