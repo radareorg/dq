@@ -12,6 +12,7 @@ import {
   callBoundary,
   countMachineReads,
   forEachWrittenView,
+  statementPaths,
 } from "./RegisterLiveness.ts";
 import { type IRInstruction, type IRVariableFact, TypeInfo } from "../ir/IR.ts";
 import { truncateInteger } from "../ast/Integer.ts";
@@ -45,6 +46,7 @@ import {
 import {
   astChildren,
   childStatementLists,
+  collectBranchTargets,
   containsObservableEffect,
   forEachStatementList,
   isStateBarrier,
@@ -698,6 +700,17 @@ export class AstFixup {
     arch: ArchModel,
     parameters: ReadonlyArray<{ name: string; storage?: VariableReference }>,
   ): void {
+    // Before structuring, a jump can bypass a copy and re-enter the
+    // statement list without a label. Resolve gaps left by removed setup.
+    const targets = collectBranchTargets(stmts);
+    const entries = new Set<AstNode>();
+    if (targets.size) {
+      const paths = statementPaths(stmts);
+      for (const target of targets) {
+        const entry = paths.resolveTarget(target);
+        if (entry) entries.add(entry);
+      }
+    }
     // Only track copies of immutable parameters, keyed by register view.
     const values = new Map<string, { name: string; bits?: number }>();
 
@@ -766,6 +779,10 @@ export class AstFixup {
 
     const walk = (list: AstNode[]) => {
       for (const stmt of list) {
+        if (entries.has(stmt) || targets.has(stmt.addrRange[0])) {
+          values.clear();
+          paramLive.clear();
+        }
         if (stmt.kind === AstKind.Goto || stmt.kind === AstKind.Label) {
           values.clear();
           paramLive.clear();

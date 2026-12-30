@@ -751,6 +751,26 @@ assert(
       { name: "pc", size: 32, offset: 64 },
     ],
   });
+  for (const join of [8, 12]) {
+    const test = new IfNode(
+      [0, 4],
+      new VarRefExpr(r, "cond"),
+      new BlockNode(r, [new GotoNode([0, 4], join)]),
+    );
+    const copy = new AssignmentNode(
+      [4, 8],
+      new VarRefExpr(r, "r4"),
+      new VarRefExpr(r, "param1"),
+    );
+    const ret = new ReturnNode([12, 16], new VarRefExpr(r, "r4"));
+    fixup.propagateParameterCopies([test, copy, ret], arch, [{
+      name: "param1",
+    }]);
+    assert(
+      "a branch to " + join + " bypasses the parameter copy before the return",
+      ret.expr instanceof VarRefExpr && ret.expr.name === "r4",
+    );
+  }
   const parameterCopy = new AssignmentNode(
     r,
     new VarRefExpr(r, "r4"),
