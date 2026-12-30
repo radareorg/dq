@@ -768,6 +768,10 @@ for (
   const mode of [
     "shl",
     "shr",
+    "sar",
+    "sar64",
+    "sar-width",
+    "sar-raw",
     "other-count",
     "other-dst",
     "else",
@@ -775,7 +779,11 @@ for (
     "narrow",
   ]
 ) {
-  const size = mode === "narrow" ? 16 : mode === "shr" ? 64 : 32;
+  const size = mode === "narrow"
+    ? 16
+    : mode === "shr" || mode === "sar64"
+    ? 64
+    : 32;
   const dst = new RegisterExpression(
     new IRRegister(size === 64 ? "rdi" : size === 32 ? "edi" : "di", size),
   );
@@ -786,8 +794,14 @@ for (
       new RegisterExpression(new IRRegister("cl", 8)),
     );
   const shift = new BinaryOpExpression(
-    mode === "shr" ? ">>" : "<<",
-    mode === "other-dst"
+    mode.startsWith("sar") ? "asr" : mode === "shr" ? ">>" : "<<",
+    mode === "sar" || mode === "sar-width"
+      ? new BinaryOpExpression(
+        "signext",
+        dst,
+        new ConstantExpression(new IRConstant(mode === "sar" ? 32 : 16, 64)),
+      )
+      : mode === "other-dst"
       ? new RegisterExpression(new IRRegister("esi", size))
       : dst,
     mask(size - 1),
@@ -805,7 +819,7 @@ for (
     [],
     effect,
     undefined,
-    mode === "shr" ? "shr" : "shl",
+    mode.startsWith("sar") ? "sar" : mode === "shr" ? "shr" : "shl",
   );
   const currentInsts = [inst];
   const mapper = new InstructionMapper({
@@ -820,10 +834,11 @@ for (
   const result = mapper.mapInstruction(inst);
   assert(
     "guarded shift " + mode,
-    mode === "shl" || mode === "shr"
+    ["shl", "shr", "sar", "sar64"].includes(mode)
       ? result instanceof AssignmentNode &&
         result.value instanceof BinaryExpr &&
-        result.value.integer?.bits === size
+        result.value.integer?.bits === size &&
+        result.value.integer.signed === mode.startsWith("sar")
       : result instanceof IfNode,
   );
 }

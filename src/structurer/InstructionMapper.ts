@@ -696,12 +696,23 @@ export class InstructionMapper {
     ) return;
     const { dst, src } = write;
     const bits = dst.register.size;
+    const arithmetic = src.op === BinaryOperator.Sar && inst.mnemonic === "sar";
+    let input = src.left;
+    if (
+      arithmetic && input instanceof BinaryOpExpression &&
+      input.op === BinaryOperator.SignExt &&
+      input.right instanceof ConstantExpression &&
+      Number(input.right.constant.value) === bits
+    ) input = input.left;
     if (
       (bits !== 32 && bits !== 64) ||
       !(src.op === BinaryOperator.Shl &&
           (inst.mnemonic === "shl" || inst.mnemonic === "sal") ||
-        src.op === BinaryOperator.Shr && inst.mnemonic === "shr") ||
-      !sameIRValue(dst, src.left) || !sameIRValue(effect.condition, src.right)
+        src.op === BinaryOperator.Shr && inst.mnemonic === "shr" ||
+        arithmetic &&
+          (input !== src.left || bits === 64 ||
+            src.integer?.operandBits === bits)) ||
+      !sameIRValue(dst, input) || !sameIRValue(effect.condition, src.right)
     ) return;
     const count = src.right;
     if (
@@ -717,7 +728,12 @@ export class InstructionMapper {
     ) return;
     return new AssignExpression(
       dst,
-      new BinaryOpExpression(src.op, src.left, count, integerSemantics(bits)),
+      new BinaryOpExpression(
+        src.op,
+        input,
+        count,
+        integerSemantics(bits, arithmetic),
+      ),
     );
   }
 
