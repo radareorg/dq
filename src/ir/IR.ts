@@ -726,6 +726,7 @@ export class IRFunction {
   /** Evidence about analysis boundaries or lifting that should reach the reader. */
   samples?: import("../analysis/ExternalFacts.ts").Observation[];
   factNotes: string[] = [];
+  discardedResult = false;
   diagnostics: string[] = [];
   basicBlocks: Map<Addr, IRBasicBlock> = new Map();
   entryBlock!: IRBasicBlock;

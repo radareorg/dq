@@ -1268,7 +1268,12 @@ export class Structurer {
         weakType: this.isAbiWidthParameter(arg),
       })),
     };
-    sig.returnTypeSource = irf.returnType ? "r2" : "default";
+    sig.returnTypeSource =
+      irf.discardedResult && irf.returnType?.name === "void"
+        ? "discarded"
+        : irf.returnType
+        ? "r2"
+        : "default";
     if (
       this.settings.language === "java" || this.settings.language === "kotlin"
     ) {

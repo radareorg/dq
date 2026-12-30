@@ -179,7 +179,7 @@ export interface FunctionType {
   name: string;
   size?: BitSize;
   returnType: TypeInfo;
-  returnTypeSource?: "default" | "r2" | "swift-mangled";
+  returnTypeSource?: "default" | "r2" | "swift-mangled" | "discarded";
   returnRegisterWriteWidth?: number;
   /** Register holding the caller's result buffer for a lifted return. */
   indirectResultStorage?: string;

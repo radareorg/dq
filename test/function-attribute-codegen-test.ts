@@ -151,3 +151,18 @@ assert(
   "lineal allocation cannot create source modifiers",
   c.generateFunction(fn("E")).startsWith("int sample()"),
 );
+
+const inferred = fn("", "void");
+inferred.signature.returnTypeSource = "discarded";
+for (const generator of [c, new CPlusPlusCodeGenerator()]) {
+  assert(
+    "inferred void explains the discarded result",
+    generator.generateFunction(inferred).includes(
+      "/* void inferred from discarded result */",
+    ),
+  );
+  assert(
+    "declared void has no inference note",
+    !generator.generateFunction(fn("", "void")).includes("inferred"),
+  );
+}

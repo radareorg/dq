@@ -1462,6 +1462,7 @@ export class IRBuilder {
           fn.args.length === 0,
         )
       ) {
+        fn.discardedResult = true;
         fn.returnType = new TypeInfo("void", 0);
       }
     }

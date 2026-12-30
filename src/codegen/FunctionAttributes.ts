@@ -6,6 +6,8 @@ export function functionAttributeNotes(
   represented: readonly string[] = [],
 ): string {
   const flags = fn.attributes;
+  const inferred = fn.signature.returnTypeSource === "discarded" &&
+    fn.signature.returnType?.name === "void";
   const names = [
     "noreturn",
     "inline",
@@ -30,7 +32,11 @@ export function functionAttributeNotes(
         : name === "method"
         ? "receiver convention"
         : name,
-  ).concat(flags.origin ? ["origin " + flags.origin] : [], fn.factNotes ?? [])
+  ).concat(
+    flags.origin ? ["origin " + flags.origin] : [],
+    inferred ? ["void inferred from discarded result"] : [],
+    fn.factNotes ?? [],
+  )
     .join(", ").replace(/[\r\n]/g, " ").replace(
       /\*\//g,
       "* /",
