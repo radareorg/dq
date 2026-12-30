@@ -241,15 +241,34 @@ try {
     throw Error("a containing function took precedence over an exact entry");
   }
   overlapping = false;
+  // The fixture contains just RET, with no producer for the result.
+  // Text commands prepend the diagnostic. JSON carries it separately.
+  const diagnostic =
+    "/* reflow: unknown values (0x1000); output may be incomplete */";
+  function source(text: string) {
+    if (!text.startsWith(diagnostic + "\n")) {
+      throw Error("missing return diagnostic: " + text);
+    }
+    return text.slice(diagnostic.length + 1);
+  }
   const plain = run("pdq");
+  const parsed = JSON.parse(run("pdqj"));
+  if (
+    !source(plain).includes(
+      'return __reflow_unknown_value("undefined return value", 4096);',
+    ) ||
+    parsed.code !== source(plain) || parsed.diagnostics?.[0] !== diagnostic
+  ) {
+    throw Error("bare RET must not supply a literal result");
+  }
   if (
     !run("pdqe").includes("includes = false") ||
     run("pdqe.includes=?") !== "true\nfalse" || plain.includes("#include")
   ) throw Error("renderer headers must be opt-in and discoverable");
   const once = run("pdqc");
   if (
-    !once.startsWith("#include <stdint.h>\n#include <stdlib.h>") ||
-    !once.endsWith("\n\n" + plain) || run("pdq") !== plain
+    !source(once).startsWith("#include <stdint.h>\n#include <stdlib.h>") ||
+    !source(once).endsWith("\n\n" + source(plain)) || run("pdq") !== plain
   ) throw Error("pdqc must enable headers for one call only");
   if (
     !run("pdqe").includes("recompile = false") ||
@@ -284,8 +303,9 @@ try {
   run("pdqe.includes=true");
   if (
     run("pdq") !== once || run("pdqc") !== once ||
-    JSON.parse(run("pdqj")).code !== once ||
-    run("pdq. default.js") !== once || run("pdq. bare.js") !== plain ||
+    JSON.parse(run("pdqj")).code !== source(once) ||
+    run("pdq. default.js") !== source(once) ||
+    run("pdq. bare.js") !== source(plain) ||
     run("pdq. report.js") !== "my report"
   ) {
     throw Error(
@@ -297,15 +317,16 @@ try {
   ) {
     throw Error("batch output repeated an identical header");
   }
-  const located = run("pdqo");
-  const columns = run("pdqa");
+  const located = source(run("pdqo"));
+  const columns = source(run("pdqa"));
   if (
-    !/^\s+#include/.test(located) || !located.endsWith(offsets) ||
-    !/^ +\| +\| #include/.test(columns) || !columns.endsWith(assembly)
+    !/^\s+#include/.test(located) || !located.endsWith(source(offsets)) ||
+    !/^ +\| +\| #include/.test(columns) || !columns.endsWith(source(assembly))
   ) throw Error("file directives changed instruction addresses");
   run("pdqe.lang=csharp");
   if (
-    !run("pdqc").startsWith("using System;") || run("pdq").includes("#include")
+    !source(run("pdqc")).startsWith("using System;") ||
+    run("pdq").includes("#include")
   ) {
     throw Error("pdqc and pdq must use the selected renderer");
   }

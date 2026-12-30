@@ -169,3 +169,15 @@ and `__reflow_label`. An indirect jump can list known destinations.
 `__reflow_unknown_value` marks a missing input, such as a branch predicate.
 `__reflow_unknown_effect` marks an instruction whose effects could not be
 recovered. Check these sites against the disassembly before recompiling.
+
+An unresolved non-void return uses the same `__reflow_unknown_value` marker.
+For example, a bare machine return with no known producer can render as
+`return __reflow_unknown_value("undefined return value", 4096);`. The number
+identifies the instruction address. The marker is pseudocode and has no
+runtime implementation. A zero test of a subregister can leave the upper
+bits of the result unknown. The marker reports which bits were tested.
+A known void return remains `return;`, and a proven zero remains `return 0;`.
+
+Structural JSON and S-expressions retain the `unknown-value` call kind and
+`unknown-return-value` provenance. JavaScript uses `return undefined;` with
+a comment identifying the unresolved result.
