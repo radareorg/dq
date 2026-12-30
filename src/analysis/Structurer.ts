@@ -493,7 +493,11 @@ export class Structurer {
         !irf.exceptionHandlers.length
       ? layout.filter((b) => !b.successors.size)
       : [];
+    // Leave ordinary forward diamonds flat until prologue removal has
+    // consumed conditional register saves (e.g. SysV variadic XMM spills).
     const sharedCall = exits.length === 1 && exits[0].predecessors.size >= 2 &&
+      (exits[0].predecessors.size > 2 ||
+        [...exits[0].predecessors].some((pred) => pred.addr > exits[0].addr)) &&
       exits[0].instructions.some((i) =>
         i.isCall() || i.tailCall || i.opcode === IROpcode.Jmp
       );
