@@ -1,3 +1,4 @@
+import { booleanValue } from "../ast/Condition.ts";
 import {
   AssignmentNode,
   BinaryExpr,
@@ -68,5 +69,48 @@ export function recoverGuardedInitializers(fn: FunctionNode) {
     body[i] = copy;
     body.splice(pos, 1);
     i--;
+  }
+}
+
+// A freshly declared flag can take its default at the declaration when
+// only the success path has work and neither path observes an earlier value.
+export function recoverFlagDefaults(fn: FunctionNode) {
+  const body = fn.body.statements;
+  let facts: ReturnType<typeof localFacts> | undefined;
+  for (let i = 1; i < body.length; i++) {
+    const node = body[i];
+    if (
+      !(node instanceof IfNode) || node.elseBlock?.statements.length !== 1 ||
+      node.thenBlock.statements.length < 2
+    ) continue;
+    const fallback = node.elseBlock.statements[0];
+    const arm = node.thenBlock.statements, set = arm.at(-1);
+    if (
+      !(fallback instanceof AssignmentNode) || fallback.indirectStore ||
+      !(fallback.target instanceof VarRefExpr) ||
+      booleanValue(fallback.value) !== false ||
+      !(set instanceof AssignmentNode) || set.indirectStore ||
+      !(set.target instanceof VarRefExpr) ||
+      set.target.name !== fallback.target.name ||
+      booleanValue(set.value) !== true
+    ) continue;
+    const name = set.target.name;
+    facts ??= localFacts(body);
+    const decl = facts.declarations.get(name);
+    if (
+      !decl || decl.initializer || facts.addressTaken.has(name) ||
+      !/^(?:bool|u?int(?:8|16|32|64)_t)$/.test(decl.typeInfo.name)
+    ) continue;
+    const start = body.indexOf(decl);
+    if (
+      start < 0 || start >= i ||
+      variableNames([
+        ...body.slice(start + 1, i),
+        node.condition,
+        ...arm.slice(0, -1),
+      ], true).has(name)
+    ) continue;
+    decl.initializer = fallback.value;
+    node.elseBlock = undefined;
   }
 }

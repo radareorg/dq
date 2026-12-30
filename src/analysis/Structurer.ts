@@ -1,7 +1,10 @@
 import { recoverNestedGuards } from "../structurer/NestedGuard.ts";
 import { recoverGuardedSkips } from "../structurer/GuardedSkip.ts";
 import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
-import { recoverGuardedInitializers } from "../structurer/GuardedInitializer.ts";
+import {
+  recoverFlagDefaults,
+  recoverGuardedInitializers,
+} from "../structurer/GuardedInitializer.ts";
 import {
   shareReturnGuard,
   shareTailCall,
@@ -1138,6 +1141,7 @@ export class Structurer {
       if (outputLanguage === "c") {
         recoverLoopCallGuards(fnNode);
         recoverNestedGuards(fnNode);
+        recoverFlagDefaults(fnNode);
       }
     }
     if (native) {
