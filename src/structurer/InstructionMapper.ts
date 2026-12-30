@@ -80,6 +80,7 @@ import {
 } from "../ir/IRTypes.ts";
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
+import { sameIRValue } from "../ir/ValueEquality.ts";
 import { fixedStorage, sameRegisterRead, sameStorage } from "../ir/Storage.ts";
 
 import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
@@ -667,11 +668,53 @@ export class InstructionMapper {
     return undefined;
   }
 
+  // x86 ESIL guards the flag updates for a zero shift count. Once only
+  // the register result remains, shifting by zero already preserves it.
+  private unguardedShift(
+    inst: IRInstruction,
+    effect: ConditionalEffectExpression,
+  ): AssignExpression | undefined {
+    const [write] = effect.whenTrue;
+    if (
+      effect.whenFalse.length || effect.whenTrue.length !== 1 ||
+      !(write instanceof AssignExpression) ||
+      !(write.dst instanceof RegisterExpression) ||
+      !(write.src instanceof BinaryOpExpression)
+    ) return;
+    const { dst, src } = write;
+    const bits = dst.register.size;
+    if (
+      (bits !== 32 && bits !== 64) ||
+      !(src.op === BinaryOperator.Shl &&
+          (inst.mnemonic === "shl" || inst.mnemonic === "sal") ||
+        src.op === BinaryOperator.Shr && inst.mnemonic === "shr") ||
+      !sameIRValue(dst, src.left) || !sameIRValue(effect.condition, src.right)
+    ) return;
+    const count = src.right;
+    if (
+      !(count instanceof BinaryOpExpression) || count.op !== BinaryOperator.And
+    ) return;
+    const [mask, reg] = count.left instanceof ConstantExpression
+      ? [count.left, count.right]
+      : [count.right, count.left];
+    if (
+      !(mask instanceof ConstantExpression) ||
+      !(reg instanceof RegisterExpression) ||
+      reg.register.name !== "cl" || Number(mask.constant.value) !== bits - 1
+    ) return;
+    return new AssignExpression(
+      dst,
+      new BinaryOpExpression(src.op, src.left, count, integerSemantics(bits)),
+    );
+  }
+
   private mapConditionalEffect(
     inst: IRInstruction,
     range: AddrRange,
     effect: ConditionalEffectExpression,
-  ): IfNode {
+  ): IfNode | AssignmentNode | ExprStmtNode | ReturnNode | GotoNode {
+    const shift = this.unguardedShift(inst, effect);
+    if (shift) return this.mapAssignment(inst, range, shift);
     const thenStatements = effect.whenTrue.map((branchEffect) =>
       this.mapEffect(inst, range, branchEffect)
     );

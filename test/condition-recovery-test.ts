@@ -14,6 +14,7 @@ import {
   BinaryExpr,
   ConditionalExpr,
   ConstExpr,
+  IfNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
@@ -761,4 +762,68 @@ for (const bits of [8, 16, 32]) {
       text.split("(uint" + bits + "_t)").length === 3,
     );
   }
+}
+
+for (
+  const mode of [
+    "shl",
+    "shr",
+    "other-count",
+    "other-dst",
+    "else",
+    "extra",
+    "narrow",
+  ]
+) {
+  const size = mode === "narrow" ? 16 : mode === "shr" ? 64 : 32;
+  const dst = new RegisterExpression(
+    new IRRegister(size === 64 ? "rdi" : size === 32 ? "edi" : "di", size),
+  );
+  const mask = (n: number) =>
+    new BinaryOpExpression(
+      "&",
+      new ConstantExpression(new IRConstant(n, 64)),
+      new RegisterExpression(new IRRegister("cl", 8)),
+    );
+  const shift = new BinaryOpExpression(
+    mode === "shr" ? ">>" : "<<",
+    mode === "other-dst"
+      ? new RegisterExpression(new IRRegister("esi", size))
+      : dst,
+    mask(size - 1),
+  );
+  const write = new AssignExpression(dst, shift);
+  const effect = new ConditionalEffectExpression(
+    mask(mode === "other-count" ? 63 : size - 1),
+    mode === "extra" ? [write, write] : [write],
+    mode === "else" ? [write] : [],
+  );
+  const inst = new IRInstruction(
+    4,
+    6,
+    IROpcode.Invalid,
+    [],
+    effect,
+    undefined,
+    mode === "shr" ? "shr" : "shl",
+  );
+  const currentInsts = [inst];
+  const mapper = new InstructionMapper({
+    currentInsts,
+    exprMapper: new ExprMapper({
+      currentInsts,
+      localVarMap: new StackSlotNameMap(),
+      getArgRegisters: () => [],
+    }),
+    callArgRecovery: new CallArgRecovery(),
+  });
+  const result = mapper.mapInstruction(inst);
+  assert(
+    "guarded shift " + mode,
+    mode === "shl" || mode === "shr"
+      ? result instanceof AssignmentNode &&
+        result.value instanceof BinaryExpr &&
+        result.value.integer?.bits === size
+      : result instanceof IfNode,
+  );
 }
