@@ -53,6 +53,24 @@ export function recoverNestedGuards(fn: FunctionNode) {
       return;
     }
     const arm = outer.thenBlock.statements;
+    // With no alternative arm or intervening statement, short circuiting
+    // executes each condition exactly once on its original path.
+    if (arm.length === 1 && !outer.elseBlock && !outer.swiftPattern) {
+      const nested = arm[0];
+      if (
+        nested instanceof IfNode && !nested.elseBlock && !nested.swiftPattern &&
+        nested.condition instanceof ExprNode
+      ) {
+        outer.condition = new BinaryExpr(
+          outer.addrRange,
+          BinaryOperator.LogAnd,
+          outer.condition,
+          nested.condition,
+        );
+        outer.thenBlock = nested.thenBlock;
+      }
+      return;
+    }
     if (arm.length !== 2) return;
     const [set, inner] = arm;
     if (

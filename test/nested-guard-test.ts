@@ -339,3 +339,31 @@ for (
       : before !== fn.toString()
   ) throw Error(mode + code);
 }
+
+for (const mode of ["chain", "outer else", "inner else", "sibling"]) {
+  const block = () => new BlockNode(r, [new ReturnNode(r, v("value"))]);
+  const inner = new IfNode(r, new CallExpr(r, "second", []), block());
+  const outer = new IfNode(
+    r,
+    new CallExpr(r, "first", []),
+    new BlockNode(r, [inner]),
+  );
+  if (mode === "inner else") inner.elseBlock = block();
+  if (mode === "outer else") outer.elseBlock = block();
+  if (mode === "sibling") {
+    outer.thenBlock.statements.push(new ReturnNode(r, v("other")));
+  }
+  const fn = new FunctionNode(r, "nested", {
+    name: "nested",
+    parameters: [],
+    returnType: int,
+  }, new BlockNode(r, [outer]));
+  const before = fn.toString();
+  recoverNestedGuards(fn);
+  if (mode === "chain") {
+    if (
+      !fn.toString().includes("first() && second()") ||
+      outer.thenBlock !== inner.thenBlock
+    ) throw Error(fn.toString());
+  } else if (before !== fn.toString()) throw Error(mode);
+}
