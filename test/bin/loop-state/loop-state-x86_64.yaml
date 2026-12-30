@@ -1,8 +1,8 @@
 binary: x86_64-state.o
 function: sym.xor_bytes
 checks:
-  - has: "while (1)"
-  - has: "break;"
+  - has: "while ((rcx = rdx), (rdx = (uint64_t)rdx - 1), (rcx != 0))"
+  - lacks: "break;"
   - has: "uint8_t"
   - has: " ^ "
   - lacks: "goto"

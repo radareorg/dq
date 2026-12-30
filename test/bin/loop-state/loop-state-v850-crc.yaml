@@ -1,8 +1,8 @@
 binary: v850-state.elf
 function: sym.crc_bytes
 checks:
-  - has: "while (1)"
-  - has: "break;"
+  - has: "while ((tp = r6), (r6 = (uint32_t)r6 - 1), (tp != 0))"
+  - lacks: "break;"
   - has: "uint8_t"
   - has: "uint32_t"
   - has: " ^ "

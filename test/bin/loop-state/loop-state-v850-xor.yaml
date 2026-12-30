@@ -1,8 +1,8 @@
 binary: v850-state.elf
 function: sym.xor_bytes
 checks:
-  - has: "while (1)"
-  - has: "break;"
+  - has: "while ((tp = r8), (r8 = (uint32_t)r8 - 1), (tp != 0))"
+  - lacks: "break;"
   - has: "uint8_t"
   - has: " ^ "
   - matches: 'r7\s*=\s*\((?:\(uint64_t\)\(uint32_t\))?r7\s*\+\s*1\)'
