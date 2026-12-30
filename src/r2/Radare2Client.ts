@@ -3911,6 +3911,15 @@ export class Radare2Client implements Radare2Interface {
       if (/__text$|stubs|\.plt\b|\.init\b|\.fini\b/i.test(section)) {
         return save(null);
       }
+      // Firmware often embeds literal data in .text. An analyzed instruction
+      // or a few printable bytes (including a tagged Thumb address) need
+      // separate string evidence before we replace the address with text.
+      if (
+        /(?:^|\.)text(?:\.|$)/i.test(section) && out?.string &&
+        (out.string.length < 4 || this.getFunctionAt(addr)) &&
+        !this.stringIndexes(addr).length &&
+        !this.flagNameAt(addr)?.startsWith("str.")
+      ) return save(null);
       // A relocation describes the bytes at the slot. Printable low
       // bytes of its pointer are not an inline string.
       if (

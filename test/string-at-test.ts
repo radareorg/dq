@@ -59,6 +59,30 @@ assert(
   new Radare2Client().getStringAt(0x100000a74) === null,
 );
 
+// Firmware can mix strings and instructions in the same section. At a
+// Thumb entry plus one, the high byte of bx lr (70 47) looks like "G".
+for (
+  const [offset, section, string, expected] of [
+    [0x4101, ".text", "G", null],
+    [0x4200, "2..text.startup", "HAPP", null],
+    [0x4300, ".text", "message", "message"],
+    [0x4401, ".rodata", "G", "G"],
+  ] as const
+) {
+  responses.set(
+    "psj @ 0x" + offset.toString(16),
+    JSON.stringify({ offset, section, string, type: "ascii" }),
+  );
+  responses.set(
+    "afij @ 0x" + offset.toString(16),
+    JSON.stringify(offset === 0x4200 ? [{ addr: offset, name: "work" }] : []),
+  );
+  assert(
+    "text evidence at " + offset,
+    (new Radare2Client().getStringAt(offset)?.string ?? null) === expected,
+  );
+}
+
 // Garbage bytes in a data section fail the printability gate.
 responses.set(
   "psj @ 0x100008000",
