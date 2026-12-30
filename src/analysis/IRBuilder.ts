@@ -1830,6 +1830,40 @@ export class IRBuilder {
         used--;
       }
     }
+    // A guessed argument list can start at a later ABI slot. Appending
+    // by count would put both parameters in the same register. For a
+    // confirmed contiguous input prefix, retain types by physical slot.
+    if (
+      this.sourceLanguage !== "swift" && used > fn.args.length && fn.args.length
+    ) {
+      const prefix = argRegs.slice(0, used);
+      const positions = fn.args.map((arg) =>
+        prefix.findIndex((reg) =>
+          typeof arg.ref === "string" && this.arch.sameRegister(reg, arg.ref)
+        )
+      );
+      if (
+        new Set(positions).size === positions.length &&
+        positions.some((pos, i) => pos !== i) &&
+        fn.args.every((arg, i) =>
+          positions[i] >= 0 && /^arg\d+$/.test(arg.name) &&
+          (!arg.type || /^u?int(?:8|16|32|64)_t$/.test(arg.type.name) &&
+              arg.type.size <= this.arch.registerBitWidth(prefix[positions[i]]))
+        )
+      ) {
+        fn.args = prefix.map((ref, i) => {
+          const prev = fn.args[positions.indexOf(i)];
+          return {
+            ...prev,
+            ref: prev?.ref ?? ref,
+            name: "arg" + (i + 1),
+            type: prev?.type ??
+              TypeInfo.integer(this.arch.registerBitWidth(ref)),
+          };
+        });
+        return;
+      }
+    }
     // Swift integer and FP banks advance independently. Count occupied
     // integer slots, including the tail of a typed multiword parameter.
     const swift = this.sourceLanguage === "swift";
@@ -1851,6 +1885,12 @@ export class IRBuilder {
     for (let i = swift ? 0 : fn.args.length; i < used; i++) {
       if (occupied.has(i)) continue;
       const reg = argRegs[i];
+      if (
+        !swift && fn.args.some((arg) =>
+          typeof arg.ref === "string" &&
+          this.arch.sameRegister(reg, arg.ref)
+        )
+      ) continue;
       let index = i + 1;
       while (swift && fn.args.some((arg) => arg.name === `arg${index}`)) {
         index++;

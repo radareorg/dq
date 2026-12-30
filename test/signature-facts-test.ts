@@ -170,6 +170,27 @@ assert(
   fn.args[1].type?.size === 64,
 );
 
+for (const language of ["c", "json"]) {
+  const c: any = new IRBuilder(stubR2, language);
+  c.arch = builder.arch;
+  const sparse = new IRFunction("sparse", 0x1000);
+  const known = TypeInfo.integer(32, false);
+  sparse.args.push({ name: "arg1", ref: "w1", type: known });
+  c.extendArgsFromEsilInputs(sparse, sparse.addr);
+  assert(
+    "a sparse inferred argument keeps its own slot and type",
+    sparse.args.length === 2 && sparse.args[0].ref === "x0" &&
+      sparse.args[0].name === "arg1" && sparse.args[1].ref === "w1" &&
+      sparse.args[1].name === "arg2" && sparse.args[1].type === known,
+  );
+  const named = new IRFunction("named", 0x1000);
+  named.args.push({ name: "length", ref: "w1", type: known });
+  c.extendArgsFromEsilInputs(named, named.addr);
+  assert(
+    "do not duplicate or rename an explicitly located parameter",
+    named.args.length === 1 && named.args[0].name === "length",
+  );
+}
 // Frame registers among the inputs never become parameters.
 const leaf = new IRFunction("sym.leaf", 0x2000, undefined);
 esilInputsByAddr.set(0x2000, ["lr", "sp", "fp"]);
