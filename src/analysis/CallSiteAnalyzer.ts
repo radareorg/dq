@@ -1197,6 +1197,43 @@ export class CallSiteAnalyzer {
         ? argRegNames.slice(0, jni.argumentCount)
         : undefined,
     });
+    // On AAPCS64 a split address setup (ADRP/ADD) may separate the
+    // fixed arguments from an earlier register vararg. A literal format
+    // supplies the required slots even without a floating-bank layout.
+    const format = formatCall(target);
+    if (
+      format && this.arch.arm.aarch64 && !this.arch.registerVarargs(callInst) &&
+      this.variadicOnStack(callInst) === false &&
+      format.index < argRegNames.length
+    ) {
+      const literal = recovery.getFoundRegister(
+        found,
+        argRegNames[format.index],
+      );
+      const slots =
+        literal instanceof ConstExpr && typeof literal.value === "string"
+          ? formatArguments(literal.value, format.input)
+          : undefined;
+      if (
+        slots?.every((s) =>
+          s.slot === FormatSlot.Int || s.slot === FormatSlot.General
+        )
+      ) {
+        const count = format.index + 1 + slots.length;
+        if (
+          count > probeArgs && count <= argRegNames.length &&
+          argRegNames.slice(0, count).some((reg) =>
+            !recovery.getFoundRegister(found, reg)
+          )
+        ) {
+          found = recovery.recoverRegisterArgs(scan, {
+            candidateRegisters: argRegNames.slice(0, count),
+            minimumArgs: count,
+            blocks: this.ctx.instructionBlocks,
+          });
+        }
+      }
+    }
     // A callee with a known arity reads argument registers the function
     // never touched as its own parameters (`call add_one` right at entry
     // passes argc through rdi).

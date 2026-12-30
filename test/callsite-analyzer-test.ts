@@ -2190,3 +2190,35 @@ for (const mode of ["tested", "other", "reloaded"]) {
     );
   }
 }
+
+for (const mode of ["integer", "float", "stack", "literal", "blocked"]) {
+  const print = call(0x3020, "__printf_chk");
+  print.callTarget = "__printf_chk";
+  print.callSummary = {
+    address: 0x4040,
+    name: "__printf_chk",
+    attributes: functionAttributes("V"),
+    variadic: true,
+    variadicOnStack: mode === "stack",
+    doesNotReturn: false,
+  };
+  const args = analyzer([
+    assignReg(0x3000, "x2", numberConst(37)),
+    ...(mode === "blocked" ? [call(0x3004, "other")] : []),
+    assignReg(0x3008, "x1", numberConst(0)),
+    assignReg(
+      0x300c,
+      "x1",
+      stringConst(mode === "float" ? "%f" : mode === "literal" ? "%%" : "%d"),
+    ),
+    assignReg(0x3010, "x0", numberConst(2)),
+    print,
+  ]).recoverCallArgs(print).args;
+  assert(
+    "split ARM64 format setup " + mode,
+    mode === "integer"
+      ? args.length === 3 && args[2] instanceof ConstExpr &&
+        args[2].value === 37
+      : args.length === 2,
+  );
+}
