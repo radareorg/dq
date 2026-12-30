@@ -49,6 +49,21 @@ interface Sample {
   expected: string;
 }
 const samples: Sample[] = [
+  // The branch reads only the selected low register even when the ABI
+  // argument is declared as a full word. Include nonzero high bits.
+  ...([
+    ["test_byte", "4084ff", 8],
+    ["test_word", "6685ff", 16],
+    ["test_dword", "85ff", 32],
+    ["compare_byte", "4080ff00", 8],
+  ] as const).map(([name, compare, width]) => ({
+    name,
+    bytes: compare + "7406b801000000c331c0c3",
+    compact: true,
+    bits: 32 as const,
+    args: "uint64_t a, uint64_t b",
+    expected: `(uint${width}_t)a != 0`,
+  })),
   {
     name: "add_carry",
     // Save a, set CF on a+b, then compute a+b+CF.

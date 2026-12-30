@@ -585,14 +585,17 @@ export class ConditionRecovery {
         );
       }
     }
-    // Register equality also compares only the selected bits. Later
-    // propagation may replace either alias with a wider local or parameter.
+    // Register equality and zero tests compare only the selected bits.
+    // TEST r,r and TST r,r have already been reduced to a comparison
+    // with zero. Propagation may replace r with a wider ABI parameter.
     if (
       (op === BinaryOperator.Eq || op === BinaryOperator.Ne) &&
-      cmp.mnemonic === "cmp" && operands[0] instanceof IRRegister &&
-      operands[1] instanceof IRRegister &&
-      operands[0].size === operands[1].size &&
-      [8, 16, 32].includes(operands[0].size)
+      operands[0] instanceof IRRegister &&
+      [8, 16, 32].includes(operands[0].size) &&
+      (cmp.mnemonic === "cmp" && operands[1] instanceof IRRegister &&
+          operands[0].size === operands[1].size ||
+        operands[1] instanceof IRConstant &&
+          exactInteger(operands[1].value) === 0n)
     ) {
       const test = new BinaryExpr(range, op, left, right);
       test.integer = integerSemantics(operands[0].size);
