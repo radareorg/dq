@@ -1516,3 +1516,43 @@ for (
     !!arg.type.isPointer === pointer && !!decl.typeInfo.isPointer === pointer,
   );
 }
+
+for (
+  const mode of ["mixed", "extended", "strong", "pointer", "zero", "local"]
+) {
+  const r: [number, number] = [0, 4], name = mode === "local" ? "local" : "rax";
+  const ptr = typeInfoFromCType("FILE *")!;
+  const reg = new VariableDeclNode(
+    r,
+    name,
+    ptr,
+    new CallExpr(r, "open_stream", [], ptr),
+  );
+  reg.weakType = mode !== "strong";
+  const value = mode === "pointer"
+    ? new CallExpr(r, "open_stream", [], ptr)
+    : mode === "zero"
+    ? new ConstExpr(r, 0)
+    : new MemExpr(r, new VarRefExpr(r, "buf"), TypeInfo.integer(8, false));
+  const body = new BlockNode(r, [
+    reg,
+    new AssignmentNode(
+      r,
+      new VarRefExpr(r, name),
+      mode === "extended"
+        ? new BinaryExpr(r, BinaryOperator.SignExt, value, new ConstExpr(r, 8))
+        : value,
+    ),
+  ]);
+  const f = new FunctionNode(r, "load", {
+    name: "load",
+    parameters: [],
+    returnType: int32,
+  }, body);
+  new TypePropagator({ isRegister: (n) => n === "rax" }).propagate(f);
+  assert(
+    "a register reused for a narrow load needs integer storage " + mode,
+    reg.typeInfo.name ===
+      (mode === "mixed" || mode === "extended" ? "uintptr_t" : ptr.name),
+  );
+}

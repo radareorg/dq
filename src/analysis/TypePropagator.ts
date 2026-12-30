@@ -246,9 +246,22 @@ export class TypePropagator {
       const { name, value } = variableWrite(node) ?? {};
       const declaration = name && this.declarations.get(name);
       if (
-        declaration && this.typeSize(declaration.typeInfo) < 64 && name &&
-        this.isRegister(name) && this.weakVars.has(name) &&
-        value?.typeInfo?.isPointer
+        !declaration || !name || !this.weakVars.has(name) ||
+        !this.isRegister(name)
+      ) return;
+      // The opposite reuse also occurs: the first definition is a pointer,
+      // but a later load puts an integer in the same machine register.
+      // Retain pointer evidence at individual uses of the shared storage.
+      const source =
+        value instanceof BinaryExpr && value.op === BinaryOperator.SignExt
+          ? value.left
+          : value;
+      if (
+        this.typeSize(declaration.typeInfo) < 64 &&
+          value?.typeInfo?.isPointer ||
+        declaration.typeInfo.isPointer && source instanceof MemExpr &&
+          this.isPlainInteger(source.typeInfo) &&
+          this.typeSize(source.typeInfo) < this.pointerBits()
       ) {
         declaration.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
       }
