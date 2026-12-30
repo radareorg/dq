@@ -2901,6 +2901,42 @@ const flag = (name: string, v: number) =>
   );
 }
 
+// A comparison can leave both a flag assignment using the result
+// register and a branch containing a reconstructed copy of the call.
+for (const same of [true, false]) {
+  const read = new CallExpr([0x700, 0x704], "read_next", []);
+  const flag = new AssignmentNode(
+    [0x704, 0x708],
+    new VarRefExpr([0x704, 0x708], "flag"),
+    new BinaryExpr(
+      [0x704, 0x708],
+      BinaryOperator.Lt,
+      new VarRefExpr([0x704, 0x708], "x0"),
+      new ConstExpr([0x704, 0x708], 1),
+    ),
+  );
+  const test = new BinaryExpr(
+    [0x708, 0x70c],
+    BinaryOperator.Eq,
+    new CallExpr(same ? read.addrRange : [0x708, 0x70c], "read_next", []),
+    new ConstExpr([0x708, 0x70c], 1),
+  );
+  const guard = new IfNode(
+    [0x708, 0x70c],
+    test,
+    new BlockNode([0x70c, 0x710], []),
+  );
+  const list: AstNode[] = [new ExprStmtNode(read.addrRange, read), flag, guard];
+  resultFilter.foldCallResultsIntoAssignments(list);
+  resultFilter.removeCallsConsumedByLaterExpressions(list);
+  assert(
+    "a flag and branch share only the same call site " + same,
+    (list.join(" ").match(/read_next\(/g) ?? []).length === (same ? 1 : 2) &&
+      (!same || list[0] instanceof AssignmentNode && list[0].value === read &&
+          test.left instanceof VarRefExpr && test.left.name === "x0"),
+  );
+}
+
 // A branch may carry a second AST node for the call at the same address.
 // Materializing both nodes used to replay the call before the enclosing if.
 {

@@ -594,6 +594,11 @@ export class PrologueEpilogueFilter {
         calls.set(node.addrRange[0], (calls.get(node.addrRange[0]) ?? 0) + 1);
       } else if (node instanceof GotoNode) this.joinTargets.add(node.target);
     });
+    // Comparison recovery may already have put the call in the test.
+    // Bind any intervening users before folding it into an assignment.
+    if (!managedCalls && [...calls.values()].some((count) => count > 1)) {
+      this.shareTestedCallResults(stmts, true);
+    }
     this.foldCallResultsWithLiveOut(stmts, new Set(), calls, new Set());
   }
 
@@ -1567,6 +1572,14 @@ export class PrologueEpilogueFilter {
   }
 
   removeCallsConsumedByLaterExpressions(stmts: AstNode[]): void {
+    this.shareTestedCallResults(stmts, false);
+    this.removeConsumedCalls(stmts, false);
+  }
+
+  private shareTestedCallResults(
+    stmts: AstNode[],
+    beforeFolding: boolean,
+  ): void {
     // A branch test may already contain the call that produced its value.
     // Check the instruction range, not just the callee. Two calls with the
     // same arguments can return different results.
@@ -1594,6 +1607,7 @@ export class PrologueEpilogueFilter {
           if (cast) cast.expr = ref;
           else test.left = ref;
         };
+        let readsResult = false;
         for (let j = i - 1; j >= 0; j--) {
           const stmt = list[j];
           const producer = stmt instanceof ExprStmtNode
@@ -1606,6 +1620,18 @@ export class PrologueEpilogueFilter {
             producer.addrRange[0] === call.addrRange[0] &&
             producer.addrRange[1] === call.addrRange[1]
           ) {
+            if (beforeFolding) {
+              if (
+                readsResult && stmt instanceof ExprStmtNode &&
+                !producer.doesNotReturn &&
+                producer.typeInfo?.name.toLowerCase() !== "void" &&
+                this.callResultStorage(producer) === storage
+              ) {
+                this.anchorCallResult(list, j, producer);
+                useResult(storage);
+              }
+              break;
+            }
             if (
               stmt instanceof AssignmentNode &&
               stmt.target instanceof VarRefExpr &&
@@ -1632,10 +1658,10 @@ export class PrologueEpilogueFilter {
             this.writesAnyName(stmt.target.name, aliases) ||
             containsObservableEffect(stmt) || containsStateBarrier(stmt)
           ) break;
+          readsResult ||= this.exprUsesAnyReturnAlias(stmt.value, aliases);
         }
       }
     });
-    this.removeConsumedCalls(stmts, false);
   }
 
   private removeConsumedCalls(stmts: AstNode[], returnsOnly: boolean): void {
