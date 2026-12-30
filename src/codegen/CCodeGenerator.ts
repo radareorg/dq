@@ -264,7 +264,7 @@ export class CCodeGenerator implements CodeGenerator {
    */
   generateFunctionWithLineAddrs(
     fn: FunctionNode,
-  ): { code: string; addrs: Array<number | undefined> } {
+  ): RenderedSource & { addrs: Array<number | undefined> } {
     this.tagAddrs = true;
     let code: string;
     try {
@@ -274,6 +274,9 @@ export class CCodeGenerator implements CodeGenerator {
     }
     const [start] = fn.addrRange;
     const lines = code.replace(/\n$/, "").split("\n");
+    const statementAddrs: Array<number | undefined> = Array(lines.length).fill(
+      undefined,
+    );
     let sawStatement = false;
     const addrs = lines.map((line, i) => {
       const tag = ADDR_TAG.exec(line);
@@ -284,10 +287,12 @@ export class CCodeGenerator implements CodeGenerator {
       }
       sawStatement = true;
       const addr = parseInt(tag[1], 16);
-      return isFunctionAddress(fn, addr) ? addr : undefined;
+      if (!isFunctionAddress(fn, addr)) return;
+      statementAddrs[i] = addr;
+      return addr;
     });
     const clean = lines.map((line) => line.replace(ADDR_TAGS, ""));
-    return { code: clean.join("\n") + "\n", addrs };
+    return { code: clean.join("\n") + "\n", addrs, statementAddrs };
   }
 
   private addrTag(node: AstNode): string {

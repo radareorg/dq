@@ -153,11 +153,25 @@ function decompileOne(
   const rendered: RenderedSource = custom ?? output.render(
     codegen,
     astFn,
-    sourceOutput && (options.showOffset || options.showAssembly),
+    sourceOutput &&
+      (options.showOffset || options.showAssembly ||
+        options.useJsonFormat && lang === "c"),
   );
   const { code } = rendered;
   if (options.useJsonFormat) {
-    // JSON format for codemeta annotations
+    // Only actual instruction starts can attest a statement. Synthetic
+    // display addresses used in the offset column have no such origin.
+    const instructions = new Set<number>();
+    if (rendered.statementAddrs) {
+      for (const block of irFn.basicBlocks.values()) {
+        for (const inst of block.instructions) instructions.add(inst.addr);
+      }
+    }
+    const lineAddresses = rendered.statementAddrs?.map((addr) =>
+      addr !== undefined && instructions.has(addr)
+        ? "0x" + addr.toString(16)
+        : null
+    );
     r2.log(JSON.stringify(
       {
         name: irFn.name,
@@ -166,6 +180,7 @@ function decompileOne(
         module: irFn.attributes.module,
         object: irFn.attributes.object,
         code: code,
+        lineAddresses,
         ...(diagnostics.length ? { diagnostics } : {}),
       },
       null,

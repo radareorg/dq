@@ -48,6 +48,8 @@ export function withBitwiseHexLiterals(node: BinaryExpr): BinaryExpr {
 export interface RenderedSource {
   code: string;
   addrs?: Array<number | undefined>;
+  /** Statement origins only, without display addresses for headers or braces. */
+  statementAddrs?: Array<number | undefined>;
   /** Number of synthetic lines before the function, including the blank separator. */
   headerLines?: number;
 }

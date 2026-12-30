@@ -158,6 +158,11 @@ try {
   }
   const json = JSON.parse(run("pdqj"));
   if (!json.code.includes("example(")) throw Error("codemeta output regressed");
+  if (
+    json.lineAddresses.length !== json.code.trimEnd().split("\n").length ||
+    json.lineAddresses[0] !== null || json.lineAddresses.at(-1) !== null ||
+    !json.lineAddresses.includes("0x1000")
+  ) throw Error("missing statement addresses: " + JSON.stringify(json));
   const assembly = run("pdqa");
   if (
     !assembly.includes("example(") || !/\|\s+ret\s+\|/.test(assembly) ||
@@ -317,6 +322,16 @@ try {
   ) {
     throw Error("batch output repeated an identical header");
   }
+  const withIncludes = JSON.parse(run("pdqj"));
+  if (
+    !withIncludes.lineAddresses.slice(-json.lineAddresses.length).every((
+      a: unknown,
+      i: number,
+    ) => a === json.lineAddresses[i]) ||
+    withIncludes.lineAddresses.slice(0, -json.lineAddresses.length).some((
+      a: unknown,
+    ) => a !== null)
+  ) throw Error("headers shifted statement addresses");
   const located = source(run("pdqo"));
   const columns = source(run("pdqa"));
   if (

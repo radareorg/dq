@@ -82,6 +82,8 @@ export class SourceRenderer {
       code: header + "\n\n" + source.code,
       addrs: source.addrs &&
         [...Array(headerLines).fill(undefined), ...source.addrs],
+      statementAddrs: source.statementAddrs &&
+        [...Array(headerLines).fill(undefined), ...source.statementAddrs],
       headerLines,
     };
   }

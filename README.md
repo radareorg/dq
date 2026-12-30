@@ -60,6 +60,9 @@ With `pdqe.lang=kotlin`, DEX instructions can become [safe calls, string
 templates and `when` expressions](doc/kotlin.md).
 
 For tools, `pdqj` returns the rendered code and diagnostics as JSON.
+For C output, `lineAddresses` has one entry per line of code. Each entry
+is the hexadecimal instruction address of the statement or `null` when
+there is no recorded origin. A trailing newline adds no extra entry.
 Export the [syntax tree](doc/structured-output.md) as JSON or S-expressions,
 or use [scripts](doc/scripting.md) to inspect calls, rewrite expressions
 and build custom reports.
