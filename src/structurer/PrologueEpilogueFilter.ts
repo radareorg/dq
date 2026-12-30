@@ -1524,6 +1524,28 @@ export class PrologueEpilogueFilter {
     return undefined;
   }
 
+  // The CFG-aware checked-call pass handles forwarding across branches
+  // and into subsequent calls. Only bind definite straight-line uses here.
+  private fallthroughReadsResult(
+    list: AstNode[],
+    start: number,
+    aliases: Set<string>,
+  ): boolean {
+    for (let i = start; i < list.length; i++) {
+      const stmt = list[i];
+      if (this.isJoinTarget(stmt) || containsStateBarrier(stmt)) break;
+      if (stmt instanceof ReturnNode) {
+        return this.exprUsesAnyReturnAlias(stmt.expr, aliases);
+      }
+      if (!(stmt instanceof AssignmentNode) || containsCall(stmt)) break;
+      if (this.exprUsesAnyReturnAlias(stmt.value, aliases)) return true;
+      if (stmt.target instanceof VarRefExpr) {
+        if (this.writesAnyName(stmt.target.name, aliases)) break;
+      } else if (this.exprUsesAnyReturnAlias(stmt.target, aliases)) break;
+    }
+    return false;
+  }
+
   removeCallsConsumedByLaterExpressions(stmts: AstNode[]): void {
     // A branch test may already contain the call that produced its value.
     // Check the instruction range, not just the callee. Two calls with the
@@ -1573,7 +1595,7 @@ export class PrologueEpilogueFilter {
             } else if (stmt instanceof ExprStmtNode && j === i - 1) {
               // Stores and unrelated computations can intervene before a
               // later read (including a return) of this same result.
-              if (this.callResultEscapes(list, i + 1, new Set(), aliases)) {
+              if (this.fallthroughReadsResult(list, i + 1, aliases)) {
                 this.anchorCallResult(list, j, producer);
                 useResult(storage);
               } else {
