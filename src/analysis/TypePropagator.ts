@@ -444,7 +444,10 @@ export class TypePropagator {
             changed;
         }
         const targetType = this.varTypes.get(node.target.name);
-        if (targetType && node.value instanceof VarRefExpr) {
+        if (
+          targetType && node.value instanceof VarRefExpr &&
+          !this.narrowsInteger(sourceType, targetType)
+        ) {
           changed = this.constrainValueAtUse(
             node.value,
             targetType,
@@ -482,7 +485,10 @@ export class TypePropagator {
         changed = this.refineVariable(node.name, initType) || changed;
       }
       const declaredType = this.varTypes.get(node.name);
-      if (declaredType && node.initializer instanceof VarRefExpr) {
+      if (
+        declaredType && node.initializer instanceof VarRefExpr &&
+        !this.narrowsInteger(initType, declaredType)
+      ) {
         changed = this.constrainValueAtUse(
           node.initializer,
           declaredType,
@@ -631,6 +637,16 @@ export class TypePropagator {
         : this.collectExpressionConstraints(expr.expr, block, index);
     }
     return false;
+  }
+
+  // Storing the low byte of a wider integer says nothing about whether
+  // its other bits matter. A later comparison may still test the full word.
+  private narrowsInteger(
+    source: TypeInfo | undefined,
+    target: TypeInfo,
+  ): boolean {
+    return this.isPlainInteger(source) && this.isPlainInteger(target) &&
+      this.typeSize(source) > this.typeSize(target);
   }
 
   /** Constrain the source-level storage that reaches this particular use. */

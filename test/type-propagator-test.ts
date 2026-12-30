@@ -1666,3 +1666,36 @@ for (const intrinsic of [true, false]) {
       : queried && input.type.isPointer,
   );
 }
+
+for (const viaRegister of [false, true]) {
+  for (const init of [false, true]) {
+    const range: [number, number] = [0, 4];
+    const source = new VariableDeclNode(range, "value", int32);
+    source.weakType = true;
+    const dest = new VariableDeclNode(range, "byte", new TypeInfo("char", 8));
+    const read = () => new VarRefExpr(range, "value", int32);
+    const ref = viaRegister ? new VarRefExpr(range, "rax", int32) : read();
+    if (init) dest.initializer = ref;
+    const body = new BlockNode(range, [
+      source,
+      ...(viaRegister
+        ? [new AssignmentNode(range, new VarRefExpr(range, "rax"), read())]
+        : []),
+      dest,
+      ...init
+        ? []
+        : [new AssignmentNode(range, new VarRefExpr(range, "byte"), ref)],
+      new ReturnNode(range, read()),
+    ]);
+    const fn = new FunctionNode(range, "copy", {
+      name: "copy",
+      parameters: [],
+      returnType: int32,
+    }, body);
+    new TypePropagator({ isRegister: (n) => n === "rax" }).propagate(fn);
+    assert(
+      "narrow copy leaves its producer full width " + viaRegister + " " + init,
+      source.typeInfo.size === 32 && dest.typeInfo.size === 8,
+    );
+  }
+}
