@@ -7,17 +7,21 @@ import {
   booleanValue,
   integerPredicate,
   isBooleanShaped,
+  isComparisonOperator,
   negateExpression,
 } from "../ast/Condition.ts";
 import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
+  ConstExpr,
   ExprNode,
   type FunctionNode,
   IfNode,
   ReturnNode,
+  UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -119,6 +123,87 @@ function guardedBit(list: AstNode[], name: string, bits: number) {
   return bit ? negateExpression(keep) : keep;
 }
 
+// SETcc results are often combined as bytes, zero-extended, then
+// negated to form a status. Only short circuit comparisons of the same
+// non-escaping integer local. Both reads were eager in the machine code.
+function statusMask(
+  fn: FunctionNode,
+  list: AstNode[],
+  facts: ReturnType<typeof localFacts>,
+  name: string,
+) {
+  const type = fn.signature.returnType;
+  const first = list.at(-5),
+    second = list.at(-4),
+    combine = list.at(-3),
+    neg = list.at(-2);
+  if (
+    !type || !/^(?:int(?:32|64)_t|int|long)$/.test(type.name) ||
+    ![32, 64].includes(type.size) ||
+    !(first instanceof AssignmentNode && second instanceof AssignmentNode &&
+      combine instanceof AssignmentNode && neg instanceof AssignmentNode) ||
+    [first, second, combine, neg].some((n) => n.indirectStore) ||
+    !(second.target instanceof VarRefExpr)
+  ) return false;
+  const other = second.target.name;
+  const same = (e: AstNode, key = name) =>
+    e instanceof VarRefExpr && e.name === key;
+  const local = facts.declarations.get(other);
+  const out = facts.declarations.get(name);
+  if (
+    name === other || !out || !local || out.typeInfo.size < type.size ||
+    facts.addressTaken.has(name) ||
+    facts.addressTaken.has(other) ||
+    /volatile|_Atomic/.test(out.typeInfo.name) ||
+    !/^(?:u?int(?:8|16|32|64)_t|int|unsigned int)$/.test(local.typeInfo.name) ||
+    !same(first.target) || !same(combine.target) || !same(neg.target) ||
+    !(neg.value instanceof UnaryExpr && neg.value.op === "-" &&
+      same(neg.value.operand)) ||
+    neg.value.integer?.bits !== type.size
+  ) return false;
+  let pair = combine.value;
+  if (
+    pair instanceof BinaryExpr && pair.op === "&" &&
+    pair.right instanceof ConstExpr &&
+    pair.right.value === 255
+  ) pair = pair.left;
+  if (
+    !(pair instanceof BinaryExpr) || pair.floating ||
+    (pair.op !== "|" && pair.op !== "&") ||
+    !(same(pair.left) && same(pair.right, other) ||
+      same(pair.right) && same(pair.left, other))
+  ) return false;
+  const a = integerPredicate(first.value), b = integerPredicate(second.value);
+  const pure = (test: BinaryExpr) =>
+    isComparisonOperator(test.op) && !test.floating && !test.floatCompareBits &&
+    same(test.left, other) && test.right instanceof ConstExpr &&
+    !test.right.address &&
+    !test.right.literalKind &&
+    (typeof test.right.value === "number" ||
+      typeof test.right.value === "bigint");
+  if (!a || !b || !pure(a) || !pure(b)) return false;
+  const range = neg.addrRange;
+  const condition = new BinaryExpr(
+    pair.addrRange,
+    pair.op === "|" ? BinaryOperator.LogOr : BinaryOperator.LogAnd,
+    a,
+    b,
+  );
+  list.splice(
+    -5,
+    5,
+    new IfNode(
+      range,
+      condition,
+      new BlockNode(range, [
+        new ReturnNode(range, new ConstExpr(range, -1)),
+      ]),
+    ),
+    new ReturnNode(range, new ConstExpr(range, 0)),
+  );
+  return true;
+}
+
 export function recoverBooleanReturns(fn: FunctionNode) {
   const facts = localFacts(fn.body.statements);
   const { declarations, addressTaken } = facts;
@@ -130,6 +215,7 @@ export function recoverBooleanReturns(fn: FunctionNode) {
       ret.synthetic || ret.flowUnreachable || ret.flowNull
     ) return;
     const name = ret.expr.name;
+    if (statusMask(fn, list, facts, name)) return;
     const local = declarations.get(name);
     // A register cleared before SETcc can still carry the pointer
     // type of an earlier call. Return the bit directly without converting

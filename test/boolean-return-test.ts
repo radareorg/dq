@@ -189,3 +189,90 @@ for (const mode of ["clear", "read", "unknown", "escape", "volatile"]) {
       : body.toString() !== before
   ) throw Error(mode);
 }
+
+for (
+  const mode of [
+    "or",
+    "and",
+    "nomask",
+    "narrow",
+    "effect",
+    "escape",
+    "unknown",
+    "float",
+    "overwrite",
+    "mask0",
+    "volatile",
+    "different",
+  ]
+) {
+  const d = () => v("d");
+  const pred = (id: number) => {
+    const cmp = new BinaryExpr(
+      r,
+      BinaryOperator.Eq,
+      id === 2 && mode === "effect" ? new CallExpr(r, "read", []) : d(),
+      c(id),
+    );
+    if (mode === "float") cmp.floating = true;
+    return new ConditionalExpr(r, cmp, c(1), c(0));
+  };
+  const value = new BinaryExpr(
+    r,
+    mode === "and" ? BinaryOperator.And : BinaryOperator.Or,
+    v(),
+    mode === "different" ? v("y") : d(),
+  );
+  const mask = mode === "nomask" ? value : new BinaryExpr(
+    r,
+    BinaryOperator.And,
+    value,
+    c(mode === "mask0" ? 0 : 255),
+  );
+  const neg = new UnaryExpr(r, UnaryOperator.Neg, v());
+  neg.integer = {
+    bits: mode === "narrow" ? 16 : 32,
+    signed: false,
+    overflow: "wrap",
+  };
+  const ret = new ReturnNode(r, v());
+  if (mode === "unknown") ret.markUnknownValue();
+  const body = block(
+    new VariableDeclNode(
+      r,
+      "d",
+      mode === "volatile" ? new TypeInfo("volatile int", 32) : type,
+    ),
+    new VariableDeclNode(r, "x", type),
+    new AssignmentNode(r, v(), pred(1)),
+    new AssignmentNode(r, d(), pred(2)),
+    new AssignmentNode(r, mode === "overwrite" ? d() : v(), mask),
+    new AssignmentNode(r, v(), neg),
+    ret,
+  );
+  if (mode === "escape") {
+    body.statements.unshift(
+      new AssignmentNode(
+        r,
+        v("p"),
+        new UnaryExpr(r, UnaryOperator.AddressOf, d()),
+      ),
+    );
+  }
+  const fn = new FunctionNode(r, "status", {
+    name: "status",
+    parameters: [],
+    returnType: type,
+  }, body);
+  const before = body.toString();
+  recoverBooleanReturns(fn);
+  const guard = body.statements.at(-2);
+  if (["or", "and", "nomask"].includes(mode)) {
+    if (
+      !(guard instanceof IfNode && guard.condition instanceof BinaryExpr &&
+        guard.condition.op === (mode === "and" ? "&&" : "||") &&
+        guard.thenBlock.statements[0].toString().includes("-1") &&
+        body.statements.at(-1)?.toString().includes("0"))
+    ) throw Error(mode + " " + body.toString());
+  } else if (body.toString() !== before) throw Error(mode);
+}
