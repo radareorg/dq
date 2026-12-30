@@ -183,6 +183,8 @@ export class TypePropagator {
       }
     });
 
+    this.markByteCursors(fn.body);
+
     // API prototypes and dereference widths constrain their producers. Run
     // to a small fixed point before forward inference so uses that appear
     // before the constraining call receive the refined type as well.
@@ -250,6 +252,76 @@ export class TypePropagator {
         declaration.typeInfo = new TypeInfo("uintptr_t", this.pointerBits());
       }
     });
+  }
+
+  // Ordinarily raw registers can hold unrelated values in different blocks.
+  // A copy of an entry parameter whose only updates step a byte pointer
+  // has a single storage type across loop back edges. This lets a nested
+  // dereference constrain the original parameter through the initializer.
+  private markByteCursors(body: BlockNode): void {
+    const candidates = new Map<string, VariableDeclNode>();
+    for (const decl of body.statements) {
+      if (
+        !(decl instanceof VariableDeclNode) || !decl.weakType ||
+        !this.isRegister(decl.name) || !this.isAbiWidthType(decl.typeInfo) ||
+        decl.typeInfo.size !== this.pointerBits() ||
+        !(decl.initializer instanceof VarRefExpr)
+      ) continue;
+      const input = this.parameters.get(decl.initializer.name);
+      if (
+        input?.weakType && this.isAbiWidthType(input.type) &&
+        input.type.size === this.pointerBits()
+      ) candidates.set(decl.name, decl);
+    }
+    if (!candidates.size) return;
+    const steps = new Set<AstNode>(),
+      advanced = new Set<string>(),
+      loads = new Set<string>();
+    const modified = new Set<string>();
+    walkAst(body, (node, parent) => {
+      if (node instanceof GotoNode || node instanceof LabelNode) {
+        candidates.clear();
+      }
+      const write = variableWrite(node);
+      if (write) {
+        const { name, value } = write;
+        modified.add(name);
+        const decl = candidates.get(name);
+        if (decl && node !== decl) {
+          if (
+            node instanceof AssignmentNode && value instanceof BinaryExpr &&
+            (value.op === BinaryOperator.Add ||
+              value.op === BinaryOperator.Sub) &&
+            value.left instanceof VarRefExpr && value.left.name === name &&
+            value.right instanceof ConstExpr && value.right.value === 1 &&
+            (!value.integer || value.integer.bits === this.pointerBits())
+          ) {
+            steps.add(value);
+            advanced.add(name);
+          } else candidates.delete(name);
+        }
+      }
+      if (!(node instanceof VarRefExpr) || !candidates.has(node.name)) return;
+      if (
+        parent instanceof AssignmentNode && parent.target === node &&
+          !parent.indirectStore ||
+        parent instanceof BinaryExpr && steps.has(parent)
+      ) return;
+      if (
+        parent instanceof MemExpr && parent.expr === node &&
+        parent.typeInfo?.size === 8 && !parent.typeInfo.isPointer
+      ) loads.add(node.name);
+      else candidates.delete(node.name);
+    });
+    for (const [name, decl] of candidates) {
+      if (
+        loads.has(name) && advanced.has(name) &&
+        decl.initializer instanceof VarRefExpr &&
+        !modified.has(decl.initializer.name)
+      ) {
+        this.stableVars.add(name);
+      }
+    }
   }
 
   private simplifySignExtensions(fn: FunctionNode): void {

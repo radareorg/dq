@@ -1412,3 +1412,81 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
     strict.typeInfo?.name === "bool",
   );
 }
+
+// A dereference nested in a loop can constrain a register copied outside it,
+// provided every update preserves the byte address.
+for (
+  const mode of [
+    "advance",
+    "retreat",
+    "reused",
+    "wide",
+    "declared",
+    "reassigned",
+  ]
+) {
+  const arg = {
+    name: "input",
+    type: TypeInfo.integer(64),
+    weakType: mode !== "declared",
+  };
+  const at: [number, number] = [0, 4];
+  const cursor = () => new VarRefExpr(at, "x9");
+  const decl = new VariableDeclNode(
+    at,
+    "x9",
+    TypeInfo.integer(64),
+    new VarRefExpr(at, arg.name),
+  );
+  decl.weakType = true;
+  const step = new AssignmentNode(
+    at,
+    cursor(),
+    new BinaryExpr(
+      at,
+      mode === "retreat" ? BinaryOperator.Sub : BinaryOperator.Add,
+      cursor(),
+      new ConstExpr(at, 1),
+    ),
+  );
+  const loop = new LoopNode(
+    at,
+    LoopType.While,
+    undefined,
+    new ConstExpr(at, 1),
+    undefined,
+    new BlockNode(at, [
+      new AssignmentNode(
+        at,
+        new VarRefExpr(at, "sample"),
+        new MemExpr(
+          at,
+          cursor(),
+          TypeInfo.integer(mode === "wide" ? 32 : 8, false),
+        ),
+      ),
+      step,
+    ]),
+  );
+  const body = new BlockNode(at, [decl, loop]);
+  if (mode === "reused" || mode === "reassigned") {
+    body.statements.push(
+      new AssignmentNode(
+        at,
+        mode === "reused" ? cursor() : new VarRefExpr(at, arg.name),
+        new ConstExpr(at, 9),
+      ),
+    );
+  }
+  const fn = new FunctionNode(at, "scan", {
+    name: "scan",
+    returnType: int32,
+    parameters: [arg],
+  }, body);
+  new TypePropagator({ isRegister: (name) => name === "x9" }).propagate(fn);
+  const pointer = mode === "advance" || mode === "retreat";
+  assert(
+    "loop byte cursor " + mode,
+    !!arg.type.isPointer === pointer && !!decl.typeInfo.isPointer === pointer,
+  );
+}
