@@ -1,3 +1,4 @@
+import { recoverGuardedBits } from "../structurer/GuardedBit.ts";
 import { recoverLoopPaths } from "../structurer/LoopPaths.ts";
 import { exposeGuardedReturn } from "../semantics/GuardedReturn.ts";
 import {
@@ -1107,6 +1108,10 @@ export class Structurer {
         : undefined,
     );
     this.trace("labelGotos", reduced);
+    if (
+      simplifyNative && !irf.observableRegisters && outputLanguage === "c" &&
+      !irf.exceptionHandlers.length
+    ) recoverGuardedBits(reduced, arch);
     if (native && !customFrame) {
       this.prologueFilter.forwardPointerCopies(
         reduced,
