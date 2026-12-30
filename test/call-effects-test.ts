@@ -27,6 +27,7 @@ import {
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  UnknownValueExpression,
 } from "../src/ir/IR.ts";
 import { MemoryLiftingPass } from "../src/passes/MemoryLiftingPass.ts";
 import { ConstPropPass } from "../src/passes/ConstPropPass.ts";
@@ -183,6 +184,53 @@ assert(
   "constant propagation still kills caller-saved values at verified pure calls",
   (readClobbered.expr as AssignExpression).src instanceof RegisterExpression,
 );
+{
+  const machine = ArchModel.fromRegisterProfile({
+    ...profile,
+    reg_info: [
+      ...profile.reg_info,
+      { name: "r10", size: 64, offset: 512, type_str: "gpr" },
+      { name: "r10d", size: 32, offset: 512, type_str: "gpr" },
+      { name: "r10b", size: 8, offset: 512, type_str: "gpr" },
+    ],
+  });
+  const output = (esil: string, mode = "direct") => {
+    const verified = verifyPureLeaf(cfg("mov", esil), machine, cc);
+    if (!verified) throw Error(esil);
+    const ir = new IRFunction("caller", 4);
+    const call = new IRInstruction(4, 8, IROpcode.Call);
+    call.opType = "call";
+    call.jump = mode === "mismatch" ? 0x2100 : 0x2000;
+    call.callSummary = { ...pureCall.callSummary!, effects: verified };
+    if (mode === "conditional") call.conditionalCall = reg("rdi");
+    ir.addInstruction(call, 4);
+    const read = new AssignExpression(reg("rax"), reg("r10"));
+    ir.addInstruction(new IRInstruction(8, 12, IROpcode.Assign, [], read), 4);
+    new ConstPropPass(machine).apply(ir);
+    return read.src;
+  };
+  for (const esil of ["7,r10,=", "7,r10d,=", "9,r10,=,7,r10,="]) {
+    const value = output(esil);
+    assert(
+      "verified scratch register constant " + esil,
+      value instanceof ConstantExpression && value.constant.value === 7,
+    );
+  }
+  for (const esil of ["rdi,r10,=", "7,r10,=,rdi,r10,=", "7,r10b,="]) {
+    const value = output(esil);
+    assert(
+      "partial or unresolved write never becomes a full constant " + esil,
+      value instanceof UnknownValueExpression && value.addr === 4,
+    );
+  }
+  for (const mode of ["conditional", "mismatch"]) {
+    assert(
+      "require a proven direct call " + mode,
+      output("7,r10,=", mode) instanceof RegisterExpression,
+    );
+  }
+}
+
 const fn = new FunctionNode(
   [0, 1],
   "test",

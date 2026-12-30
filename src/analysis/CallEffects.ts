@@ -23,6 +23,8 @@ export interface VerifiedCallEffects {
   readonly memory: "none";
   readonly mayThrow: false;
   readonly returns: true;
+  /** Ordered writes of a verified leaf, including non-constant overwrites. */
+  readonly registerWrites?: readonly { name: string; constant?: number }[];
 }
 const PURE_LEAF: VerifiedCallEffects = {
   memory: "none",
@@ -46,6 +48,7 @@ export function verifyPureLeaf(
     last.type !== "ret" ||
     !/^ret(?:\s+(?:x30|\d+|0x[\da-f]+))?$/i.test(last.opcode ?? "")
   ) return;
+  const registerWrites: { name: string; constant?: number }[] = [];
   const available = new Set<string>();
   for (
     const reg of [
@@ -110,13 +113,24 @@ export function verifyPureLeaf(
         arch.isStackBase(reg) || arch.isLinkRegister(reg) ||
         arch.isProgramCounter(reg) || arch.isCalleeSavedRegister(reg)
       ) return;
+      if (arch.isGeneralPurposeRegister(reg)) {
+        const value = effect.src instanceof ConstantExpression
+          ? effect.src.constant.value
+          : undefined;
+        registerWrites.push({
+          name: reg,
+          constant: typeof value === "number" && Number.isSafeInteger(value)
+            ? value
+            : undefined,
+        });
+      }
       for (const alias of arch.aliasesOf(reg)) {
         if (arch.registerWriteDefines(reg, alias)) available.add(alias);
       }
       available.add(reg);
     }
   }
-  return PURE_LEAF;
+  return { ...PURE_LEAF, registerWrites };
 }
 
 /** Drop discarded proven calls while evaluating effectful arguments once. */

@@ -25,11 +25,14 @@ import {
   someRegisterWrite,
   SystemEffectExpression,
   UnaryOpExpression,
+  UnknownValueExpression,
 } from "../ir/IR.ts";
 import { cancelledRegisterBits } from "../ir/ValueEquality.ts";
 import { foldIntegerBinary, foldIntegerUnary } from "../ir/ConstantFolding.ts";
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { Logger } from "../utils/Logger.ts";
+
+type RegisterValue = IRConstant | UnknownValueExpression;
 
 export class ConstPropPass implements OptimizationPass {
   name = "ConstProp";
@@ -39,7 +42,7 @@ export class ConstPropPass implements OptimizationPass {
   apply(fn: IRFunction): void {
     this.log.info(`Applying ${this.name} to function ${fn.name}`);
     for (const block of fn.basicBlocks.values()) {
-      const known = new Map<string, IRConstant>();
+      const known = new Map<string, RegisterValue>();
       const kill = (name: string) => {
         if (known.size) {
           for (const alias of this.arch.overlappingRegisters(name)) {
@@ -77,6 +80,9 @@ export class ConstPropPass implements OptimizationPass {
           }
         }
         if (known.size) someRegisterWrite(inst, kill);
+        if (inst.isCall() && !fn.callsPreserveRegisters) {
+          this.recordLeafWrites(inst, known);
+        }
         const dst = inst.operands[0];
         if (
           dst instanceof IRRegister && !inst.isCall() && !inst.isJump() &&
@@ -90,6 +96,57 @@ export class ConstPropPass implements OptimizationPass {
         ) {
           known.set(dst.name, inst.expr.constant);
         }
+      }
+    }
+  }
+
+  // Even a memory-pure leaf can have observable outputs in scratch
+  // registers. Leave ordinary results to the ABI call mapper.
+  private recordLeafWrites(
+    inst: IRInstruction,
+    known: Map<string, RegisterValue>,
+  ): void {
+    const summary = inst.callSummary;
+    const writes = summary?.effects?.registerWrites;
+    if (
+      !summary || !writes?.length || inst.conditionalCall ||
+      inst.sampledCallee ||
+      inst.delaySlots || inst.opType !== "call" || inst.jump !== summary.address
+    ) return;
+    const arch = this.arch;
+    for (const { name, constant } of writes) {
+      const width = arch.registerBitWidth(name);
+      const result = arch.isReturnRegister(name) ||
+        arch.sameRegister(name, inst.callStorage?.returnRegister) ||
+        inst.callStorage?.returnRegisters?.some((r) =>
+          arch.sameRegister(name, r)
+        );
+      for (const view of arch.registerViews(name)) {
+        known.delete(view);
+        const bits = arch.registerBitWidth(view);
+        if (result || !bits || bits > 64 || !width || width > 64) continue;
+        if (constant === undefined || !arch.registerWriteCovers(name, view)) {
+          known.set(
+            view,
+            new UnknownValueExpression(
+              view + " after call to " + summary.name,
+              inst.addr,
+            ),
+          );
+          continue;
+        }
+        const shift = arch.registerBitOffset(view, name) ?? 0;
+        const value = BigInt.asUintN(
+          bits,
+          BigInt.asUintN(width, BigInt(constant)) >> BigInt(shift),
+        );
+        known.set(
+          view,
+          new IRConstant(
+            value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : value,
+            bits,
+          ),
+        );
       }
     }
   }
@@ -129,14 +186,15 @@ export class ConstPropPass implements OptimizationPass {
 
   private foldExpression(
     expr?: IRExpression,
-    known?: ReadonlyMap<string, IRConstant>,
+    known?: ReadonlyMap<string, RegisterValue>,
   ): IRExpression | undefined {
     if (!expr) return expr;
     if (expr instanceof RegisterExpression) {
       const reg = expr.register;
       const value = known?.get(reg.name);
-      return value && value.size === reg.size && !reg.entry &&
-          reg.readAt === undefined
+      if (reg.entry || reg.readAt !== undefined) return expr;
+      if (value instanceof UnknownValueExpression) return value;
+      return value && value.size === reg.size
         ? new ConstantExpression(
           new IRConstant(value.value, value.size, value.typeInfo),
         )
