@@ -1,17 +1,19 @@
 import {
   AssignmentNode,
   BinaryExpr,
+  BlockNode,
   CallExpr,
   CastExpr,
   ConditionalExpr,
   ConstExpr,
   ExprNode,
   type FunctionNode,
+  IfNode,
   ReturnNode,
   UnaryExpr,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { booleanSelection } from "../ast/Condition.ts";
+import { booleanSelection, isComparisonOperator } from "../ast/Condition.ts";
 import {
   collectBranchTargets,
   forEachStatementList,
@@ -329,6 +331,39 @@ export function recoverScaledPredicates(
         sum.typeInfo,
       );
       const low = new ConstExpr(second.addrRange, Number(bias), sum.typeInfo);
+      // A preclear followed by a low-byte predicate and a scale defines
+      // the full register in both cases. Show the two definitions directly
+      // and discard the preclear only if the comparison cannot observe it.
+      const clear = list[i - 2];
+      if (
+        clear instanceof AssignmentNode && !clear.indirectStore &&
+        clear.target instanceof VarRefExpr && clear.target.name === name &&
+        clear.value instanceof ConstExpr && literal(clear.value) === 0n &&
+        bit.condition instanceof BinaryExpr &&
+        isComparisonOperator(bit.condition.op) &&
+        !someAst(
+          bit.condition,
+          (n) =>
+            n instanceof CallExpr || n instanceof VarRefExpr && n.name === name,
+        )
+      ) {
+        const arm = (value: ConstExpr, target: VarRefExpr) =>
+          new BlockNode(second.addrRange, [
+            new AssignmentNode(second.addrRange, target, value),
+          ]);
+        list.splice(
+          i - 2,
+          3,
+          new IfNode(
+            first.addrRange,
+            bit.condition,
+            arm(bit.negated ? low : high, first.target),
+            arm(bit.negated ? high : low, second.target),
+          ),
+        );
+        i -= 2;
+        continue;
+      }
       first.value = new ConditionalExpr(
         first.addrRange,
         bit.condition,

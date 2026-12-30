@@ -9,6 +9,7 @@ import {
   ExprNode,
   FunctionNode,
   GotoNode,
+  IfNode,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
@@ -126,4 +127,42 @@ for (
         (mode === "direct" ? "(check() ? 19 : 3)" : "(check() ? 3 : 19)")
     ) throw Error(fn.toString());
   } else if (fn.toString() !== before) throw Error(mode);
+}
+
+for (
+  const mode of ["direct", "inverse", "reads old value", "not zero", "call"]
+) {
+  const test = mode === "call"
+    ? new CallExpr(r, "check", [])
+    : op(Op.Eq, v(mode === "reads old value" ? "tmp" : "x"), n(12));
+  const inv = mode === "inverse";
+  const body = new BlockNode(r, [
+    new VariableDeclNode(r, "tmp", TypeInfo.integer(32)),
+    new AssignmentNode(r, v("tmp"), n(mode === "not zero" ? 4 : 0)),
+    new AssignmentNode(r, v("tmp"), cond(test, n(inv ? 0 : 1), n(inv ? 1 : 0))),
+    new AssignmentNode(
+      r,
+      v("tmp"),
+      op(Op.Add, op(Op.Mul, v("tmp"), n(5)), n(6)),
+    ),
+  ]);
+  const fn = new FunctionNode(r, "choose", {
+    name: "choose",
+    parameters: [],
+    returnType: TypeInfo.integer(32),
+  }, body);
+  recoverScaledPredicates(fn, () => true);
+  const branch = body.statements[1];
+  if (mode === "direct" || inv) {
+    if (
+      !(branch instanceof IfNode) || branch.condition !== test ||
+      body.statements.length !== 2 ||
+      branch.thenBlock.statements[0].toString() !==
+        "tmp = " + (inv ? 6 : 11) + ";" ||
+      branch.elseBlock?.statements[0].toString() !==
+        "tmp = " + (inv ? 11 : 6) + ";"
+    ) throw Error(mode + fn.toString());
+  } else if (
+    !(branch instanceof AssignmentNode) || body.statements.length !== 3
+  ) throw Error(mode + fn.toString());
 }
