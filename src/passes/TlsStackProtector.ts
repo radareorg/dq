@@ -185,7 +185,12 @@ export function simplifyTlsStackProtector(fn: IRFunction, arch: ArchModel) {
         ? success.endAddr > failure.addr
         : failure.endAddr !== success.addr) ||
       success.instructions.slice(0, -1).some((i) =>
-        !["add", "pop", "leave", "mov"].includes(i.mnemonic ?? "")
+        !["add", "pop", "leave", "mov"].includes(i.mnemonic ?? "") &&
+        !(i.mnemonic === "xor" && single(i) &&
+          i.expr instanceof AssignExpression &&
+          i.expr.dst instanceof RegisterExpression &&
+          i.expr.src instanceof ConstantExpression &&
+          Number(i.expr.src.constant.value) === 0)
       )
     ) continue;
     const fail = failure.instructions[0];

@@ -180,3 +180,30 @@ for (const [kind, change] of Object.entries(negative)) {
     throw new Error("unsafe fold: " + kind);
   }
 }
+
+for (const mode of ["clear", "other", "unknown"]) {
+  const { fn, branch } = sample(true, 20);
+  const clear = new IRInstruction(
+    6,
+    7,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(reg("rax"), num(mode === "other" ? 2 : 0)),
+    undefined,
+    "xor",
+  );
+  if (mode === "unknown") {
+    clear.exprs = [new AssignExpression(mem("rsp", 48), num(0)), clear.expr!];
+  }
+  const success = fn.basicBlocks.get(6)!;
+  success.instructions[0] = clear;
+  const end = new IRInstruction(7, 8, IROpcode.Ret);
+  success.addInstruction(end);
+  simplifyTlsStackProtector(fn, arch);
+  if (
+    mode === "clear"
+      ? fn.entryBlock.instructions.at(-2) !== clear ||
+        fn.entryBlock.instructions.at(-1) !== end
+      : !fn.entryBlock.instructions.includes(branch)
+  ) throw Error(mode);
+}
