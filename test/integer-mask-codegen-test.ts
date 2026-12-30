@@ -305,3 +305,41 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   }
   console.log("PASS compact C retains signed narrowing before promotion");
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  for (const bits of [8, 16]) {
+    const raw = new VarRefExpr(r, "raw", TypeInfo.integer(bits, false));
+    const promoted = new BinaryExpr(
+      r,
+      BinaryOperator.SignExt,
+      raw,
+      new ConstExpr(r, bits),
+    );
+    promoted.integer = integerSemantics(64);
+    for (
+      const input of [
+        promoted,
+        new CastExpr(
+          r,
+          TypeInfo.integer(bits, false),
+          new CastExpr(r, TypeInfo.integer(32, false), promoted),
+        ),
+        new VarRefExpr(r, "small", TypeInfo.integer(bits, true)),
+      ]
+    ) {
+      const compare = new BinaryExpr(
+        r,
+        BinaryOperator.Eq,
+        input,
+        new VarRefExpr(r, "wide", TypeInfo.integer(64)),
+      );
+      compare.integer = integerSemantics(bits);
+      const text = c.generateExpression(compare, 0);
+      if (text.split("(uint" + bits + "_t)").length !== 3) throw Error(text);
+    }
+  }
+  console.log(
+    "PASS narrow equality compares promoted signed inputs by their low bits",
+  );
+}

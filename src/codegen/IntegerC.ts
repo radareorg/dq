@@ -272,6 +272,15 @@ export class IntegerC {
         if (
           !this.showCasts() && ["<", "<=", ">", ">=", "==", "!="].includes(op)
         ) {
+          // A propagated signed byte promotes to -1 where the other
+          // register's unsigned low byte promotes to 255. Compare bits.
+          const narrowEquality = bits < 32 && (op === "==" || op === "!=");
+          if (
+            narrowEquality && (node instanceof CastExpr ||
+              node instanceof BinaryExpr && node.op === "signext")
+          ) {
+            return `(${u})${text}`;
+          }
           if (
             node instanceof CastExpr && node.expr instanceof VarRefExpr &&
             this.narrowsStorage(node)
@@ -288,6 +297,7 @@ export class IntegerC {
           const scalar = shape?.scalar;
           if (
             !shape?.pointerDepth && scalar && (scalar.bits > bits ||
+              narrowEquality && scalar.bits === bits && !scalar.unsigned ||
               (op !== "==" && op !== "!=" && scalar.unsigned === type.signed))
           ) return `(${cast ? s : u})${text}`;
         }

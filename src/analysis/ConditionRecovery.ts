@@ -585,6 +585,19 @@ export class ConditionRecovery {
         );
       }
     }
+    // Register equality also compares only the selected bits. Later
+    // propagation may replace either alias with a wider local or parameter.
+    if (
+      (op === BinaryOperator.Eq || op === BinaryOperator.Ne) &&
+      cmp.mnemonic === "cmp" && operands[0] instanceof IRRegister &&
+      operands[1] instanceof IRRegister &&
+      operands[0].size === operands[1].size &&
+      [8, 16, 32].includes(operands[0].size)
+    ) {
+      const test = new BinaryExpr(range, op, left, right);
+      test.integer = integerSemantics(operands[0].size);
+      return test;
+    }
     // A spill load is a bit pattern. On x86 the jump chooses signed or
     // unsigned ordering, even if an earlier mov zero-extended that load.
     // The ESIL subtraction itself may have the host word width.

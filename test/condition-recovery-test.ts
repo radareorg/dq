@@ -728,3 +728,37 @@ for (const mode of ["store", "clobbered", "consumed", "disjoint"]) {
       : !saved && !use.sourceCondition,
   );
 }
+
+for (const bits of [8, 16, 32]) {
+  const a = new IRRegister("low", bits), b = new IRRegister("arg", bits);
+  const cmp = new IRInstruction(
+    0,
+    2,
+    IROpcode.Cmp,
+    [a, b],
+    undefined,
+    undefined,
+    "cmp",
+  );
+  cmp.flagResult = new BinaryOpExpression(
+    BinaryOperator.Sub,
+    new RegisterExpression(a),
+    new RegisterExpression(b),
+  );
+  const jump = new IRInstruction(2, 4, IROpcode.CJmp, []);
+  jump.condCode = "je";
+  const widen = (value: IROperand) =>
+    new VarRefExpr([0, 2], String(value), TypeInfo.integer(64));
+  const check = new ConditionRecovery([cmp, jump], widen).conditionForConsumer(
+    1,
+  )!;
+  const gen = new CCodeGenerator();
+  gen.casts = false;
+  for (const cond of [check, ConditionRecovery.invertCondition(check)!]) {
+    const text = gen.generateExpression(cond, 0);
+    assert(
+      "register equality reads both " + bits + "-bit views: " + text,
+      text.split("(uint" + bits + "_t)").length === 3,
+    );
+  }
+}
