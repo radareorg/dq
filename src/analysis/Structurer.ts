@@ -1,5 +1,8 @@
 import { exposeGuardedReturn } from "../semantics/GuardedReturn.ts";
-import { recoverNestedGuards } from "../structurer/NestedGuard.ts";
+import {
+  recoverNestedGuards,
+  recoverSharedReturnGuards,
+} from "../structurer/NestedGuard.ts";
 import { recoverGuardedSkips } from "../structurer/GuardedSkip.ts";
 import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
 import {
@@ -1149,6 +1152,7 @@ export class Structurer {
       if (outputLanguage === "c") {
         recoverLoopCallGuards(fnNode);
         recoverNestedGuards(fnNode);
+        recoverSharedReturnGuards(fnNode);
         recoverFlagDefaults(fnNode);
       }
     }

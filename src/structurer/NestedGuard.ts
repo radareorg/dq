@@ -1,5 +1,7 @@
+import { sameAstValue } from "../ast/ValueEquality.ts";
 import {
   AssignmentNode,
+  type AstNode,
   BinaryExpr,
   CastExpr,
   cloneAst,
@@ -7,9 +9,15 @@ import {
   ExprNode,
   type FunctionNode,
   IfNode,
+  ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { localFacts, walkAst } from "../ast/AstTraversal.ts";
+import {
+  forEachStatementList,
+  localFacts,
+  variableNames,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import { booleanValue, isComparisonOperator } from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TestAssignment } from "./TestAssignment.ts";
@@ -70,5 +78,110 @@ export function recoverNestedGuards(fn: FunctionNode) {
       rhs,
     );
     outer.thenBlock = inner.thenBlock;
+  }, "post");
+}
+
+// When two checks branch to the same return, keep the second check's
+// private computations on the right of ||. Preserve the assignments so
+// the success path still observes the converted values.
+export function recoverSharedReturnGuards(fn: FunctionNode) {
+  let facts: ReturnType<typeof localFacts> | undefined;
+  function local(ref: VarRefExpr) {
+    facts ??= localFacts(fn.body.statements);
+    const type = facts.declarations.get(ref.name)?.typeInfo;
+    if (
+      type && !type.isArray && !/\bvolatile\b/.test(type.name) &&
+      !facts.addressTaken.has(ref.name)
+    ) return type;
+  }
+  function exit(node: AstNode) {
+    if (
+      !(node instanceof IfNode) || node.elseBlock || node.swiftPattern ||
+      node.thenBlock.statements.length !== 1
+    ) return;
+    const ret = node.thenBlock.statements[0];
+    if (
+      ret instanceof ReturnNode && !ret.synthetic &&
+      ret.expr instanceof ConstExpr &&
+      !ret.expr.address && !ret.expr.literalKind
+    ) return ret;
+  }
+  function bind(set: AstNode, read: ExprNode) {
+    if (
+      !(set instanceof AssignmentNode) || set.indirectStore ||
+      !(set.target instanceof VarRefExpr) || !(set.value instanceof ExprNode) ||
+      !(read instanceof VarRefExpr) || read.name !== set.target.name
+    ) return;
+    const type = local(read);
+    if (!type) return;
+    const write = new TestAssignment(set.addrRange, set.target, set.value);
+    write.typeInfo = type;
+    return write;
+  }
+  forEachStatementList(fn.body, (list) => {
+    for (let i = 0; i + 1 < list.length; i++) {
+      const first = list[i], a = exit(first);
+      if (
+        !a || !(first instanceof IfNode) ||
+        !(first.condition instanceof ExprNode)
+      ) continue;
+      let j = i + 1;
+      while (j < i + 3 && list[j] instanceof AssignmentNode) j++;
+      const second = list[j], b = exit(second);
+      if (
+        !b || !(second instanceof IfNode) ||
+        a.addrRange[0] !== b.addrRange[0] ||
+        !a.expr || !b.expr || !sameAstValue(a.expr, b.expr)
+      ) continue;
+      const test = second.condition;
+      if (
+        !(test instanceof BinaryExpr) || !isComparisonOperator(test.op) ||
+        test.floating || test.floatCompareBits ||
+        !(test.right instanceof ConstExpr)
+      ) continue;
+      const rhs = cloneAst(test);
+      if (j > i + 1) {
+        const last = bind(list[j - 1], test.left);
+        if (!last) continue;
+        if (j === i + 3) {
+          // C does not sequence arithmetic operands. The other input
+          // must be an independent, non-escaping local or a literal.
+          const op = last.value;
+          if (
+            !(op instanceof BinaryExpr) || op.floating ||
+            ![
+              BinaryOperator.Add,
+              BinaryOperator.Sub,
+              BinaryOperator.And,
+              BinaryOperator.Or,
+              BinaryOperator.Xor,
+            ].includes(op.op)
+          ) continue;
+          const left = bind(list[i + 1], op.left);
+          const input = left ?? bind(list[i + 1], op.right);
+          const other = left ? op.right : op.left;
+          if (
+            !input || !(input.target instanceof VarRefExpr) ||
+            !(last.target instanceof VarRefExpr) ||
+            last.target.name === input.target.name ||
+            !(other instanceof ConstExpr || other instanceof VarRefExpr &&
+                other.name !== input.target.name && local(other) &&
+                !variableNames(input.value).has(other.name))
+          ) continue;
+          const combined = cloneAst(op);
+          if (left) combined.left = input;
+          else combined.right = input;
+          last.value = combined;
+        }
+        rhs.left = last;
+      }
+      first.condition = new BinaryExpr(
+        first.addrRange,
+        BinaryOperator.LogOr,
+        first.condition,
+        rhs,
+      );
+      list.splice(i + 1, j - i);
+    }
   }, "post");
 }
