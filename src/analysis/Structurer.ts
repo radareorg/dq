@@ -1181,6 +1181,12 @@ export class Structurer {
           refineEqualityInputs(fnNode.signature, reduced, arch);
         }
       }
+    } else if (
+      simplifyNative && !irf.observableRegisters && outputLanguage === "c"
+    ) {
+      // Labels are explicit now. Unrelated jumps outside a label-free
+      // return suffix do not prevent sharing it.
+      shareReturnGuard(reduced);
     }
     if (native) {
       this.astFixup.materializeIndirectResults(

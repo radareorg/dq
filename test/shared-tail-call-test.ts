@@ -7,6 +7,7 @@ import {
   ConstExpr,
   ExprStmtNode,
   IfNode,
+  LabelNode,
   ReturnNode,
   VariableDeclNode,
   VarRefExpr,
@@ -125,5 +126,43 @@ for (const mode of ["same", "different", "synthetic", "other", "scope"]) {
         guard.thenBlock.statements.length !== 1 ||
         guard.elseBlock?.statements[0] !== work || body.statements[1] !== end
       : before !== body.toString()
+  ) throw Error(mode);
+}
+
+for (
+  const mode of [
+    "same",
+    "different",
+    "label",
+    "indirect",
+    "synthetic",
+    "other",
+    "empty",
+  ]
+) {
+  const r: [number, number] = [4, 8], v = (s: string) => new VarRefExpr(r, s);
+  const early = new ReturnNode(r, v("result"));
+  const assign = new AssignmentNode(r, v("result"), v("saved"));
+  const branch = new IfNode(r, v("skip"), new BlockNode(r, [assign, early]));
+  const work = new ExprStmtNode(r, new CallExpr(r, "log", []));
+  const copy = new AssignmentNode(
+    r,
+    v(mode === "other" ? "elsewhere" : "result"),
+    v(mode === "different" ? "different" : "saved"),
+  );
+  if (mode === "indirect") copy.indirectStore = true;
+  if (mode === "synthetic") early.synthetic = true;
+  const tail = new ReturnNode(r, v("result"));
+  const list: AstNode[] = [branch, copy, tail];
+  if (mode !== "empty") list.splice(1, 0, work);
+  if (mode === "label") list.splice(2, 0, new LabelNode(r, "entry"));
+  const before = list.map((x) => x.toString()).join();
+  shareReturnGuard(list);
+  if (
+    mode === "same"
+      ? (list.length !== 3 || list[1] !== copy || list[2] !== tail ||
+        branch.thenBlock.statements[0] !== work ||
+        branch.condition.toString() !== "(!skip)")
+      : before !== list.map((x) => x.toString()).join()
   ) throw Error(mode);
 }

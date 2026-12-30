@@ -106,14 +106,33 @@ export function shareReturnGuard(body: AstNode[]) {
     if (
       i === list.length - 2 || !(guard instanceof IfNode) || guard.elseBlock ||
       !(guard.condition instanceof ExprNode) ||
-      guard.thenBlock.statements.length !== 1
+      guard.swiftPattern || end.synthetic || end.flowUnreachable || end.flowNull
     ) return;
-    const early = guard.thenBlock.statements[0];
+    const arm = guard.thenBlock.statements;
+    const early = arm.at(-1);
     if (
-      !(early instanceof ReturnNode) || !(early.expr instanceof VarRefExpr) ||
+      !(early instanceof ReturnNode) || early.synthetic ||
+      early.flowUnreachable || early.flowNull ||
+      !(early.expr instanceof VarRefExpr) ||
       !sameAstValue(early.expr, end.expr, "storage")
     ) return;
-    const work = list.splice(i + 1, list.length - i - 2);
+    // Register ABIs often copy a saved result into the return register
+    // just before both exits. Share the copy as well as the return.
+    if (arm.length === 2) {
+      const a = arm[0], b = list.at(-2);
+      if (
+        !(a instanceof AssignmentNode && b instanceof AssignmentNode) ||
+        a.indirectStore || b.indirectStore ||
+        !(a.target instanceof VarRefExpr && b.target instanceof VarRefExpr) ||
+        !(a.value instanceof VarRefExpr && b.value instanceof VarRefExpr) ||
+        a.target.name !== early.expr.name ||
+        !sameAstValue(a.target, b.target, "storage") ||
+        !sameAstValue(a.value, b.value, "storage")
+      ) return;
+    } else if (arm.length !== 1) return;
+    const count = list.length - i - 1 - arm.length;
+    if (count <= 0) return;
+    const work = list.splice(i + 1, count);
     guard.condition = negateExpression(guard.condition);
     guard.thenBlock = new BlockNode([
       work[0].addrRange[0],
