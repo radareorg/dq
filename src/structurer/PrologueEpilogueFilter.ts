@@ -445,7 +445,7 @@ export class PrologueEpilogueFilter {
               }
             }
           }
-          if (!r.expr) this.markSyntheticReturnZero(r);
+          if (!r.expr) r.markUnknownValue();
         }
       }
     }
@@ -497,14 +497,6 @@ export class PrologueEpilogueFilter {
       if (Array.from(aliases).some((alias) => reads.has(alias))) return true;
     }
     return false;
-  }
-
-  private markSyntheticReturnZero(node: ReturnNode): void {
-    node.expr = new ConstExpr([0, 0], 0);
-    node.annotation = "synthetic low-confidence default return";
-    node.synthetic = true;
-    node.confidence = "low";
-    node.provenance = ["synthetic-default-return"];
   }
 
   foldReturnRegisterUses(

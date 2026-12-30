@@ -1654,7 +1654,7 @@ export class AstFixup {
     stmts.push(
       returnType?.name.trim().toLowerCase() === "void"
         ? this.syntheticVoidReturn(endAddr)
-        : this.syntheticReturnZero(endAddr),
+        : this.unknownReturn(endAddr),
     );
   }
 
@@ -1765,12 +1765,9 @@ export class AstFixup {
     return node;
   }
 
-  syntheticReturnZero(endAddr: number): ReturnNode {
-    const node = new ReturnNode([endAddr, endAddr], new ConstExpr([0, 0], 0));
-    node.annotation = "synthetic low-confidence default return";
-    node.synthetic = true;
-    node.confidence = "low";
-    node.provenance = ["synthetic-default-return"];
+  private unknownReturn(endAddr: number): ReturnNode {
+    const node = new ReturnNode([endAddr, endAddr]);
+    node.markUnknownValue();
     return node;
   }
 }

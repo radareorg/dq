@@ -418,10 +418,12 @@ const synthetic = stmts[0] as ReturnNode;
 assert("ensureReturn inserts a return", synthetic.kind === AstKind.Return);
 assert(
   "ensureReturn marks synthetic return",
-  synthetic.annotation === "synthetic low-confidence default return" &&
+  synthetic.expr instanceof CallExpr &&
+    synthetic.expr.callKind === "unknown-value" &&
+    synthetic.annotation === "undefined return value" &&
     (synthetic as any).synthetic === true &&
     (synthetic as any).confidence === "low" &&
-    (synthetic as any).provenance.includes("synthetic-default-return"),
+    (synthetic as any).provenance.includes("unknown-return-value"),
 );
 
 const voidStmts: any[] = [];
@@ -512,8 +514,9 @@ const bareReturn = new ReturnNode([0x300, 0x304]);
 new PrologueEpilogueFilter().fixReturnExpression([bareReturn]);
 assert(
   "return fixup marks defaulted return expression",
-  bareReturn.expr instanceof ConstExpr &&
-    bareReturn.annotation === "synthetic low-confidence default return" &&
+  bareReturn.expr instanceof CallExpr &&
+    bareReturn.expr.callKind === "unknown-value" &&
+    bareReturn.annotation === "undefined return value" &&
     (bareReturn as any).synthetic === true,
 );
 

@@ -232,6 +232,21 @@ export class VariableDeclNode extends AstNode {
 
 export class ReturnNode extends AstNode {
   readonly kind = AstKind.Return;
+  // Missing result evidence is distinct from a void return and from an
+  // explicit zero. Use the same opaque value as an unresolved IR operand.
+  markUnknownValue(reason = "undefined return value"): void {
+    const value = new CallExpr(this.addrRange, "__reflow_unknown_value", [
+      new ConstExpr(this.addrRange, reason),
+      new ConstExpr(this.addrRange, this.addrRange[0]),
+    ]);
+    value.callKind = "unknown-value";
+    this.expr = value;
+    this.annotation = reason;
+    this.synthetic = true;
+    this.confidence = "low";
+    this.provenance = ["unknown-return-value"];
+  }
+
   declare flowUnreachable?: boolean;
   declare flowNull?: boolean;
   declare synthetic?: boolean;
