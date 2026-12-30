@@ -1,3 +1,4 @@
+import { TestAssignment } from "./TestAssignment.ts";
 import {
   AssignmentNode,
   BinaryExpr,
@@ -20,14 +21,6 @@ import {
 } from "../ast/AstTraversal.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-
-// An assignment in a C loop test retains the destination conversion
-// and leaves the last result available after exiting the loop.
-class TestAssignment extends AssignmentNode {
-  override toString(): string {
-    return "(" + this.target.toString() + " = " + this.value.toString() + ")";
-  }
-}
 
 // A sequence of leading calls, each with a conditional break, is a
 // short-circuit test. Keep every call at its original evaluation point.
