@@ -26,6 +26,7 @@ const r: [number, number] = [0, 4],
 for (
   const mode of [
     "chain",
+    "nested",
     "pretest",
     "label",
     "alias",
@@ -92,7 +93,9 @@ for (
           ),
         ]
         : []),
-      loop,
+      mode === "nested"
+        ? new IfNode(r, v("arg"), new BlockNode(r, [loop]))
+        : loop,
       new ReturnNode(r, v("c")),
     ]),
   );
@@ -104,7 +107,7 @@ for (
       !/while .*available\(\).*&&.*next\(arg\).*&&.*reject\(c\)/.test(code) ||
       code.split("available(").length !== 2 || loop.body.statements[0] !== tail
     ) throw Error(code);
-  } else if (mode === "chain") {
+  } else if (mode === "chain" || mode === "nested") {
     if (
       !/while .*c = \(tmp = next\(arg\)\).*!=.*&&.*tmp = reject\(c\).*==/.test(
         code,

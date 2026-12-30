@@ -18,6 +18,7 @@ import {
   containsStateBarrier,
   localFacts,
   variableNames,
+  walkAst,
 } from "../ast/AstTraversal.ts";
 import { negateExpression } from "../ast/Condition.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
@@ -27,12 +28,12 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 export function recoverLoopCallGuards(fn: FunctionNode) {
   const stmts = fn.body.statements;
   let facts: ReturnType<typeof localFacts> | undefined;
-  for (const loop of stmts) {
+  walkAst(stmts, (loop) => {
     if (
       !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
       loop.init || loop.iter ||
       !(loop.condition instanceof ExprNode)
-    ) continue;
+    ) return;
     const body = loop.body.statements;
     const locals = facts ??= localFacts(stmts);
     const local = (v: VarRefExpr) => {
@@ -115,5 +116,5 @@ export function recoverLoopCallGuards(fn: FunctionNode) {
       loop.condition = keep;
       body.splice(0, i);
     }
-  }
+  }, "post");
 }
