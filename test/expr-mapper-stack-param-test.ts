@@ -354,3 +354,61 @@ assert(
     access(false) instanceof MemExpr,
   );
 }
+
+{
+  const arch32 = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "sp" }],
+    reg_info: [{ name: "sp", size: 32, offset: 0 }],
+  });
+  const localVarMap = new StackSlotNameMap(arch32);
+  const slot = {
+    kind: "stack",
+    baseRole: "stack",
+    base: "sp",
+    offset: 12,
+  } as const;
+  const mapper = new ExprMapper({
+    arch: arch32,
+    currentInsts: [],
+    localVarMap,
+    getArgRegisters: () => [],
+    localVarFacts: [{
+      name: "counter",
+      kind: "local",
+      confidence: "high",
+      type: TypeInfo.integer(32),
+      source: "afvj",
+      storage: slot,
+    }],
+  });
+  const val = (x: number) => new ConstantExpression(new IRConstant(x, 32));
+  const address = new BinaryOpExpression(
+    BinaryOperator.Add,
+    new RegisterExpression(new IRRegister("sp", 32)),
+    val(12),
+  );
+  const masked = (mask: number, reverse = false) =>
+    mapper.stackObjectAddress(
+      new BinaryOpExpression(
+        BinaryOperator.And,
+        reverse ? val(mask) : address,
+        reverse ? address : val(mask),
+      ),
+      "mapped",
+    );
+  assert(
+    "unknown prototype requires an existing frame slot",
+    !masked(0xffffffff),
+  );
+  localVarMap.setSlot(slot, "counter");
+  assert(
+    "whole register masks retain the exact frame address in either operand order",
+    [masked(0xffffffff), masked(0xffffffff, true)].every((a) =>
+      a instanceof UnaryExpr && a.op === UnaryOperator.AddressOf &&
+      a.operand instanceof VarRefExpr && a.operand.name === "counter"
+    ),
+  );
+  assert("truncated stack addresses are not object pointers", !masked(0xffff));
+  localVarMap.setSlot(slot, "other");
+  assert("conflicting slot identity remains unresolved", !masked(0xffffffff));
+}

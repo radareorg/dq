@@ -54,7 +54,7 @@ import {
   UnaryOperator,
   unaryOps,
 } from "../ir/IRTypes.ts";
-import { constantAdjustment } from "../ir/ConstantFolding.ts";
+import { constantAdjustment, exactInteger } from "../ir/ConstantFolding.ts";
 import {
   type GlobalVariableInfo,
   Radare2Interface,
@@ -1262,10 +1262,29 @@ export class ExprMapper {
    * into stack adjustments. An array already decays to its first element. */
   stackObjectAddress(
     expr: IRExpression,
-    pointerArgument = false,
+    pointerArgument: boolean | "mapped" = false,
   ): ExprNode | undefined {
     const facts = this.ctx.localVarFacts;
     if (!facts?.length || this.ctx.preserveStackMemory) return;
+    // A native-width mask around SP + displacement is the machine's
+    // address-width conversion. A smaller mask can change the address.
+    if (
+      expr instanceof BinaryOpExpression && expr.op === BinaryOperator.And &&
+      !expr.floating
+    ) {
+      const [mask, address] = expr.left instanceof ConstantExpression
+        ? [expr.left, expr.right]
+        : [expr.right, expr.left];
+      const bits = this.archModel().stackSlotSize() * 8;
+      if (
+        !(mask instanceof ConstantExpression) ||
+        typeof mask.constant.value === "string" ||
+        ![16, 32, 64].includes(bits) ||
+        exactInteger(mask.constant.value) !== (1n << BigInt(bits)) - 1n ||
+        !(address instanceof BinaryOpExpression)
+      ) return;
+      expr = address;
+    }
     const adjustment = constantAdjustment(expr);
     const offset = adjustment?.offset ?? 0;
     if (adjustment?.offset !== undefined) expr = adjustment.base;
@@ -1277,6 +1296,11 @@ export class ExprMapper {
       if (
         storage.kind !== "stack" || !arch.sameRegister(storage.base, base) ||
         storage.offset !== offset || !type?.name
+      ) continue;
+      if (
+        pointerArgument === "mapped" &&
+        (kind !== "local" || confidence !== "high" ||
+          this.ctx.localVarMap.getSlot(storage) !== name)
       ) continue;
       const local = new VarRefExpr([0, 0], name, type);
       if (/\[\d+\]$/.test(type.name)) return local;

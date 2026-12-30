@@ -787,11 +787,24 @@ export class CallSiteAnalyzer {
     ) {
       recovered.args.forEach((arg, i) => {
         if (
-          arg instanceof BinaryExpr && argRegNames[i] &&
-          parseCTypeShape(params?.types[i])?.pointerDepth
+          arg instanceof BinaryExpr && argRegNames[i]
         ) {
-          recovered.args[i] = this.stackArgument(idx, argRegNames[i], true) ??
-            arg;
+          const pointer = !!parseCTypeShape(params?.types[i])?.pointerDepth;
+          // Even without a prototype, an exact frame address can refer
+          // to storage that subsequent loads already name as a local.
+          if (
+            pointer ||
+            someAst(
+              arg,
+              (n) => n instanceof VarRefExpr && this.arch.isStackBase(n.name),
+            )
+          ) {
+            recovered.args[i] = this.stackArgument(
+              idx,
+              argRegNames[i],
+              pointer ? true : "mapped",
+            ) ?? arg;
+          }
         }
       });
     }
@@ -1615,7 +1628,7 @@ export class CallSiteAnalyzer {
   private stackArgument(
     index: number,
     reg: string,
-    pointerArgument = false,
+    pointerArgument: boolean | "mapped" = false,
   ): ExprNode | undefined {
     const {
       currentInsts: insts,
@@ -1642,11 +1655,12 @@ export class CallSiteAnalyzer {
         if (!(effect instanceof AssignExpression)) return;
         if (!(effect.dst instanceof RegisterExpression)) continue;
         const dst = effect.dst.register;
+        if (pointerArgument === "mapped" && arch.isStackBase(dst.name)) return;
         if (!arch.sameRegister(dst.name, reg)) continue;
         if (dst.name !== reg || dst.size !== arch.stackSlotSize() * 8) return;
         const address = aggregates?.get(effect.src) ??
           (pointerArgument && effect.src instanceof BinaryOpExpression
-            ? exprMapper.stackObjectAddress(effect.src, true)
+            ? exprMapper.stackObjectAddress(effect.src, pointerArgument)
             : undefined);
         if (address) return address;
         if (
