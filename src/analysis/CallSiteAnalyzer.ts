@@ -322,7 +322,8 @@ export class CallSiteAnalyzer {
       } else if (
         !fact.callable && !fact.returnValue.callee &&
         /^(?:c|cpp|c\+\+|cxx)$/i.test(this.ctx.sourceLanguage ?? "") &&
-        (inst.mnemonic === "blr" || inst.mnemonic === "br") &&
+        (inst.mnemonic === "blr" || inst.mnemonic === "br" ||
+          inst.mnemonic === "blx" && this.arch.arm.literalPool) &&
         inst.operands[0] instanceof IRRegister &&
         inst.operands[0].name === target
       ) {

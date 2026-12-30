@@ -14,7 +14,10 @@ import {
   UnknownEffectExpression,
 } from "../src/ir/IR.ts";
 import { EsilParser } from "../src/r2/esil.ts";
-import type { Radare2Interface } from "../src/r2/RadareInterface.ts";
+import type {
+  InstructionInfo,
+  Radare2Interface,
+} from "../src/r2/RadareInterface.ts";
 import { Logger } from "../src/utils/Logger.ts";
 
 Logger.setLevel("ERROR");
@@ -315,34 +318,7 @@ function literalLoad(
     esil: "8,0x1008,+,0xffffffff,&,[4],r0,=",
     opex: { operands: [{ type: "mem", base: pc, disp: 8 }] },
   }];
-  const r2: Radare2Interface = {
-    analyzeAll() {},
-    getArchitecture: () => target,
-    getRegisterProfile: () =>
-      pc === "pc" ? profile : {
-        alias_info: [{ role_str: "PC", reg: pc }],
-        reg_info: [pc, "r0"].map((name, i) => ({
-          name,
-          size: 32,
-          offset: i * 32,
-        })),
-      },
-    getFunctions:
-      () => [{ name: "literal", addr: 0x1000, size: 4, callconv: "unknown" }],
-    getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
-    getFunctionVars: () => [],
-    getComments: () => [],
-    getStrings: () => [],
-    getFunctionTypesJson: () => [],
-    getFunctionTypesC: () => "",
-    getStructsC: () => "",
-    getEnumsC: () => "",
-    getStructsJson: () => [],
-    getEnumsJson: () => ({}),
-    getByteOrder: () => order,
-    readBytes: (address: number, size: number) =>
-      address === 0x1010 && size === 4 ? bytes : [],
-  };
+  const r2 = armClient(ops, order, bytes, target, pc);
   const ir = new IRBuilder(r2).buildIRForFunctionAt(0x1000);
   const load = ir?.entryBlock.instructions[0]?.expr;
   if (!(load instanceof AssignExpression)) throw Error("missing literal load");
@@ -387,3 +363,72 @@ assert(
   highWord instanceof ConstantExpression &&
     highWord.constant.value === 0xffffffff,
 );
+
+function armClient(
+  ops: InstructionInfo[],
+  order: "big" | "little" | undefined,
+  bytes: number[],
+  target: string,
+  pc: string,
+): Radare2Interface {
+  return {
+    analyzeAll() {},
+    getArchitecture: () => target,
+    getRegisterProfile: () =>
+      pc === "pc" ? profile : {
+        alias_info: [{ role_str: "PC", reg: pc }],
+        reg_info: [pc, "r0"].map((name, i) => ({
+          name,
+          size: 32,
+          offset: i * 32,
+        })),
+      },
+    getFunctions:
+      () => [{ name: "literal", addr: 0x1000, size: 4, callconv: "unknown" }],
+    getFunctionCFG: () => ({ blocks: [{ addr: 0x1000, ops, succs: [] }] }),
+    getFunctionVars: () => [],
+    getComments: () => [],
+    getStrings: () => [],
+    getFunctionTypesJson: () => [],
+    getFunctionTypesC: () => "",
+    getStructsC: () => "",
+    getEnumsC: () => "",
+    getStructsJson: () => [],
+    getEnumsJson: () => ({}),
+    getByteOrder: () => order,
+    readBytes: (address: number, size: number) =>
+      address === 0x1010 && size === 4 ? bytes : [],
+  };
+}
+
+for (
+  const variant of ["blx", "conditional", "missing link", "operand mismatch"]
+) {
+  const op: InstructionInfo = {
+    addr: 0x1000,
+    size: 2,
+    bytes: "9847",
+    opcode: "blx r3",
+    mnemonic: "blx",
+    type: variant === "conditional" ? "uccall" : "rcall",
+    opex: { operands: [{ type: "reg", value: "r3" }] },
+    regs_read: ["pc", "r3"],
+    regs_write: variant === "missing link" ? ["pc"] : ["lr", "pc"],
+    esil:
+      "r3,0,|,pc,1,|,lr,:=,DUP,pc,:=,DUP,1,&,?{,16,BITS,1,tf,:=,0xfffffffe,&,pc,:=,}{,7,TRAP,}",
+  };
+  if (variant === "operand mismatch") op.opex = undefined;
+  const r2 = armClient([op], "little", [], "arm", "pc");
+  const inst = new IRBuilder(r2).buildIRForFunctionAt(0x1000)?.entryBlock
+    .instructions[0];
+  const expr = inst?.expr;
+  assert(
+    "register branch with link " + variant,
+    variant === "blx"
+      ? !!inst?.isCall() && !inst.unlifted &&
+        expr instanceof AssignExpression &&
+        expr.src instanceof RegisterExpression &&
+        expr.src.register.name === "r3"
+      : !!inst?.unlifted?.length,
+  );
+}

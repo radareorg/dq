@@ -955,6 +955,25 @@ export class IRBuilder {
           this.log.debug(
             `Dalvik lift for ${inst.addr.toString(16)}: ${dalvikExpr}`,
           );
+        } else if (
+          this.arch.arm.literalPool && inst.isCall() &&
+          insInfo.type === "rcall" &&
+          inst.mnemonic === "blx" && inst.operands.length === 1 &&
+          inst.operands[0] instanceof IRRegister &&
+          /^r(?:[0-9]|1[0-2])$/.test(inst.operands[0].name) &&
+          insInfo.opex?.operands?.[0]?.value === inst.operands[0].name &&
+          insInfo.regs_write?.includes("lr") &&
+          insInfo.regs_write.includes("pc") &&
+          !inst.conditionalCall && !inst.opex?.packet
+        ) {
+          // BLX samples a function pointer, including the Thumb bit. The
+          // decoder also describes switching the ESIL VM's mode (BITS)
+          // and trapping an invalid target. The call IR already represents
+          // this control transfer and the link register clobber.
+          inst.expr = new AssignExpression(
+            new RegisterExpression(new IRRegister("pc", 32)),
+            new RegisterExpression(inst.operands[0]),
+          );
         } else if (sparcEffects !== undefined) {
           inst.expr = sparcEffects.at(-1);
           if (sparcEffects.length > 1) inst.exprs = sparcEffects;
