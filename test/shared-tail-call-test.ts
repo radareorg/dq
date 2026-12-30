@@ -196,3 +196,35 @@ for (
       : body.at(-1) !== ret || success.statements[1] instanceof ReturnNode
   ) throw Error(mode);
 }
+
+for (const mode of ["same", "different", "declaration"]) {
+  const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+  const finish = (arg = "file") =>
+    new ReturnNode(r, new CallExpr(r, "finish", [v(arg)]));
+  const act = (name: string) => new ExprStmtNode(r, new CallExpr(r, name, []));
+  const early = new IfNode(
+    r,
+    v("a"),
+    new BlockNode(r, [
+      act("early"),
+      finish(mode === "different" ? "other" : "file"),
+    ]),
+  );
+  const list: AstNode[] = [
+    early,
+    ...(mode === "declaration"
+      ? [new VariableDeclNode(r, "local", TypeInfo.integer(32))]
+      : []),
+    new IfNode(r, v("skip"), new BlockNode(r, [finish()])),
+    new IfNode(r, v("log"), new BlockNode(r, [act("trace")])),
+    new IfNode(r, v("b"), new BlockNode(r, [act("second"), finish()])),
+    act("last"),
+    finish(),
+  ];
+  shareTailCall(list);
+  const text = new BlockNode(r, list).toString();
+  if (
+    text.split("finish(").length !== (mode === "same" ? 2 : 3) ||
+    !/early.*!skip.*trace.*second.*last.*return finish/s.test(text)
+  ) throw Error(mode + text);
+}

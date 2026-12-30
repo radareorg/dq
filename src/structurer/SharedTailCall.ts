@@ -26,6 +26,7 @@ export function shareTailCall(stmts: AstNode[]): void {
   const end = stmts.at(-1);
   if (
     !(end instanceof ReturnNode) || !(end.expr instanceof CallExpr) ||
+    end.synthetic || end.flowNull || end.flowUnreachable ||
     end.expr.callee || end.expr.receiver || end.expr.doesNotReturn
   ) return;
   for (let i = stmts.length - 2; i >= 0; i--) {
@@ -33,16 +34,18 @@ export function shareTailCall(stmts: AstNode[]): void {
     if (guard instanceof AssignmentNode || guard instanceof ExprStmtNode) {
       continue;
     }
+    if (!(guard instanceof IfNode)) return;
     if (
-      !(guard instanceof IfNode) || guard.elseBlock ||
+      guard.elseBlock || guard.swiftPattern ||
       !(guard.condition instanceof ExprNode)
-    ) return;
+    ) continue;
     const arm = guard.thenBlock.statements;
     const ret = arm.at(-1);
     if (
       !(ret instanceof ReturnNode) || !(ret.expr instanceof CallExpr) ||
+      ret.synthetic || ret.flowNull || ret.flowUnreachable ||
       !sameAstValue(ret.expr, end.expr, "copy")
-    ) return;
+    ) continue;
     const yes = arm.slice(0, -1), no = stmts.slice(i + 1, -1);
     if (
       !yes.every((n) =>
@@ -74,6 +77,7 @@ export function shareTailCall(stmts: AstNode[]): void {
           common.push(copy);
           break;
         }
+        if (n instanceof IfNode) break;
         const used = variableNames(n);
         if (containsCall(n) || used.has(dst.name) || used.has(src.name)) break;
       }
@@ -85,7 +89,8 @@ export function shareTailCall(stmts: AstNode[]): void {
     guard.thenBlock = block(yes.length ? yes : no);
     if (yes.length && no.length) guard.elseBlock = block(no);
     stmts.splice(i + 1, stmts.length - i - 2, ...common);
-    return;
+    // The newly formed diamond is itself work that a preceding
+    // guard can skip on the way to this same tail call.
   }
 }
 

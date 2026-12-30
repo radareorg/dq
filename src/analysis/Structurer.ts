@@ -1133,6 +1133,9 @@ export class Structurer {
       simplifyNative && outputLanguage === "c" && !hasJumps(reduced) &&
       !irf.observableRegisters
     ) {
+      // Group common call exits before local declarations attach to their
+      // first assignments and split the conditional region.
+      shareTailCall(reduced);
       recoverUnlockedOutput(reduced, arch);
       recoverStackRecord(reduced, irf, arch, parameterNames, this.r2);
     }
