@@ -1815,7 +1815,7 @@ export class PrologueEpilogueFilter {
           const saved = this.arch.isPreservedAcrossCalls(target);
           const adjust =
             this.arch.isStackPointer(target) && src instanceof BinaryExpr
-              ? constantByteAddress(src)
+              ? constantByteAddress(src, this.arch.stackSlotSize() * 8)
               : undefined;
           const release = adjust && adjust.offset > 0 &&
             this.arch.isStackPointer(adjust.base.name);

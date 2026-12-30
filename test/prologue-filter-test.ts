@@ -3467,3 +3467,40 @@ for (
         (mode === "call" || mode === "barrier" || mode === "observedSP"),
   );
 }
+
+for (const mask of [0xffffffff, 0xffff]) {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "sp" }, { role_str: "PC", reg: "pc" }],
+    reg_info: ["sp", "pc"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i * 32,
+      type_str: "gpr",
+    })),
+  });
+  const r: [number, number] = [4, 8];
+  const release = new AssignmentNode(
+    r,
+    new VarRefExpr(r, "sp"),
+    new BinaryExpr(
+      r,
+      BinaryOperator.And,
+      new ConstExpr(r, mask),
+      new BinaryExpr(
+        r,
+        BinaryOperator.Add,
+        new VarRefExpr(r, "sp"),
+        new ConstExpr(r, 8),
+      ),
+    ),
+  );
+  const body = [release, new ReturnNode(r)];
+  new PrologueEpilogueFilter(arch).removeUnpairedSlotRestores(
+    body,
+    () => false,
+  );
+  assert(
+    "only a native-width mask preserves a stack release " + mask,
+    body.includes(release) === (mask !== 0xffffffff),
+  );
+}
