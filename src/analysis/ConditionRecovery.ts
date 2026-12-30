@@ -43,6 +43,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { exactInteger } from "../ir/ConstantFolding.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { signedArmWord } from "../semantics/ArmPredicates.ts";
 import { overflowExpression } from "../semantics/IntegerPredicates.ts";
@@ -558,6 +559,31 @@ export class ConditionRecovery {
       right = this.mapOperandFn(operands[1]);
     if (conditionCodeFact(code!)?.kind === "sign") {
       return signTest(range, op, operands[0], left, right);
+    }
+    // A sign-extended immediate in ESIL can be wider than the register or
+    // memory read. Equality tests the input bits, even when the C operand
+    // has since been promoted (e.g. comparing a zero-extended halfword).
+    if (
+      (op === BinaryOperator.Eq || op === BinaryOperator.Ne) &&
+      operands[1] instanceof IRConstant && right instanceof ConstExpr &&
+      cmp.mnemonic === "cmp"
+    ) {
+      const bits = operandBits(operands[0]);
+      const n = exactInteger(operands[1].value);
+      if (
+        bits && [8, 16, 32].includes(bits) && n !== undefined &&
+        BigInt.asUintN(bits, n) !== n && operands[1].size > bits &&
+        BigInt.asIntN(operands[1].size, n) === BigInt.asIntN(bits, n)
+      ) {
+        const view = new CastExpr(range, TypeInfo.integer(bits, false), left);
+        view.registerTruncation = true;
+        return new BinaryExpr(
+          range,
+          op,
+          view,
+          new ConstExpr(range, Number(BigInt.asUintN(bits, n))),
+        );
+      }
     }
     // A spill load is a bit pattern. On x86 the jump chooses signed or
     // unsigned ordering, even if an earlier mov zero-extended that load.

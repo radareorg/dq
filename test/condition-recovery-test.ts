@@ -621,3 +621,37 @@ for (
     );
   }
 }
+
+// x86 CMP encodes a signed immediate that ESIL may expose as a full
+// unsigned host word. The branch still compares at the destination width.
+for (const bits of [8, 16, 32, 64]) {
+  for (const cc of ["je", "jne"]) {
+    const value = new IRRegister("value", bits);
+    const max = 0xffffffffffffffffn;
+    const test = new IRInstruction(
+      0,
+      4,
+      IROpcode.Cmp,
+      [value, new IRConstant(-1, 64)],
+      undefined,
+      undefined,
+      "cmp",
+    );
+    test.flagResult = new BinaryOpExpression(
+      BinaryOperator.Sub,
+      new RegisterExpression(value),
+      new ConstantExpression(new IRConstant(max, 64)),
+    );
+    const jump = new IRInstruction(4, 6, IROpcode.CJmp, []);
+    jump.condCode = cc;
+    const check = new ConditionRecovery([test, jump], mapOperand)
+      .conditionForConsumer(1);
+    assert(
+      "compare immediate width " + bits + " " + cc,
+      !!check &&
+        check.right instanceof ConstExpr &&
+        BigInt(check.right.value as bigint) === BigInt.asUintN(bits, max) &&
+        check.op === (cc === "je" ? BinaryOperator.Eq : BinaryOperator.Ne),
+    );
+  }
+}
