@@ -483,3 +483,28 @@ for (
     arm.statements[0] !== action
   ) throw Error("terminal return " + mode);
 }
+
+for (const mode of ["early", "last", "unknown", "value"]) {
+  const r: [number, number] = [32, 36];
+  const call = new CallExpr(r, "update", []);
+  const ret = new ReturnNode(
+    r,
+    mode === "value" ? new VarRefExpr(r, "result") : call,
+  );
+  if (mode === "unknown") ret.markUnknownValue();
+  const arm = new BlockNode(r, [ret]);
+  const guard = new IfNode(r, new VarRefExpr(r, "run"), arm);
+  const body = mode === "early"
+    ? [guard, new ExprStmtNode(r, new CallExpr(r, "after", []))]
+    : [guard];
+  const fixup = new AstFixup();
+  fixup.splitVoidTailCalls(body);
+  fixup.omitFinalVoidReturn(body);
+  const [first, second] = arm.statements;
+  if (mode === "value" || mode === "unknown") {
+    if (first !== ret || !ret.expr || second) throw Error(mode);
+  } else if (
+    !(first instanceof ExprStmtNode) || first.expr !== call || ret.expr ||
+    (mode === "early" ? second !== ret : !!second)
+  ) throw Error("void exit " + mode);
+}

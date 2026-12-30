@@ -1811,6 +1811,23 @@ export class AstFixup {
     stmts.splice(stmts.length - 3, 1);
   }
 
+  // Keep the early exit of a tail call even when the caller ignores the
+  // result. A C void function cannot return the call as a value.
+  splitVoidTailCalls(stmts: AstNode[]): void {
+    forEachStatementList(stmts, (list) => {
+      for (let i = list.length - 1; i >= 0; i--) {
+        const ret = list[i];
+        if (
+          !(ret instanceof ReturnNode) || !(ret.expr instanceof CallExpr) ||
+          ret.synthetic || ret.flowUnreachable || ret.flowNull ||
+          ret.expr.callKind === "unknown-value"
+        ) continue;
+        list.splice(i, 0, new ExprStmtNode(ret.addrRange, ret.expr));
+        ret.expr = undefined;
+      }
+    });
+  }
+
   // Falling off the outer C block is equivalent to a bare void return.
   // A label still needs a statement, even if its jump was simplified away.
   omitFinalVoidReturn(stmts: AstNode[]): void {

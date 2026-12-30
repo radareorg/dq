@@ -1231,6 +1231,9 @@ export class Structurer {
       });
     }
     if (simplifyNative && outputLanguage === "c" && returnsVoid) {
+      if (hasKnownReturnType && sig.returnType.name === "void") {
+        this.astFixup.splitVoidTailCalls(reduced);
+      }
       this.astFixup.omitFinalVoidReturn(reduced);
       if (!irf.observableRegisters) recoverRetryCount(fnNode);
     }
