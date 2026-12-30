@@ -24,8 +24,8 @@ export class IntegerC {
   ) {}
 
   // Hiding a subregister read changes comparisons when the declared
-  // variable holds more bits than the view being tested.
-  narrowsStorage(node: CastExpr): boolean {
+  // variable holds more bits or the comparison changes signedness.
+  needsIntegerView(node: CastExpr, ordered = false): boolean {
     const input = node.expr;
     const source = typeShape(
       input instanceof VarRefExpr
@@ -35,7 +35,8 @@ export class IntegerC {
     const target = typeShape(node.toType);
     return source?.scalar?.category === "integer" && !source.pointerDepth &&
       target?.scalar?.category === "integer" && !target.pointerDepth &&
-      target.scalar.bits > 0 && target.scalar.bits < source.scalar.bits;
+      target.scalar.bits > 0 && (target.scalar.bits < source.scalar.bits ||
+        ordered && !!source.scalar.unsigned !== !!target.scalar.unsigned);
   }
 
   private cast(type: string, value: string): string {
@@ -283,7 +284,7 @@ export class IntegerC {
           }
           if (
             node instanceof CastExpr && node.expr instanceof VarRefExpr &&
-            this.narrowsStorage(node)
+            this.needsIntegerView(node, op !== "==" && op !== "!=")
           ) {
             return `(${node.toType.name})${text}`;
           }

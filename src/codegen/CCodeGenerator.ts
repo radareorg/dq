@@ -664,7 +664,7 @@ ${pad}}`;
           if (
             !this.showCasts() && isComparisonOperator(n.op) &&
             value instanceof CastExpr && value.expr instanceof VarRefExpr &&
-            this.integerC.narrowsStorage(value)
+            this.integerC.needsIntegerView(value, ordered)
           ) {
             return `(${value.toType.name})${
               this.generateExpression(value.expr, indentLevel)
@@ -705,7 +705,7 @@ ${pad}}`;
         if (
           n.registerTruncation && n.address ||
           !this.showCasts() && !typeShape(n.toType)?.pointerDepth &&
-            !(n.expr instanceof CallExpr && this.integerC.narrowsStorage(n))
+            !(n.expr instanceof CallExpr && this.integerC.needsIntegerView(n))
         ) {
           return this.generateExpression(n.expr, indentLevel);
         }

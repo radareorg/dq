@@ -369,3 +369,29 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     "PASS ordered comparisons retain same-width changes in signedness",
   );
 }
+
+for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  generator.casts = false;
+  for (const signed of [true, false]) {
+    const viewType = TypeInfo.integer(32, signed);
+    const input = new VarRefExpr(r, "input", TypeInfo.integer(32, !signed));
+    const view = new CastExpr(r, viewType, input);
+    view.registerTruncation = true;
+    const cmp = new BinaryExpr(
+      r,
+      BinaryOperator.Gt,
+      view,
+      new ConstExpr(r, 100),
+    );
+    for (const machine of [undefined, integerSemantics(32, signed)]) {
+      cmp.integer = machine;
+      const code = generator.generateExpression(cmp, 0);
+      if (code !== `((${viewType.name})input > 100)`) throw Error(code);
+    }
+    const eq = new BinaryExpr(r, BinaryOperator.Eq, view, new ConstExpr(r, 0));
+    if (generator.generateExpression(eq, 0) !== "(input == 0)") {
+      throw Error("unnecessary equality cast");
+    }
+  }
+  console.log("PASS ordered register views survive compact C comparisons");
+}
