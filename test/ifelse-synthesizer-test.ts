@@ -862,3 +862,22 @@ for (const mode of ["pure", "call", "other-entry", "intervening", "nested"]) {
       : list[0] === guard,
   );
 }
+
+for (const entry of [0, 8, 12, 16]) {
+  const first = skipIf(4, 32, "a", "b");
+  const second = skipIf(12, 32, "c", "d");
+  const work = printfStmt(20, "ready");
+  const list: AstNode[] = [first, second, work, new ReturnNode([32, 36])];
+  if (entry) list.push(new GotoNode([36, 40], entry));
+  new IfElseSynthesizer().synthesizeForwardBranches(list);
+  assert(
+    "same-target skips form a conjunction only for a single-entry test at " +
+      entry,
+    entry
+      ? !(first.condition instanceof BinaryExpr &&
+        first.condition.op === BinaryOperator.LogAnd)
+      : first.condition.toString() === "((a > b) && (c > d))" &&
+        first.thenBlock.statements.length === 1 &&
+        first.thenBlock.statements[0] === work,
+  );
+}

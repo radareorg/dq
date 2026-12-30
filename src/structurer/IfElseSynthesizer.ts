@@ -1158,12 +1158,38 @@ export class IfElseSynthesizer {
     const range = this.rangeForStatements(skipped);
     if (entered(skipped, range, jump.target)) return false;
     const single = taken.length === 1;
-    const condition = single
+    let condition = single
       ? invertCondition(guard.condition, allowBoolean)
       : guard.condition;
     if (!condition) return false;
+    // Consecutive branches to the same continuation test one conjunction.
+    // Join them before nesting the skipped body hides the second target.
+    // Check entries into folded setup as well as the comparisons themselves.
+    let prefix = 0;
+    while (single && prefix + 1 < skipped.length) {
+      const next = skipped[prefix];
+      const edge = singleGotoBranch(next);
+      if (
+        !(next instanceof IfNode) || !edge || edge.target !== jump.target ||
+        edge.label !== jump.label || next.addrRange[0] <= guard.addrRange[0] ||
+        entered([], [guard.addrRange[0] + 1, next.addrRange[1]], jump.target)
+      ) break;
+      const right = invertCondition(next.condition, allowBoolean);
+      if (!right) break;
+      condition = new BinaryExpr(
+        [guard.addrRange[0], next.addrRange[1]],
+        BinaryOperator.LogAnd,
+        condition,
+        right,
+      );
+      prefix++;
+    }
     stmts.splice(start, end - start);
-    const block = new BlockNode(range, skipped);
+    const work = skipped.slice(prefix);
+    const block = new BlockNode(
+      prefix ? this.rangeForStatements(work) : range,
+      work,
+    );
     if (single) {
       guard.condition = condition;
       guard.thenBlock = block;
