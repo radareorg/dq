@@ -82,3 +82,66 @@ for (
   ]
 ) test(mode);
 console.log("PASS short-circuit return trees and blocked transformations");
+
+for (
+  const mode of [
+    "zero",
+    "one",
+    "narrow",
+    "other",
+    "unknown",
+    "call",
+    "return",
+    "clobber",
+    "partial",
+  ]
+) {
+  const bit = mode === "one" ? 1 : 0;
+  const set = (n: number) => new AssignmentNode(r, v(), c(n));
+  const left = v(mode === "other" ? "y" : "x");
+  if (mode === "narrow") left.typeInfo = TypeInfo.integer(8);
+  const equal = new BinaryExpr(
+    r,
+    BinaryOperator.Eq,
+    left,
+    c(mode === "unknown" ? 2 : bit),
+  );
+  const skip = new IfNode(
+    r,
+    new BinaryExpr(r, BinaryOperator.Eq, v("y"), c(0)),
+    block(set(bit), new ReturnNode(r, v(mode === "return" ? "y" : "x"))),
+  );
+  const choose = new IfNode(
+    r,
+    mode === "call"
+      ? condition("predicate")
+      : new BinaryExpr(r, BinaryOperator.Ne, v("z"), c(0)),
+    block(set(mode === "partial" ? bit : 1 - bit)),
+  );
+  const work = block(skip, choose, new ReturnNode(r, v()));
+  if (mode === "clobber") work.statements.splice(1, 0, set(2));
+  const branch = new IfNode(r, equal, work);
+  const body = block(
+    new VariableDeclNode(r, "x", type),
+    branch,
+    set(bit),
+    new ReturnNode(r, v()),
+  );
+  const fn = new FunctionNode(r, "test", {
+    name: "test",
+    parameters: [],
+    returnType: type,
+  }, body);
+  const before = body.toString();
+  recoverBooleanReturns(fn);
+  if (mode === "zero" || mode === "one") {
+    const ret = body.statements.at(-1);
+    if (
+      body.statements.length !== 2 || !(ret instanceof ReturnNode) ||
+      ret.expr?.toString() !==
+        (bit
+          ? "(!(((x == 1) && (y != 0)) && (z != 0)))"
+          : "(((x == 0) && (y != 0)) && (z != 0))")
+    ) throw Error(mode + body.toString());
+  } else if (body.toString() !== before) throw Error(mode);
+}

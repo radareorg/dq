@@ -1,4 +1,8 @@
-import { forEachStatementList, localFacts } from "../ast/AstTraversal.ts";
+import {
+  forEachStatementList,
+  localFacts,
+  someAst,
+} from "../ast/AstTraversal.ts";
 import {
   booleanValue,
   isBooleanShaped,
@@ -8,6 +12,7 @@ import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  CallExpr,
   ExprNode,
   type FunctionNode,
   IfNode,
@@ -59,14 +64,68 @@ function result(
   }
 }
 
+// A full-width comparison establishes a bit on the matching edge. It
+// remains known through early rejection tests until a conditional write.
+// An untested local, a narrow comparison or a call cannot supply that bit.
+function guardedBit(list: AstNode[], name: string, bits: number) {
+  const outer = list.at(-3), fallback = list.at(-2);
+  if (
+    !(outer instanceof IfNode && outer.condition instanceof BinaryExpr &&
+      fallback) || outer.elseBlock
+  ) return;
+  const test = outer.condition;
+  if (
+    test.op !== BinaryOperator.Eq || test.floating || test.floatCompareBits ||
+    !(test.left instanceof VarRefExpr) || test.left.name !== name ||
+    (test.left.integer?.bits ?? test.left.typeInfo?.size ?? bits) !== bits ||
+    (test.integer?.operandBits ?? bits) !== bits
+  ) return;
+  const bit = booleanValue(test.right);
+  if (bit === undefined || result([fallback], name) !== bit) return;
+  const returnsLocal = (n?: AstNode) =>
+    n instanceof ReturnNode && !n.synthetic && !n.flowUnreachable &&
+    !n.flowNull &&
+    n.expr instanceof VarRefExpr && n.expr.name === name;
+  const body = outer.thenBlock.statements;
+  if (body.length < 2 || !returnsLocal(body.at(-1))) return;
+  let keep: ExprNode = test;
+  for (const [i, n] of body.slice(0, -1).entries()) {
+    if (
+      !(n instanceof IfNode && n.condition instanceof ExprNode) ||
+      n.elseBlock ||
+      !isBooleanShaped(n.condition) || someAst(n.condition, (e) =>
+        e instanceof CallExpr || e instanceof AssignmentNode)
+    ) {
+      return;
+    }
+    const last = i === body.length - 2;
+    const arm = n.thenBlock.statements;
+    if (
+      last
+        ? result(arm, name) !== !bit
+        : (arm.length !== 2 || !returnsLocal(arm[1]) ||
+          result([arm[0]], name) !== bit)
+    ) {
+      return;
+    }
+    keep = new BinaryExpr(
+      outer.addrRange,
+      BinaryOperator.LogAnd,
+      keep,
+      last ? n.condition : negateExpression(n.condition),
+    );
+  }
+  return bit ? negateExpression(keep) : keep;
+}
+
 export function recoverBooleanReturns(fn: FunctionNode) {
   const { declarations, addressTaken } = localFacts(fn.body.statements);
   forEachStatementList(fn.body, (list) => {
     const ret = list.at(-1), branch = list.at(-2);
     if (
       !(ret instanceof ReturnNode && ret.expr instanceof VarRefExpr &&
-        branch instanceof IfNode) ||
-      ret.synthetic || ret.flowUnreachable
+        branch) ||
+      ret.synthetic || ret.flowUnreachable || ret.flowNull
     ) return;
     const name = ret.expr.name;
     const local = declarations.get(name);
@@ -75,6 +134,12 @@ export function recoverBooleanReturns(fn: FunctionNode) {
       local.typeInfo.isPointer ||
       !/^(?:u?int(?:8|16|32|64)_t|int|bool|_Bool)$/.test(local.typeInfo.name)
     ) return;
+    const guarded = guardedBit(list, name, local.typeInfo.size);
+    if (guarded) {
+      ret.expr = guarded;
+      list.splice(list.length - 3, 2);
+      return;
+    }
     const value = result([branch], name);
     if (!(value instanceof ExprNode)) return;
     ret.expr = value;
