@@ -180,3 +180,38 @@ for (const generator of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   const text = c.generateExpression(test, 0);
   if (!text.includes("(uint32_t)(tmp = next()) <= 10")) throw Error(text);
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  const word = TypeInfo.integer(32, false);
+  const tested = new CastExpr(r, word, new VarRefExpr(r, "saved", word));
+  const guard = new BinaryExpr(
+    r,
+    BinaryOperator.Ne,
+    tested,
+    new ConstExpr(r, 0xffffffff),
+  );
+  const fn = new FunctionNode(
+    r,
+    "check",
+    { name: "check", parameters: [], returnType: TypeInfo.integer(32) },
+    new BlockNode(r, [
+      new VariableDeclNode(
+        r,
+        "saved",
+        TypeInfo.integer(64),
+        new CallExpr(r, "next", []),
+      ),
+      new ReturnNode(r, guard),
+    ]),
+  );
+  const code = c.generateFunction(fn);
+  if (!code.includes("(uint32_t)saved != UT32_MAX")) throw Error(code);
+  const call = new CallExpr(r, "read_wide", []);
+  call.typeInfo = TypeInfo.integer(64);
+  const view = c.generateExpression(new CastExpr(r, word, call), 0);
+  if (view !== "(uint32_t)read_wide()") throw Error(view);
+  console.log(
+    "PASS integer storage narrowing stays visible with optional casts hidden",
+  );
+}

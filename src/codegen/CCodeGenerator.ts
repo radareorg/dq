@@ -694,8 +694,9 @@ ${pad}}`;
       case AstKind.Cast: {
         const n = node as CastExpr;
         if (
-          !this.showCasts() && !typeShape(n.toType)?.pointerDepth ||
-          n.registerTruncation && n.address
+          n.registerTruncation && n.address ||
+          !this.showCasts() && !typeShape(n.toType)?.pointerDepth &&
+            !this.narrowsIntegerStorage(n)
         ) {
           return this.generateExpression(n.expr, indentLevel);
         }
@@ -795,6 +796,24 @@ ${pad}}`;
     return node instanceof VarRefExpr
       ? this.storageName(node)
       : this.generateExpression(node, indent);
+  }
+
+  // Hiding a subregister read changes comparisons when the declared
+  // variable holds more bits than the view being tested.
+  private narrowsIntegerStorage(node: CastExpr): boolean {
+    const input = node.expr;
+    if (!(input instanceof VarRefExpr || input instanceof CallExpr)) {
+      return false;
+    }
+    const source = typeShape(
+      input instanceof VarRefExpr
+        ? this.storageType(input) ?? input.typeInfo
+        : input.typeInfo,
+    );
+    const target = typeShape(node.toType);
+    return source?.scalar?.category === "integer" && !source.pointerDepth &&
+      target?.scalar?.category === "integer" && !target.pointerDepth &&
+      target.scalar.bits > 0 && target.scalar.bits < source.scalar.bits;
   }
 
   protected storageType(node: VarRefExpr): TypeInfo | string | undefined {
