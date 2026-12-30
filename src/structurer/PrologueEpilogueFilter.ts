@@ -774,7 +774,12 @@ export class PrologueEpilogueFilter {
         if (
           (next.kind === AstKind.If || next.kind === AstKind.Loop ||
             next.kind === AstKind.Switch || next.kind === AstKind.Try) &&
-          this.countAliasReads(next, aliases) > 0
+          (this.countAliasReads(next, aliases) > 0 ||
+            // A conditional replacement also leaves the original result
+            // live on the path that skips the replacement.
+            next instanceof IfNode && !this.managedCalls &&
+              calls.get(call.addrRange[0]) === 1 && !this.joinTargets.size &&
+              this.callResultEscapes(stmts, j, liveOut, aliases))
         ) {
           // The call executes before the structured region, while its result
           // may only be consumed on one path inside it. Keep execution order

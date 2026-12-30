@@ -3504,3 +3504,37 @@ for (const mask of [0xffffffff, 0xffff]) {
     body.includes(release) === (mask !== 0xffffffff),
   );
 }
+
+for (const mode of ["skipped", "both", "unused", "dead"]) {
+  const r: [number, number] = [4, 8];
+  const result = () => new VarRefExpr(r, "x0");
+  const first = new CallExpr(r, "first", []);
+  first.returnStorage = "x0";
+  const set = new AssignmentNode(
+    [12, 16],
+    result(),
+    new CallExpr([12, 16], "replace", []),
+  );
+  const clear = new AssignmentNode([16, 20], result(), new ConstExpr(r, 0));
+  const arm = new IfNode(
+    [8, 12],
+    new VarRefExpr(r, "test"),
+    new BlockNode(r, [set]),
+    mode === "both" ? new BlockNode(r, [clear]) : undefined,
+  );
+  const body: AstNode[] = [
+    new ExprStmtNode(r, first),
+    arm,
+    ...mode === "dead" ? [clear] : [],
+    new ReturnNode(
+      [20, 24],
+      mode === "unused" ? new ConstExpr(r, 0) : result(),
+    ),
+  ];
+  resultFilter.foldCallResultsIntoAssignments(body);
+  assert(
+    "conditional replacement of the return register " + mode,
+    (body[0] instanceof AssignmentNode && body[0].value === first) ===
+      (mode === "skipped"),
+  );
+}
