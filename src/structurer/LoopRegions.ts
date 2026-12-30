@@ -341,7 +341,7 @@ function collapse(
     if (r.edges.includes(header)) latches.push(inner.get(id)!);
     for (const edge of r.edges) if (!members.has(edge)) exits.add(edge);
   }
-  if (!latches.length || !exits.size) return false;
+  if (!latches.length) return false;
   const latch = latches.length === 1 ? latches[0] : undefined;
   const normal = [...exits].find((e) => !returnPath(graph, e, members)) ??
     latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];
@@ -388,7 +388,10 @@ function collapse(
   } else {
     // All non-local transfers are represented explicitly in the body.
     condition = new ConstExpr(range, 1);
-    inner.set(normal, { body: [new BreakNode(range)], edges: [] });
+    // A closed loop can have several latches but no lexical successor.
+    if (exits.size) {
+      inner.set(normal, { body: [new BreakNode(range)], edges: [] });
+    }
     inner.set(-1, { body: [new ContinueNode(range)], edges: [] });
     for (const r of latches) {
       r.edges = r.edges.map((t) => t === header ? -1 : t);
@@ -411,7 +414,7 @@ function collapse(
     loop.loopLabel = label;
   }
   for (const id of members) graph.delete(id);
-  graph.set(header, { body: [loop], edges: [normal] });
+  graph.set(header, { body: [loop], edges: exits.size ? [normal] : [] });
   return true;
 }
 

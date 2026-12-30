@@ -473,7 +473,13 @@ export class Structurer {
               if (!blocks.has(edge.addr)) exits.add(edge.addr);
             }
           }
-          return exits.size > 1;
+          // Two arms that both jump to the same header are one loop.
+          // Structuring the back edges separately can strand the second
+          // arm behind an unconditional loop.
+          return exits.size !== 1 ||
+            loops.some((other) =>
+              other.header === header && other.blocks !== blocks
+            );
         },
       );
     // A three-way join can end multiple nested arms at once. Use the CFG

@@ -15,6 +15,7 @@ import {
   GotoNode,
   IfNode,
   LoopNode,
+  LoopType,
   MemExpr,
   SwitchCase,
   SwitchNode,
@@ -114,6 +115,15 @@ export function statementTerminates(node: AstNode | undefined): boolean {
       nextTerminates = terminates;
     }
     return cases.length > 0;
+  }
+  if (
+    node instanceof LoopNode && node.loopType === LoopType.While &&
+    node.condition instanceof ConstExpr && node.condition.value === 1
+  ) {
+    return !someAst(
+      node.body,
+      (n) => n.kind === AstKind.Break || n.kind === AstKind.Goto,
+    );
   }
   if (node.kind === AstKind.Try) {
     const protectedRegion = node as TryNode;
