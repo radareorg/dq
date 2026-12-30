@@ -473,8 +473,10 @@ export function recoverCheckedZeroReturns(
     if (!(node instanceof ReturnNode)) return;
     const reg = proven.get(node.addrRange[0]);
     if (!reg) return;
+    // Some frontends nest the return before top-level register recovery.
+    // A bare exit there is subject to the same IR proof.
     if (
-      !node.synthetic &&
+      node.expr && !node.synthetic &&
       !(node.expr instanceof VarRefExpr && node.expr.name === storage)
     ) return;
     // A test only reads bits. A narrow write on another path or a guessed

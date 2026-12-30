@@ -599,6 +599,7 @@ for (
     "narrow",
     "declared-narrow",
     "declared-wide",
+    "nested-bare",
     "unknown-width",
     "wider-write",
   ]
@@ -616,7 +617,13 @@ for (
   if (mode === "declared-wide") {
     ir.returnType = fn.signature.returnType = TypeInfo.integer(64);
   }
-  const partial = ["narrow", "declared-wide", "unknown-width", "wider-write"]
+  const partial = [
+    "narrow",
+    "declared-wide",
+    "nested-bare",
+    "unknown-width",
+    "wider-write",
+  ]
     .includes(mode);
   if (
     partial || mode === "declared-narrow"
@@ -675,7 +682,16 @@ for (
   if (mode === "synthetic") {
     ret.markUnknownValue();
   }
-  fn.body.statements = [ret];
+  if (mode === "nested-bare") {
+    ret.expr = undefined;
+    fn.body.statements = [
+      new IfNode(
+        [8, 44],
+        new VarRefExpr([8, 12], "guard"),
+        new BlockNode([40, 44], [ret]),
+      ),
+    ];
+  } else fn.body.statements = [ret];
   recoverCheckedZeroReturns(fn, ir, arch);
   const recovered = ret.expr instanceof ConstExpr && ret.expr.value === 0 &&
     !ret.synthetic;
