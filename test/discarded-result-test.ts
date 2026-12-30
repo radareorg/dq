@@ -535,3 +535,79 @@ for (const mode of ["cbz", "cbnz", "other", "wrong target", "used"]) {
     throw Error("combined branch " + mode);
   }
 }
+for (
+  const mode of [
+    "argument",
+    "soft",
+    "returned",
+    "consumed",
+    "alias",
+    "forwarded",
+    "unknown",
+  ]
+) {
+  const cfg = structuredClone(guard);
+  const invoke: InstructionInfo = {
+    addr: 16,
+    size: 4,
+    type: "call",
+    opcode: "bl",
+    jump: 64,
+  };
+  const put: InstructionInfo = {
+    addr: 24,
+    size: 4,
+    type: "mov",
+    opcode: "vmov.f32 s0, s16",
+    opex: { operands: [reg("s0", 2), reg("s16", 1)] },
+  };
+  const get: InstructionInfo = {
+    addr: 32,
+    size: 4,
+    type: "mov",
+    opcode: "vmov.f32 s16, s0",
+    opex: { operands: [reg("s16", 2), reg("s0", 1)] },
+  };
+  cfg.blocks[0].ops = [invoke, {
+    addr: 20,
+    type: "cjmp",
+    opcode: "cbz r0, 40",
+    jump: 32,
+    opex: { operands: [reg("r0", 1)] },
+  }];
+  cfg.blocks[1].ops = [put, { ...invoke, addr: 28, jump: 80 }, get];
+  if (mode === "returned") cfg.blocks[1].ops.push(put);
+  if (mode === "alias") {
+    cfg.blocks[1].ops.push({ ...put, opcode: "vmov.f64 d0, d8" });
+  }
+  const leaf: FunctionCFG = {
+    blocks: [{
+      addr: 64,
+      succs: [],
+      ops: [...(mode === "forwarded" ? [put] : []), {
+        addr: 68,
+        type: "ret",
+        opcode: "bx lr",
+      }],
+    }],
+  };
+  const inferred = discardedResult(cfg, 16, "r0", arm, {
+    usesArmHardFloat: () => mode !== "soft",
+    getIncomingDirectCallsAt: () => [96],
+    getFunctionCFG: mode === "unknown" ? undefined : () => leaf,
+    getOpsAt: () => [
+      { ...invoke, addr: 96, jump: 16 },
+      {
+        addr: 100,
+        size: 2,
+        type: "mov",
+        opcode: "movs r0, 1",
+        regs_read: [],
+        regs_write: ["r0"],
+        opex: { operands: [reg("r0", 2)] },
+      },
+      mode === "consumed" ? { ...get, addr: 102 } : { ...invoke, addr: 102 },
+    ],
+  });
+  if (inferred !== (mode === "argument")) throw Error("float result " + mode);
+}

@@ -2,15 +2,22 @@ import { discardedThroughArmReturns } from "./ArmResultUse.ts";
 import { armSystemEffect } from "./ArmSystem.ts";
 import { extractMnemonic } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
-import type { FunctionCFG, Radare2Interface } from "../r2/RadareInterface.ts";
-
-type Host = Pick<
+import type {
+  FunctionCFG,
+  InstructionInfo,
   Radare2Interface,
-  | "getIncomingDirectCallsAt"
-  | "getOpsAt"
-  | "getFunctionSignature"
-  | "getFunctionAt"
->;
+} from "../r2/RadareInterface.ts";
+
+type Host =
+  & Partial<Pick<Radare2Interface, "getFunctionCFG">>
+  & Pick<
+    Radare2Interface,
+    | "usesArmHardFloat"
+    | "getIncomingDirectCallsAt"
+    | "getOpsAt"
+    | "getFunctionSignature"
+    | "getFunctionAt"
+  >;
 
 // A read, partial write or ambiguous path gives no evidence of a discard.
 function overwritten(
@@ -138,6 +145,109 @@ function overwritten(
   return visit(ops.slice(1), from + call.size, 0);
 }
 
+// AAPCS-VFP reuses S0 for the first float argument and for results.
+// Accept a move into S0 only if it feeds a direct call in this block.
+// After a call, allow its result to be saved, never a new result producer.
+function localFloatMove(ops: InstructionInfo[], index: number): boolean {
+  const op = ops[index];
+  const args = op.opex?.operands;
+  if (
+    extractMnemonic(op) !== "vmov.f32" || op.cond && op.cond !== "al" ||
+    args?.length !== 2 || args.some((a) => a.type !== "reg")
+  ) return false;
+  const direct = (call?: InstructionInfo) =>
+    call?.type === "call" &&
+    call.jump !== undefined && extractMnemonic(call) === "bl" &&
+    (!call.cond || call.cond === "al");
+  if (args[1].value === "s0") {
+    return args[0].value !== "s0" && direct(ops[index - 1]);
+  }
+  if (args[0].value !== "s0") return false;
+  for (let i = index + 1; i < ops.length; i++) {
+    const next = ops[i];
+    if (direct(next)) return true;
+    if (!/^(?:movs?|adds?|ldr)(?:\.w)?$/.test(extractMnemonic(next))) {
+      return false;
+    }
+  }
+  return false;
+}
+
+// A caller may discard R0 yet immediately consume S0, D0 or Q0. Require
+// straight-line integer code up to a new argument setup or a direct BL.
+function floatDiscarded(ops: InstructionInfo[]): boolean {
+  let next = ops[0]?.addr;
+  for (const op of ops) {
+    if (op.addr !== next || !op.size || op.cond && op.cond !== "al") {
+      return false;
+    }
+    next += op.size;
+    if (op === ops[0]) continue;
+    const mnemonic = extractMnemonic(op);
+    if (op.type === "call" && mnemonic === "bl" && op.jump !== undefined) {
+      return true;
+    }
+    if (
+      mnemonic === "vmov.f32" && op.opex?.operands?.[0]?.value === "s0" &&
+      op.regs_read && !op.regs_read.some((r) => /^(?:s|d|q)0$/.test(r))
+    ) return true;
+    if (!/^(?:movs?|adds?|ldr[bh]?|str[bh]?)(?:\.w)?$/.test(mnemonic)) {
+      return false;
+    }
+  }
+  return false;
+}
+
+// A forwarded float can survive a call even if no instruction explicitly
+// produces it. Require a second path back to the caller without touching
+// the float result lanes, including inside any direct integer leaf.
+function integerExit(cfg: FunctionCFG, entry: number, host: Host): boolean {
+  const blocks = new Map(cfg.blocks.map((b) => [b.addr, b]));
+  const seen = new Set<number>();
+  const pending = [entry];
+  const touches = (op: InstructionInfo) =>
+    /\b[sqd]0\b/.test(op.opcode ?? "") ||
+    [...op.regs_read ?? [], ...op.regs_write ?? []].some((r) =>
+      /^[sdq]0$/.test(r)
+    );
+  let budget = 4;
+  paths: while (pending.length) {
+    const addr = pending.pop()!;
+    if (seen.has(addr)) continue;
+    seen.add(addr);
+    const block = blocks.get(addr);
+    if (!block) return false;
+    for (const op of block.ops) {
+      if (touches(op)) continue paths;
+      if (op.type !== "call") continue;
+      if (op.jump === undefined || !host.getFunctionCFG || --budget < 0) {
+        return false;
+      }
+      const leaf = host.getFunctionCFG(op.jump);
+      // Raw agfj blocks expose jump/fail before CFG normalization.
+      const addresses = new Set(leaf.blocks.map((b) => b.addr));
+      if (
+        !addresses.has(op.jump) ||
+        !leaf.blocks.some((b) => b.ops.at(-1)?.type === "ret") ||
+        leaf.blocks.some((b) =>
+          b.ops.at(-1)?.type !== "ret" && (
+              b.jump === undefined || !addresses.has(b.jump) ||
+              b.ops.at(-1)?.type === "cjmp" &&
+                (b.fail === undefined || !addresses.has(b.fail))
+            ) ||
+          b.ops.some((o) =>
+            !o.type || /call|ill|null|swi|trap/.test(o.type) ||
+            touches(o) || extractMnemonic(o).startsWith("v")
+          )
+        )
+      ) continue paths;
+    }
+    if (block.ops.at(-1)?.type === "ret") return true;
+    pending.push(...block.succs);
+  }
+  return false;
+}
+
 // A discarded return at one call site is common even for non-void functions.
 // Require additional evidence at the callee: a path that leaves the result
 // unassigned or uses it as a branch predicate, with only incidental call
@@ -163,6 +273,7 @@ export function discardedResult(
   const matches = (reg: unknown) =>
     typeof reg === "string" && arch.sameRegister(reg, result);
   let effects = false;
+  let floatMoves = false;
   for (const block of cfg.blocks) {
     if (!block.succs.length) {
       const last = block.ops.at(-1);
@@ -176,7 +287,11 @@ export function discardedResult(
         return false;
       }
     }
-    for (const op of block.ops) {
+    for (const [index, op] of block.ops.entries()) {
+      if (result === "r0" && /\b[sqd]0\b/.test(op.opcode ?? "")) {
+        if (!localFloatMove(block.ops, index)) return false;
+        floatMoves = true;
+      }
       if (
         op.type === "call" || op.type === "store" ||
         op.opex?.operands?.some((o) => o.type === "mem" && o.rw === 2)
@@ -188,7 +303,7 @@ export function discardedResult(
           !(result === "r0" && armSystemEffect(op)) ||
         i386 && /^f/.test(extractMnemonic(op)) ||
         op.type?.includes("swi") ||
-        /\b(?:[xyz]mm0|st0|[sd]0)\b/.test(op.opcode ?? "")
+        /\b(?:[xyz]mm0|st0)\b/.test(op.opcode ?? "")
       ) return false;
     }
     for (const succ of block.succs) {
@@ -310,6 +425,11 @@ export function discardedResult(
   }
   if (!incidental) return false;
   const callers = host.getIncomingDirectCallsAt(entry, true);
+  if (
+    floatMoves &&
+    (!host.usesArmHardFloat?.() || !integerExit(cfg, entry, host) ||
+      !callers.every((from) => floatDiscarded(host.getOpsAt!(from, 10))))
+  ) return false;
   // Follow every path on which a result could feed the next invocation.
   // A nested call can consume R0 even without an explicit register read.
   const noFeedback = () => {
