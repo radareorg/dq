@@ -1,3 +1,4 @@
+import { armSystemEffect } from "../semantics/ArmSystem.ts";
 import { armWordDivision } from "../semantics/ArmDivision.ts";
 import {
   recoverDartCall,
@@ -871,6 +872,8 @@ export class IRBuilder {
         const bpfBranch = bpf ? liftBpfBranch(insInfo) : undefined;
         const firmwareEffect = v850 || this.isStm8
           ? liftFirmwareInstruction(this.arch, insInfo)
+          : this.arch.arm.literalPool && !managedInstructions && !inst.condCode
+          ? armSystemEffect(insInfo)
           : undefined;
         const stm8Multiply = this.isStm8
           ? liftStm8Multiply(insInfo)

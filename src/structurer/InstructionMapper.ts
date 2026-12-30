@@ -351,6 +351,14 @@ export class InstructionMapper {
     this.ctx.exprMapper.updateContext({ currentInstruction: inst });
     const range: AddrRange = [inst.addr, inst.endAddr];
     if (inst.expr instanceof SystemEffectExpression) {
+      if (inst.expr.output) {
+        const dst = inst.expr.output;
+        return new AssignmentNode(
+          range,
+          new VarRefExpr(range, dst.name, TypeInfo.integer(dst.size, false)),
+          this.ctx.exprMapper.mapExpr(inst.expr),
+        );
+      }
       if (
         inst.expr.operation === "indirect-jump" && inst.forwardsEntryArguments
       ) {

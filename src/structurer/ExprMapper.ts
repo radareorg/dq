@@ -185,7 +185,9 @@ export class ExprMapper {
         inst ? [inst.addr, inst.endAddr] : range,
         expr.intrinsic,
         expr.operands.map((operand) => this.mapExpr(operand)),
-        new TypeInfo("void", 0),
+        expr.output
+          ? TypeInfo.integer(expr.output.size, false)
+          : new TypeInfo("void", 0),
       );
       call.callKind = "system-effect";
       call.machineClobbers = expr.clobbers;

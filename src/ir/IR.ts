@@ -341,8 +341,13 @@ export class ConversionExpression extends IRExpression {
 /** An observable CPU operation, rendered as an intrinsic rather than an ABI call. */
 export class SystemEffectExpression extends IRExpression {
   constructor(
-    public architecture: "v850" | "stm8" | "control" | "amducode",
+    public architecture: "arm" | "v850" | "stm8" | "control" | "amducode",
     public operation:
+      | "read-ipsr"
+      | `${"read" | "write"}-${"primask" | "basepri" | "faultmask"}`
+      | "isb"
+      | "dmb"
+      | "dsb"
       | "rom-jump"
       | "complete"
       | "irq-disable"
@@ -356,6 +361,7 @@ export class SystemEffectExpression extends IRExpression {
       | "indirect-jump",
     public clobbers: readonly string[] | "all",
     public operands: IRExpression[] = [],
+    public output?: IRRegister,
   ) {
     super();
   }
@@ -952,6 +958,9 @@ export function someExpressionRegisterWrite(
   test: (name: string) => boolean,
 ): boolean {
   return someIRExpression(expr, (node) => {
+    if (node instanceof SystemEffectExpression && node.output) {
+      return test(node.output.name);
+    }
     if (!(node instanceof AssignExpression)) return false;
     const dst = node.dst instanceof RegisterExpression
       ? node.dst.register
