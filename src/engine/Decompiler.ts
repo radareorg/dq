@@ -1,3 +1,4 @@
+import { shareConstantReturns } from "../structurer/SharedTailCall.ts";
 import { simplifyTlsStackProtector } from "../passes/TlsStackProtector.ts";
 import { simplifyDirectBranches } from "../passes/DirectBranchCleanup.ts";
 import { recoverPackedWords } from "../passes/PackedWords.ts";
@@ -264,6 +265,10 @@ function transformFunction(
     stackRecovered: true,
   });
   if (lang === "c") recoverCheckedZeroReturns(astFn, irFn, arch);
+  if (
+    lang === "c" && options.deadCode && !astFn.hasCustomFrame &&
+    !irFn.observableRegisters
+  ) shareConstantReturns(astFn.body.statements);
   const pointerBits = structurer.pointerBitWidth();
   const scalarResult = /^(?:u?int32_t|int)$/.test(
     astFn.signature.returnType.name,

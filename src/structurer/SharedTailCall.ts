@@ -3,6 +3,7 @@ import {
   type AstNode,
   BlockNode,
   CallExpr,
+  ConstExpr,
   ExprNode,
   ExprStmtNode,
   IfNode,
@@ -118,5 +119,43 @@ export function shareReturnGuard(body: AstNode[]) {
       work[0].addrRange[0],
       work.at(-1)!.addrRange[1],
     ], work);
+  }, "post");
+}
+
+// Both sides perform work and return the same integer. Keep the updates
+// in their original arms and give the continuation a single return.
+export function shareConstantReturns(body: AstNode[]) {
+  forEachStatementList(body, (list) => {
+    const end = list.at(-1);
+    if (
+      !(end instanceof ReturnNode) || end.synthetic ||
+      !(end.expr instanceof ConstExpr) ||
+      typeof end.expr.value !== "number" || end.expr.address ||
+      end.expr.literalKind ||
+      end.expr.doubleValue !== undefined ||
+      !Number.isSafeInteger(end.expr.value)
+    ) return;
+    const update = (s: AstNode) =>
+      s instanceof AssignmentNode || s instanceof ExprStmtNode;
+    let i = list.length - 2;
+    while (i >= 0 && update(list[i])) i--;
+    const guard = list[i];
+    if (
+      i === list.length - 2 || !(guard instanceof IfNode) || guard.elseBlock ||
+      guard.swiftPattern
+    ) return;
+    const arm = guard.thenBlock.statements, early = arm.at(-1);
+    if (
+      arm.length < 2 || !(early instanceof ReturnNode) || early.synthetic ||
+      !(early.expr instanceof ConstExpr) ||
+      early.expr.doubleValue !== undefined ||
+      !sameAstValue(early.expr, end.expr) || !arm.slice(0, -1).every(update)
+    ) return;
+    const work = list.splice(i + 1, list.length - i - 2);
+    guard.elseBlock = new BlockNode([
+      work[0].addrRange[0],
+      work.at(-1)!.addrRange[1],
+    ], work);
+    arm.pop();
   }, "post");
 }

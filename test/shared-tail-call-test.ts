@@ -1,8 +1,10 @@
+import { shareConstantReturns } from "../src/structurer/SharedTailCall.ts";
 import {
   AssignmentNode,
   type AstNode,
   BlockNode,
   CallExpr,
+  ConstExpr,
   ExprStmtNode,
   IfNode,
   ReturnNode,
@@ -94,4 +96,34 @@ for (const mode of ["same", "other", "scope", "empty", "else", "update"]) {
       !guard.condition.toString().includes("!skip")
     ) throw Error(root.toString());
   } else if (root.toString() !== before) throw Error(mode);
+}
+
+for (const mode of ["same", "different", "synthetic", "other", "scope"]) {
+  const r: [number, number] = [0, 4], v = (s: string) => new VarRefExpr(r, s);
+  const early = new ReturnNode(
+    r,
+    new ConstExpr(r, mode === "different" ? 8 : 7),
+  );
+  early.synthetic = mode === "synthetic";
+  const set = new AssignmentNode(r, v("a"), v("b"));
+  const work = new ExprStmtNode(r, new CallExpr(r, "update", []));
+  const guard = new IfNode(r, v("choose"), new BlockNode(r, [set, early]));
+  if (mode === "other") guard.elseBlock = new BlockNode(r, []);
+  const end = new ReturnNode(r, new ConstExpr(r, 7));
+  const body = new BlockNode(r, [
+    guard,
+    mode === "scope"
+      ? new VariableDeclNode(r, "a", TypeInfo.integer(32))
+      : work,
+    end,
+  ]);
+  const before = body.toString();
+  shareConstantReturns(body.statements);
+  if (
+    mode === "same"
+      ? body.statements.length !== 2 ||
+        guard.thenBlock.statements.length !== 1 ||
+        guard.elseBlock?.statements[0] !== work || body.statements[1] !== end
+      : before !== body.toString()
+  ) throw Error(mode);
 }
