@@ -1,3 +1,4 @@
+import { recoverRegisterNegation } from "../semantics/RegisterNegation.ts";
 import { armSystemEffect } from "../semantics/ArmSystem.ts";
 import { armWordDivision } from "../semantics/ArmDivision.ts";
 import {
@@ -1056,6 +1057,11 @@ export class IRBuilder {
               exprs.length === 1 && !packet
             ) {
               expandZeroExtendingMove(this.arch, exprs[0]);
+            } else if (
+              inst.mnemonic === "neg" && lift.complete && exprs.length === 1 &&
+              !packet
+            ) {
+              recoverRegisterNegation(exprs[0]);
             }
             const pool = literalPoolAddress(insInfo, this.arch);
             if (pool !== undefined) {

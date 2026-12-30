@@ -161,9 +161,15 @@ export class IntegerC {
       return `__builtin_popcountll(${this.unsigned(expression.operand, 64)})`;
     }
     if (expression.op === "-") {
-      return `(${this.cast(this.type(type.bits), "0")} - ${
-        this.unsigned(expression.operand, type.bits)
-      })`;
+      // Preserve unsigned arithmetic even when presentation casts are
+      // hidden. A narrow operand also needs a cast after C promotion.
+      const word = this.type(type.bits);
+      let value = this.unsigned(expression.operand, type.bits);
+      if (!value.startsWith("(" + word + ")")) {
+        value = "(" + word + ")(" + value + ")";
+      }
+      const negated = "(-" + value + ")";
+      return type.bits < 32 ? "(" + word + ")" + negated : negated;
     }
     if (expression.op === "~") {
       return `(~${this.unsigned(expression.operand, type.bits)})`;
