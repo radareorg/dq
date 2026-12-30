@@ -30,6 +30,7 @@ import { Structurer } from "../analysis/Structurer.ts";
 import { CallInlining, type InlineBody } from "../analysis/CallInlining.ts";
 import { TypePropagator } from "../analysis/TypePropagator.ts";
 import { recoverIndirectCursors } from "../analysis/IndirectCursor.ts";
+import { recoverLoopCounters } from "../passes/LoopCounters.ts";
 import { rewriteTypedMemoryAccess } from "../structurer/TypedMemoryAccess.ts";
 import { structLayoutsFrom } from "../types/StructLayout.ts";
 import {
@@ -384,6 +385,7 @@ function transformFunction(
   ) {
     if (!astFn.hasCustomFrame && !irFn.observableRegisters) {
       recoverScaledPredicates(astFn, (n) => arch.isRegister(n));
+      recoverLoopCounters(astFn, (n) => arch.isCalleeSavedRegister(n));
     }
     simplifyIntegerLocals(
       astFn,
