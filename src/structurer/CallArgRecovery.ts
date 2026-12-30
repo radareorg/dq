@@ -1,10 +1,12 @@
 import {
+  localRegion,
   readsStaleValue,
   registerDefinitionBefore,
 } from "../analysis/RegisterInputs.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  collectRegisterReads,
   ConditionalEffectExpression,
   ConstantExpression,
   hasFixedBaseOffset,
@@ -58,6 +60,9 @@ export interface RegisterArgRecoveryOptions {
   candidateRegisters?: readonly string[];
   /** Stop once this many leading ABI argument registers have values. */
   minimumArgs?: number;
+  /** A register-passed ellipsis may have explicit copies before the fixed slots. */
+  registerVarargs?: boolean;
+  blocks?: ReadonlyMap<number, number>;
   /** ABI registers that belong to this call, including intentional gaps. */
   requiredRegisters?: string[];
 }
@@ -465,10 +470,34 @@ export class CallArgRecovery {
         insts[callIdx],
       );
 
+    const local = localRegion(insts, callIdx, options.blocks);
     scan: for (let j = callIdx - 1; j >= 0 && j >= callIdx - limit; j--) {
       const prev = insts[j];
       if (prev.unlifted?.length || instructionHasStateBarrier(prev)) break;
       if (prev.isCall()) break;
+      if (complete()) {
+        // Only extend a complete setup with a copy into the next ABI
+        // slot. A temporary read by the setup is not evidence of an arg.
+        const next = argRegNames.find(pending);
+        const copy = prev.expr;
+        if (
+          !options.registerVarargs || !next ||
+          prev.opcode !== IROpcode.Assign ||
+          instructionExprs(prev).length !== 1 ||
+          !(copy instanceof AssignExpression) ||
+          !(copy.dst instanceof RegisterExpression) ||
+          !(copy.src instanceof RegisterExpression ||
+            copy.src instanceof ConstantExpression) ||
+          !this.arch.registerWriteDefines(copy.dst.register.name, next) ||
+          this.defHasMergeBeforeCall(insts, j, callIdx)
+        ) break;
+        const reads = new Set<string>();
+        for (let k = j; k < callIdx; k++) {
+          if (!local(insts[k])) break scan;
+          collectRegisterReads(insts[k], reads);
+        }
+        if ([...reads].some((reg) => this.arch.sameRegister(reg, next))) break;
+      }
       if (prev.opcode === IROpcode.Cmov) {
         // The conditional move is this register's last definition; an
         // older plain definition behind it is only one arm. Leave the slot
@@ -548,7 +577,7 @@ export class CallArgRecovery {
             } else {
               found.set(rname, scan.mapExpr(src, suppressString, prev));
             }
-            if (complete()) {
+            if (complete() && !options.registerVarargs) {
               break scan;
             }
           }
@@ -570,7 +599,7 @@ export class CallArgRecovery {
             name,
             scan.mapOperand(prev.operands[1], suppressStringFor(name)),
           );
-          if (complete()) break;
+          if (complete() && !options.registerVarargs) break;
         }
       }
     }

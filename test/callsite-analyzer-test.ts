@@ -1207,6 +1207,31 @@ for (const operands of [[], [new IRConstant(12, 64)]]) {
 for (const variadic of [false, true]) {
   const invoke = call(0x2010, "emit");
   invoke.callTarget = "emit";
+  const args = [{ type: "int" }, { type: "int" }];
+  if (variadic) args.push({ type: "..." });
+  const site = analyzer(
+    [
+      assignReg(0x2000, "x4", numberConst(5)),
+      assignReg(0x2004, "x2", new RegisterExpression(reg("x8"))),
+      assignReg(0x2008, "x1", numberConst(12)),
+      assignReg(0x200c, "x0", numberConst(42)),
+      invoke,
+    ],
+    undefined,
+    { ...arm64R2, getCallableSignature: () => ({ return: "void", args }) },
+  );
+  const fact = site.analyze().get(invoke.addr)!;
+  assert(
+    "recover only contiguous extra slots for a register ellipsis " + variadic,
+    fact.args.length === (variadic ? 3 : 2) &&
+      (!variadic ||
+        fact.args[2] instanceof VarRefExpr && fact.args[2].name === "x8"),
+  );
+}
+
+for (const variadic of [false, true]) {
+  const invoke = call(0x2010, "emit");
+  invoke.callTarget = "emit";
   const args = [{ type: "int" }, { type: "int" }, { type: "const char *" }];
   if (variadic) args.push({ type: "..." });
   const site = analyzer(

@@ -745,7 +745,11 @@ export class CallSiteAnalyzer {
       }
       return this.recoverScannedArgs(...inputs);
     }
-    const scanned = this.recoverScannedArgs(...inputs);
+    const scanned = this.recoverScannedArgs(
+      ...inputs,
+      !!(params?.variadic || callInst.callSummary?.variadic) &&
+        !onStack && !messageInfo && !cf,
+    );
     // Contiguous outgoing stores supersede old stack slots in the snapshot.
     const recovered = scanned.provenance.includes("stack-stores")
       ? scanned
@@ -1121,6 +1125,7 @@ export class CallSiteAnalyzer {
     callIdx: number,
     argRegNames: string[],
     paramTypes?: (string | undefined)[],
+    registerVarargs = false,
   ): RecoveredArgs {
     const provenance: CallSiteProvenance[] = [];
     const recovery = this.ctx.callArgRecovery;
@@ -1169,6 +1174,8 @@ export class CallSiteAnalyzer {
     let found = recovery.recoverRegisterArgs(scan, {
       candidateRegisters: argRegNames,
       minimumArgs: probeArgs,
+      registerVarargs,
+      blocks: this.ctx.instructionBlocks,
       requiredRegisters: isObjCMessage
         ? argRegNames
         : coreFoundation
