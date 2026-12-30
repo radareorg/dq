@@ -1,3 +1,4 @@
+import { shareTailCall } from "../structurer/SharedTailCall.ts";
 import { recoverCountedLoops } from "../structurer/CountedLoop.ts";
 import type { ScalarSlot } from "../passes/ScalarSROA.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
@@ -1121,6 +1122,7 @@ export class Structurer {
     if (regions) simplifyRegionLoops(reduced);
     if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
       recoverCountedLoops(fnNode);
+      shareTailCall(reduced);
     }
     if (native) {
       this.astFixup.materializeIndirectResults(
