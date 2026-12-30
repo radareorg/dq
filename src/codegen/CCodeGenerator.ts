@@ -744,9 +744,24 @@ ${pad}}`;
         const n = node as ConditionalExpr;
         const division = this.integerC.guardedDivision(n);
         if (division !== undefined) return division;
+        // Preserve the selected pointer type even in a standalone expression
+        // without the callee declaration or a definition of NULL.
+        const arm = (value: ExprNode, other: ExprNode) => {
+          if (
+            value instanceof ConstExpr && nullPointer(value) &&
+            other.typeInfo?.isPointer && n.typeInfo?.isPointer &&
+            other.typeInfo.name === n.typeInfo.name &&
+            /\*$/.test(n.typeInfo.name)
+          ) {
+            return this.nullPointerLiteral === "NULL"
+              ? "(" + n.typeInfo.name + ")0"
+              : this.nullPointerLiteral;
+          }
+          return this.generateExpression(value, indentLevel);
+        };
         return `(${this.generateExpression(n.condition, indentLevel)} ? ${
-          this.generateExpression(n.whenTrue, indentLevel)
-        } : ${this.generateExpression(n.whenFalse, indentLevel)})`;
+          arm(n.whenTrue, n.whenFalse)
+        } : ${arm(n.whenFalse, n.whenTrue)})`;
       }
       case AstKind.Call: {
         return this.generateCallExpression(node as CallExpr, indentLevel);

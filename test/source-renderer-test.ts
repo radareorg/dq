@@ -402,3 +402,29 @@ for (
     throw new Error("Unrelated user tag was lost");
   }
 }
+
+{
+  const pointer = TypeInfo.pointer(TypeInfo.integer(8), 64, "char *");
+  for (const reverse of [false, true]) {
+    const call = new CallExpr(range, "read_string", [], pointer);
+    for (const literal of [0, 1]) {
+      const zero = new ConstExpr(range, literal);
+      const select = new ConditionalExpr(
+        range,
+        new VarRefExpr(range, "ok"),
+        reverse ? zero : call,
+        reverse ? call : zero,
+      );
+      select.typeInfo = pointer;
+      const code = new CCodeGenerator().generateExpression(select, 0);
+      if (
+        code.includes("(char *)0") !== (literal === 0) ||
+        code.split("read_string()").length !== 2
+      ) throw Error(code);
+      select.typeInfo = TypeInfo.integer(64);
+      if (
+        new CCodeGenerator().generateExpression(select, 0).includes("(char *)0")
+      ) throw Error("integer conditional changed");
+    }
+  }
+}
