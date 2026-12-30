@@ -14,10 +14,18 @@ import {
   ExprStmtNode,
   FunctionNode,
   IfNode,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { forEachStatementList, walkAst } from "../ast/AstTraversal.ts";
+import {
+  countAst,
+  forEachStatementList,
+  replaceVariableReads,
+  someAst,
+  variableReads,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   AssignExpression,
   instructionExprs,
@@ -30,6 +38,8 @@ import {
   IRRegister,
   isPlainValue,
   RegisterExpression,
+  someRegisterWrite,
+  TypeInfo,
 } from "../ir/IR.ts";
 import { sameRegisterRead } from "../ir/Storage.ts";
 import { typeShape } from "../types/CTypeParser.ts";
@@ -166,18 +176,122 @@ function checkedArgument(
   }
 }
 
+interface CheckedUse {
+  next: IRBasicBlock;
+  branch: IRInstruction;
+  op: BinaryOperator;
+  reg: IRRegister;
+}
+
+// A result tested before returning is still live on the successful edge.
+// The other edge must end in a proven non-returning call. Keep all its
+// effects inside the guard and bind the producer exactly once.
+function recoverCheckedReturn(
+  fn: FunctionNode,
+  ir: IRFunction,
+  arch: ArchModel,
+  index: number,
+  call: CallExpr,
+  use: CheckedUse,
+  name: string,
+): boolean {
+  const { next, branch, op, reg } = use;
+  const storage = ir.returnRegister ?? arch.primaryReturnRegisterName();
+  const list = fn.body.statements;
+  const stmt = list[index];
+  if (
+    !(stmt instanceof IfNode && stmt.condition instanceof BinaryExpr) ||
+    op !== BinaryOperator.Eq || stmt.condition.op !== BinaryOperator.Ne ||
+    ir.observableRegisters || ir.exceptionHandlers.length ||
+    fn.signature.returnType.name === "void" ||
+    fn.signature.indirectResultStorage ||
+    fn.signature.returnTypes?.length || call.doesNotReturn ||
+    !storage || !arch.sameRegister(reg.name, storage) ||
+    reg.size !== arch.registerBitWidth(storage) ||
+    next.successors.size || !next.instructions.at(-1)?.isReturn() ||
+    next.instructions.slice(0, -1).some((i) =>
+      i.isCall() || i.isJump() || i.unlifted?.length ||
+      instructionHasStateBarrier(i) ||
+      someRegisterWrite(i, (r) => arch.sameRegister(r, reg.name))
+    )
+  ) return false;
+  const [head] = next.predecessors;
+  const fail = ir.basicBlocks.get(branch.jump!);
+  const terminal = fail?.instructions.at(-1);
+  if (
+    !fail || fail === next || fail.predecessors.size !== 1 ||
+    !fail.predecessors.has(head) ||
+    head.successors.size !== 2 || fail.successors.size || !terminal?.isCall() ||
+    !terminal.callSummary?.doesNotReturn || terminal.conditionalCall ||
+    terminal.unlifted?.length
+  ) return false;
+  const success = stmt.thenBlock.statements;
+  const ret = success.at(-1);
+  const last = list.at(-1);
+  if (
+    !(ret instanceof ReturnNode && ret.synthetic &&
+      ret.addrRange[0] === next.instructions.at(-1)!.addr &&
+      last instanceof ExprStmtNode && last.expr instanceof CallExpr &&
+      last.expr.doesNotReturn &&
+      last.expr.addrRange[0] === terminal.addr)
+  ) return false;
+  const failure = list.slice(index + 1);
+  if (
+    failure.some((s) =>
+      !(s instanceof ExprStmtNode || s instanceof AssignmentNode ||
+        s instanceof VariableDeclNode) ||
+      s.addrRange[0] < fail.addr || s.addrRange[0] >= fail.endAddr
+    ) ||
+    success.slice(0, -1).some((s) =>
+      !(s instanceof AssignmentNode) ||
+      s.addrRange[0] < next.addr || s.addrRange[0] >= next.endAddr ||
+      someAst(s, (n) => n instanceof CallExpr)
+    ) ||
+    variableReads(success).some((r) =>
+      arch.sameRegister(r.name, reg.name) && r.name !== reg.name
+    ) ||
+    someAst(
+      list.slice(0, index),
+      (n) => n instanceof CallExpr && n.addrRange[0] === call.addrRange[0],
+    )
+  ) return false;
+  const type = call.typeInfo?.size === reg.size
+    ? call.typeInfo
+    : TypeInfo.integer(reg.size, false);
+  const value = () => new VarRefExpr(call.addrRange, name, type);
+  const test = stmt.condition;
+  test.left = value();
+  test.op = BinaryOperator.Eq;
+  stmt.thenBlock.statements = failure;
+  stmt.thenBlock.addrRange = [fail.addr, fail.endAddr];
+  stmt.addrRange = [branch.addr, fail.endAddr];
+  for (const assignment of success.slice(0, -1)) {
+    replaceVariableReads(assignment, reg.name, value);
+  }
+  list.splice(
+    index,
+    list.length - index,
+    new VariableDeclNode(call.addrRange, name, type, call),
+    stmt,
+    ...success.slice(0, -1),
+    new ReturnNode(ret.addrRange, value()),
+  );
+  if (
+    !ir.returnType && fn.signature.returnTypeSource === "default" &&
+    countAst(fn.body, (n) => n instanceof ReturnNode) === 1
+  ) {
+    fn.signature.returnType = type;
+  }
+  return true;
+}
+
 export function recoverCheckedCallResults(
   fn: FunctionNode,
   ir: IRFunction,
   arch: ArchModel,
 ): void {
   if (fn.hasCustomFrame) return;
-  const uses = new Map<number, {
-    next: IRBasicBlock;
-    branch: IRInstruction;
-    op: BinaryOperator;
-    reg: IRRegister;
-  }>();
+  const uses = new Map<number, CheckedUse>();
   for (const block of ir.basicBlocks.values()) {
     const test = checkedCallResult(block, arch);
     if (!test) continue;
@@ -217,6 +331,16 @@ export function recoverCheckedCallResults(
       // The branch can be inverted by the structurer. Verify the actual
       // register view and the transfer before substituting the value.
       if (stmt.elseBlock || test.addrRange[0] !== branch.addr) continue;
+      const name = "result_" + address.toString(16);
+      if (op === BinaryOperator.Eq && names.has(name)) continue;
+      if (
+        list === fn.body.statements &&
+        recoverCheckedReturn(fn, ir, arch, i, call, use, name)
+      ) {
+        names.add(name);
+        i++;
+        continue;
+      }
       const fallthrough = test.op === op ? list : stmt.thenBlock.statements;
       const start = fallthrough === list ? i + 1 : 0;
       let j = start;
@@ -239,8 +363,6 @@ export function recoverCheckedCallResults(
           reg.size ||
         (!shape.pointerDepth && shape.scalar?.category !== "integer")
       ) continue;
-      const name = "result_" + address.toString(16);
-      if (op === BinaryOperator.Eq && names.has(name)) continue;
       const value = () =>
         op === BinaryOperator.Ne
           ? new ConstExpr([branch.addr, branch.endAddr], 0)

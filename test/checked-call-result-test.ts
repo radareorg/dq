@@ -1,3 +1,4 @@
+import { NO_FUNCTION_ATTRIBUTES } from "../src/analysis/FunctionAttributes.ts";
 import { EsilParser } from "../src/r2/esil.ts";
 import { decompileFunction } from "../src/engine/Decompiler.ts";
 import { Logger } from "../src/utils/Logger.ts";
@@ -20,6 +21,8 @@ import {
   FunctionNode,
   GotoNode,
   IfNode,
+  MemExpr,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
@@ -499,4 +502,83 @@ if (
   code.includes("rdi")
 ) {
   throw Error("checked result did not survive the pipeline: " + code);
+}
+
+for (
+  const mode of [
+    "success",
+    "typed",
+    "clobber",
+    "returns",
+    "shared",
+    "explicit",
+    "other-register",
+  ]
+) {
+  const { fn, ir, arch, a, b, test, slot } = sample();
+  const call = test.left as CallExpr;
+  call.typeInfo = new TypeInfo("void *", 64, true);
+  fn.signature.returnTypeSource = mode === "typed" ? "r2" : "default";
+  if (mode === "other-register") ir.returnRegister = "x1";
+  test.op = BinaryOperator.Ne;
+  const address = new RegisterExpression(new IRRegister(slot, 64));
+  b.instructions = [];
+  b.addInstruction(
+    new IRInstruction(
+      12,
+      16,
+      IROpcode.Assign,
+      [],
+      new AssignExpression(
+        mode === "clobber"
+          ? address
+          : new RegisterExpression(new IRRegister("x1", 64)),
+        address,
+      ),
+    ),
+  );
+  b.addInstruction(new IRInstruction(16, 20, IROpcode.Ret));
+  const bad = ir.createBlock(24);
+  a.addSuccessor(bad);
+  if (mode === "shared") ir.addEdge(40, 24);
+  const exit = new IRInstruction(24, 28, IROpcode.Call);
+  exit.callSummary = {
+    address: 100,
+    name: "stop",
+    attributes: NO_FUNCTION_ATTRIBUTES,
+    doesNotReturn: mode !== "returns",
+    variadic: false,
+  };
+  bad.addInstruction(exit);
+  const ret = new ReturnNode([16, 20], new ConstExpr([0, 0], 0));
+  ret.synthetic = mode !== "explicit";
+  const store = new AssignmentNode(
+    [12, 16],
+    new MemExpr([12, 16], new VarRefExpr([12, 16], slot)),
+    new ConstExpr([12, 16], 1),
+  );
+  const tail = new CallExpr([24, 28], "stop", []);
+  tail.doesNotReturn = mode !== "returns";
+  const guard = new IfNode(
+    [8, 20],
+    test,
+    new BlockNode([12, 20], [store, ret]),
+  );
+  fn.body.statements = [guard, new ExprStmtNode([24, 28], tail)];
+  recoverCheckedCallResults(fn, ir, arch);
+  const [first, second, third, last] = fn.body.statements;
+  if (mode === "success" || mode === "typed") {
+    if (
+      !(first instanceof VariableDeclNode && first.initializer === call &&
+        second === guard &&
+        guard.thenBlock.statements.length === 1 && third === store &&
+        store.target instanceof MemExpr &&
+        store.target.expr instanceof VarRefExpr &&
+        store.target.expr.name === first.name &&
+        last instanceof ReturnNode && last.expr instanceof VarRefExpr &&
+        last.expr.name === first.name &&
+        fn.signature.returnType.name ===
+          (mode === "typed" ? "int32_t" : "void *"))
+    ) throw Error("failed checked result: " + mode);
+  } else if (first !== guard) throw Error("unsafe checked result: " + mode);
 }
