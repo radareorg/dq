@@ -1,6 +1,7 @@
 import { recoverRegisterNegation } from "../semantics/RegisterNegation.ts";
 import { armSystemEffect } from "../semantics/ArmSystem.ts";
 import { armWordDivision } from "../semantics/ArmDivision.ts";
+import { recoverArmZeroFlag } from "../semantics/ArmZeroFlag.ts";
 import {
   recoverDartCall,
   recoverDartStackGuard,
@@ -1009,6 +1010,9 @@ export class IRBuilder {
             );
             if (this.isAmdUcode && lift.complete) {
               lift.effects.forEach(simplifyAmdBorrow);
+            }
+            if (this.arch.arm.literalPool && lift.complete && !packet) {
+              lift.effects.forEach(recoverArmZeroFlag);
             }
             if (lift.complete && inst.opcode === IROpcode.Cmp) {
               inst.flagResult = lift.flagResult;

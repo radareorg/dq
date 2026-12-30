@@ -770,3 +770,61 @@ for (
   );
   assert("AAPCS saved argument bank " + mode, !!result === (mode === "saved"));
 }
+
+for (
+  const mode of [
+    "register",
+    "zero",
+    "immediate",
+    "narrow",
+    "carry",
+    "other flag",
+    "shifted",
+  ]
+) {
+  const b = mode === "zero"
+    ? "0"
+    : mode === "immediate"
+    ? "0xffffffff"
+    : mode === "shifted"
+    ? "1,r2,<<"
+    : "r2";
+  const flag = mode === "other flag" ? "cf" : "zf";
+  const mask = mode === "narrow" ? "0xffff" : "0xffffffff";
+  const esil = [
+    mode === "carry" ? "cf" : "1",
+    b,
+    "0xffffffff,&,0xffffffff,^,+,r1,0xffffffff,&,+",
+    mask,
+    "&,!",
+    flag,
+    ":=",
+  ].join(",");
+  const client = armClient(
+    [{ addr: 0x1000, size: 4, type: "sub", opcode: "subs r0, r1, r2", esil }],
+    "little",
+    [],
+    "arm",
+    "pc",
+  );
+  const effect = new IRBuilder(client).buildIRForFunctionAt(0x1000)?.entryBlock
+    .instructions[0]?.expr;
+  if (!(effect instanceof AssignExpression)) throw Error(mode);
+  const original = parser.liftAll(esil).effects[0] as AssignExpression;
+  const normalized = effect.src instanceof BinaryOpExpression &&
+    effect.src.op === "==" && effect.src.integer?.bits === 32;
+  assert(
+    "ARM subtraction zero predicate " + mode,
+    normalized === ["register", "zero", "immediate"].includes(mode),
+  );
+  if (!normalized) continue;
+  const values = [0n, 1n, 0x7fffffffn, 0x80000000n, 0xfffffffen, 0xffffffffn];
+  for (const r1 of values) {
+    for (const r2 of values) {
+      const regs = { r1, r2 };
+      if (
+        evaluate(original.src, regs) !== evaluate(effect.src, regs)
+      ) throw Error(mode + " " + r1 + " " + r2);
+    }
+  }
+}
