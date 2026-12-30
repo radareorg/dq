@@ -427,3 +427,73 @@ assert(
     !discarded([{ ...load(4, "x2", "x1"), regs_read: [] }, b]),
   );
 }
+
+function forwarding(setup = "", direct = true, read = true) {
+  const profile = ArchModel.fromRegisterProfile({
+    reg_info: ["rdi", "rsi", "rax", "rsp"].map((name, i) => ({
+      name,
+      size: 64,
+      offset: i * 64,
+      type_str: "gpr",
+    })),
+    alias_info: ["A0", "A1", "R0", "SP"].map((role_str, i) => ({
+      role_str,
+      reg: ["rdi", "rsi", "rax", "rsp"][i],
+    })),
+  });
+  const client: any = {
+    getEsilFunctionAccess: () => ({ I: ["rsi"], W: ["rdi"] }),
+    getFunctionAt: () => ({ callconv: "amd64" }),
+    getFunctionSignature: () => ({ args: [{ cc: "rdi" }, { cc: "rsi" }] }),
+    getFunctionCFG: () => ({
+      blocks: [
+        {
+          addr: 32,
+          jump: 40,
+          ops: [{ addr: 32, type: "jmp", jump: 40, esil: "40,rip,=" }],
+        },
+        {
+          addr: 40,
+          ops: [{
+            addr: 40,
+            type: "mov",
+            esil: read ? "rdi,rax,=" : "1,rax,=",
+          }],
+        },
+      ],
+    }),
+  };
+  const b: any = new IRBuilder(client, "c");
+  b.arch = profile;
+  const wrapper = new IRFunction("wrapper", 16);
+  wrapper.args.push({ name: "arg1", ref: "rsi", type: TypeInfo.integer(32) });
+  const cfg = {
+    blocks: [{
+      addr: 16,
+      succs: [],
+      ops: [
+        { addr: 16, type: "mov", esil: "rsi,rax,=" },
+        ...(setup ? [{ addr: 17, type: "mov", esil: setup }] : []),
+        { addr: 18, type: direct ? "call" : "ucall", jump: 32 },
+      ],
+    }],
+  };
+  b.extendArgsFromEsilInputs(wrapper, 16, cfg, undefined, "amd64");
+  return wrapper.args.map((a) => a.ref).join(",");
+}
+assert(
+  "a forwarded register read across a callee block boundary fills the gap",
+  forwarding() === "rdi,rsi",
+);
+assert(
+  "a locally defined actual is not an entry parameter",
+  forwarding("4,rdi,=") === "rsi",
+);
+assert(
+  "a callee signature alone does not prove forwarding",
+  forwarding("", true, false) === "rsi",
+);
+assert(
+  "an indirect call cannot prove forwarding",
+  forwarding("", false) === "rsi",
+);

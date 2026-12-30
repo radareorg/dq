@@ -661,6 +661,7 @@ export class IRBuilder {
         addr,
         cfg,
         scrub && registerInputs(scrub.body, addr, this.arch),
+        info.callconv,
       );
       // A host-generated register list may contain scratch registers read
       // through a different alias, or duplicate a later argument. Only
@@ -1791,6 +1792,40 @@ export class IRBuilder {
     fn.args.splice(0, fn.args.length, ...merged);
   }
 
+  // A wrapper can forward registers without ever reading them in ESIL.
+  // Require both a matching ABI slot and an actual read in the callee.
+  private forwardsEntryInputs(
+    cfg: FunctionCFG,
+    addr: number,
+    prefix: string[],
+  ): boolean {
+    const entry = cfg.blocks.find((b) => b.addr === addr);
+    const call = entry?.ops.find((op) => op.type?.includes("call"));
+    const target = call?.jump;
+    if (
+      call?.type !== "call" || target === undefined || target === addr ||
+      this.r2.getFunctionAt?.(target)?.callconv !== "amd64"
+    ) return false;
+    const args = this.r2.getFunctionSignature?.(target)?.args;
+    if (!args || !prefix.every((reg, i) => args[i]?.cc === reg)) return false;
+    let callee: FunctionCFG;
+    try {
+      callee = this.r2.getFunctionCFG(target);
+    } catch {
+      return false;
+    }
+    const normalized = new CFGNormalizer(this.r2).normalize(callee);
+    const reads = registerInputs(normalized, target, this.arch);
+    const forwarded = prefix.filter((reg) => reads.has(reg));
+    const live = registerInputs(
+      cfg,
+      addr,
+      this.arch,
+      (op) => op === call ? forwarded : [],
+    );
+    return prefix.every((reg) => live.has(reg));
+  }
+
   /**
    * r2's arg detection can miss parameters that are only read in untracked
    * instructions (e.g. arm64 smulh). Its ESIL access facts (`aeafj`) list the
@@ -1803,6 +1838,7 @@ export class IRBuilder {
     addr: number,
     cfg?: FunctionCFG,
     bodyInputs?: ReadonlySet<string>,
+    convention?: string,
   ): void {
     // Stack ABIs (notably i386 cdecl) expose general-purpose registers in the
     // A0/A1 profile roles even though parameters live on the stack.  Treating
@@ -1844,6 +1880,19 @@ export class IRBuilder {
           (!observed.leafWrites?.has(reg) || inputs.includes(reg))
         ) break;
         used--;
+      }
+    }
+    if (
+      cfg && !bodyInputs && this.sourceLanguage === "c" &&
+      convention === "amd64" && fn.args.length && used <= fn.args.length
+    ) {
+      const count = 1 +
+        Math.max(...fn.args.map((arg) => argRegs.indexOf(String(arg.ref))));
+      if (
+        count > fn.args.length &&
+        this.forwardsEntryInputs(cfg, addr, argRegs.slice(0, count))
+      ) {
+        used = count;
       }
     }
     // A guessed argument list can start at a later ABI slot. Appending
