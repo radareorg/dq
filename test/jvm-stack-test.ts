@@ -1,6 +1,12 @@
 import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import { recoverJvmStack } from "../src/analysis/JvmStackRecovery.ts";
-import { BinaryExpr, CallExpr, ConstExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  CallExpr,
+  ConstExpr,
+  VariableDeclNode,
+} from "../src/ast/HighLevelAST.ts";
 import { JavaCodeGenerator } from "../src/codegen/JavaCodeGenerator.ts";
 import { KotlinCodeGenerator } from "../src/codegen/KotlinCodeGenerator.ts";
 import { IRFunction } from "../src/ir/IR.ts";
@@ -8,7 +14,7 @@ import { MetadataContext } from "../src/r2/MetadataContext.ts";
 import { Radare2Client } from "../src/r2/Radare2Client.ts";
 import type { R2Pipe } from "../src/r2pipe.ts";
 
-function recover(...ops: string[]) {
+function instructions(...ops: string[]) {
   const fn = new IRFunction("example", 0x100);
   const bb = fn.createBlock(fn.addr);
   const parser = new DisassemblyParser();
@@ -23,7 +29,10 @@ function recover(...ops: string[]) {
     );
   });
   recoverJvmStack(fn);
-  return bb.instructions[ops.length - 1];
+  return bb.instructions;
+}
+function recover(...ops: string[]) {
+  return instructions(...ops).at(-1)!;
 }
 
 const sum = recover("iload_1", "iload_2", "isub", "ireturn").sourceReturn;
@@ -81,6 +90,40 @@ for (const generator of [new JavaCodeGenerator(), new KotlinCodeGenerator()]) {
     );
   }
 }
+for (
+  const [raw, expected] of [["255", "(l255 - 1)"], ["-1", "(l255 - 1)"], [
+    "127",
+    "(l255 + 127)",
+  ], ["-128", "(l255 - 128)"]]
+) {
+  const update = recover("iinc 255 " + raw);
+  if (
+    !(update.sourceStatement instanceof AssignmentNode) ||
+    update.sourceStatement.value.toString() !== expected || update.unlifted
+  ) throw Error("wrong delta: " + raw);
+}
+for (const update of [["iinc 1 -2"], ["iconst_0", "istore_1"]]) {
+  const ops = instructions(
+    "iload_1",
+    "iconst_1",
+    "iadd",
+    ...update,
+    "iload_1",
+    "isub",
+    "ireturn",
+  );
+  const saved = ops[0].sourceStatement;
+  if (
+    !(saved instanceof VariableDeclNode) ||
+    saved.initializer?.toString() !== "l1" ||
+    ops.at(-1)?.sourceReturn?.toString() !== "((" + saved.name + " + 1) - l1)"
+  ) throw Error("lost live stack value across " + update);
+}
+if (
+  recover("iload_0", "iinc 1 1", "ireturn").sourceReturn?.toString() !== "l0"
+) throw Error("increment dropped unrelated stack slot");
+if (!recover("iinc 0 256").unlifted) throw Error("unrepresentable iinc");
+
 let reads = 0;
 const pipe = {
   fload: () => "",

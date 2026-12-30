@@ -1,6 +1,6 @@
 // JVM bytecode uses a per-frame operand stack. Work from the decoded
 // instructions, never the native register return-value heuristic.
-import type { IRFunction, IRInstruction } from "../ir/IR.ts";
+import { type IRFunction, type IRInstruction, TypeInfo } from "../ir/IR.ts";
 import { BinaryOperator as Op, UnaryOperator } from "../ir/IRTypes.ts";
 import {
   ArrayAccessExpr,
@@ -14,8 +14,10 @@ import {
   MemberAccessExpr,
   ReturnNode,
   UnaryExpr,
+  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
+import { walkAst } from "../ast/AstTraversal.ts";
 import { parseJavaMethodDescriptor } from "../semantics/JavaTypes.ts";
 
 const arithmetic: Record<string, Op> = {
@@ -47,13 +49,18 @@ export function recoverJvmStack(fn: IRFunction): void {
   // previous block's expression into an unrelated successor.
   for (const block of fn.basicBlocks.values()) {
     const stack: ExprNode[] = [];
+    const loads = new Map<number, IRInstruction>();
     for (const inst of block.instructions) {
-      lift(inst, stack);
+      lift(inst, stack, loads);
     }
   }
 }
 
-function lift(inst: IRInstruction, stack: ExprNode[]) {
+function lift(
+  inst: IRInstruction,
+  stack: ExprNode[],
+  loads: Map<number, IRInstruction>,
+) {
   const range: [number, number] = [inst.addr, inst.endAddr];
   const text = (inst as IRInstruction & { disasm?: string }).disasm?.trim() ??
     "";
@@ -70,13 +77,60 @@ function lift(inst: IRInstruction, stack: ExprNode[]) {
     stack.push(expr);
     inst.sourceStatement = new BlockNode(range);
   };
+  // Loads have already pushed values, not references to mutable locals.
+  // Materialize a pending integer load at its original program point
+  // before changing its slot, including loads nested in arithmetic.
+  const snapshot = (name: string) => {
+    walkAst(stack, (read) => {
+      if (!(read instanceof VarRefExpr) || read.name !== name) return;
+      const load = loads.get(read.addrRange[0]);
+      if (!load) return;
+      const type = new TypeInfo("int", 32);
+      read.name = "saved_" + name + "_" + load.addr.toString(16);
+      read.typeInfo = type;
+      load.sourceStatement = new VariableDeclNode(
+        read.addrRange,
+        read.name,
+        type,
+        new VarRefExpr(read.addrRange, name, type),
+      );
+    });
+  };
+  const increment = /^iinc\s+(\d+)\s+(-?\d+)$/.exec(text);
+  if (increment) {
+    const index = Number(increment[1]);
+    let delta = Number(increment[2]);
+    // Older radare2 versions print the raw unsigned byte.
+    if (index <= 255 && delta >= -128 && delta <= 255) {
+      if (delta > 127) delta -= 256;
+      const dst = local(index);
+      snapshot(dst.name);
+      inst.sourceStatement = new AssignmentNode(
+        range,
+        dst,
+        new BinaryExpr(
+          range,
+          delta < 0 ? Op.Sub : Op.Add,
+          local(index),
+          new ConstExpr(range, Math.abs(delta)),
+        ),
+      );
+      return;
+    }
+  }
   const access = /^[ilfda](load|store)(?:_([0-3])|\s+(0x[\da-f]+|\d+))$/i.exec(
     text,
   );
   if (access) {
     const v = local(Number(access[2] ?? access[3]));
-    if (access[1] === "load") push(v);
-    else inst.sourceStatement = new AssignmentNode(range, v, pop());
+    if (access[1] === "load") {
+      if (op.startsWith("i")) loads.set(inst.addr, inst);
+      push(v);
+    } else {
+      const value = pop();
+      snapshot(v.name);
+      inst.sourceStatement = new AssignmentNode(range, v, value);
+    }
     return;
   }
   if (/^[ilfda]return$/.test(op)) {
