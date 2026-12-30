@@ -161,3 +161,32 @@ assert(
   "a variadic summary overrides an empty parameter list",
   recovery.callParameters(call)?.takesNoArguments === false,
 );
+
+for (const mode of ["terminal", "normal", "other", "unknown"]) {
+  let queries = 0;
+  const name = "sym.imp.terminate";
+  const imports = new Radare2Client(
+    new MetadataContext({
+      fload: () => "",
+      cmd(command) {
+        if (command.startsWith("afij @")) {
+          return JSON.stringify([{ name, addr: 0x3000, size: 12, attrs: "" }]);
+        }
+        if (command.startsWith("afsj @")) {
+          queries++;
+          return JSON.stringify({
+            name: mode === "other" ? "sym.imp.another" : name,
+            noreturn: mode === "unknown" ? undefined : mode !== "normal",
+          });
+        }
+        return "[]";
+      },
+    }),
+  );
+  const imported = imports.getFunctionSummary(0x3000);
+  assert(
+    "use the resolved import signature only at its matching entry " + mode,
+    imported?.doesNotReturn === (mode === "terminal") &&
+      imported === imports.getFunctionSummary(0x3000) && queries === 1,
+  );
+}

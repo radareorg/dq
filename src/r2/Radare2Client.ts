@@ -566,6 +566,15 @@ export class Radare2Client implements Radare2Interface {
         }
         : undefined;
     cache.set(addr, summary);
+    // A caller can be analyzed before its import stub. The type database
+    // can still establish noreturn even if the stub has no propagated N.
+    if (
+      summary && !summary.doesNotReturn && summary.name.startsWith("sym.imp.")
+    ) {
+      const signature = this.rawFunctionSignature(addr);
+      summary.doesNotReturn = signature?.name === summary.name &&
+        signature.noreturn === true;
+    }
     // Bound optional body probes per invocation; failed proofs are cached too.
     if (
       this.cache.allocationProbes < 32 &&
