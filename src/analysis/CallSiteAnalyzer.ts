@@ -2402,7 +2402,11 @@ export class CallSiteAnalyzer {
       // mistaken for a call result — doing so consumes (deletes) the preceding
       // call, e.g. dropping `snprintf(...)` before a `puts(buf)`.
       if (!this.arch.isRegister(arg.name)) continue;
-      const prevCall = this.findPreviousCallResult(callIdx, arg.name);
+      const prevCall = this.findPreviousCallResult(
+        callIdx,
+        arg.name,
+        consumedAddrs,
+      );
       if (!prevCall || prevCall.shared) continue;
       // A repeated argument reads one materialized result, even if both
       // slots are copies that the intervening-read check can skip.
@@ -2602,13 +2606,32 @@ export class CallSiteAnalyzer {
 
   // Moving the producer into a later call re-evaluates its inputs there.
   // A saved copy of the result does not preserve the producer's arguments.
-  private callInputsChanged(from: number, until: number): boolean {
+  private callInputsChanged(
+    from: number,
+    until: number,
+    outgoing?: ReadonlySet<number>,
+  ): boolean {
     const insts = this.ctx.currentInsts;
     const value = this.facts?.get(insts[from].addr)?.returnValue;
     const reads = machineReads(value, this.arch).filter((name) =>
       this.arch.isRegister(name)
     );
-    return inputsChanged(insts, this.arch, from + 1, until, reads, true, true);
+    // A contiguous sequence of consumed pushes is part of the call itself.
+    // Still check for changes to register inputs, including the stack pointer.
+    const pushes = outgoing?.size &&
+      insts.slice(from + 1, until).every((inst) =>
+        inst.mnemonic === "push" && outgoing.has(inst.addr) &&
+        !inst.unlifted?.length && !instructionHasStateBarrier(inst)
+      );
+    return inputsChanged(
+      insts,
+      this.arch,
+      from + 1,
+      until,
+      reads,
+      !pushes,
+      true,
+    );
   }
 
   /** A shared result may still be read as a register. Only move the
@@ -2616,6 +2639,7 @@ export class CallSiteAnalyzer {
   private findPreviousCallResult(
     callIdx: number,
     retReg: string,
+    outgoing?: ReadonlySet<number>,
   ): { producer: IRInstruction; shared: boolean } | undefined {
     const call = this.ctx.currentInsts[callIdx];
     const j = (this.writes ?? this.createIndex()).call(retReg, callIdx);
@@ -2625,7 +2649,7 @@ export class CallSiteAnalyzer {
     return {
       producer,
       shared: !!call.conditionalCall ||
-        this.callInputsChanged(j, callIdx) ||
+        this.callInputsChanged(j, callIdx, outgoing) ||
         this.readsBetween([retReg], j + 1, callIdx),
     };
   }
