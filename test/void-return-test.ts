@@ -444,3 +444,42 @@ for (const mode of ["terminal", "jump", "else", "following"]) {
       : branch.thenBlock.statements[0] !== loop
   ) throw Error(mode);
 }
+
+for (
+  const mode of ["tail", "jump", "following", "loop", "value", "unreachable"]
+) {
+  const r: [number, number] = [4, 12];
+  const action = new ExprStmtNode(r, new CallExpr(r, "update", []));
+  const ret = new ReturnNode(
+    r,
+    mode === "value" ? new CallExpr(r, "value", []) : undefined,
+  );
+  ret.flowUnreachable = mode === "unreachable";
+  const arm = new BlockNode(r, [action, ret]);
+  const guard = new IfNode(r, new CallExpr(r, "ready", []), arm);
+  const wrapped = new IfNode(
+    r,
+    new CallExpr(r, "first", []),
+    new BlockNode(r, [guard]),
+  );
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    new CallExpr(r, "more", []),
+    undefined,
+    new BlockNode(r, [guard]),
+  );
+  const body = mode === "jump"
+    ? [new GotoNode(r, 4), wrapped]
+    : mode === "following"
+    ? [wrapped, action]
+    : mode === "loop"
+    ? [loop]
+    : [wrapped];
+  new AstFixup().omitFinalVoidReturn(body);
+  if (
+    arm.statements.includes(ret) !== (mode !== "tail") ||
+    arm.statements[0] !== action
+  ) throw Error("terminal return " + mode);
+}

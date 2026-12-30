@@ -1855,6 +1855,9 @@ export class AstFixup {
       for (const arm of [guard.thenBlock, guard.elseBlock]) {
         if (!arm) continue;
         const body = arm.statements;
+        // Only the last statement of an arm that itself ends the function
+        // can fall through. Never descend into a loop or switch here.
+        if (body.length > 1 && bare(body[body.length - 1])) body.pop();
         let i = body.length - 1;
         while (
           i >= 0 &&
