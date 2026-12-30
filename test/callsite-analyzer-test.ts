@@ -2222,3 +2222,77 @@ for (const mode of ["integer", "float", "stack", "literal", "blocked"]) {
       : args.length === 2,
   );
 }
+
+for (
+  const mode of [
+    "joined",
+    "missing",
+    "partial",
+    "call",
+    "unknown",
+    "integer",
+    "self",
+  ]
+) {
+  const block = new IRBasicBlock(0x3030);
+  const consume = call(block.addr, "consume");
+  consume.callTarget = "consume";
+  block.addInstruction(consume);
+  const blocks = new Map([[block.addr, block]]);
+  for (const [index, name] of ["x3", "x4"].entries()) {
+    const pred = new IRBasicBlock(0x3000 + index * 16);
+    pred.addSuccessor(block);
+    blocks.set(pred.addr, pred);
+    const value = new RegisterExpression(new IRRegister(name, 64));
+    if (!index || mode !== "missing") {
+      const copy = assignReg(pred.addr, "x0", value);
+      if (index && mode === "partial") {
+        copy.expr = new AssignExpression(
+          new RegisterExpression(new IRRegister("w0", 32)),
+          value,
+        );
+      }
+      if (index && mode === "unknown") copy.markUnimplemented();
+      pred.addInstruction(copy);
+    }
+    if (index && mode === "call") {
+      pred.addInstruction(call(pred.addr + 4, "clobber"));
+    }
+    pred.addInstruction(
+      new IRInstruction(pred.addr + 8, pred.addr + 12, IROpcode.Jmp),
+    );
+  }
+  if (mode === "self") block.addSuccessor(block);
+  const client = testClient({
+    ...arm64R2,
+    getCallableSignature: () => ({
+      return: "void",
+      args: [{ name: "p", type: mode === "integer" ? "int" : "void *" }],
+    }),
+  });
+  const recovery = new CallArgRecovery(client);
+  const localVarMap = new StackSlotNameMap();
+  const currentInsts = [call(0x2ffc, "before"), consume];
+  const mapped = new CallSiteAnalyzer({
+    currentInsts,
+    localVarMap,
+    sourceLanguage: "c",
+    basicBlocks: blocks,
+    instructionBlocks: new Map([[consume.addr, block.addr]]),
+    callArgRecovery: recovery,
+    exprMapper: new ExprMapper({
+      r2: client,
+      currentInsts,
+      localVarMap,
+      getArgRegisters: () => recovery.getArgRegisters(),
+    }),
+  });
+  const result = mapped.recoverCallArgs(consume).args;
+  assert(
+    "joined pointer argument " + mode,
+    mode === "joined"
+      ? result.length === 1 && result[0] instanceof VarRefExpr &&
+        result[0].name === "x0"
+      : result.length === 0,
+  );
+}

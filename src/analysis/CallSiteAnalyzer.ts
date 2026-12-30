@@ -1275,6 +1275,29 @@ export class CallSiteAnalyzer {
         provenance,
       );
     }
+    if (
+      arity && !dispatch && !jni && !messageInfo && !coreFoundation &&
+      this.ctx.sourceLanguage === "c" && !callInst.conditionalCall
+    ) {
+      const block = this.ctx.basicBlocks?.get(callInst.addr);
+      if (
+        block && block.instructions[0] === callInst &&
+        block.predecessors.size > 1 && this.ctx.currentInsts[0] !== callInst
+      ) {
+        for (const [index, slot] of argRegNames.slice(0, arity).entries()) {
+          // A preceding aggregate or floating parameter can change the
+          // register assignment. Only follow a leading pointer sequence.
+          if (!parseCTypeShape(paramTypes?.[index])?.pointerDepth) break;
+          if (recovery.getFoundRegister(found, slot)) continue;
+          if (this.joinedPointerArgument(block, slot)) {
+            found.set(
+              slot,
+              new VarRefExpr([callInst.addr, callInst.endAddr], slot),
+            );
+          }
+        }
+      }
+    }
     this.resolveJoinedEntryArguments(found, callInst, provenance);
     if (found.size > 0) provenance.push("register-defs");
     this.log.debug(
@@ -1503,6 +1526,42 @@ export class CallSiteAnalyzer {
         provenance.push("entry-parameter");
       }
     }
+  }
+
+  // A shared call block can have a different pointer on each edge.
+  // Read its ABI slot, retaining the assignments along the incoming paths.
+  private joinedPointerArgument(block: IRBasicBlock, slot: string): boolean {
+    const arch = this.arch, bits = arch.stackSlotSize() * 8;
+    if (arch.registerBitWidth(slot) !== bits) return false;
+    const overlaps = arch.registerViews(slot);
+    for (const pred of block.predecessors) {
+      if (pred === block) return false;
+      let defined = false;
+      for (let i = pred.instructions.length - 1; i >= 0; i--) {
+        const inst = pred.instructions[i];
+        if (
+          inst.isCall() || inst.isReturn() || inst.sourceStatement ||
+          inst.opcode === IROpcode.Invalid || inst.opcode === IROpcode.Trap ||
+          inst.unlifted?.length || inst.syscallClobbers ||
+          instructionHasStateBarrier(inst)
+        ) return false;
+        if (!someRegisterWrite(inst, (name) => overlaps.has(name))) continue;
+        const copy = inst.expr;
+        if (
+          inst.opcode !== IROpcode.Assign ||
+          instructionExprs(inst).length !== 1 ||
+          !(copy instanceof AssignExpression &&
+            copy.dst instanceof RegisterExpression) ||
+          copy.dst.register.name !== slot || copy.dst.register.size !== bits ||
+          !(copy.src instanceof RegisterExpression &&
+            copy.src.register.size === bits)
+        ) return false;
+        defined = true;
+        break;
+      }
+      if (!defined) return false;
+    }
+    return true;
   }
 
   // A unique predecessor may already have
