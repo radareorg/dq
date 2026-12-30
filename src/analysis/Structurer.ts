@@ -1,3 +1,4 @@
+import { recoverGuardedSkips } from "../structurer/GuardedSkip.ts";
 import { recoverLoopCallGuards } from "../structurer/LoopCallGuard.ts";
 import { recoverGuardedInitializers } from "../structurer/GuardedInitializer.ts";
 import { shareTailCall } from "../structurer/SharedTailCall.ts";
@@ -1077,6 +1078,7 @@ export class Structurer {
       simplifyNative
         ? (list) => {
           this.ifElseSynthesizer.synthesizeEscapingArmBranches(list, true);
+          if (!irf.observableRegisters) recoverGuardedSkips(list, arch);
           this.loopSynthesizer.recoverDispatchTails(list);
         }
         : undefined,
