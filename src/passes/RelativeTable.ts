@@ -232,8 +232,16 @@ export function verifyRelativeTables(
         const overwrite = assignment(
           fn.basicBlocks.get(guard.jump)?.instructions[0],
         );
+        // Zero-extending register moves are lifted as a register AND
+        // a constant mask. Like a plain copy, this has no memory effects
+        // and cannot trap when evaluated on the default path.
+        const value = copy?.value;
+        const registerCopy = value instanceof RegisterExpression ||
+          value instanceof BinaryOpExpression && value.op === "&" &&
+            value.left instanceof RegisterExpression &&
+            value.right instanceof ConstantExpression && !before[0].setsFlags;
         if (
-          !copy || !(copy.value instanceof RegisterExpression) ||
+          !copy || !registerCopy ||
           arch.sameRegister(copy.name, index) ||
           (!(overwrite?.name === copy.name &&
             overwrite.value instanceof ConstantExpression) &&

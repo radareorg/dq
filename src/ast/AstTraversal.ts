@@ -108,10 +108,18 @@ export function statementTerminates(node: AstNode | undefined): boolean {
     let nextTerminates = false;
     for (let i = cases.length - 1; i >= 0; i--) {
       const body = cases[i].body.statements;
-      const terminates: boolean = body.length > 0
-        ? statementTerminates(body.at(-1))
-        : nextTerminates;
-      if (!terminates) return false;
+      // Straight-line work may fall through to a returning case. Do not
+      // assume that a branch, a break or an enum pattern falls through.
+      const fallsThrough = !exhaustive && !cases[i].swiftPattern &&
+        !cases[i].whereCondition && body.every((stmt) =>
+          stmt instanceof AssignmentNode || stmt instanceof VariableDeclNode ||
+          stmt instanceof ExprStmtNode
+        );
+      const terminates: boolean = statementTerminates(body.at(-1)) ||
+        nextTerminates && (!body.length || fallsThrough);
+      if (!terminates) {
+        return false;
+      }
       nextTerminates = terminates;
     }
     return cases.length > 0;

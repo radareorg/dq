@@ -12,6 +12,7 @@ import {
   replaceVariableReads,
   rewriteExpressions,
   someAst,
+  statementTerminates,
   variableReadNames,
   variableReads,
   variableWrite,
@@ -451,4 +452,28 @@ assert(
     facts.assigned.has("output") && !facts.assigned.has("input") &&
       facts.referenced.has("input"),
   );
+}
+
+{
+  const range: [number, number] = [8, 12];
+  const save = new AssignmentNode(
+    range,
+    new VarRefExpr(range, "tmp"),
+    new ConstExpr(range, 7),
+  );
+  const ret = new ReturnNode(range, new VarRefExpr(range, "tmp"));
+  const arm = (label: number | string, ...body: AstNode[]) =>
+    new SwitchCase(range, label, new BlockNode(range, body));
+  const ends = (...cases: SwitchCase[]) =>
+    statementTerminates(
+      new SwitchNode(range, new VarRefExpr(range, "x"), cases),
+    );
+  if (
+    !ends(arm(1, save), arm(2), arm("default", ret)) ||
+    ends(arm(1, save, new BreakNode(range)), arm("default", ret)) ||
+    ends(arm(1, save), arm(2, ret)) || ends(arm("default", ret), arm(1, save))
+  ) {
+    throw Error("nonempty switch fallthrough must reach an explicit exit");
+  }
+  console.log("PASS switch termination through nonempty fallthrough");
 }
