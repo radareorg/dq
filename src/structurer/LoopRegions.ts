@@ -342,6 +342,33 @@ function collapse(
     for (const edge of r.edges) if (!members.has(edge)) exits.add(edge);
   }
   if (!latches.length) return false;
+  // A break and a failed loop test can each go through a different
+  // jump-only block. Keep their common continuation outside the loop.
+  if (exits.size > 1) {
+    const targets = new Set<number>();
+    for (const exit of exits) {
+      let target = exit;
+      const seen = new Set<number>();
+      while (!seen.has(target) && !members.has(target)) {
+        const r = graph.get(target);
+        if (
+          !r || r.body.length || r.test || r.dispatch || r.edges.length !== 1
+        ) break;
+        seen.add(target);
+        target = r.edges[0];
+      }
+      if (members.has(target) || seen.has(target)) return false;
+      targets.add(target);
+    }
+    if (targets.size === 1) {
+      const [join] = targets;
+      for (const r of inner.values()) {
+        r.edges = r.edges.map((t) => exits.has(t) ? join : t);
+      }
+      exits.clear();
+      exits.add(join);
+    }
+  }
   const latch = latches.length === 1 ? latches[0] : undefined;
   const normal = [...exits].find((e) => !returnPath(graph, e, members)) ??
     latch?.edges.find((e) => exits.has(e)) ?? [...exits][0];

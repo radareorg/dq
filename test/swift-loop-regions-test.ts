@@ -124,3 +124,31 @@ for (let i = 0; i < count; i++) {
 nodes[count * 3 - 1].successors.clear();
 nodes[count * 3 - 1].addSuccessor(nodes[1]);
 if (structureLoopRegions(0, blocks, [])) throw Error("accepted a cycle");
+
+// A failed header test and an early break use separate jump-only
+// trampolines to a common return. Emit the return once after the loop.
+blocks.clear();
+for (const node of nodes) {
+  node.predecessors.clear();
+  node.successors.clear();
+}
+block(0, "more", 1, 3);
+block(1, "found", 4, 2);
+block(2, "step", 0);
+block(3, "normal", 5);
+block(4, "early", 5);
+block(5, "finish");
+for (const id of [3, 4]) blocks.set(nodes[id], [new GotoNode([id, id + 1], 5)]);
+const ring = [{ header: 0, blocks: new Set([0, 1, 2]) }];
+const shared = structureLoopRegions(0, blocks, ring)?.map((n) => n.toString())
+  .join(" ");
+if (shared?.match(/return 5/g)?.length !== 1 || !shared.includes("step")) {
+  throw Error(shared);
+}
+blocks.set(nodes[4], [
+  new VarRefExpr([4, 5], "cleanup"),
+  new GotoNode([4, 5], 5),
+]);
+const withWork = structureLoopRegions(0, blocks, ring)?.map((n) => n.toString())
+  .join(" ");
+if (!withWork?.includes("cleanup")) throw Error("lost side exit work");
