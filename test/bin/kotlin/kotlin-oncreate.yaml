@@ -14,3 +14,4 @@ checks:
   - lacks: "goto"
   - lacks: "hasNext"
   - lacks: "__"
+  - lacks: "unknown values"

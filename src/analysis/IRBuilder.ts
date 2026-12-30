@@ -750,6 +750,11 @@ export class IRBuilder {
       ? parseJavaMethodDescriptor(this.r2.getJavaMethodAt?.(addr))
         ?.returnDescriptor
       : undefined;
+    // A DEX void method has no result slot to recover at return-void.
+    // Record this before native return recovery can invent a missing value.
+    if (dalvikReturnDescriptor === "V" && !signature?.reflowExactSignature) {
+      fn.returnType = new TypeInfo("void", 0);
+    }
     const managedInstructions = this.isDalvik || !!fn.javascriptVm ||
       !!signature?.reflowCSharpSignature ||
       /^(?:dalvik|java|cil|msil|dotnet|csharp|hbc|hermes)$/i.test(
