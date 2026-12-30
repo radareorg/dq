@@ -215,3 +215,28 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
     "PASS integer storage narrowing stays visible with optional casts hidden",
   );
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  for (
+    const [type, bits, raw, expected] of [
+      ["int8_t", 8, 0xfe, "-2"],
+      ["int16_t", 16, 0xfffe, "-2"],
+      ["int32_t", 32, 0xfffffffe, "-2"],
+      ["int64_t", 64, 0xfffffffffffffffen, "-2"],
+      ["int64_t", 64, 0xfffffffe, "4294967294"],
+      ["uint32_t", 32, 0xfffffffe, "4294967294"],
+      ["int32_t", 32, 0x80000000, "ST32_MIN"],
+    ] as const
+  ) {
+    const fn = new FunctionNode(r, "constant", {
+      name: "constant",
+      parameters: [],
+      returnType: new TypeInfo(type, bits),
+    }, new BlockNode(r, [new ReturnNode(r, new ConstExpr(r, raw))]));
+    const text = c.generateFunction(fn);
+    if (!text.includes("return " + expected + ";")) throw Error(text);
+  }
+  console.log(
+    "PASS raw register constants follow the signed destination width",
+  );
+}

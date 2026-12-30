@@ -1009,6 +1009,21 @@ ${pad}}`;
       const unsigned = !!shape.scalar.unsigned;
       const limit = integerLimit(node, bits, unsigned);
       if (limit) return this.integerLimitName(bits, unsigned, limit);
+      // Only a known signed destination gives the raw pattern this
+      // interpretation. A wider destination can represent it unchanged.
+      if (
+        expected && !unsigned && !node.address && !node.literalKind &&
+        !node.typeInfo?.isPointer && !node.integerFormat &&
+        [8, 16, 32, 64].includes(bits) && integer > 0n &&
+        BigInt.asUintN(bits, integer) === integer
+      ) {
+        const signed = BigInt.asIntN(bits, integer);
+        if (signed < 0n) {
+          return signed === -(1n << BigInt(bits - 1))
+            ? this.integerLimitName(bits, false, "MIN")
+            : String(signed);
+        }
+      }
       if (expected && integer === 0xffffffffn && bits <= 32) {
         return unsigned ? this.unsignedMax(bits) : "-1";
       }
