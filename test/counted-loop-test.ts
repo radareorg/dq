@@ -1,7 +1,9 @@
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import {
   AssignmentNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConstExpr,
   ContinueNode,
@@ -10,12 +12,16 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  ReturnNode,
   VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { recoverCountedLoops } from "../src/structurer/CountedLoop.ts";
+import {
+  recoverCountedLoops,
+  recoverRetryCount,
+} from "../src/structurer/CountedLoop.ts";
 const range: [number, number] = [0, 4],
   v = (s: string) => new VarRefExpr(range, s),
   n = (x: number) => new ConstExpr(range, x);
@@ -105,4 +111,85 @@ for (
       (loop.condition?.toString() !== "(i < count)" ||
         loop.body.statements.length !== 1 || !loop.iter))
   ) throw Error(mode + fn.toString());
+}
+
+for (
+  const mode of [
+    "retry",
+    "overwrite",
+    "other",
+    "wrong width",
+    "after",
+    "labeled",
+    "value",
+  ]
+) {
+  const block = (...nodes: BlockNode["statements"]) =>
+    new BlockNode(range, nodes);
+  const copy = new VariableDeclNode(
+    range,
+    "left",
+    TypeInfo.integer(64),
+    v(mode === "other" ? "m" : "n"),
+  );
+  copy.weakType = true;
+  const eq = v("n"), ne = v("left");
+  eq.integer = integerSemantics(mode === "wrong width" ? 32 : 64);
+  ne.integer = integerSemantics(64);
+  const guard = new IfNode(
+    range,
+    new BinaryExpr(range, BinaryOperator.Eq, eq, n(0)),
+    block(new ReturnNode(range, mode === "value" ? n(1) : undefined)),
+  );
+  const exit = new BreakNode(range);
+  if (mode === "labeled") exit.loopLabel = "outer";
+  const branch = new IfNode(
+    range,
+    new BinaryExpr(range, BinaryOperator.Ne, ne, n(0)),
+    block(new ContinueNode(range)),
+    block(exit),
+  );
+  const sub = new BinaryExpr(range, BinaryOperator.Sub, v("left"), n(1));
+  sub.integer = integerSemantics(64);
+  const retry = new IfNode(
+    range,
+    v("refilled"),
+    block(new ContinueNode(range)),
+    block(new ReturnNode(range)),
+  );
+  const work = new IfNode(
+    range,
+    v("more"),
+    block(retry),
+    block(new AssignmentNode(range, v("left"), sub), branch),
+  );
+  const loop = new LoopNode(
+    range,
+    LoopType.While,
+    undefined,
+    n(1),
+    undefined,
+    block(work),
+  );
+  const body = block(copy, guard, loop);
+  if (mode === "overwrite") {
+    work.thenBlock.statements.unshift(
+      new AssignmentNode(range, v("left"), n(0)),
+    );
+  }
+  if (mode === "after") body.statements.push(new ReturnNode(range));
+  const fn = new FunctionNode(range, "consume", {
+    name: "consume",
+    parameters: [{ name: "n", type: TypeInfo.integer(64) }],
+    returnType: new TypeInfo("void", 0),
+  }, body);
+  const before = fn.toString();
+  recoverRetryCount(fn);
+  if (mode === "retry") {
+    if (
+      loop.condition !== branch.condition || body.statements.includes(guard) ||
+      work.elseBlock!.statements.includes(branch) || retry.elseBlock ||
+      !(retry.thenBlock.statements[0] instanceof BreakNode)
+    ) throw Error(fn.toString());
+  } else if (fn.toString() !== before) throw Error(mode);
 }

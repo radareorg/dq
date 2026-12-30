@@ -16,7 +16,10 @@ import {
   shareReturnGuard,
   shareTailCall,
 } from "../structurer/SharedTailCall.ts";
-import { recoverCountedLoops } from "../structurer/CountedLoop.ts";
+import {
+  recoverCountedLoops,
+  recoverRetryCount,
+} from "../structurer/CountedLoop.ts";
 import type { ScalarSlot } from "../passes/ScalarSROA.ts";
 import { recoverIndexedStackArray } from "../structurer/IndexedStackArray.ts";
 import { bindPairedSelect } from "../structurer/PairedSelect.ts";
@@ -1229,6 +1232,7 @@ export class Structurer {
     }
     if (simplifyNative && outputLanguage === "c" && returnsVoid) {
       this.astFixup.omitFinalVoidReturn(reduced);
+      if (!irf.observableRegisters) recoverRetryCount(fnNode);
     }
     if (native) bindPairedSelect(fnNode, irf);
 

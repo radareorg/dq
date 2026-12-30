@@ -1,16 +1,28 @@
+import { TypeInfo } from "../ir/IR.ts";
+import { negateExpression } from "../ast/Condition.ts";
 import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
+  BreakNode,
   ConstExpr,
   ContinueNode,
+  ExprNode,
   FunctionNode,
+  GotoNode,
   IfNode,
+  LabelNode,
   LoopNode,
   LoopType,
+  ReturnNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
-import { localFacts, someAst, variableNames } from "../ast/AstTraversal.ts";
+import {
+  countAst,
+  localFacts,
+  someAst,
+  variableNames,
+} from "../ast/AstTraversal.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 
 // Compilers can split a counted loop into a positive trip-count guard
@@ -97,5 +109,103 @@ export function recoverCountedLoops(fn: FunctionNode): void {
     );
     loop.iter = step;
     stmts[index] = loop;
+  }
+}
+
+// A retry path can repeat the work without consuming an item. Rejoin
+// the entry guard and the post-decrement latch only for a private copy
+// of the count. The retry must not be able to change that copy.
+export function recoverRetryCount(fn: FunctionNode) {
+  const stmts = fn.body.statements;
+  const guard = stmts.at(-2), loop = stmts.at(-1);
+  const bare = (n?: AstNode) =>
+    n instanceof ReturnNode && !n.expr && !n.flowNull && !n.flowUnreachable;
+  if (
+    fn.signature.returnType?.name !== "void" || !(guard instanceof IfNode) ||
+    guard.elseBlock ||
+    guard.thenBlock.statements.length !== 1 ||
+    !bare(guard.thenBlock.statements[0]) ||
+    !(loop instanceof LoopNode) || loop.loopType !== LoopType.While ||
+    loop.init || loop.iter ||
+    !(loop.condition instanceof ConstExpr) || loop.condition.value !== 1 ||
+    !(guard.condition instanceof BinaryExpr) || guard.condition.op !== "==" ||
+    !(guard.condition.left instanceof VarRefExpr) ||
+    !(guard.condition.right instanceof ConstExpr) ||
+    guard.condition.right.value !== 0 ||
+    someAst(stmts, (n) => n instanceof GotoNode || n instanceof LabelNode)
+  ) return;
+  const tail = loop.body.statements.at(-1);
+  if (!(tail instanceof IfNode) || !tail.elseBlock) return;
+  for (
+    const [consume, retry] of [[tail.thenBlock, tail.elseBlock], [
+      tail.elseBlock,
+      tail.thenBlock,
+    ]]
+  ) {
+    const step = consume.statements.at(-2), latch = consume.statements.at(-1);
+    if (
+      !(step instanceof AssignmentNode) || step.indirectStore ||
+      !(step.target instanceof VarRefExpr) ||
+      !(step.value instanceof BinaryExpr) ||
+      step.value.op !== "-" || !(step.value.left instanceof VarRefExpr) ||
+      step.value.left.name !== step.target.name ||
+      !(step.value.right instanceof ConstExpr) ||
+      step.value.right.value !== 1 ||
+      !(latch instanceof IfNode) || !(latch.condition instanceof BinaryExpr) ||
+      latch.condition.op !== "!=" ||
+      !(latch.condition.left instanceof VarRefExpr) ||
+      latch.condition.left.name !== step.target.name ||
+      !(latch.condition.right instanceof ConstExpr) ||
+      latch.condition.right.value !== 0 ||
+      latch.thenBlock.statements.length !== 1 ||
+      !(latch.thenBlock.statements[0] instanceof ContinueNode) ||
+      latch.elseBlock?.statements.length !== 1
+    ) continue;
+    const exit = latch.elseBlock.statements[0];
+    if (!(exit instanceof BreakNode) || exit.loopLabel) continue;
+    const count = step.target.name, initial = guard.condition.left.name;
+    const facts = localFacts(stmts);
+    const decl = facts.declarations.get(count);
+    if (
+      !decl || !(decl.initializer instanceof VarRefExpr) ||
+      decl.initializer.name !== initial ||
+      !stmts.slice(0, -2).includes(decl) ||
+      !/^u?int(32|64)_t$/.test(decl.typeInfo.name) ||
+      !fn.signature.parameters.some((p) =>
+        p.name === initial && p.type.size === decl.typeInfo.size &&
+        /^u?int(32|64)_t$/.test(p.type.name)
+      ) ||
+      facts.assigned.has(initial) || facts.addressTaken.has(initial) ||
+      facts.addressTaken.has(count) ||
+      guard.condition.left.integer?.bits !== decl.typeInfo.size ||
+      latch.condition.left.integer?.bits !== decl.typeInfo.size ||
+      countAst(stmts, (n) => n instanceof VarRefExpr && n.name === count) !== 3
+    ) continue;
+    if (
+      decl.weakType && step.value.integer?.overflow === "wrap" &&
+      step.value.integer.bits === decl.typeInfo.size
+    ) {
+      decl.typeInfo =
+        step.value.left.typeInfo =
+        latch.condition.left.typeInfo =
+        step.target.typeInfo =
+          TypeInfo.integer(decl.typeInfo.size, false);
+    }
+    loop.condition = latch.condition;
+    consume.statements.pop();
+    stmts.splice(-2, 1);
+    const again = retry.statements.at(-1);
+    if (
+      again instanceof IfNode && again.condition instanceof ExprNode &&
+      again.thenBlock.statements.length === 1 &&
+      again.thenBlock.statements[0] instanceof ContinueNode &&
+      again.elseBlock?.statements.length === 1 &&
+      bare(again.elseBlock.statements[0])
+    ) {
+      again.condition = negateExpression(again.condition);
+      again.thenBlock.statements = [new BreakNode(again.elseBlock.addrRange)];
+      again.elseBlock = undefined;
+    }
+    return;
   }
 }
