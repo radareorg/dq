@@ -28,6 +28,7 @@ import {
   SwitchCase,
   SwitchNode,
   TryNode,
+  VariableDeclNode,
   VarRefExpr,
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
@@ -702,5 +703,37 @@ assert(
   assert(
     "default placeholder effects survive",
     render([n(7), call("side", [], "static"), n(2), n(0)]).includes("side()"),
+  );
+}
+
+{
+  const local = () => new VarRefExpr(range, "l0");
+  const ast = fn("method.public.static.Example.snapshot", ["l0"], [
+    new VariableDeclNode(range, "saved", TypeInfo.integer(32), local()),
+    new AssignmentNode(
+      range,
+      local(),
+      new BinaryExpr(
+        range,
+        BinaryOperator.Sub,
+        local(),
+        new ConstExpr(range, 2),
+      ),
+    ),
+    new ReturnNode(
+      range,
+      new BinaryExpr(
+        range,
+        BinaryOperator.Sub,
+        new VarRefExpr(range, "saved"),
+        local(),
+      ),
+    ),
+  ]);
+  const text = new KotlinCodeGenerator().generateFunction(ast);
+  assert(
+    "a saved value survives writes to its source before inlining",
+    text.includes("l0 - (l0 - 2)"),
+    text,
   );
 }

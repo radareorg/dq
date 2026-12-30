@@ -197,11 +197,18 @@ export function inlineSingleUseTemporaries(fn: FunctionNode): void {
       const { name, value } = write as { name: string; value: ExprNode };
       let consumerIndex = index + 1;
       if (isPureValue(value)) {
+        // A pure RHS may still depend on locals. Moving its read across
+        // their assignment changes the value captured by the temporary.
+        const inputs = new Set(variableReads(value).map((read) => read.name));
         while (
           consumerIndex < list.length &&
           countNameReferences(list[consumerIndex], name) === 0 &&
           isPureStatement(list[consumerIndex])
-        ) consumerIndex++;
+        ) {
+          const target = variableWrite(list[consumerIndex]);
+          if (!target || inputs.has(target.name)) break;
+          consumerIndex++;
+        }
       }
       const next = list[consumerIndex];
       if (!next) continue;
