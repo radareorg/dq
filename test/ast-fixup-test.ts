@@ -1799,3 +1799,32 @@ assert(
     );
   }
 }
+
+for (const mode of ["unused", "observed", "partial mask", "argument"]) {
+  const r: [number, number] = [0, 4];
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "sp" }, { role_str: "A0", reg: "r0" }],
+    reg_info: ["sp", "r7", "r0"].map((name, i) => ({
+      name,
+      size: 32,
+      offset: i * 32,
+    })),
+  }).forTarget("arm");
+  const dst = new VarRefExpr(r, mode === "argument" ? "r0" : "r7");
+  const value = new BinaryExpr(
+    r,
+    BinaryOperator.And,
+    new ConstExpr(r, mode === "partial mask" ? 255 : 0xffffffff),
+    new VarRefExpr(r, "sp"),
+  );
+  const setup = new AssignmentNode(r, dst, value);
+  const body = [
+    setup,
+    new ReturnNode(r, mode === "observed" ? dst : new ConstExpr(r, 1)),
+  ];
+  new PrologueEpilogueFilter(arch).removeUnusedFrame(body);
+  assert(
+    "masked stack copy " + mode,
+    body.includes(setup) === (mode !== "unused"),
+  );
+}

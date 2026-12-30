@@ -340,14 +340,25 @@ export class PrologueEpilogueFilter {
     // A chain of fixed SP/FP adjustments can keep itself live even when
     // all actual accesses now refer to locals. Drop the whole chain only
     // if no other statement observes either register.
+    let reads: string[] | undefined;
     const setup = stmts.filter((stmt) => {
       const write = variableWrite(stmt);
+      if (!write?.value || containsObservableEffect(stmt)) return false;
+      const addr = constantByteAddress(
+        write.value as ExprNode,
+        this.arch.stackSlotSize() * 8,
+      );
+      if (!addr || !this.arch.isStackBase(addr.base.name)) return false;
+      if (this.arch.isStackBase(write.name)) return true;
+      // Thumb may use a preserved register as a second name for SP.
+      // Once all accesses have become locals, this copy can be dead.
       if (
-        !write?.value || !this.arch.isStackBase(write.name) ||
-        containsObservableEffect(stmt)
+        !(stmt instanceof AssignmentNode) || addr.offset !== 0 ||
+        !this.arch.isStackPointer(addr.base.name) ||
+        !this.arch.isCalleeSavedRegister(write.name)
       ) return false;
-      const addr = constantByteAddress(write.value as ExprNode);
-      return !!addr && this.arch.isStackBase(addr.base.name);
+      reads ??= machineReads(stmts, this.arch);
+      return !reads.some((name) => this.arch.sameRegister(name, write.name));
     });
     if (
       setup.length &&
