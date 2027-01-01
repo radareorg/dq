@@ -840,6 +840,15 @@ export class TypePropagator {
   private refineVariable(name: string, expected: TypeInfo): boolean {
     if (!expected?.name) return false;
     const current = this.varTypes.get(name);
+    // A register or spill holding an array expression carries its
+    // address. The array declaration itself retains its extent.
+    if (expected.isArray && !current?.isArray && this.weakVars.has(name)) {
+      if (
+        !expected.underlyingType || expected.underlyingType.isArray ||
+        current?.size !== this.pointerBits()
+      ) return false;
+      expected = this.pointerTo(expected.underlyingType);
+    }
     let replacement = expected;
     let addedConstraint = false;
     if (this.weakVars.has(name)) {

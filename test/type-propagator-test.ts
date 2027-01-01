@@ -1699,3 +1699,30 @@ for (const viaRegister of [false, true]) {
     );
   }
 }
+
+for (const bits of [32, 64]) {
+  const range: [number, number] = [4, 8];
+  const type = TypeInfo.array(new TypeInfo("char", 8), 128);
+  const buffer = new VariableDeclNode(range, "buffer", type);
+  const value = new VarRefExpr(range, "buffer", type);
+  const copy = new AssignmentNode(range, new VarRefExpr(range, "reg"), value);
+  const saved = new VariableDeclNode(
+    range,
+    "saved",
+    TypeInfo.integer(bits),
+    new VarRefExpr(range, "reg"),
+  );
+  saved.weakType = true;
+  const fn = new FunctionNode(range, "format", {
+    name: "format",
+    returnType: int32,
+    parameters: [],
+  }, new BlockNode(range, [buffer, copy, saved]));
+  new TypePropagator({ pointerBits: bits, isRegister: (n) => n === "reg" })
+    .propagate(fn);
+  assert(
+    "a saved buffer address decays to an element pointer at " + bits + " bits",
+    saved.typeInfo.name === "char *" && saved.typeInfo.size === bits &&
+      buffer.typeInfo.isArray && buffer.typeInfo.arraySize === 128,
+  );
+}
