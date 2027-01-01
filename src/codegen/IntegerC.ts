@@ -336,6 +336,13 @@ export class IntegerC {
         if (
           !this.showCasts() && ["<", "<=", ">", ">=", "==", "!="].includes(op)
         ) {
+          // Division helpers return unsigned bit patterns, including the
+          // remainder of a negative dividend. Restore the branch's view.
+          if (
+            cast && node instanceof BinaryExpr && !node.floating &&
+            node.integer?.bits === bits &&
+            ["~/", "~%", "/", "%"].includes(node.op)
+          ) return `(${s})${text}`;
           // A propagated signed byte promotes to -1 where the other
           // register's unsigned low byte promotes to 255. Compare bits.
           const narrowEquality = bits < 32 && (op === "==" || op === "!=");
@@ -345,11 +352,22 @@ export class IntegerC {
           ) {
             return `(${u})${text}`;
           }
-          if (
-            node instanceof CastExpr && node.expr instanceof VarRefExpr &&
-            this.needsIntegerView(node, op !== "==" && op !== "!=")
-          ) {
-            return `(${node.toType.name})${text}`;
+          if (node instanceof CastExpr && node.expr instanceof VarRefExpr) {
+            const ordered = op !== "==" && op !== "!=";
+            // A low register view selects bits. At that same width the
+            // ordered branch determines how to interpret the sign bit.
+            if (ordered && node.registerTruncation) {
+              const target = typeShape(node.toType);
+              if (
+                target && !target.pointerDepth &&
+                target.scalar?.category === "integer" &&
+                target.scalar.bits === bits &&
+                !!target.scalar.unsigned === type.signed
+              ) return `(${cast ? s : u})${text}`;
+            }
+            if (this.needsIntegerView(node, ordered)) {
+              return `(${node.toType.name})${text}`;
+            }
           }
           // A C assignment expression has the converted type of its lvalue.
           const ref = node instanceof AssignmentNode && !node.indirectStore

@@ -442,3 +442,64 @@ console.log("PASS only a matching signed index can omit its sign extension");
     );
   }
 }
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  for (const bits of [8, 16, 32]) {
+    for (const signed of [true, false]) {
+      const storage = new VarRefExpr(r, "wide", TypeInfo.integer(64));
+      const view = new CastExpr(r, TypeInfo.integer(bits, !signed), storage);
+      view.registerTruncation = true;
+      const cmp = new BinaryExpr(
+        r,
+        BinaryOperator.Le,
+        view,
+        new ConstExpr(r, 1),
+      );
+      cmp.integer = integerSemantics(bits, signed);
+      const code = c.generateExpression(cmp, 0);
+      if (code !== `((${TypeInfo.integer(bits, signed).name})wide <= 1)`) {
+        throw Error(code);
+      }
+      // A narrower unsigned read before a wider signed comparison still zero extends.
+      if (signed && bits < 32) {
+        cmp.integer = integerSemantics(32, true);
+        const wider = c.generateExpression(cmp, 0);
+        if (!wider.includes(`(uint${bits}_t)wide`)) throw Error(wider);
+      }
+    }
+  }
+  console.log("PASS ordered branches interpret the selected register bits");
+}
+
+for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
+  c.casts = false;
+  for (const bits of [32, 64]) {
+    const t = TypeInfo.integer(bits, true);
+    for (const op of [BinaryOperator.SMod, BinaryOperator.SDiv]) {
+      const expr = new BinaryExpr(
+        r,
+        op,
+        new VarRefExpr(r, "a", t),
+        new VarRefExpr(r, "b", t),
+      );
+      expr.integer = integerSemantics(bits, true);
+      const cmp = new BinaryExpr(
+        r,
+        BinaryOperator.Lt,
+        expr,
+        new ConstExpr(r, 0),
+      );
+      cmp.integer = integerSemantics(bits, true);
+      const text = c.generateExpression(cmp, 0);
+      if (!text.startsWith(`((int${bits}_t)reflow_`)) throw Error(text);
+      cmp.integer = integerSemantics(bits, false);
+      if (c.generateExpression(cmp, 0).includes(`(int${bits}_t)`)) {
+        throw Error("changed unsigned test");
+      }
+    }
+  }
+  console.log(
+    "PASS signed comparisons interpret division helper results as signed",
+  );
+}
