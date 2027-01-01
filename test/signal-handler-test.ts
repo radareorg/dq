@@ -89,3 +89,134 @@ const split = [
 if (installsSignalHandler(split, 123, 321, true)) {
   throw Error("unrelated paths");
 }
+
+import {
+  AssignmentNode,
+  type AstNode,
+  BlockNode,
+  CallExpr,
+  ConstExpr,
+  ExprStmtNode,
+  FunctionNode,
+  UnaryExpr,
+  VariableDeclNode,
+  VarRefExpr,
+} from "../src/ast/HighLevelAST.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
+import {
+  IRConstant,
+  IRFunction,
+  IRInstruction,
+  IRMemoryRef,
+  IROpcode,
+  IRRegister,
+  TypeInfo,
+} from "../src/ir/IR.ts";
+import { UnaryOperator } from "../src/ir/IRTypes.ts";
+import { recoverSignalAction } from "../src/structurer/StackRecords.ts";
+
+for (
+  const mode of [
+    "valid",
+    "siginfo",
+    "wrong field",
+    "partial",
+    "unverified",
+    "other libc",
+    "later use",
+    "indirect",
+  ]
+) {
+  const ir = new IRFunction("example", 4);
+  ir.callingConvention = { name: "amd64", args: [] };
+  const type = new TypeInfo("struct sigaction", 0);
+  ir.localVarFacts = [{
+    name: "action",
+    type,
+    kind: "local",
+    source: "afvj",
+    confidence: "high",
+    storage: { kind: "stack", base: "rsp", baseRole: "stack", offset: 32 },
+  }];
+  const sa = new VariableDeclNode(
+    [8, 12],
+    "action",
+    type,
+    new VarRefExpr([8, 12], "rax"),
+  );
+  const value = mode === "siginfo" ? 4 : 0;
+  const flags = new VariableDeclNode(
+    [12, 16],
+    "f",
+    TypeInfo.integer(32),
+    new ConstExpr([12, 16], value),
+  );
+  flags.weakType = true;
+  const r: [number, number] = [16, 20];
+  const v = (name: string) => new VarRefExpr(r, name);
+  const target = new CallExpr(r, "sigaction", [
+    new ConstExpr(r, 2),
+    new UnaryExpr(r, UnaryOperator.AddressOf, v("action")),
+    new ConstExpr(r, 0),
+  ]);
+  const body: AstNode[] = [
+    new AssignmentNode([4, 8], v("rax"), new ConstExpr(r, 123)),
+    sa,
+    flags,
+    new ExprStmtNode(r, target),
+  ];
+  if (mode === "later use") {
+    body.push(new ExprStmtNode(r, new CallExpr(r, "consume", [v("f")])));
+  }
+  const stack = (offset: number, bits: number) =>
+    new IRMemoryRef(new IRRegister("rsp", 64), offset, undefined, 1, bits);
+  const use = new IRInstruction(16, 20, IROpcode.Call);
+  use.callTargetAddr = 321;
+  if (mode !== "indirect") use.jump = 321;
+  const ins = [
+    new IRInstruction(
+      8,
+      12,
+      IROpcode.Assign,
+      [stack(32, mode === "partial" ? 32 : 64), new IRRegister("rax", 64)],
+      undefined,
+      undefined,
+      "mov",
+    ),
+    new IRInstruction(
+      12,
+      16,
+      IROpcode.Assign,
+      [
+        stack(mode === "wrong field" ? 160 : 168, 32),
+        new IRConstant(value, 32),
+      ],
+      undefined,
+      undefined,
+      "mov",
+    ),
+    use,
+  ];
+  const fn = new FunctionNode(r, "example", {
+    name: "example",
+    returnType: new TypeInfo("void", 0),
+    parameters: [],
+  }, new BlockNode(r, body));
+  const gen = new CCodeGenerator();
+  gen.casts = false;
+  const before = gen.generateFunction(fn);
+  recoverSignalAction(body, ir, ins, {
+    isSignalHandler: (addr) => mode !== "unverified" && addr === 123,
+    isGnuLibcImport: (addr, name) =>
+      mode !== "other libc" && addr === 321 && name === "sigaction",
+  });
+  const result = gen.generateFunction(fn);
+  if (
+    mode === "valid"
+      ? !result.includes("action.sa_handler = (void (*)(int))rax;") ||
+        !result.includes("action.sa_flags = 0;") ||
+        !gen.generatePreamble(fn).includes("<signal.h>")
+      : before !== result
+  ) throw Error(mode + " " + result);
+  console.log("PASS signal action " + mode);
+}

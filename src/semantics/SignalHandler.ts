@@ -7,6 +7,7 @@ import type {
 // SysV AMD64, glibc. Track only a candidate function address, stack
 // addresses, and stores relevant to the disposition. Keep paths separate
 // so one path's flags can never describe another path's handler.
+export const glibcAmd64Action = { flagsOffset: 136, sigInfo: 4 } as const;
 type Value = number | "handler" | "flags";
 const preserved = new Set(["rbx", "rbp", "r12", "r13", "r14", "r15", "rsp"]);
 function reg(op?: DecodedOperand) {
@@ -51,7 +52,7 @@ export function installsSignalHandler(
           op.jump === registration &&
           (action
             ? typeof arg === "number" && slots.get(arg) === "handler" &&
-              slots.get(arg + 136) === "flags"
+              slots.get(arg + glibcAmd64Action.flagsOffset) === "flags"
             : arg === "handler")
         ) return true;
         // A call may overwrite a passed stack object, including oldact.
@@ -113,7 +114,7 @@ export function installsSignalHandler(
           if (
             dst.size === 4 && src.type === "imm" &&
             typeof src.value === "number" &&
-            !(src.value & 4)
+            !(src.value & glibcAmd64Action.sigInfo)
           ) slots.set(off, "flags");
         }
         continue;

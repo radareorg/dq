@@ -1,11 +1,17 @@
 import type { ArchModel } from "../arch/ArchUtils.ts";
-import { rewriteExpressions, walkAst } from "../ast/AstTraversal.ts";
+import {
+  rewriteExpressions,
+  variableNames,
+  walkAst,
+} from "../ast/AstTraversal.ts";
 import {
   AssignmentNode,
   type AstNode,
   BinaryExpr,
   CallExpr,
+  CastExpr,
   ConstExpr,
+  ExprStmtNode,
   MemberAccessExpr,
   UnaryExpr,
   VariableDeclNode,
@@ -14,10 +20,16 @@ import {
 import { constantAdjustment } from "../ir/ConstantFolding.ts";
 import {
   AssignExpression,
+  hasFixedBaseOffset,
   instructionExprs,
   instructionHasStateBarrier,
   type IRFunction,
+  type IRInstruction,
+  IRMemoryRef,
   IROpcode,
+  memoryBitWidth,
+  operandLiteral,
+  operandName,
   RegisterExpression,
   someRegisterWrite,
   TypeInfo,
@@ -25,6 +37,7 @@ import {
 import { UnaryOperator } from "../ir/IRTypes.ts";
 import type { Radare2Interface } from "../r2/RadareInterface.ts";
 import { type StructField, structSize } from "../types/StructLayout.ts";
+import { glibcAmd64Action } from "../semantics/SignalHandler.ts";
 import { isAutoNamedSlot } from "./AstFixup.ts";
 
 function stackBase(n: AstNode, arch: ArchModel) {
@@ -223,4 +236,96 @@ export function recoverStackRecord(
     new VariableDeclNode(range, name, type),
     ...stmts.filter((n) => !remove.has(n)),
   );
+}
+
+// A store to the first word of struct sigaction assigns the handler,
+// not the whole object. The verified libc import and handler registration
+// establish the ABI. SA_SIGINFO selects a different function pointer type.
+export function recoverSignalAction(
+  body: AstNode[],
+  ir: IRFunction,
+  insts: IRInstruction[],
+  host: Pick<Radare2Interface, "isGnuLibcImport" | "isSignalHandler">,
+) {
+  if (
+    ir.callingConvention?.name !== "amd64" || !host.isGnuLibcImport ||
+    !host.isSignalHandler
+  ) return;
+  for (let i = 1; i + 2 < body.length; i++) {
+    const load = body[i - 1],
+      act = body[i],
+      flags = body[i + 1],
+      stmt = body[i + 2];
+    if (
+      !(act instanceof VariableDeclNode) ||
+      act.typeInfo.name !== "struct sigaction" ||
+      !(act.initializer instanceof VarRefExpr) ||
+      !(load instanceof AssignmentNode && load.target instanceof VarRefExpr &&
+        load.target.name === act.initializer.name &&
+        load.value instanceof ConstExpr &&
+        typeof load.value.value === "number") ||
+      !(flags instanceof VariableDeclNode && flags.weakType &&
+        flags.typeInfo.size === 32 &&
+        flags.initializer instanceof ConstExpr &&
+        typeof flags.initializer.value === "number") ||
+      flags.initializer.value & glibcAmd64Action.sigInfo ||
+      !(stmt instanceof ExprStmtNode && stmt.expr instanceof CallExpr)
+    ) continue;
+    const call = stmt.expr, arg = call.args[1];
+    if (
+      call.func !== "sigaction" || call.args.length !== 3 || call.callee ||
+      call.receiver ||
+      !(arg instanceof UnaryExpr && arg.op === "&" &&
+        arg.operand instanceof VarRefExpr && arg.operand.name === act.name) ||
+      variableNames(body).has(flags.name)
+    ) continue;
+    const pos = insts.findIndex((ins) => ins.addr === act.addrRange[0]);
+    const handler = insts[pos], mask = insts[pos + 1], use = insts[pos + 2];
+    if (
+      !handler || handler.mnemonic !== "mov" || mask?.mnemonic !== "mov" ||
+      handler.endAddr !== mask.addr || mask.endAddr !== use?.addr ||
+      use.addr !== call.addrRange[0] || !use.isCall() ||
+      use.jump === undefined ||
+      use.conditionalCall || use.callTargetAddr !== use.jump ||
+      operandName(handler.operands[1]) !== act.initializer.name ||
+      operandLiteral(mask.operands[1]) !== flags.initializer.value
+    ) continue;
+    const object = ir.localVarFacts.find((v) => v.name === act.name)?.storage;
+    const at = (op: IRInstruction, offset: number, width: number) => {
+      const dst = op.operands[0];
+      return dst instanceof IRMemoryRef && hasFixedBaseOffset(dst) &&
+        object?.kind === "stack" && object.base === dst.base.name &&
+        dst.offset === object.offset + offset && memoryBitWidth(dst) === width;
+    };
+    if (
+      !at(handler, 0, 64) || !at(mask, glibcAmd64Action.flagsOffset, 32) ||
+      !host.isGnuLibcImport(use.jump, "sigaction") ||
+      !host.isSignalHandler(load.value.value)
+    ) continue;
+    const member = (node: AstNode, name: string, type: TypeInfo) =>
+      new MemberAccessExpr(
+        node.addrRange,
+        new VarRefExpr(node.addrRange, act.name, act.typeInfo),
+        name,
+        type,
+      );
+    const pointer = new TypeInfo("void (*)(int)", 64, true);
+    const cast = new CastExpr(act.addrRange, pointer, act.initializer);
+    cast.requiredInC = true;
+    act.initializer = undefined;
+    body.splice(
+      i + 1,
+      1,
+      new AssignmentNode(
+        act.addrRange,
+        member(act, "sa_handler", pointer),
+        cast,
+      ),
+      new AssignmentNode(
+        flags.addrRange,
+        member(flags, "sa_flags", flags.typeInfo),
+        flags.initializer,
+      ),
+    );
+  }
 }

@@ -205,6 +205,7 @@ export class CCodeGenerator implements CodeGenerator {
       "#include <stdbool.h>",
       "#include <stdio.h>",
       ...(local("va_list") ? ["#include <stdarg.h>"] : []),
+      ...(local("struct sigaction") ? ["#include <signal.h>"] : []),
       "#include <string.h>",
       "#include <errno.h>",
     ].join("\n");

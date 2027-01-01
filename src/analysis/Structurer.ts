@@ -105,7 +105,10 @@ import {
 } from "../structurer/InputBuffers.ts";
 import { recoverStandardStreams } from "../semantics/StandardStreams.ts";
 import { recoverUnlockedOutput } from "../semantics/UnlockedOutput.ts";
-import { recoverStackRecord } from "../structurer/StackRecords.ts";
+import {
+  recoverSignalAction,
+  recoverStackRecord,
+} from "../structurer/StackRecords.ts";
 import { recoverBooleanReturns } from "../structurer/BooleanReturn.ts";
 import { recoverSelectorCases } from "../structurer/SelectorCases.ts";
 import { recoverScaledCalls } from "../structurer/ScaledCall.ts";
@@ -1228,6 +1231,9 @@ export class Structurer {
     if (simplifyNative) {
       if (!irf.observableRegisters && outputLanguage === "c") {
         recoverAmd64VaList(fnNode, irf, this.currentInsts, arch);
+        if (this.r2) {
+          recoverSignalAction(reduced, irf, this.currentInsts, this.r2);
+        }
       }
       nameNativeLocals(fnNode, bufferNames, this.r2, {
         arch,
