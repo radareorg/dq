@@ -1126,6 +1126,12 @@ ${pad}}`;
    */
   protected generateCallExpression(n: CallExpr, indentLevel: number): string {
     if (errnoAccessor(n)) return "(&errno)";
+    // Preserve the compiler spelling even when demangling C++ symbols.
+    if (
+      n.callKind === "pure-intrinsic" &&
+      n.func === "__builtin_thread_pointer" &&
+      !n.callee && !n.receiver && !n.args.length
+    ) return "__builtin_thread_pointer()";
     if (n.callKind === "unaligned-load" && n.args.length === 1) {
       const match = /^reflow_load(16|32|64)(le|be)$/.exec(n.func);
       if (match) {

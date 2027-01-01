@@ -602,6 +602,7 @@ export interface Radare2Interface {
   readReadOnlyBytes?(addr: number, length: number): number[] | undefined;
   readBytes?(addr: number, length: number): number[] | undefined;
   usesArmHardFloat?(): boolean;
+  usesAmd64FsTls?(): boolean;
   isGnuLibcImport?(addr: number, name: string): boolean;
   getByteOrder?(): "little" | "big" | undefined;
 

@@ -87,6 +87,7 @@ import {
  * Context needed for expression mapping
  */
 export interface ExprMapperContext {
+  threadPointerReads?: ReadonlySet<IRMemoryRef>;
   sourceRegisters?: ReadonlyMap<number, ReadonlyMap<string, ExprNode>>;
   r2?: Radare2Interface;
   currentInsts: IRInstruction[];
@@ -646,7 +647,24 @@ export class ExprMapper {
       }
 
       let inner: ExprNode | undefined;
-      if (mr.base) {
+      if (!write && this.ctx.threadPointerReads?.has(mr)) {
+        const pointer = new CallExpr(
+          range,
+          "__builtin_thread_pointer",
+          [],
+          new TypeInfo("void *", 64, true),
+        );
+        pointer.callKind = "pure-intrinsic";
+        pointer.machineClobbers = [];
+        // The displacement counts bytes regardless of the load width.
+        const base = new CastExpr(
+          range,
+          new TypeInfo("uintptr_t", 64),
+          pointer,
+        );
+        base.requiredInC = true;
+        inner = base;
+      } else if (mr.base) {
         inner = this.mapOperand(mr.base);
       }
       if (mr.index) {

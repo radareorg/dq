@@ -162,6 +162,7 @@ export interface DartPoolRef {
 // CFG/instruction/byte reads remain live, and unknown raw commands invalidate.
 const METADATA_JSON = new Set([
   "ij",
+  "ilj",
   "iSj",
   "iSSj",
   "irj",
@@ -178,6 +179,7 @@ const METADATA_JSON = new Set([
 // aclj): parsing it for every function cost seconds on a large dex
 const BINARY_METADATA_JSON = new Set([
   "ij",
+  "ilj",
   "iSj",
   "iSSj",
   "irj",
@@ -1384,6 +1386,19 @@ export class Radare2Client implements Radare2Interface {
           )
         )
       );
+  }
+
+  // An FS override alone says nothing about the runtime's thread pointer.
+  usesAmd64FsTls(): boolean {
+    const bin = this.cmdJson("ij")?.bin;
+    if (
+      bin?.arch !== "x86" || bin.bits !== 64 || bin.class !== "ELF64" ||
+      bin.bintype !== "elf" || bin.os !== "linux" ||
+      this.getArchitecture() !== "x86" ||
+      this.query("e asm.bits").trim() !== "64"
+    ) return false;
+    const libraries = this.cmdJson("ilj");
+    return Array.isArray(libraries) && libraries.includes("libc.so.6");
   }
 
   // ARM EABI ELF e_flags declares the procedure call standard. VFP

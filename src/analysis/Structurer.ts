@@ -1,4 +1,5 @@
 import { recoverGuardedBits } from "../structurer/GuardedBit.ts";
+import { threadPointerReads } from "../semantics/X86Tls.ts";
 import { recoverLoopPaths } from "../structurer/LoopPaths.ts";
 import { exposeGuardedReturn } from "../semantics/GuardedReturn.ts";
 import {
@@ -1415,6 +1416,11 @@ export class Structurer {
     this.exprMapper.updateContext({
       sourceRegisters: irf.sourceRegisters,
       currentInsts: this.currentInsts,
+      threadPointerReads:
+        !irf.observableRegisters && !irf.attributes.interrupt &&
+          ["c", "cpp", "c++", "cxx"].includes(this.settings.language)
+          ? threadPointerReads(this.currentInsts, this.r2)
+          : undefined,
       preserveStackMemory: this.currentInsts.some((inst) =>
         isInlineSyscall(inst, this.arch)
       ),
