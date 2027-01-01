@@ -785,7 +785,8 @@ ${pad}}`;
         const n = node as CastExpr;
         if (
           n.registerTruncation && n.address ||
-          !this.showCasts() && !typeShape(n.toType)?.pointerDepth &&
+          !n.requiredInC && !this.showCasts() &&
+            !typeShape(n.toType)?.pointerDepth &&
             !(n.expr instanceof CallExpr && this.integerC.needsIntegerView(n))
         ) {
           return this.generateExpression(n.expr, indentLevel);
@@ -1215,6 +1216,8 @@ ${pad}}`;
       const type = argument?.integerType;
       if (
         !type || !this.showCasts() ||
+        a instanceof CastExpr && a.requiredInC &&
+          a.toType.name === type ||
         (a instanceof VarRefExpr &&
           this.storageTypes.get(a.name)?.name === type)
       ) return value;

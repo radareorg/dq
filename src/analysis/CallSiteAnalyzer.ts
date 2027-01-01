@@ -121,6 +121,7 @@ import {
   type LocatedFunctionParameter,
 } from "./FunctionParameterStorage.ts";
 import { visitEntryReads } from "./EntryRegisters.ts";
+import { armFormatPair } from "./ArmFormatPair.ts";
 
 export interface CallSiteAnalyzerContext {
   ir?: IRFunction;
@@ -150,6 +151,7 @@ interface VarargSpill {
 
 interface RecoveredArgs {
   args: ExprNode[];
+  argumentStorage?: readonly string[];
   confidence: CallSiteConfidence;
   provenance: CallSiteProvenance[];
   consumedAddrs?: number[];
@@ -296,7 +298,7 @@ export class CallSiteAnalyzer {
         !inst.conditionalCall;
       fact.returnValue.argumentStorage = arc
         ? [arc]
-        : inst.callStorage?.argumentRegisters;
+        : recovered.argumentStorage ?? inst.callStorage?.argumentRegisters;
       if (inst.sampledCallee) {
         // This is the actual sampled machine value, not an optional source
         // callable simplification. Display operands may name overwritten
@@ -832,6 +834,49 @@ export class CallSiteAnalyzer {
     }
     if (fixed !== undefined && recovered.args.length === fixed) {
       this.appendVarargSpills(idx, recovered);
+    } else if (
+      this.ctx.sourceLanguage === "c" && this.arch.arm.literalPool &&
+      argRegNames.join() === "r0,r1,r2,r3" && this.ctx.r2 &&
+      this.ctx.instructionBlocks && !onStack && !registers && target
+    ) {
+      const pair = armFormatPair(
+        this.ctx.r2,
+        this.ctx.currentInsts,
+        idx,
+        this.ctx.instructionBlocks,
+        target,
+        recovered.args,
+        !!params?.exact && !params.variadic,
+      );
+      if (pair) {
+        const spills = pair.stackWords ? this.varargSpills(idx) : undefined;
+        const tail = Array.from(
+          { length: pair.stackWords },
+          (_, i) => spills?.get(4 * i),
+        );
+        if (
+          tail.every((v): v is VarargSpill => {
+            if (!v) return false;
+            const reads = machineReads(v.arg, this.arch);
+            if (!reads.length) return true;
+            const start = this.ctx.currentInsts.findIndex((i) =>
+              i.addr === v.consumedAddr
+            );
+            return start >= 0 &&
+              !inputsChanged(
+                this.ctx.currentInsts,
+                this.arch,
+                start + 1,
+                idx,
+                reads,
+              );
+          })
+        ) {
+          recovered.args.splice(pair.first, 4 - pair.first, pair.value);
+          recovered.argumentStorage = argRegNames.slice(0, pair.first);
+          for (const spill of tail) this.appendSpill(recovered, spill);
+        }
+      }
     } else if (format && registers && !onStack) {
       const literal = recovered.args[format.index];
       if (literal instanceof ConstExpr && typeof literal.value === "string") {

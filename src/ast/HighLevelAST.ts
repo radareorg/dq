@@ -928,6 +928,8 @@ export class CallExpr extends ExprNode {
 }
 
 export class CastExpr extends ExprNode {
+  /** The conversion affects the C operation even when display casts are hidden. */
+  declare requiredInC?: boolean;
   /** A failed source cast yields null. */
   declare safeCast?: boolean;
   /** Conversion introduced to preserve a machine register write. */
