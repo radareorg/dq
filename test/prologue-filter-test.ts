@@ -2975,6 +2975,29 @@ for (const same of [true, false]) {
     check(lookup()),
   ]);
   const other = new BlockNode(r, [check(lookup(0x900))]);
+  for (const dst of ["x8", "x9"]) {
+    const read = () => new CallExpr(r, "read_one", [new VarRefExpr(r, "x8")]);
+    const update = new AssignmentNode(
+      [0x814, 0x818],
+      new VarRefExpr(r, dst),
+      new ConstExpr(r, 0),
+    );
+    const tested = check(read());
+    const arm = new BlockNode(r, [new ExprStmtNode(r, read()), update, tested]);
+    resultFilter.removeCallsConsumedByLaterExpressions([
+      new IfNode(r, new VarRefExpr(r, "enabled"), arm),
+    ]);
+    assert(
+      "nested guard evaluates one call across a write to " + dst,
+      (arm.toString().match(/read_one\(/g) ?? []).length === 1 &&
+        (dst === "x8"
+          ? arm.statements[0] instanceof AssignmentNode &&
+            arm.statements[0].value instanceof CallExpr &&
+            tested.condition.toString() === "(x0 != 0)"
+          : arm.statements[0] === update &&
+            tested.condition.toString().includes("read_one(")),
+    );
+  }
   const branch = new IfNode(r, new VarRefExpr(r, "flag"), body, other);
   const statements: AstNode[] = [branch];
   resultFilter.removeCallsConsumedByLaterExpressions(statements);

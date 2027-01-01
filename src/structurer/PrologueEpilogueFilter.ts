@@ -1690,14 +1690,23 @@ export class PrologueEpilogueFilter {
                 return target > i &&
                   this.fallthroughReadsResult(list, target, aliases);
               };
+              // Only move the invocation into the test past independent
+              // register writes. The two AST calls denote one instruction,
+              // including when the guard is nested inside a loop.
+              const inputs = new Set(machineReads(producer, this.arch));
+              const keepSite = list.slice(j + 1, i).some((n) => {
+                const name = variableWrite(n)?.name;
+                return !name || !this.arch.isRegister(name) ||
+                  this.writesAnyName(name, inputs);
+              });
               if (
-                armReads(branch.thenBlock) ||
+                readsResult || keepSite || armReads(branch.thenBlock) ||
                 branch.elseBlock && armReads(branch.elseBlock) ||
                 this.fallthroughReadsResult(list, i + 1, aliases)
               ) {
                 this.anchorCallResult(list, j, producer);
                 useResult(storage);
-              } else if (j === i - 1) {
+              } else {
                 list.splice(j, 1);
                 i--;
               }
