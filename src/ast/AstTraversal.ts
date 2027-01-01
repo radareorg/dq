@@ -509,6 +509,17 @@ export function localFacts(body: AstNode | readonly AstNode[]) {
       node instanceof UnaryExpr && node.op === UnaryOperator.AddressOf &&
       node.operand instanceof VarRefExpr
     ) addressTaken.add(node.operand.name);
+    // The address is implicit for array decay and the va_start macro.
+    if (node instanceof CallExpr && !node.callee && !node.receiver) {
+      const out = node.args[0];
+      if (
+        out instanceof VarRefExpr && (
+          node.func === "va_start" && out.typeInfo?.name === "va_list" ||
+          out.typeInfo?.isArray &&
+            ["fgets", "snprintf", "vsnprintf"].includes(node.func)
+        )
+      ) addressTaken.add(out.name);
+    }
   });
   return { declarations, referenced, assigned, addressTaken };
 }

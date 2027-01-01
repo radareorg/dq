@@ -194,12 +194,17 @@ export class CCodeGenerator implements CodeGenerator {
     return this.integerLimitName(bits, true, "MAX");
   }
 
-  generatePreamble(): string {
+  generatePreamble(fn?: FunctionNode): string {
+    const local = (type: string) =>
+      fn?.body.statements.some((s) =>
+        s instanceof VariableDeclNode && s.typeInfo.name === type
+      );
     return [
       "#include <stdint.h>",
       "#include <stdlib.h>",
       "#include <stdbool.h>",
       "#include <stdio.h>",
+      ...(local("va_list") ? ["#include <stdarg.h>"] : []),
       "#include <string.h>",
       "#include <errno.h>",
     ].join("\n");

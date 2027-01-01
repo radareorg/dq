@@ -59,7 +59,7 @@ function stackOffsets(
   return offsets;
 }
 
-/** Recover a character array only when fgets' limit agrees with the frame
+/** Recover a character array only when the I/O limit agrees with the frame
  * layout. The slot itself may only be addressed or written as a byte. */
 export function recoverInputBuffers(
   stmts: AstNode[],
@@ -68,10 +68,13 @@ export function recoverInputBuffers(
   arch: ArchModel,
 ): Map<string, string> | undefined {
   const sizes = new Map<string, number>();
+  const formatted = new Set<string>();
   walkAst(stmts, (node) => {
     if (
       !(node instanceof CallExpr) || node.callee || node.receiver ||
-      node.func !== "fgets" || node.args.length !== 3
+      !(node.func === "fgets" && node.args.length === 3 ||
+        node.func === "snprintf" && node.args.length >= 3 ||
+        node.func === "vsnprintf" && node.args.length === 4)
     ) return;
     const [arg, limit] = node.args;
     if (
@@ -82,6 +85,7 @@ export function recoverInputBuffers(
       ? limit.value
       : 0;
     const slot = arg.operand.name;
+    if (node.func !== "fgets") formatted.add(slot);
     sizes.set(slot, sizes.has(slot) && sizes.get(slot) !== size ? 0 : size);
   });
   if (!sizes.size) return;
@@ -96,7 +100,16 @@ export function recoverInputBuffers(
     const start = offsets.get(slot);
     if (
       start === undefined || !Number.isSafeInteger(size) || size <= 1 ||
-      size > 0x100000 || positions.find((o) => o > start) !== start + size
+      size > 0x100000
+    ) continue;
+    const end = positions.find((o) => o > start);
+    // A 16-byte aligned formatting buffer may end one word before
+    // the stack protector. Keep padding outside the array.
+    if (
+      end !== start + size &&
+      !(formatted.has(slot) && start % 16 === 0 && size % 16 === 0 &&
+        end === start + size + arch.stackSlotSize() &&
+        end === offsets.get("canary"))
     ) continue;
     const decl = stmts.find((n) =>
       n instanceof VariableDeclNode && n.name === slot

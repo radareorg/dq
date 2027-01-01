@@ -255,3 +255,42 @@ for (const mode of ["saved", "clobbered", "join", "collision", "cpp"]) {
     throw Error("lost call argument");
   }
 }
+
+for (
+  const mode of ["exact", "padded", "other slot", "overlap", "conflict", "read"]
+) {
+  const fn = new IRFunction("format", 4);
+  fn.localVarFacts = [0, mode === "exact" ? 32 : mode === "overlap" ? 24 : 40]
+    .map((offset) => ({
+      name: offset ? (mode === "other slot" ? "next" : "canary") : "s",
+      kind: "local",
+      source: "afvj",
+      confidence: "high",
+      storage: { kind: "stack", base: "sp", baseRole: "stack", offset },
+    }));
+  const decl = new VariableDeclNode(r, "s", new TypeInfo("char *", 64, true));
+  const addr = () => new UnaryExpr(r, UnaryOperator.AddressOf, v("s"));
+  const out = new CallExpr(r, "vsnprintf", [
+    addr(),
+    c(32),
+    v("format"),
+    v("args"),
+  ]);
+  const body: AstNode[] = [decl, new ExprStmtNode(r, out)];
+  if (mode === "conflict") {
+    body.push(
+      new ExprStmtNode(
+        r,
+        new CallExpr(r, "snprintf", [addr(), c(16), v("format")]),
+      ),
+    );
+  }
+  if (mode === "read") body.push(new ReturnNode(r, v("s")));
+  recoverInputBuffers(body, fn, [], arch);
+  const ok = mode === "exact" || mode === "padded";
+  if (
+    decl.typeInfo.isArray !== ok ||
+    (out.args[0] instanceof VarRefExpr) !== ok ||
+    ok && decl.typeInfo.arraySize !== 32
+  ) throw Error("format buffer " + mode);
+}

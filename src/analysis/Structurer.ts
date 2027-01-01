@@ -90,6 +90,7 @@ import {
 } from "../semantics/IntegerPredicates.ts";
 import { containsCall, someAst } from "../ast/AstTraversal.ts";
 import { TypeInfo } from "../ir/IR.ts";
+import { recoverAmd64VaList } from "../structurer/Amd64VaList.ts";
 import type { FunctionType } from "../ir/IRTypes.ts";
 import { typeInfoFromCType } from "../types/CTypeParser.ts";
 import type { LoopInfo } from "../passes/LoopRecoveryPass.ts";
@@ -1225,6 +1226,9 @@ export class Structurer {
       }
     }
     if (simplifyNative) {
+      if (!irf.observableRegisters && outputLanguage === "c") {
+        recoverAmd64VaList(fnNode, irf, this.currentInsts, arch);
+      }
       nameNativeLocals(fnNode, bufferNames, this.r2, {
         arch,
         calls,
