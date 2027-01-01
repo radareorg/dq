@@ -117,3 +117,28 @@ const guarded = run([
 ]);
 assert("a read in a branch also protects flags", guarded.length === 3);
 console.log("overwritten-register-store: all assertions passed");
+
+{
+  const pointer = new CallExpr(r, "__builtin_thread_pointer", []);
+  pointer.callKind = "pure-intrinsic";
+  const duplicate = () =>
+    run([
+      set("x8", new MemExpr(r, pointer)),
+      set("x9", new MemExpr(r, pointer)),
+      set("x8", new ConstExpr(r, 0)),
+    ]);
+  assert(
+    "unknown machine effects keep the first load",
+    duplicate().length === 3,
+  );
+  pointer.machineClobbers = [];
+  assert(
+    "a pure pointer read allows dropping a dead duplicate",
+    duplicate().length === 2,
+  );
+  pointer.args.push(ref("x8"));
+  assert("explicit intrinsic inputs remain live", duplicate().length === 3);
+  pointer.args.pop();
+  pointer.machineClobbers = ["x8"];
+  assert("a clobber still blocks propagation", duplicate().length === 3);
+}

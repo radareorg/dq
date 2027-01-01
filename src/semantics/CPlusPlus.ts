@@ -28,6 +28,8 @@ import {
 import {
   childStatementLists,
   containsCall,
+  containsObservableEffect,
+  isPureMachineIntrinsic,
   someAst,
   walkAst,
 } from "../ast/AstTraversal.ts";
@@ -1193,9 +1195,9 @@ function findExceptionConstructor(
 
 /** Register-only typeinfo/destructor argument setup immediately before throw. */
 function isThrowAbiSetup(statement: AstNode): boolean {
-  return statement.kind === AstKind.Assignment &&
-    (statement as AssignmentNode).target.kind === AstKind.VarRef &&
-    !containsCall((statement as AssignmentNode).value);
+  return statement instanceof AssignmentNode &&
+    statement.target instanceof VarRefExpr &&
+    !containsObservableEffect(statement.value, isPureMachineIntrinsic);
 }
 
 function expressionCall(statement: AstNode): CallExpr | null {

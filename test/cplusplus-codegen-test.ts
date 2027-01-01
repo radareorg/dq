@@ -555,8 +555,9 @@ assert(
 
 // Compilers set up the typeinfo and destructor registers between construction
 // and __cxa_throw. Those ABI-only assignments must not prevent source throw
-// recovery.
-{
+// recovery. A thread-pointer intrinsic needs no ABI call, whereas an
+// ordinary function with the same spelling must block recovery.
+for (const kind of ["plain", "intrinsic", "ordinary"]) {
   const allocation = new CallExpr(range, "sym.imp.__cxa_allocate_exception", [
     new ConstExpr(range, 16),
   ]);
@@ -580,7 +581,31 @@ assert(
     ),
     new ExprStmtNode(range, new CallExpr(range, "sym.imp.__cxa_throw", [])),
   ]);
+  if (kind !== "plain") {
+    const pointer = new CallExpr(range, "__builtin_thread_pointer", []);
+    if (kind === "intrinsic") {
+      pointer.callKind = "pure-intrinsic";
+      pointer.machineClobbers = [];
+    }
+    body.statements.splice(
+      1,
+      0,
+      new AssignmentNode(
+        range,
+        new VarRefExpr(range, "x3"),
+        new MemExpr(range, pointer),
+      ),
+    );
+  }
   recoverCPlusPlusRuntimeSemantics(body, resolve);
+  if (kind === "ordinary") {
+    assert(
+      "throw recovery keeps an intervening ordinary call",
+      body.statements.length === 5 &&
+        body.statements[1] instanceof AssignmentNode,
+    );
+    continue;
+  }
   assert(
     "throw recovery tolerates intervening ABI register setup",
     body.statements.length === 1 && body.statements[0].kind === AstKind.Throw &&

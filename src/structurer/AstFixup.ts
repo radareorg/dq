@@ -52,6 +52,7 @@ import {
   containsObservableEffect,
   forEachStatementList,
   isFunctionExit,
+  isPureMachineIntrinsic,
   isStateBarrier,
   localFacts,
   machineReads,
@@ -600,7 +601,9 @@ export class AstFixup {
           const yes = visit(stmt.thenBlock.statements, new Set(dead));
           if (stmt.elseBlock) visit(stmt.elseBlock.statements, dead);
           for (const name of dead) if (!yes.has(name)) dead.delete(name);
-          if (containsObservableEffect(stmt.condition, () => false)) {
+          if (
+            containsObservableEffect(stmt.condition, isPureMachineIntrinsic)
+          ) {
             dead.clear();
           } else retain(machineReads(stmt.condition, arch));
           continue;
@@ -615,10 +618,10 @@ export class AstFixup {
         }
         const write = variableWrite(stmt);
         const value = stmt instanceof ExprStmtNode ? stmt.expr : write?.value;
-        if (containsObservableEffect(stmt, () => false)) {
+        if (containsObservableEffect(stmt, isPureMachineIntrinsic)) {
           const boundary = calls && dead.size && value instanceof CallExpr &&
               !value.args.some((arg) =>
-                containsObservableEffect(arg, () => false)
+                containsObservableEffect(arg, isPureMachineIntrinsic)
               )
             ? callBoundary(value, calls, arch)
             : undefined;

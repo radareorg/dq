@@ -451,6 +451,13 @@ export function containsCall(
   return someAst(root, (node) => node.kind === AstKind.Call);
 }
 
+/** Only the explicit operands of these intrinsics participate in register
+ * liveness. An unspecified clobber list still requires a call boundary. */
+export function isPureMachineIntrinsic(call: CallExpr): boolean {
+  return call.callKind === "pure-intrinsic" &&
+    call.machineClobbers?.length === 0;
+}
+
 /** Calls and device accesses must not be duplicated or removed as pure values. */
 export function containsObservableEffect(
   root: AstNode | readonly AstNode[] | undefined,
