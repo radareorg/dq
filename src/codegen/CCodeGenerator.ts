@@ -616,7 +616,10 @@ ${pad}}`;
         const n = node as MemberAccessExpr;
         const object = n.arrow
           ? this.generateAccessBase(n.object, indentLevel)
-          : this.generateExpression(n.object, indentLevel);
+          : renderCallCallee(
+            n.object,
+            (o) => this.generateExpression(o, indentLevel),
+          );
         return `${object}${n.arrow ? "->" : "."}${n.member}`;
       }
       case AstKind.ArrayAccess: {
@@ -904,7 +907,11 @@ ${pad}}`;
       const cast = new CastExpr(node.addrRange, node.typeInfo, node);
       return `(${this.generateExpression(cast, indent)})`;
     }
-    return this.generateExpression(node, indent);
+    // Like a call, [] and -> bind more tightly than a cast or dereference.
+    return renderCallCallee(
+      node,
+      (base) => this.generateExpression(base, indent),
+    );
   }
 
   protected integerPointer(value: string, type: string): string {

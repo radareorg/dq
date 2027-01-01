@@ -20,6 +20,7 @@ import { StridedMemoryLoopPass } from "../src/passes/StridedMemoryLoopPass.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 import { CPlusPlusCodeGenerator } from "../src/codegen/CPlusPlusCodeGenerator.ts";
+import { CCodeGenerator } from "../src/codegen/CCodeGenerator.ts";
 import { countAst } from "../src/ast/AstTraversal.ts";
 
 function assert(name: string, okay: boolean): void {
@@ -166,6 +167,11 @@ assert(
   countAst(fn.body, (node) => node instanceof LoopNode) === 1,
 );
 const code = new CPlusPlusCodeGenerator().generateFunction(fn);
+const c = new CCodeGenerator().generateFunction(fn);
+assert(
+  "C indexes the cast pointer, not the original byte buffer",
+  c.includes("((uint32_t *)buffer)[(6 + (index1 * -3))]"),
+);
 assert(
   "loop counters avoid source parameters and use width-scaled array indices",
   code.includes("index1 = 0") && code.includes("(index1 * -3)") &&
