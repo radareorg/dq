@@ -6,12 +6,14 @@ import {
   BinaryOpExpression,
   ConstantExpression,
   IRConstant,
+  IRFunction,
   IRInstruction,
   IRMemoryRef,
   IROpcode,
   IRRegister,
   MemoryExpression,
   RegisterExpression,
+  TypeInfo,
 } from "../src/ir/IR.ts";
 import {
   entryFrame,
@@ -21,6 +23,7 @@ import {
   stackStoreSlotFromInstruction,
 } from "../src/structurer/StackSlot.ts";
 
+import { LocalVarMapper } from "../src/structurer/LocalVarMapper.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { BinaryOperator } from "../src/ir/IRTypes.ts";
 function assert(name: string, ok: boolean): void {
@@ -258,4 +261,141 @@ assert(
     ),
   );
   assert("writeback stops the search", !slots.effects(pair));
+}
+
+for (
+  const mode of [
+    "confirmed",
+    "conflict",
+    "one save",
+    "ambiguous",
+    "partial pointer",
+    "fixed displacement",
+    "incoming stack argument",
+    "no site",
+  ]
+) {
+  const arch = ArchModel.fromRegisterProfile({
+    alias_info: [{ role_str: "SP", reg: "rsp" }],
+    reg_info: [{ name: "rsp", size: 64, offset: 0, type_str: "gpr" }],
+  });
+  const ir = new IRFunction("example", 4);
+  ir.callingConvention = { name: "amd64", args: [] };
+  const sp = new IRRegister("rsp", 64);
+  const reg = new RegisterExpression(new IRRegister("rax", 64));
+  const memory = (off: number, bits = 64) =>
+    new MemoryExpression(new IRMemoryRef(sp, off, undefined, 1, bits));
+  ir.localVarFacts = ["saved", "other", "size"].map((name, i) => ({
+    name,
+    source: "afvj",
+    confidence: "high",
+    kind: "local",
+    type: mode === "partial pointer" && i === 2
+      ? new TypeInfo("void *", 64, true)
+      : TypeInfo.integer(64),
+    storage: {
+      kind: "stack",
+      base: "rsp",
+      baseRole: "stack",
+      offset: [40, mode === "conflict" ? 56 : 48, 72][i],
+      width: 64,
+    },
+  }));
+  function move(
+    at: number,
+    e: AssignExpression,
+    reads: string[],
+    writes: string[],
+    mnemonic = "mov",
+  ) {
+    const i = new IRInstruction(
+      at,
+      at + 4,
+      IROpcode.Assign,
+      [],
+      e,
+      undefined,
+      mnemonic,
+    );
+    i.variableAccess = { source: "afvxj", reads, writes };
+    ir.addInstruction(i, 4);
+    return i;
+  }
+  move(4, new AssignExpression(memory(8), reg), [], ["saved"]);
+  if (mode !== "one save") {
+    move(8, new AssignExpression(memory(16), reg), [], ["other"]);
+  }
+  const load = memory(40, 32);
+  move(
+    12,
+    new AssignExpression(reg, load),
+    mode === "ambiguous"
+      ? ["saved", "size"]
+      : mode === "no site"
+      ? []
+      : ["size"],
+    [],
+  );
+  const lea = new BinaryOpExpression(
+    BinaryOperator.Add,
+    new RegisterExpression(sp),
+    new ConstantExpression(new IRConstant(40, 64)),
+  );
+  const address = memory(40).memref;
+  move(16, new AssignExpression(reg, lea), ["size"], [], "lea").operands = [
+    reg.register,
+    address,
+  ];
+  ir.addInstruction(new IRInstruction(20, 24, IROpcode.Call), 4);
+  ir.addInstruction(
+    new IRInstruction(
+      24,
+      28,
+      IROpcode.Sub,
+      [],
+      new AssignExpression(
+        new RegisterExpression(sp),
+        new BinaryOpExpression(
+          BinaryOperator.Sub,
+          new RegisterExpression(sp),
+          new ConstantExpression(new IRConstant(32, 64)),
+        ),
+      ),
+    ),
+    4,
+  );
+  const later = memory(40);
+  move(28, new AssignExpression(reg, later), ["saved"], []);
+  if (mode === "fixed displacement") later.memref.offset = 8;
+  if (mode === "incoming stack argument") {
+    ir.localVarFacts.push({
+      ...ir.localVarFacts[0],
+      name: "stack_arg",
+      kind: "arg",
+      storage: { kind: "stack", baseRole: "stack", base: "rsp", offset: 104 },
+    });
+  }
+  const slots = new LocalVarMapper().buildLocalVarMap(ir, arch);
+  const copy = memory(40, 32).memref;
+  copy.base = Object.assign(new IRRegister("rsp", 64), { readAt: 12 });
+  const shifted = ![
+    "one save",
+    "conflict",
+    "fixed displacement",
+    "incoming stack argument",
+  ].includes(mode);
+  const expected = mode === "confirmed"
+    ? "size"
+    : shifted
+    ? undefined
+    : "saved";
+  assert(
+    "moving SP " + mode,
+    slots.getMemoryRef(load.memref) === expected &&
+      slots.getMemoryRef(copy) === expected &&
+      slots.getMemoryRef(later.memref) ===
+        (mode === "fixed displacement" ? undefined : "saved") &&
+      slots.getMemoryRef(address) === (shifted ? "size" : "saved") &&
+      slots.stackAddresses.get(lea) === (shifted ? "size" : undefined),
+  );
 }

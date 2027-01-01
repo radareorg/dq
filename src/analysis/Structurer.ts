@@ -916,7 +916,8 @@ export class Structurer {
       }
     }
     if (
-      !customFrame && irf.localVarFacts.length > 0 &&
+      !customFrame && !this.localVarMap.movingStack &&
+      irf.localVarFacts.length > 0 &&
       !this.currentInsts.some((inst) => isInlineSyscall(inst, this.arch))
     ) {
       const added = this.astFixup.resolveStackAddresses(

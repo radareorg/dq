@@ -1281,6 +1281,17 @@ export class ExprMapper {
   ): ExprNode | undefined {
     const facts = this.ctx.localVarFacts;
     if (!facts?.length || this.ctx.preserveStackMemory) return;
+    if (this.ctx.localVarMap.movingStack) {
+      const slot = this.ctx.localVarMap.stackAddresses.get(expr);
+      if (slot) {
+        return new UnaryExpr(
+          [0, 0],
+          UnaryOperator.AddressOf,
+          new VarRefExpr([0, 0], slot),
+        );
+      }
+      return;
+    }
     // A native-width mask around SP + displacement is the machine's
     // address-width conversion. A smaller mask can change the address.
     if (

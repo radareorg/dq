@@ -136,6 +136,22 @@ export function entryFrame(entry: readonly IRInstruction[], arch: ArchModel) {
 
 export class StackSlotNameMap extends Map<FixedAddress, string> {
   private addresses = new FixedAddresses();
+  /** Instruction-specific identities when SP moves inside a function. */
+  readonly stackAddresses = new Map<IRExpression, string>();
+  get movingStack() {
+    return this.accessNames.size > 0;
+  }
+  private accessNames = new Map<IRMemoryRef, string>();
+  private loads = new Map<number, IRMemoryRef>();
+  setAccess(
+    addr: number,
+    ref: IRMemoryRef,
+    name: string,
+    mode: "read" | "write" | "address",
+  ) {
+    this.accessNames.set(ref, name);
+    if (mode === "read") this.loads.set(addr, ref);
+  }
   constructor(
     readonly arch?: ArchModel,
     readonly frame?: ReturnType<typeof entryFrame>,
@@ -158,6 +174,20 @@ export class StackSlotNameMap extends Map<FixedAddress, string> {
   }
 
   getMemoryRef(ref: IRMemoryRef): string | undefined {
+    // A snapshot copies the register and records where it was read.
+    const at = ref.base?.readAt;
+    const load = at !== undefined && this.loads.get(at);
+    const source =
+      load && hasFixedBaseOffset(ref) && ref.base.name === load.base?.name &&
+        ref.offset === load.offset &&
+        storageBitWidth(ref) === storageBitWidth(load)
+        ? load
+        : ref;
+    const site = this.accessNames.get(source);
+    if (
+      site ||
+      this.movingStack && ref.base && this.arch?.isStackPointer(ref.base.name)
+    ) return site;
     const slot = stackSlotFromMemoryRef(ref, this.arch);
     const saved = this.frame?.saves.get(ref);
     if (slot && this.frame && saved !== undefined) {
