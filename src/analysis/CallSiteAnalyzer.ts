@@ -32,6 +32,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  memoryBitWidth,
   MemoryExpression,
   memoryReference,
   RegisterExpression,
@@ -757,6 +758,17 @@ export class CallSiteAnalyzer {
     const entry = callInst.callTargetAddr;
     const count = params?.types.length;
     if (
+      entry !== undefined && entry === this.ctx.ir?.addr &&
+      callInst.jump === entry && !callInst.sampledCallee &&
+      !callInst.conditionalCall && !callInst.tailCall && !variadic &&
+      !this.ctx.ir.attributes.variadic &&
+      (!params?.exact ||
+        params.types.length === this.ctx.currentFunctionParams?.length) &&
+      this.ctx.sourceLanguage === "c"
+    ) {
+      this.recoverSavedArgument(idx, argRegNames, recovered);
+    }
+    if (
       count && !params.exact && !variadic && !messageInfo &&
       entry !== undefined && callInst.jump === entry &&
       !callInst.sampledCallee &&
@@ -841,6 +853,46 @@ export class CallSiteAnalyzer {
       target,
       this.decorateCoreFoundationArgs(target, recovered),
     );
+  }
+
+  // A recursive call can pass a register unchanged while saving it
+  // across the call. A back edge may have reloaded it, so read the
+  // actual spill rather than assuming it still holds the entry value.
+  private recoverSavedArgument(
+    index: number,
+    registers: string[],
+    recovered: RecoveredArgs,
+  ) {
+    const { currentInsts, currentFunctionParams: params, instructionBlocks } =
+      this.ctx;
+    const slot = recovered.args.length;
+    const save = currentInsts[index - 1];
+    if (
+      !save || !params || slot + 1 !== params.length ||
+      params.some((p, i) => !registers[i] || p.storage !== registers[i]) ||
+      !instructionBlocks?.has(save.addr) ||
+      !localRegion(currentInsts, index, instructionBlocks)(save) ||
+      save.opcode !== IROpcode.Assign || instructionExprs(save).length !== 1 ||
+      save.endAddr !== currentInsts[index].addr
+    ) return;
+    const e = save.expr;
+    if (
+      !(e instanceof AssignExpression && e.src instanceof RegisterExpression)
+    ) return;
+    const ref = storeReference(save, e);
+    const src = e.src.register;
+    if (
+      !ref || ref.hardwareRegister || !hasFixedBaseOffset(ref) ||
+      !this.arch.isStackBase(ref.base.name) ||
+      !this.arch.registerWriteDefines(src.name, registers[slot]) ||
+      src.size !== params[slot].type?.size || memoryBitWidth(ref) !== src.size
+    ) return;
+    const local = this.ctx.localVarMap.getMemoryRef(ref);
+    if (!local) return;
+    recovered.args.push(
+      new VarRefExpr([save.addr, save.endAddr], local, params[slot].type),
+    );
+    recovered.provenance.push("local-store");
   }
 
   /** The initial scan is in general-register order. A floating

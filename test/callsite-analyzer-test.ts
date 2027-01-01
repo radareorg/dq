@@ -2349,3 +2349,73 @@ for (const mapped of [true, false]) {
       : result instanceof VarRefExpr && result.name === "sp",
   );
 }
+
+for (
+  const mode of [
+    "saved",
+    "wrong register",
+    "narrow",
+    "join",
+    "other callee",
+    "different slot",
+  ]
+) {
+  const r2 = testClient(arm64R2);
+  const ir = new IRFunction("again", 0x1000);
+  const spill = new IRMemoryRef(
+    new IRRegister("sp", 64),
+    16,
+    undefined,
+    1,
+    mode === "narrow" ? 16 : 64,
+  );
+  const save = new IRInstruction(
+    0x1004,
+    0x1008,
+    IROpcode.Assign,
+    [],
+    new AssignExpression(
+      new MemoryExpression(spill),
+      new RegisterExpression(
+        new IRRegister(mode === "wrong register" ? "x3" : "x1", 64),
+      ),
+    ),
+  );
+  const recurse = call(0x1008, "again");
+  recurse.callTargetAddr = recurse.jump = mode === "other callee"
+    ? 0x2000
+    : ir.addr;
+  const currentInsts = [assignReg(0x1000, "x0", numberConst(3)), save, recurse];
+  const localVarMap = new StackSlotNameMap();
+  localVarMap.setMemoryRef(spill, "saved");
+  const callArgRecovery = new CallArgRecovery(r2);
+  const recovered = new CallSiteAnalyzer({
+    r2,
+    ir,
+    currentInsts,
+    sourceLanguage: "c",
+    localVarMap,
+    callArgRecovery,
+    currentFunctionParams: ["x0", mode === "different slot" ? "x2" : "x1"].map((
+      storage,
+      i,
+    ) => ({ name: "input" + i, storage, type: TypeInfo.integer(64) })),
+    instructionBlocks: new Map(
+      currentInsts.map(
+        (i) => [i.addr, mode === "join" && i === recurse ? i.addr : ir.addr],
+      ),
+    ),
+    exprMapper: new ExprMapper({
+      r2,
+      currentInsts,
+      localVarMap,
+      getArgRegisters: () => callArgRecovery.getArgRegisters(),
+    }),
+  }).analyze().get(recurse.addr)!;
+  assert(
+    "recursive argument saved across a call: " + mode,
+    mode === "saved"
+      ? recovered.args.length === 2 && recovered.args[1].toString() === "saved"
+      : recovered.args.length === 1,
+  );
+}
