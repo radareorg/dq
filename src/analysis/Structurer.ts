@@ -1,3 +1,4 @@
+import { retainStackMoves } from "../structurer/StackSlot.ts";
 import { recoverGuardedBits } from "../structurer/GuardedBit.ts";
 import { threadPointerReads } from "../semantics/X86Tls.ts";
 import { recoverLoopPaths } from "../structurer/LoopPaths.ts";
@@ -845,6 +846,13 @@ export class Structurer {
 
     // Filter prologue/epilogue and cleanup
 
+    if (native && !customFrame) {
+      retainStackMoves(
+        this.currentInsts,
+        arch,
+        this.callArgRecovery.retainedStackEffects,
+      );
+    }
     let filtered = this.prologueFilter.filter(
       fnNode.body.statements,
       returnsVoid,

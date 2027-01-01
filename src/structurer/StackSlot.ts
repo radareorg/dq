@@ -251,3 +251,41 @@ export function stackStoreSlotFromInstruction(
     .map((op) => stackSlotFromMemoryRef(op, arch))
     .find((slot): slot is StackSlotId => !!slot);
 }
+
+// A fixed SP displacement can survive as raw memory when outgoing pushes
+// prevent naming the slot. Keep explicit stores whose bytes may be loaded
+// again. This is a reason to retain a write, never to substitute its value
+// across a change in stack depth. Implicit push/pop effects are separate.
+export function retainStackMoves(
+  instructions: readonly IRInstruction[],
+  arch: ArchModel,
+  retained: Set<number>,
+) {
+  if (!arch.isStackPointer("rsp") && !arch.isStackPointer("esp")) return;
+  const rsp = new Set<number>(), esp = new Set<number>();
+  for (let i = instructions.length - 1; i >= 0; i--) {
+    const inst = instructions[i];
+    if (
+      !/^(mov|movzx|movsx|movsxd)$/.test(inst.mnemonic ?? "") ||
+      inst.operandSource !== "opex" || inst.unlifted?.length ||
+      inst.opex?.operands?.length !== 2
+    ) continue;
+    const [dst, src] = inst.opex.operands;
+    const store = dst.type === "mem";
+    const m = store ? dst : src;
+    if (
+      m.type !== "mem" || m.segment || m.index !== undefined ||
+      (m.base !== "rsp" && m.base !== "esp") ||
+      !arch.isStackPointer(m.base) ||
+      m.rw !== (store ? 2 : 1) || !Number.isSafeInteger(m.disp ?? 0)
+    ) continue;
+    const reads = m.base === "rsp" ? rsp : esp;
+    const size = Number(m.size);
+    if (![1, 2, 4, 8].includes(size)) continue;
+    for (let b = 0; b < size; b++) {
+      const offset = (m.disp ?? 0) + b;
+      if (!store) reads.add(offset);
+      else if (reads.has(offset)) retained.add(inst.addr);
+    }
+  }
+}

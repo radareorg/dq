@@ -18,6 +18,7 @@ import {
 import {
   entryFrame,
   OutgoingStackSlots,
+  retainStackMoves,
   stackSlotFromBaseOffset,
   StackSlotNameMap,
   stackStoreSlotFromInstruction,
@@ -397,5 +398,68 @@ for (
         (mode === "fixed displacement" ? undefined : "saved") &&
       slots.getMemoryRef(address) === (shifted ? "size" : "saved") &&
       slots.stackAddresses.get(lea) === (shifted ? "size" : undefined),
+  );
+}
+
+{
+  const arch = ArchModel.fromRegisterProfile();
+  function move(
+    addr: number,
+    store: boolean,
+    disp: number,
+    size: number,
+    base = "rsp",
+    mnemonic = "mov",
+  ) {
+    const inst = new IRInstruction(
+      addr,
+      addr + 1,
+      IROpcode.Assign,
+      [],
+      undefined,
+      undefined,
+      mnemonic,
+    );
+    const mem = { type: "mem", rw: store ? 2 : 1, disp, size, base };
+    const reg = { type: "reg", value: "rax", rw: store ? 1 : 2 };
+    inst.operandSource = "opex";
+    inst.opex = { operands: store ? [mem, reg] : [reg, mem] };
+    return inst;
+  }
+  const indexed = move(6, true, 8, 4);
+  indexed.opex!.operands![0].index = "rax";
+  const segmented = move(7, true, 8, 4);
+  segmented.opex!.operands![0].segment = "fs";
+  const partial = move(8, true, 8, 4);
+  partial.unlifted = ["unknown"];
+  const retained = new Set([100]);
+  retainStackMoves(
+    [
+      move(1, true, 4, 8),
+      move(2, true, 4, 4),
+      move(3, true, 8, 4, "rbp"),
+      move(4, true, 8, 4, "esp"),
+      move(5, true, 8, 4, "rsp", "push"),
+      indexed,
+      segmented,
+      partial,
+      move(9, false, 8, 1, "rsp", "movzx"),
+      move(10, true, 8, 4),
+      move(11, true, -16, 8),
+      move(12, false, -16, 8),
+      move(13, true, 0, 4, "esp"),
+      move(14, false, 0, 4, "esp"),
+    ],
+    arch,
+    retained,
+  );
+  assert(
+    "overlapping fixed stack reads keep their stores and existing effects",
+    retained.has(1) && retained.has(11) && retained.has(13) &&
+      retained.has(100),
+  );
+  assert(
+    "touching, unrelated, implicit, dynamic and later stores stay separate",
+    retained.size === 4,
   );
 }
