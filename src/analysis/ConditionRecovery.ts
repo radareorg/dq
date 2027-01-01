@@ -182,7 +182,7 @@ export function predecessorCompare(
   const first = pred.instructions.at(-1), cmp = pred.instructions.at(-2);
   const flagBranch = (i: IRInstruction) =>
     i.opcode === IROpcode.CJmp &&
-    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs))$/
+    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs)|j(?:a|ae|b|be))$/
       .test(i.mnemonic ?? "") &&
     !i.setsFlags && !i.branchPredicate && !i.sourceCondition &&
     !i.sourceStatement && !i.unlifted?.length && !instructionHasStateBarrier(i);

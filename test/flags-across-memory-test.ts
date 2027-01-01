@@ -257,4 +257,78 @@ for (const [mnemonic, op] of [["adds", "+"], ["ands", "&"]]) {
       condition.integer?.signed === true,
   );
 }
+
+const x86 = ArchModel.fromRegisterProfile({
+  reg_info: ["rax", "rdx", "rbp", "rsp"].map((name, i) => ({
+    name,
+    size: 64,
+    offset: 64 * i,
+    type_str: "gpr",
+  })),
+  alias_info: [{ role_str: "SP", reg: "rsp" }],
+});
+for (const [first, second, op] of [["jbe", "jne", "!="], ["je", "ja", ">"]]) {
+  const cmp = inst(0x5000, IROpcode.Cmp, "cmp", [reg("rax"), reg("rbp")]);
+  const guard = inst(0x5004, IROpcode.CJmp, first, [
+    new IRConstant(0x5040, 64),
+  ]);
+  const branch = inst(0x5040, IROpcode.CJmp, second, [
+    new IRConstant(0x5060, 64),
+  ]);
+  const start = new IRBasicBlock(cmp.addr),
+    tail = new IRBasicBlock(branch.addr);
+  start.addInstruction(cmp);
+  start.addInstruction(guard);
+  start.addSuccessor(tail);
+  tail.addInstruction(branch);
+  const mapper = mapperFor(x86, [cmp, guard, branch], {
+    basicBlocks: new Map([[start.addr, start], [tail.addr, tail]]),
+    instructionBlocks: new Map([[cmp.addr, start.addr], [
+      guard.addr,
+      start.addr,
+    ], [branch.addr, tail.addr]]),
+  });
+  const recover = () => mapper.recoverBranchCondition(branch)?.toString();
+  const expected = "(rax " + op + " rbp)";
+  assert(
+    first + " and " + second + " share a single register comparison",
+    recover() === expected,
+  );
+  new IRBasicBlock(0x5020).addSuccessor(tail);
+  assert("do not inherit " + first + " flags at a join", !recover());
+}
+
+for (const mode of ["before", "after", "register", "store"]) {
+  const dst = reg("rax");
+  const source = new MemoryExpression(
+    new IRMemoryRef(reg("rdx"), 8, undefined, 1, 64),
+  );
+  const result = new AssignExpression(
+    new RegisterExpression(dst),
+    new BinaryOpExpression("-", new RegisterExpression(dst), source),
+  );
+  const temp = reg("sample");
+  temp.temporary = true;
+  const capture = new AssignExpression(
+    mode === "store"
+      ? slot(8)
+      : new RegisterExpression(mode === "register" ? reg("rdx") : temp),
+    source,
+  );
+  const sub = inst(0x5000, IROpcode.Sub, "sub", [dst, source.memref], result);
+  sub.setsFlags = true;
+  sub.exprs = mode === "after" ? [result, capture] : [capture, result];
+  for (const jump of ["je", "jne"]) {
+    const branch = inst(0x5004, IROpcode.CJmp, jump, [
+      new IRConstant(0x5010, 64),
+    ]);
+    const test = mapperFor(x86, [sub, branch]).recoverBranchCondition(branch);
+    const expected = jump === "je" ? "(rax == 0)" : "(rax != 0)";
+    assert(
+      "subtraction and " + jump + " with capture mode " + mode,
+      mode === "before" ? test?.toString() === expected : !test,
+    );
+  }
+}
+
 console.log("flags-across-memory: all assertions passed");

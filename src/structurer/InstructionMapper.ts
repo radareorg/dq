@@ -29,6 +29,7 @@ import {
   IROpcode,
   type IROperand,
   IRRegister,
+  isPlainValue,
   memoryBitWidth,
   MemoryExpression,
   OpaqueValueExpression,
@@ -160,6 +161,18 @@ import {
   isDalvikStore,
   parseDalvikOp,
 } from "../semantics/Dalvik.ts";
+
+// ESIL can save inputs for the other flags before writing a difference.
+// The final subtraction still determines Z. Read its register once and
+// leave the captured operands and their loads at the producer.
+function finalAfterCaptures(inst: IRInstruction) {
+  const effects = instructionExprs(inst);
+  return effects.at(-1) === inst.expr &&
+    effects.slice(0, -1).every((e) =>
+      e instanceof AssignExpression && e.dst instanceof RegisterExpression &&
+      e.dst.register.temporary && isPlainValue(e.src)
+    );
+}
 
 /**
  * Context for instruction mapping
@@ -2294,7 +2307,7 @@ export class InstructionMapper {
           fact.cmp.expr.src instanceof BinaryOpExpression &&
           (fact.cmp.expr.src.op === BinaryOperator.And ||
             (fact.cmp.endAddr === branch.addr &&
-              instructionExprs(fact.cmp).length === 1 &&
+              finalAfterCaptures(fact.cmp) &&
               fact.cmp.expr.src.left instanceof RegisterExpression &&
               fact.cmp.expr.src.left.register.size ===
                 fact.cmp.expr.dst.register.size &&
