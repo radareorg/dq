@@ -29,6 +29,7 @@ import { discardProductScratch } from "../passes/ProductScratch.ts";
 import { liftBitScans } from "../semantics/BitScans.ts";
 import { recoverArm64Remainders } from "../semantics/Arm64Remainder.ts";
 import { recoverX86Remainders } from "../semantics/X86Remainder.ts";
+import { recoverX86Divisions } from "../semantics/X86Division.ts";
 import { identifyGoBuiltin } from "../semantics/GoBuiltins.ts";
 import { goScalarType } from "../semantics/GoTypes.ts";
 import { liftSimtEffects, simtBranchCondition } from "../semantics/Simt.ts";
@@ -1373,6 +1374,9 @@ export class IRBuilder {
           );
         }
         if (x86) {
+          if (!fn.observableRegisters && !managedInstructions) {
+            recoverX86Divisions(instructions, this.arch);
+          }
           recoverX86Remainders(instructions, this.arch, block.successors);
         }
       }

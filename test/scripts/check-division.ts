@@ -1,5 +1,5 @@
 #!/usr/bin/env -S deno run --allow-read --allow-write --allow-run --allow-env
-// Synthesize V850 and Thumb instructions in memory, compile their recovered C, and run it.
+// Synthesize V850, Thumb and x86-64 instructions in memory, compile their recovered C, and run it.
 const plugin = new URL("../../dq.r2.js", import.meta.url).pathname;
 const directory = await Deno.makeTempDir({ prefix: "reflow-division-" });
 async function run(command: string, args: string[]): Promise<string> {
@@ -16,6 +16,26 @@ async function run(command: string, args: string[]): Promise<string> {
     );
   }
   return output;
+}
+async function check(name: string, source: string, count: number) {
+  const stem = `${directory}/${name}`;
+  await Deno.writeTextFile(`${stem}.c`, source);
+  for (const optimization of ["-O0", "-O2", "-O3"]) {
+    await run(Deno.env.get("CC") || "cc", [
+      "-std=c99",
+      optimization,
+      "-fsanitize=undefined",
+      "-fno-sanitize-recover=all",
+      "-Werror=implicit-function-declaration",
+      `${stem}.c`,
+      "-o",
+      stem,
+    ]);
+    await run(stem, []);
+    console.log(
+      `PASS ${name} ${optimization}: ${count} division cases with UBSan`,
+    );
+  }
 }
 const cases = [
   {
@@ -159,22 +179,56 @@ int main(void) {
   }
   return 0;
 }`;
-    const stem = `${directory}/${spec.name}`;
-    await Deno.writeTextFile(`${stem}.c`, source);
-    for (const optimization of ["-O0", "-O2", "-O3"]) {
-      await run(Deno.env.get("CC") || "cc", [
-        "-std=c99",
-        optimization,
-        "-fsanitize=undefined",
-        "-fno-sanitize-recover=all",
-        "-Werror=implicit-function-declaration",
-        `${stem}.c`,
-        "-o",
-        stem,
+    await check(spec.name, source, 10240);
+  }
+  for (const bits of [32, 64]) {
+    for (const remainder of [false, true]) {
+      const type = `int${bits}_t`;
+      const name = `idiv${bits}_${remainder ? "remainder" : "quotient"}`;
+      // mov eax, edi / cdq / idiv esi / [mov eax, edx] / ret.
+      // REX.W selects the corresponding 64-bit instructions, including CQO.
+      const w = bits === 64 ? "48" : "";
+      const bytes = `${w}89f8${w}99${w}f7fe${remainder ? w + "89d0" : ""}c3`;
+      const code = await run(Deno.env.get("R2") || "r2", [
+        "-N",
+        "-w",
+        "-n",
+        "-a",
+        "x86",
+        "-b",
+        "64",
+        "-e",
+        "scr.color=0",
+        "-i",
+        plugin,
+        "-qc",
+        `wx ${bytes};af;afc amd64;afs ${type} ${name}(${type} dividend, ${type} divisor);pdq`,
+        "malloc://64",
       ]);
-      await run(stem, []);
-      console.log(
-        `PASS ${spec.name} ${optimization}: 10240 division cases with UBSan`,
+      // Exclude the two cases where the processor raises a division error.
+      await check(
+        name,
+        `
+#include <stdint.h>
+#include <stdio.h>
+${code}
+int main(void) {
+  const ${type} values[] = {INT${bits}_MIN, INT${bits}_MIN + 1, -32769, -7, -1,
+                            0, 1, 3, 65537, INT${bits}_MAX};
+  for (int i = 0; i < 10; ++i) {
+    for (int j = 0; j < 10; ++j) {
+      ${type} x = values[i], y = values[j];
+      if (!y || (x == INT${bits}_MIN && y == -1)) continue;
+      ${type} expected = x ${remainder ? "%" : "/"} y;
+      if (${name}(x, y) != expected) {
+        fprintf(stderr, "${name} failed for %lld and %lld\\n", (long long)x, (long long)y);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}`,
+        89,
       );
     }
   }
