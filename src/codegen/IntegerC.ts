@@ -220,6 +220,22 @@ export class IntegerC {
       })`;
     }
     const type = expression.integer;
+    // Flag calculations can subtract an address from a constant.
+    // Keep the numeric view even in compact C. Pointer differences
+    // between two addresses keep their ordinary C representation.
+    if (
+      (!type || !this.showCasts()) && expression.op === "-" &&
+      !expression.floating &&
+      expression.left instanceof ConstExpr &&
+      typeof expression.left.value !== "string" &&
+      expression.right instanceof VarRefExpr &&
+      typeShape(this.storage?.(expression.right) ?? expression.right.typeInfo)
+        ?.pointerDepth
+    ) {
+      return `(${this.render(expression.left)} - (uintptr_t)${
+        this.render(expression.right)
+      })`;
+    }
     if (!type) return undefined;
     const bits = type.bits, u = this.type(bits), s = this.type(bits, true);
     const op = String(expression.op);

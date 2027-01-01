@@ -424,3 +424,21 @@ for (
   }
 }
 console.log("PASS only a matching signed index can omit its sign extension");
+
+{
+  const c = new CCodeGenerator();
+  c.casts = false;
+  const type = new TypeInfo("char *", 64, true);
+  const a = new VarRefExpr(r, "a", type), b = new VarRefExpr(r, "b", type);
+  const flags = new BinaryExpr(r, BinaryOperator.Sub, new ConstExpr(r, 123), b);
+  flags.integer = integerSemantics(64);
+  const distance = new BinaryExpr(r, BinaryOperator.Sub, a, b);
+  if (
+    c.generateExpression(flags, 0) !== "(123 - (uintptr_t)b)" ||
+    c.generateExpression(distance, 0) !== "(a - b)"
+  ) {
+    throw Error(
+      "integer subtraction and pointer distance need different operands",
+    );
+  }
+}
