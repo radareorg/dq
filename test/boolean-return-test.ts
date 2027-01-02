@@ -276,3 +276,70 @@ for (
     ) throw Error(mode + " " + body.toString());
   } else if (body.toString() !== before) throw Error(mode);
 }
+
+for (
+  const mode of [
+    "bits",
+    "values",
+    "same",
+    "other",
+    "volatile",
+    "alias",
+    "clobber",
+    "indirect",
+  ]
+) {
+  const local = new VariableDeclNode(
+    r,
+    "x",
+    mode === "volatile" ? new TypeInfo("volatile int", 32) : type,
+  );
+  const pred = new VariableDeclNode(r, "p", TypeInfo.boolean());
+  const write = (first: boolean) => {
+    const name = mode === "alias" ? "p" : "x";
+    const test = new BinaryExpr(
+      r,
+      first || mode === "same" ? BinaryOperator.Ne : BinaryOperator.Eq,
+      v(!first && mode === "other" ? "q" : "p"),
+      c(0),
+    );
+    const set = new AssignmentNode(
+      r,
+      v(name),
+      new ConditionalExpr(
+        r,
+        test,
+        c(mode === "values" ? first ? 7 : 9 : first ? 1 : 0),
+        v(name),
+      ),
+    );
+    set.indirectStore = mode === "indirect";
+    return set;
+  };
+  const first = write(true), last = write(false);
+  const body = block(
+    local,
+    pred,
+    first,
+    ...(mode === "clobber" ? [new AssignmentNode(r, v("p"), c(1))] : []),
+    last,
+  );
+  const fn = new FunctionNode(r, "pair", {
+    name: "pair",
+    parameters: [],
+    returnType: type,
+  }, body);
+  const before = body.toString();
+  recoverBooleanReturns(fn);
+  if (mode === "bits" || mode === "values") {
+    if (
+      body.statements.includes(last) ||
+      !(mode === "bits"
+        ? first.value instanceof BinaryExpr
+        : first.value instanceof ConditionalExpr &&
+          first.value.toString().includes("? 7 : 9"))
+    ) {
+      throw Error(body.toString());
+    }
+  } else if (before !== body.toString()) throw Error(mode);
+}

@@ -16,6 +16,7 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
+  ConditionalExpr,
   ConstExpr,
   ExprNode,
   type FunctionNode,
@@ -204,10 +205,68 @@ function statusMask(
   return true;
 }
 
+// Two complementary writes to the same local form one select. Require
+// a stable local predicate, since the first write can otherwise change
+// the second test. Literal arms cannot modify either local.
+function pairedSelects(list: AstNode[], facts: ReturnType<typeof localFacts>) {
+  function arm(stmt: AstNode) {
+    if (
+      !(stmt instanceof AssignmentNode) || stmt.indirectStore ||
+      !(stmt.target instanceof VarRefExpr) ||
+      !(stmt.value instanceof ConditionalExpr)
+    ) return;
+    const { condition, whenTrue, whenFalse } = stmt.value;
+    if (
+      !(whenFalse instanceof VarRefExpr) ||
+      whenFalse.name !== stmt.target.name ||
+      !(whenTrue instanceof ConstExpr) || whenTrue.address ||
+      whenTrue.literalKind ||
+      whenTrue.doubleValue !== undefined || whenTrue.integerFormat ||
+      typeof whenTrue.value !== "number" ||
+      !Number.isSafeInteger(whenTrue.value) ||
+      whenTrue.value < 0 ||
+      !(condition instanceof BinaryExpr) || condition.floating ||
+      condition.floatCompareBits ||
+      condition.op !== BinaryOperator.Eq &&
+        condition.op !== BinaryOperator.Ne ||
+      !(condition.left instanceof VarRefExpr) ||
+      booleanValue(condition.right) !== false
+    ) return;
+    const dst = stmt.target.name, test = condition.left.name;
+    const type = facts.declarations.get(dst)?.typeInfo;
+    if (
+      dst === test || facts.addressTaken.has(dst) ||
+      facts.addressTaken.has(test) ||
+      facts.declarations.get(test)?.typeInfo.name !== "bool" || !type ||
+      (whenFalse.integer?.bits ?? whenFalse.typeInfo?.size ?? type.size) <
+        type.size ||
+      !/^(?:u?int(?:8|16|32|64)_t|int|bool|_Bool)$/.test(type.name)
+    ) return;
+    return { stmt, dst, test, condition, value: whenTrue };
+  }
+  for (let i = list.length - 1; i > 0; i--) {
+    const b = arm(list[i]);
+    if (!b) continue;
+    const a = arm(list[i - 1]);
+    if (
+      !a || a.dst !== b.dst || a.test !== b.test ||
+      a.condition.op === b.condition.op ||
+      a.condition.integer?.operandBits !== b.condition.integer?.operandBits ||
+      a.condition.integer?.bits !== b.condition.integer?.bits
+    ) continue;
+    const bit = booleanValue(a.value);
+    a.stmt.value = bit !== undefined && booleanValue(b.value) === !bit
+      ? bit ? a.condition : negateExpression(a.condition)
+      : new ConditionalExpr(a.stmt.addrRange, a.condition, a.value, b.value);
+    list.splice(i, 1);
+  }
+}
+
 export function recoverBooleanReturns(fn: FunctionNode) {
   const facts = localFacts(fn.body.statements);
   const { declarations, addressTaken } = facts;
   forEachStatementList(fn.body, (list) => {
+    pairedSelects(list, facts);
     const ret = list.at(-1), branch = list.at(-2);
     if (
       !(ret instanceof ReturnNode && ret.expr instanceof VarRefExpr &&
