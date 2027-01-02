@@ -55,7 +55,8 @@ function bounds(stmts: AstNode[]) {
     const init = stmts[i - 1];
     if (
       !(s instanceof LoopNode) || s.loopType !== LoopType.While ||
-      !(s.condition instanceof BinaryExpr) || s.condition.op !== "<" ||
+      !(s.condition instanceof BinaryExpr) || s.condition.floating ||
+      s.condition.op !== "<" && s.condition.op !== "<=" ||
       !(init instanceof VariableDeclNode) || literal(init.initializer) !== 0
     ) continue;
     const counter = (x?: AstNode) =>
@@ -78,7 +79,20 @@ function bounds(stmts: AstNode[]) {
         (n) => n instanceof UnaryExpr && n.op === "&" && counter(n.operand),
       )
     ) continue;
-    const bound = literal(s.condition.right);
+    // Express both i < n and i <= n - 1 as an exclusive limit. The
+    // counter must be able to reach it without wrapping to zero.
+    const bound = literal(s.condition.right) +
+      (s.condition.op === "<=" ? 1 : 0);
+    const view = s.condition.integer;
+    const bits = Math.min(
+      init.typeInfo.size,
+      view?.operandBits ?? view?.bits ?? init.typeInfo.size,
+    );
+    const signed = init.typeInfo.signed !== false || view?.signed;
+    if (
+      !Number.isSafeInteger(bound) || bound <= 0 ||
+      bound >= 2 ** (bits - (signed ? 1 : 0))
+    ) continue;
     walkAst(body, (n) => {
       if (n instanceof VarRefExpr && counter(n)) limits.set(n, bound);
     });

@@ -6,6 +6,8 @@ import {
   ConstExpr,
   FunctionNode,
   IfNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   VariableDeclNode,
@@ -21,6 +23,7 @@ function recover(
   source = "stack",
   stride = 4,
   branch?: string,
+  inclusive?: number,
 ) {
   const range: [number, number] = [4, 8];
   const word = TypeInfo.integer(32, false);
@@ -120,6 +123,38 @@ function recover(
       new ReturnNode(range, access),
     );
   } else body.statements.push(new AssignmentNode(range, access, num(7)));
+  if (inclusive !== undefined) {
+    const index = () => ref("i");
+    const address = new BinaryExpr(
+      range,
+      Op.Add,
+      new BinaryExpr(
+        range,
+        Op.Add,
+        ref("frame"),
+        new BinaryExpr(range, Op.Mul, index(), num(4)),
+      ),
+      num(-16),
+    );
+    body.statements.push(
+      new VariableDeclNode(range, "i", word, num(0)),
+      new LoopNode(
+        range,
+        LoopType.While,
+        undefined,
+        new BinaryExpr(range, Op.Le, index(), num(inclusive)),
+        undefined,
+        new BlockNode(range, [
+          new AssignmentNode(range, new MemExpr(range, address, word), num(7)),
+          new AssignmentNode(
+            range,
+            index(),
+            new BinaryExpr(range, Op.Add, index(), num(1)),
+          ),
+        ]),
+      ),
+    );
+  }
   const before = body.toString();
   recoverIndexedStackArray(fn, ir, arch, branch ? body.statements : undefined);
   if (before === body.toString()) return false;
@@ -139,4 +174,11 @@ for (const variant of ["both", "missing", "narrow", "reset", "early", "read"]) {
   if (ok !== (variant === "both" || variant === "early")) {
     throw Error("wrong join proof for " + variant);
   }
+}
+
+if (
+  !recover(3, true, "stack", 4, undefined, 3) ||
+  recover(3, true, "stack", 4, undefined, 4)
+) {
+  throw Error("the inclusive loop extent must agree with the masked index");
 }
