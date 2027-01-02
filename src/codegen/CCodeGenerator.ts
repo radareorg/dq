@@ -1,7 +1,7 @@
 import { counterGuard } from "./CounterGuard.ts";
 import { renderBoolean } from "./BooleanLiterals.ts";
 import { integerLimit } from "./IntegerLimits.ts";
-import type { TypeInfo } from "../ir/IR.ts";
+import { TypeInfo } from "../ir/IR.ts";
 // src/codegen/CCodeGenerator.ts
 // -----------------------------------------------------------------------------
 // Default C backend for the CodeGenerator interface.
@@ -847,8 +847,11 @@ ${pad}}`;
             this.generatePointerAddress(address.base, indentLevel)
           })[${address.offset / (bits / 8)}]`;
         }
+        const bytes = this.cArrayViews && n.expr instanceof BinaryExpr
+          ? this.byteAddress(n.expr)
+          : n.expr;
         if (
-          (!n.expr.typeInfo?.isPointer || n.expr.address ||
+          (bytes !== n.expr || !n.expr.typeInfo?.isPointer || n.expr.address ||
             n.expr instanceof BinaryExpr && n.expr.op === "+" &&
               n.expr.left instanceof VarRefExpr &&
               this.hasIntegerStorage(n.expr.left) &&
@@ -857,7 +860,7 @@ ${pad}}`;
         ) {
           return `*((${elementType} *)(${
             this.stripOuterParens(
-              this.generatePointerAddress(n.expr, indentLevel),
+              this.generatePointerAddress(bytes, indentLevel),
             )
           }))`;
         }
@@ -1037,6 +1040,41 @@ ${pad}}`;
     return node instanceof ConstExpr
       ? this.integerLiteral(node, type) ?? this.generateExpression(node, indent)
       : this.generateExpression(node, indent);
+  }
+
+  // Raw memory addresses use byte offsets. Once a base has a pointer
+  // declaration, C would scale a remaining displacement by the pointee
+  // size again. Only convert bases in additions and subtractions, after
+  // the simpler element access forms have been tried.
+  private byteAddress(node: ExprNode): ExprNode {
+    if (node instanceof VarRefExpr) {
+      const type = typeShape(this.storageType(node) ?? node.typeInfo);
+      if (
+        !type?.pointerDepth ||
+        type.pointerDepth === 1 && type.scalar?.bits === 8
+      ) return node;
+      const cast = new CastExpr(
+        node.addrRange,
+        new TypeInfo(
+          "uintptr_t",
+          node.address?.bits ?? node.typeInfo?.size ?? 64,
+        ),
+        node,
+      );
+      cast.requiredInC = true;
+      return cast;
+    }
+    if (
+      !(node instanceof BinaryExpr) || node.floating ||
+      (node.op !== BinaryOperator.Add && node.op !== BinaryOperator.Sub)
+    ) return node;
+    const left = this.byteAddress(node.left),
+      right = this.byteAddress(node.right);
+    if (left === node.left && right === node.right) return node;
+    return Object.assign(Object.create(Object.getPrototypeOf(node)), node, {
+      left,
+      right,
+    });
   }
 
   private generatePointerAddress(node: ExprNode, indent: number): string {
