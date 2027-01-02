@@ -1,4 +1,3 @@
-import { exactInteger } from "../ir/ConstantFolding.ts";
 import { snapshotBefore } from "../passes/DefinitionState.ts";
 import {
   inputsChanged,
@@ -1576,36 +1575,14 @@ export class InstructionMapper {
         new ConstExpr(range, 0),
       );
     }
-    const test = integerComparison(
+    return integerComparison(
       [prev.addr, prev.endAddr],
       code,
       cmp.left,
       left,
       right,
+      "strict",
     );
-    // Prefer a strict lower bound when displaying a standalone select.
-    // Keep comparison facts in their original form for range analysis.
-    if (
-      test?.op === BinaryOperator.Ge && test.integer?.signed &&
-      test.right === right && right instanceof ConstExpr &&
-      typeof right.value !== "string" &&
-      !right.integerFormat && !right.literalKind &&
-      !right.address && !right.typeInfo?.isPointer
-    ) {
-      const n = exactInteger(right.value);
-      const bits = test.integer.bits;
-      if (
-        n !== undefined && n === BigInt.asIntN(bits, n) &&
-        n > -(1n << BigInt(bits - 1))
-      ) {
-        test.op = BinaryOperator.Gt;
-        test.right = new ConstExpr(
-          test.addrRange,
-          typeof right.value === "bigint" ? n - 1n : Number(n - 1n),
-        );
-      }
-    }
-    return test;
   }
 
   private preSubtractionOperand(

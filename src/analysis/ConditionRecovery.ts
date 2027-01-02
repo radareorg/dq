@@ -282,6 +282,7 @@ export function integerComparison(
   operand: IROperand,
   left: ExprNode,
   right: ExprNode,
+  bound: "original" | "strict" = "original",
 ) {
   const fact = conditionCodeFact(code);
   if (!fact) return;
@@ -292,6 +293,26 @@ export function integerComparison(
   const test = new BinaryExpr(range, op, left, right);
   if (!bits || ![8, 16, 32, 64].includes(bits)) return test;
   test.integer = integerSemantics(bits, signed);
+  // Keep the producer's bound for range analysis. A rendered predicate
+  // can use the predecessor of a plain signed literal when it fits.
+  if (
+    bound === "strict" && signed && op === BinaryOperator.Ge &&
+    right instanceof ConstExpr && typeof right.value !== "string" &&
+    !right.integerFormat && !right.literalKind &&
+    !right.address && !right.typeInfo?.isPointer
+  ) {
+    const n = exactInteger(right.value);
+    if (
+      n !== undefined && n === BigInt.asIntN(bits, n) &&
+      n > -(1n << BigInt(bits - 1))
+    ) {
+      test.op = BinaryOperator.Gt;
+      test.right = new ConstExpr(
+        range,
+        typeof right.value === "bigint" ? n - 1n : Number(n - 1n),
+      );
+    }
+  }
   return test;
 }
 

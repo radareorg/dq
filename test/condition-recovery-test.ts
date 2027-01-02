@@ -84,10 +84,18 @@ function reg(name: string): IRRegister {
     word,
     a,
     new ConstExpr([0, 4], -2147483648),
+    "strict",
   );
   assert(
     "the minimum signed bound has no predecessor",
     min?.op === BinaryOperator.Ge,
+  );
+  const bound = new ConstExpr([0, 4], 8);
+  const strict = integerComparison([0, 4], "ge", word, a, bound, "strict");
+  assert(
+    "rendering a strict bound leaves the producer's literal intact",
+    strict?.op === BinaryOperator.Gt && strict.right instanceof ConstExpr &&
+      strict.right.value === 7 && bound.value === 8,
   );
 }
 

@@ -221,6 +221,7 @@ export class SavedComparisons {
         inputs.mask
           ? new ConstExpr(range, 0)
           : this.mapOperand(inputs.right, producer),
+        "strict",
       );
       if (!condition) return;
       const suffix = predicates.length ? "_" + predicates.length : "";
