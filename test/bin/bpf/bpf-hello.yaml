@@ -6,5 +6,5 @@ checks:
   - has: "/* naked */"
   - lacks: "__reflow_unknown"
   - lacks: "unimplemented!"
-  - has: "sol_log_((r10 + 18446744073709551600), 14)"
+  - has: "sol_log_((r10 + 18446744073709551600ULL), 14)"
   - has: "return 0;"
