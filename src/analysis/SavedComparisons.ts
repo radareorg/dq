@@ -99,8 +99,8 @@ export class SavedComparisons {
     entry: number,
     consumed: ReadonlySet<number>,
   ) {
-    for (const block of blocks) this.collect(block, consumed);
     const sources = reachingFlags(blocks, entry, this.arch, consumed);
+    for (const block of blocks) this.collect(block, consumed, sources);
     if (!sources.size || blocks.length < 2) return sources;
     for (const block of blocks) {
       const local = new Set(block.instructions);
@@ -123,9 +123,16 @@ export class SavedComparisons {
     return sources;
   }
 
-  collect(block: IRBasicBlock, consumed: ReadonlySet<number>) {
+  collect(
+    block: IRBasicBlock,
+    consumed: ReadonlySet<number>,
+    sources = reachingFlags([block], block.addr, this.arch, consumed),
+  ) {
     const ops = block.instructions;
-    let pending: PendingComparison | undefined;
+    // Keep an independent input lifetime for each producer. A partial
+    // update can leave different comparisons live for different consumers.
+    const comparisons = new Map<IRInstruction, PendingComparison>();
+    let latest: PendingComparison | undefined;
     for (const [index, inst] of ops.entries()) {
       if (
         consumed.has(inst.addr) || inst.unlifted?.length ||
@@ -133,15 +140,31 @@ export class SavedComparisons {
         inst.sourceStatement !== undefined ||
         instructionHasStateBarrier(inst) || inst.isCall() || inst.isReturn()
       ) {
-        pending = undefined;
+        latest = undefined;
         continue;
       }
       if (inst.opcode === IROpcode.Cmp) {
         const inputs = comparisonInputs(inst, this.arch);
-        pending = inputs
+        latest = inputs
           ? { producer: inst, inputs, unchecked: index + 1, changed: false }
           : undefined;
+        if (latest && inst.opex?.flags_write?.length) {
+          comparisons.set(inst, latest);
+        }
         continue;
+      }
+      const source = sources.get(inst);
+      // Without detailed effects retain the legacy whole-flags lifetime.
+      const pending = source
+        ? comparisons.get(source)
+        : inst.opex?.flags_read?.length &&
+            latest?.producer.opex?.flags_write?.length
+        ? undefined
+        : latest;
+      if (
+        latest && (inst.isJump() || !preservesConditionFlags(inst, this.arch))
+      ) {
+        latest = undefined;
       }
       if (!pending) continue;
       const { inputs } = pending;
@@ -161,9 +184,6 @@ export class SavedComparisons {
         if (pending.changed) {
           this.save(pending.producer, inputs, inst, relation);
         }
-      }
-      if (inst.isJump() || !preservesConditionFlags(inst, this.arch)) {
-        pending = undefined;
       }
     }
   }

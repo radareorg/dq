@@ -609,16 +609,13 @@ export class ConditionRecovery {
       test.integer = integerSemantics(operands[0].size);
       return test;
     }
-    // A spill load is a bit pattern. On x86 the jump chooses signed or
-    // unsigned ordering, even if an earlier mov zero-extended that load.
-    // The ESIL subtraction itself may have the host word width.
-    if (/^j(?:g|ge|l|le|a|ae|b|be)$/.test(code ?? "")) {
-      const bits = operandBits(operands[0]);
-      if (bits && [8, 16, 32, 64].includes(bits)) {
-        const test = new BinaryExpr(range, op, left, right);
-        test.integer = integerSemantics(bits, /^j[gl]/.test(code!));
-        return test;
-      }
+    // A select and a branch use the same tested width and ordering.
+    // The widened ESIL subtraction and the selected arms do not fix either.
+    if (
+      consumer.opcode === IROpcode.Cmov ||
+      /^j(?:g|ge|l|le|a|ae|b|be)$/.test(code!)
+    ) {
+      return integerComparison(range, code!, operands[0], left, right);
     }
     // Branch conditions carry signedness independently of a variable's inferred
     // display type. Preserve an unsigned range guard even for a signed input.
@@ -881,9 +878,23 @@ export class ConditionRecovery {
     beforeIdx: number,
   ): { inst: IRInstruction; idx: number } | undefined {
     const local = localRegion(this.insts, beforeIdx, this.blocks);
+    const reads = this.insts[beforeIdx]?.opex?.flags_read;
     for (let i = beforeIdx - 1; i >= 0; i--) {
       const inst = this.insts[i];
       if (!local(inst) || inst.isCall()) break;
+      const writes = inst.opex?.flags_write;
+      const invalid = inst.opex?.flags_undefined;
+      const detailed = reads?.length && (writes?.length || invalid?.length);
+      if (detailed) {
+        // Only a writer of every tested bit can supply a comparison. A
+        // partial overlap would combine values from different producers.
+        if (reads.some((f) => invalid?.includes(f))) break;
+        if (!reads.some((f) => writes?.includes(f))) continue;
+        if (
+          !reads.every((f) => writes?.includes(f)) ||
+          inst.condCode && inst.condCode !== "al" && !isConditionalCompare(inst)
+        ) break;
+      }
       if (
         inst.opcode === IROpcode.Cmp ||
         isConditionalCompare(inst) ||
@@ -891,9 +902,7 @@ export class ConditionRecovery {
       ) {
         return { inst, idx: i };
       }
-      if (
-        !preservesConditionFlags(inst, this.arch)
-      ) break;
+      if (!preservesConditionFlags(inst, this.arch)) break;
     }
   }
 

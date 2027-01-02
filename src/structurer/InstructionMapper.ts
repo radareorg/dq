@@ -121,7 +121,6 @@ import {
   integerComparison,
   overflowCondition,
   predecessorCompare,
-  preservesConditionFlags,
 } from "../analysis/ConditionRecovery.ts";
 import { isObjectiveCMessageSend } from "../semantics/ObjectiveCMessage.ts";
 import {
@@ -1428,175 +1427,161 @@ export class InstructionMapper {
     const idx = this.registerWrites().position(inst);
     if (idx < 0) return undefined;
 
-    const local = localRegion(insts, idx, this.ctx.instructionBlocks);
-    for (let i = idx - 1; i >= 0; i--) {
-      const prev = insts[i];
-      if (!local(prev)) break;
-      if (prev.isCall()) return;
-      if (isConditionalCompare(prev)) {
-        return this.conditionRecovery(inst).conditionFromConsumer(inst, prev);
-      }
-      const stale = (value: ExprNode) =>
-        this.readsRewrittenBefore(
-          value,
-          insts,
-          i,
-          instructionExprs(prev).length - 1,
-          idx,
-        );
-      if (code === "vs" || code === "vc") {
-        if (!prev.setsFlags && prev.opcode !== IROpcode.Cmp) {
-          if (
-            !preservesConditionFlags(prev, arch)
-          ) return undefined;
-          continue;
-        }
-        const condition = overflowCondition(
-          [prev.addr, prev.endAddr],
-          code,
-          prev,
-          (op) => {
-            const value = operandLiteral(op);
-            return value !== undefined
-              ? new ConstExpr([prev.addr, prev.endAddr], value)
-              : this.preSubtractionOperand(op, prev);
-          },
-          arch,
-        );
-        return condition && !stale(condition) ? condition : undefined;
-      }
-      // MI/PL test the sign bit of the wrapped result, not the signed
-      // ordering of the operands (which also depends on overflow).
-      const kind = conditionCodeFact(code)?.kind;
-      const sign = kind === "sign";
-      const result = (sign || kind === "zero") && flagResultRegister(prev);
-      if (result) {
-        const range: AddrRange = [prev.addr, inst.endAddr];
-        const value = this.storedResult(result, range, true);
-        // Once the result is gone, only a rebuilt difference can tell.
-        if (!stale(value)) {
-          const test = new BinaryExpr(
-            range,
-            conditionCodeToOperator(code)!,
-            value,
-            new ConstExpr(range, 0),
-          );
-          if (sign) test.integer = integerSemantics(result.size, true);
-          return test;
-        }
-        if (selectComparison(prev, code)?.kind !== ComparisonKind.Subtract) {
-          return;
-        }
-      }
-      const cmp = selectComparison(prev, code);
-      if (!cmp) {
-        if (
-          !preservesConditionFlags(prev, arch)
-        ) return undefined;
-        continue;
-      }
-      const mapper = this.ctx.exprMapper;
-      const operand = (op: IROperand) =>
-        cmp.kind === ComparisonKind.Subtract
-          ? this.preSubtractionOperand(op, prev)
-          : this.cmpOperandExpr(op, prev);
-      const rightValue = cmp.kind === ComparisonKind.Floating
-        ? undefined
-        : operandLiteral(cmp.right);
-      const [left, right] = mapper.atInstruction(prev, () => [
-        operand(cmp.left),
-        cmp.right instanceof IRConstant && cmp.right.enumHint
-          ? mapper.mapExpr(new ConstantExpression(cmp.right))
-          : rightValue !== undefined
-          ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
-          : operand(cmp.right),
-      ]);
-      if (
-        this.readsRewrittenBefore(
-          [left, right],
-          insts,
-          i,
-          -1,
-          idx,
-          comparisonInputs(prev, arch)?.memory,
-        )
-      ) return;
-      if (cmp.kind === ComparisonKind.Floating) {
-        return floatComparison(
-          [prev.addr, prev.endAddr],
-          code,
-          left,
-          right,
-          "size" in cmp.left && typeof cmp.left.size === "number"
-            ? cmp.left.size
-            : undefined,
-        );
-      }
-      if (
-        cmp.kind === ComparisonKind.BitTest ||
-        cmp.kind === ComparisonKind.SignedZeroTest
-      ) {
-        const range: AddrRange = [prev.addr, prev.endAddr];
-        // Reading the same view twice is a test of that view against zero.
-        // Preserve the width even if a wider source parameter replaces it.
-        if (
-          cmp.left instanceof IRRegister && cmp.right instanceof IRRegister &&
-          sameRegisterRead(cmp.left, cmp.right)
-        ) {
-          const inputs = integerFlagInputs(prev);
-          if (!inputs || !flagCondition(inst, inputs)) return;
-          return integerComparison(
-            range,
-            code,
-            cmp.left,
-            left,
-            new ConstExpr(range, 0),
-          );
-        }
-        const equal = ["e", "z", "eq"].includes(code);
-        if (!equal && !["ne", "nz"].includes(code)) return undefined;
-        // An entry Bool's bit zero is its value. Preserve it independently of
-        // later writes to the physical argument register (paired String csel).
-        const input = operandName(cmp.left);
-        const parameter = functionParameterForRegister(
-          this.ctx.currentFunctionParams,
-          input,
-          this.arch,
-        );
-        if (
-          (rightValue === 1 || rightValue === 1n) &&
-          left instanceof VarRefExpr && input &&
-          parameter?.name === left.name &&
-          this.isOriginalParameter(input, prev) &&
-          ["Bool", "bool"].includes(parameter.type?.name ?? "")
-        ) {
-          return new BinaryExpr(
-            range,
-            BinaryOperator.Eq,
-            left,
-            new ConstExpr(range, equal ? 0 : 1, TypeInfo.boolean()),
-          );
-        }
-        const masked = new BinaryExpr(range, BinaryOperator.And, left, right);
-        if (cmp.left instanceof IRRegister && cmp.left.size <= 64) {
-          masked.integer = integerSemantics(cmp.left.size);
-        }
-        return new BinaryExpr(
+    const recovery = this.conditionRecovery(inst);
+    const fact = recovery.nearestCompareBefore(idx);
+    if (!fact) return;
+    const { inst: prev, idx: i } = fact;
+    if (isConditionalCompare(prev)) {
+      return recovery.conditionFromConsumer(inst, prev);
+    }
+    const stale = (value: ExprNode) =>
+      this.readsRewrittenBefore(
+        value,
+        insts,
+        i,
+        instructionExprs(prev).length - 1,
+        idx,
+      );
+    if (code === "vs" || code === "vc") {
+      const condition = overflowCondition(
+        [prev.addr, prev.endAddr],
+        code,
+        prev,
+        (op) => {
+          const value = operandLiteral(op);
+          return value !== undefined
+            ? new ConstExpr([prev.addr, prev.endAddr], value)
+            : this.preSubtractionOperand(op, prev);
+        },
+        arch,
+      );
+      return condition && !stale(condition) ? condition : undefined;
+    }
+    // MI/PL test the sign bit of the wrapped result, not the signed
+    // ordering of the operands (which also depends on overflow).
+    const kind = conditionCodeFact(code)?.kind;
+    const sign = kind === "sign";
+    const result = (sign || kind === "zero") && flagResultRegister(prev);
+    if (result) {
+      const range: AddrRange = [prev.addr, inst.endAddr];
+      const value = this.storedResult(result, range, true);
+      // Once the result is gone, only a rebuilt difference can tell.
+      if (!stale(value)) {
+        const test = new BinaryExpr(
           range,
-          equal ? BinaryOperator.Eq : BinaryOperator.Ne,
-          masked,
+          conditionCodeToOperator(code)!,
+          value,
+          new ConstExpr(range, 0),
+        );
+        if (sign) test.integer = integerSemantics(result.size, true);
+        return test;
+      }
+      if (selectComparison(prev, code)?.kind !== ComparisonKind.Subtract) {
+        return;
+      }
+    }
+    const cmp = selectComparison(prev, code);
+    if (!cmp) return;
+    const mapper = this.ctx.exprMapper;
+    const operand = (op: IROperand) =>
+      cmp.kind === ComparisonKind.Subtract
+        ? this.preSubtractionOperand(op, prev)
+        : this.cmpOperandExpr(op, prev);
+    const rightValue = cmp.kind === ComparisonKind.Floating
+      ? undefined
+      : operandLiteral(cmp.right);
+    const [left, right] = mapper.atInstruction(prev, () => [
+      operand(cmp.left),
+      cmp.right instanceof IRConstant && cmp.right.enumHint
+        ? mapper.mapExpr(new ConstantExpression(cmp.right))
+        : rightValue !== undefined
+        ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
+        : operand(cmp.right),
+    ]);
+    if (
+      this.readsRewrittenBefore(
+        [left, right],
+        insts,
+        i,
+        -1,
+        idx,
+        comparisonInputs(prev, arch)?.memory,
+      )
+    ) return;
+    if (cmp.kind === ComparisonKind.Floating) {
+      return floatComparison(
+        [prev.addr, prev.endAddr],
+        code,
+        left,
+        right,
+        "size" in cmp.left && typeof cmp.left.size === "number"
+          ? cmp.left.size
+          : undefined,
+      );
+    }
+    if (
+      cmp.kind === ComparisonKind.BitTest ||
+      cmp.kind === ComparisonKind.SignedZeroTest
+    ) {
+      const range: AddrRange = [prev.addr, prev.endAddr];
+      // Reading the same view twice is a test of that view against zero.
+      // Preserve the width even if a wider source parameter replaces it.
+      if (
+        cmp.left instanceof IRRegister && cmp.right instanceof IRRegister &&
+        sameRegisterRead(cmp.left, cmp.right)
+      ) {
+        const inputs = integerFlagInputs(prev);
+        if (!inputs || !flagCondition(inst, inputs)) return;
+        return integerComparison(
+          range,
+          code,
+          cmp.left,
+          left,
           new ConstExpr(range, 0),
         );
       }
-      return integerComparison(
-        [prev.addr, prev.endAddr],
-        code,
-        cmp.left,
-        left,
-        right,
+      const equal = ["e", "z", "eq"].includes(code);
+      if (!equal && !["ne", "nz"].includes(code)) return undefined;
+      // An entry Bool's bit zero is its value. Preserve it independently of
+      // later writes to the physical argument register (paired String csel).
+      const input = operandName(cmp.left);
+      const parameter = functionParameterForRegister(
+        this.ctx.currentFunctionParams,
+        input,
+        this.arch,
+      );
+      if (
+        (rightValue === 1 || rightValue === 1n) &&
+        left instanceof VarRefExpr && input &&
+        parameter?.name === left.name &&
+        this.isOriginalParameter(input, prev) &&
+        ["Bool", "bool"].includes(parameter.type?.name ?? "")
+      ) {
+        return new BinaryExpr(
+          range,
+          BinaryOperator.Eq,
+          left,
+          new ConstExpr(range, equal ? 0 : 1, TypeInfo.boolean()),
+        );
+      }
+      const masked = new BinaryExpr(range, BinaryOperator.And, left, right);
+      if (cmp.left instanceof IRRegister && cmp.left.size <= 64) {
+        masked.integer = integerSemantics(cmp.left.size);
+      }
+      return new BinaryExpr(
+        range,
+        equal ? BinaryOperator.Eq : BinaryOperator.Ne,
+        masked,
+        new ConstExpr(range, 0),
       );
     }
-    return undefined;
+    return integerComparison(
+      [prev.addr, prev.endAddr],
+      code,
+      cmp.left,
+      left,
+      right,
+    );
   }
 
   private preSubtractionOperand(
@@ -2132,7 +2117,6 @@ export class InstructionMapper {
           this.ctx.instructionBlocks?.get(branch.addr)
       ) return fact.condition;
       const producerStart = fact.cmpIdx;
-      const between = insts.slice(producerStart + 1, index);
       const blocks = this.ctx.instructionBlocks;
       const block = blocks?.get(branch.addr);
       // The masked or decremented result supplies Z for Eq/Ne. Read its stored result
@@ -2199,11 +2183,6 @@ export class InstructionMapper {
       if (
         !instructionHasStateBarrier(insts[producerStart]) &&
         !insts[producerStart].unlifted?.length &&
-        !between.some((inst) => (
-          instructionHasStateBarrier(inst) || inst.unlifted?.length ||
-          inst.isCall() || inst.isJump() || inst.isReturn() ||
-          !preservesConditionFlags(inst, arch)
-        )) &&
         (fact.cmpIdx === index || storedZeroTest ||
           selectComparison(fact.cmp) !== undefined ||
           /^v[sc]$/.test(recovery.conditionCode(branch) ?? "")) &&

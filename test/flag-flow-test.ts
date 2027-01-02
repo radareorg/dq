@@ -1,3 +1,4 @@
+import { ConditionRecovery } from "../src/analysis/ConditionRecovery.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { reachingFlags } from "../src/analysis/FlagFlow.ts";
 import { SavedComparisons } from "../src/analysis/SavedComparisons.ts";
@@ -86,3 +87,51 @@ check(
   "consumed definitions do not leak",
   !reachingFlags(graph, 0, arch, new Set([0])).has(use),
 );
+
+for (const mnemonic of ["jb", "setb", "cmovb", "csel"]) {
+  const branch = mnemonic === "jb";
+  const operands = branch ? [] : [reg("ecx"), reg("edi"), reg("esi")];
+  const consumer = new IRInstruction(
+    12,
+    14,
+    branch ? IROpcode.CJmp : IROpcode.Cmov,
+    operands.slice(0, mnemonic === "setb" ? 1 : mnemonic === "cmovb" ? 2 : 3),
+    undefined,
+    undefined,
+    mnemonic,
+  );
+  consumer.condCode = mnemonic === "csel" ? "lo" : "b";
+  consumer.opex = { flags_read: ["cf"] };
+  const ops = [cmp, inc, consumer];
+  const map = (op: unknown) => new VarRefExpr([0, 2], (op as IRRegister).name);
+  const recovery = new ConditionRecovery(ops, map, arch);
+  const test = () =>
+    branch
+      ? recovery.branchFactAt(2)?.condition
+      : recovery.conditionForConsumer(2);
+  check(
+    mnemonic + " uses the carry comparison",
+    test()?.op === "<" && test()?.integer?.signed === false,
+  );
+  consumer.opex.flags_read = ["cf", "zf"];
+  check(
+    mnemonic + " rejects flags from two producers",
+    !recovery.nearestCompareBefore(2),
+  );
+  consumer.opex.flags_read = ["cf"];
+  inc.opex.flags_undefined = ["cf"];
+  check(
+    mnemonic + " rejects undefined flags",
+    !recovery.nearestCompareBefore(2),
+  );
+  delete inc.opex.flags_undefined;
+  inc.registerWrites = ["eax"];
+  const saved = new SavedComparisons(arch, map);
+  saved.collect(block(0, ...ops), new Set());
+  check(
+    mnemonic + " samples the comparison before its input changes",
+    saved.at(cmp)?.length === 1 && consumer.sourceCondition,
+  );
+  saved.restore();
+  delete inc.registerWrites;
+}
