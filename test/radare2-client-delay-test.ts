@@ -174,3 +174,50 @@ assert(
   blocks[2].ops[0].id === undefined &&
     blocks[2].ops[0].opex === undefined,
 );
+
+const graphQueries: string[] = [];
+const detailedOp = {
+  addr: 4096,
+  size: 2,
+  bytes: "7400",
+  type: "cjmp",
+  id: 1,
+  mnemonic: "je",
+  cond: "eq",
+  delay: 0,
+  regs_read: ["rflags"],
+  opex: { operands: [] },
+};
+let available = true;
+(globalThis as any).r2.cmd = (command: string) => {
+  graphQueries.push(command);
+  if (command === "agfj+ @ 0x1000" && available) {
+    return JSON.stringify([{
+      addr: 4096,
+      blocks: [
+        { addr: 4096, ops: [detailedOp] },
+        { addr: 8192, ops: [{ addr: 8192, type: "data", bytes: "ff" }] },
+      ],
+    }]);
+  }
+  if (command === "agfj @ 0x1000") {
+    return JSON.stringify([{
+      blocks: [{ addr: 4096, ops: [{ addr: 4096, size: 2, bytes: "7400" }] }],
+    }]);
+  }
+  if (command.startsWith("aoj ")) return JSON.stringify([detailedOp]);
+  return "[]";
+};
+const direct = new Radare2Client().getFunctionCFG(4096);
+assert(
+  "detailed sparse graph needs no linear decode",
+  direct.blocks[0].ops[0].cond === "eq" &&
+    direct.blocks[1].ops[0].type === "data" &&
+    !graphQueries.some((q) => q.startsWith("aoj ") || q.startsWith("agfj ")),
+);
+available = false;
+assert(
+  "missing detailed command uses legacy graph and exact decode",
+  new Radare2Client().getFunctionCFG(4096).blocks[0].ops[0].cond === "eq" &&
+    graphQueries.includes("aoj 1 @ 0x1000"),
+);

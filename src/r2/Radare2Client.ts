@@ -73,7 +73,7 @@ import { solanaLogSignature } from "../semantics/Solana.ts";
 // Commands used:
 //  • aaa       – analyze all
 //  • aflj      – list functions (JSON)
-//  • agfj      – function CFG (JSON)
+//  • agfj[+]   – function CFG (JSON)
 //  • drpj      – register profile (JSON)
 //  • afvj      – function variables/types (JSON)
 //  • izj       – strings (JSON)
@@ -1602,24 +1602,45 @@ export class Radare2Client implements Radare2Interface {
     });
   }
 
-  /**
-   * Get a function's CFG via `agfj @ addr` (JSON).
-   * Returns basic blocks with their ops and successors.
-   */
+  private graphAt(addr: number): AnalyzedBlockInfo[] | undefined {
+    const at = ` @ 0x${addr.toString(16)}`;
+    // Some hosts reject unknown commands, others accept the suffix but
+    // return the old compact graph. Inspect the response, not the version.
+    let detailed;
+    try {
+      detailed = this.cmdJson("agfj+" + at)?.[0];
+    } catch {
+      // Restricted command bridges can support only the original spelling.
+    }
+    const graph = (detailed?.addr === undefined || detailed.addr === addr) &&
+        Array.isArray(detailed?.blocks) && detailed.blocks.length
+      ? detailed
+      : this.cmdJson("agfj" + at)?.[0];
+    const blocks: AnalyzedBlockInfo[] = graph?.blocks;
+    if (!Array.isArray(blocks) || !blocks.length) return;
+    // id, mnemonic and delay are unconditional in a detailed instruction.
+    // Operand and register lists depend on the architecture plugin.
+    const complete = blocks.every((block) =>
+      Array.isArray(block.ops) &&
+      block.ops.every((op) =>
+        op.type === "data" || op.type === "invalid" ||
+        (hasInstructionBytes(op) && Number.isSafeInteger(op.id) &&
+          typeof op.mnemonic === "string" && Number.isSafeInteger(op.delay) &&
+          op.delay! >= 0)
+      )
+    );
+    return complete
+      ? blocks
+      : this.enrichOpsWithStructuredOperands(blocks, addr);
+  }
+
   getFunctionCFG(addr: number): FunctionCFG {
     if (!isAddress(addr)) {
       throw new RangeError(`Invalid function address: ${addr}`);
     }
-    this.log.info(`Fetching CFG for function @0x${addr.toString(16)}: agfj`);
-    const arr = this.cmdJson(`agfj @ 0x${addr.toString(16)}`);
-    const graphBlocks: AnalyzedBlockInfo[] | undefined =
-      Array.isArray(arr) && Array.isArray(arr[0]?.blocks) &&
-        arr[0].blocks.length > 0
-        ? arr[0].blocks
-        : undefined;
-    const blocks = graphBlocks
-      ? this.enrichOpsWithStructuredOperands(graphBlocks, addr)
-      : this.analyzedBlocksAt(addr);
+    this.log.info(`Fetching CFG for function @0x${addr.toString(16)}`);
+    const graphBlocks = this.graphAt(addr);
+    const blocks = graphBlocks ?? this.analyzedBlocksAt(addr);
     if (!blocks?.length) {
       throw new Error(`No CFG data for function at 0x${addr.toString(16)}`);
     }
