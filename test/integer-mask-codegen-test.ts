@@ -9,6 +9,7 @@ import {
   ConstExpr,
   ExprStmtNode,
   FunctionNode,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   VariableDeclNode,
@@ -502,4 +503,37 @@ for (const c of [new CCodeGenerator(), new CPlusPlusCodeGenerator()]) {
   console.log(
     "PASS signed comparisons interpret division helper results as signed",
   );
+}
+
+for (const bits of [8, 16, 32]) {
+  const gen = new CCodeGenerator();
+  gen.casts = false;
+  const type = TypeInfo.integer(bits, false);
+  const items = new VarRefExpr(r, "items", TypeInfo.pointer(type));
+  for (
+    const value of [
+      new ArrayAccessExpr(r, items, new ConstExpr(r, 0), type),
+      new MemberAccessExpr(
+        r,
+        new VarRefExpr(r, "record"),
+        "field",
+        type,
+        false,
+      ),
+    ]
+  ) {
+    const test = new BinaryExpr(
+      r,
+      BinaryOperator.Gt,
+      value,
+      new ConstExpr(r, 0),
+    );
+    test.integer = integerSemantics(bits, true);
+    const code = gen.generateExpression(test, 0);
+    if (!code.includes("(int" + bits + "_t)")) throw Error(code);
+    test.integer = integerSemantics(bits, false);
+    if (gen.generateExpression(test, 0).includes("(int" + bits + "_t)")) {
+      throw Error("changed unsigned field comparison");
+    }
+  }
 }

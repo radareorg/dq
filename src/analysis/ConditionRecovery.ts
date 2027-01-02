@@ -593,21 +593,18 @@ export class ConditionRecovery {
         );
       }
     }
-    // Register equality and zero tests compare only the selected bits.
-    // TEST r,r and TST r,r have already been reduced to a comparison
-    // with zero. Propagation may replace r with a wider ABI parameter.
-    if (
-      (op === BinaryOperator.Eq || op === BinaryOperator.Ne) &&
-      operands[0] instanceof IRRegister &&
-      [8, 16, 32].includes(operands[0].size) &&
-      (cmp.mnemonic === "cmp" && operands[1] instanceof IRRegister &&
-          operands[0].size === operands[1].size ||
-        operands[1] instanceof IRConstant &&
-          exactInteger(operands[1].value) === 0n)
-    ) {
-      const test = new BinaryExpr(range, op, left, right);
-      test.integer = integerSemantics(operands[0].size);
-      return test;
+    // Register and memory operands can have different signed C types.
+    // Equality tests the sampled bits before C integer promotion.
+    if (op === BinaryOperator.Eq || op === BinaryOperator.Ne) {
+      const bits = operandBits(operands[0]);
+      const paired = cmp.mnemonic === "cmp" &&
+        (operands[1] instanceof IRRegister || memoryReference(operands[1])) &&
+        operandBits(operands[1]) === bits;
+      const zero = operands[1] instanceof IRConstant &&
+        exactInteger(operands[1].value) === 0n;
+      if (bits && [8, 16, 32].includes(bits) && (paired || zero)) {
+        return integerComparison(range, code!, operands[0], left, right);
+      }
     }
     // A select and a branch use the same tested width and ordering.
     // The widened ESIL subtraction and the selected arms do not fix either.

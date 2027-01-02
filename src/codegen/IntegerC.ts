@@ -1,4 +1,5 @@
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   BinaryExpr,
   CallExpr,
@@ -6,6 +7,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   ExprNode,
+  MemberAccessExpr,
   MemExpr,
   UnaryExpr,
   VarRefExpr,
@@ -373,8 +375,12 @@ export class IntegerC {
           const ref = node instanceof AssignmentNode && !node.indirectStore
             ? node.target
             : node;
+          // A subscript or field still reads the declared storage type.
+          // Its signedness can differ from the branch's interpretation.
           const shape = ref instanceof VarRefExpr
             ? typeShape(this.storage?.(ref) ?? ref.typeInfo)
+            : ref instanceof ArrayAccessExpr || ref instanceof MemberAccessExpr
+            ? typeShape(ref.typeInfo)
             : undefined;
           const scalar = shape?.scalar;
           if (

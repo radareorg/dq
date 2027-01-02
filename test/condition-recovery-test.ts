@@ -840,3 +840,31 @@ for (
       : result instanceof IfNode,
   );
 }
+
+{
+  const slot = new IRMemoryRef(reg("rbp"), -20, undefined, 1, 16);
+  const compare = new IRInstruction(4, 8, IROpcode.Cmp, [
+    slot,
+    new IRRegister("ax", 16),
+  ]);
+  compare.mnemonic = "cmp";
+  const jump = new IRInstruction(8, 10, IROpcode.CJmp);
+  jump.mnemonic = "je";
+  const recovery = new ConditionRecovery(
+    [compare, jump],
+    (op) =>
+      new VarRefExpr(
+        [4, 8],
+        op === slot ? "key" : "value",
+        TypeInfo.integer(16, op === slot),
+      ),
+  );
+  const test = recovery.branchFactAt(1)?.condition;
+  const generator = new CCodeGenerator();
+  generator.casts = false;
+  assert(
+    "a memory and register equality compares the same low bits",
+    !!test && test.integer?.bits === 16 &&
+      generator.generateExpression(test, 0).includes("(uint16_t)key"),
+  );
+}
