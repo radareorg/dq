@@ -573,25 +573,28 @@ export class Structurer {
           }
           continue;
         }
-        if (native && inst.opcode === IROpcode.Cmp && !loops?.length) {
-          const saved = this.instMapper.captureMemoryBranch(
-            bb,
-            i,
-            ternaryConsumedAddrs,
-          );
-          if (saved) fnNode.body.statements.push(saved);
-        } else if (
-          native && inst.opcode === IROpcode.Cmp &&
-          loops?.some((l) =>
-            l.blocks.has(bb.addr) && l.condInst !== bb.instructions[i + 2] &&
-            !l.extraCondInsts?.some((t) => t.inst === bb.instructions[i + 2])
-          )
-        ) {
-          const saved = this.instMapper.captureLoopTest(
-            bb,
-            i,
-            ternaryConsumedAddrs,
-          );
+        if (native && inst.opcode === IROpcode.Cmp) {
+          const inLoop = loops?.some((l) => l.blocks.has(bb.addr));
+          const controlsLoop = (use: IRInstruction | undefined) =>
+            !!use && loops?.some((l) =>
+              l.condInst === use ||
+              l.extraCondInsts?.some((t) => t.inst === use)
+            );
+          let saved = inLoop && !controlsLoop(bb.instructions[i + 2])
+            ? this.instMapper.captureLoopTest(bb, i, ternaryConsumedAddrs)
+            : undefined;
+          // Keep the predicate in scope. A loop test may move into the
+          // header while its defining comparison stays in the body.
+          if (
+            !saved && !controlsLoop(bb.instructions.at(-1)) &&
+            !loops?.some((l) => l.header === bb.addr || l.tail === bb.addr)
+          ) {
+            saved = this.instMapper.captureMemoryBranch(
+              bb,
+              i,
+              ternaryConsumedAddrs,
+            );
+          }
           if (saved) fnNode.body.statements.push(saved);
         }
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);

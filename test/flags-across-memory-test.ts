@@ -1,10 +1,15 @@
 // Loads and stores do not touch NZCV: `tst x1, imm; stp x0, x1, [sp];
 // csel` and `cmp; ldr; csel` must still recover the comparison. A store in
 // between invalidates a comparison operand that was itself loaded.
-import { AssignmentNode, ConditionalExpr } from "../src/ast/HighLevelAST.ts";
+import {
+  AssignmentNode,
+  BinaryExpr,
+  ConditionalExpr,
+} from "../src/ast/HighLevelAST.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  ConditionalEffectExpression,
   ConstantExpression,
   IRBasicBlock,
   IRConstant,
@@ -375,6 +380,120 @@ for (const mode of ["before", "after", "register", "store"]) {
     assert(
       "subtraction and " + jump + " with capture mode " + mode,
       mode === "before" ? test?.toString() === expected : !test,
+    );
+  }
+}
+
+for (
+  const mode of [
+    "neighbor",
+    "alias",
+    "partial",
+    "wrapped",
+    "different base",
+    "changed base",
+    "absolute",
+    "ordered",
+    "width mismatch",
+    "barrier",
+  ]
+) {
+  const absolute = mode === "absolute";
+  const ordered = mode === "ordered" || mode === "width mismatch";
+  const base = absolute ? undefined : reg("rax");
+  const offset = mode === "wrapped" ? -2 : absolute ? 256 : 0;
+  const src = new IRMemoryRef(base, offset, undefined, 1, 32);
+  const target = new IRMemoryRef(
+    mode === "different base" ? reg("rdx") : base,
+    mode === "partial"
+      ? 3
+      : mode === "alias" || ordered || mode === "wrapped"
+      ? 0
+      : offset + 4,
+    undefined,
+    1,
+    8,
+  );
+  const limit = ordered
+    ? new IRRegister("edx", mode === "ordered" ? 32 : 16)
+    : new IRConstant(12, 32);
+  // A RIP displacement is relative to each instruction's own end. The
+  // lifted address is the one used by the comparison and alias analysis.
+  const cmp = inst(0x7000, IROpcode.Cmp, "cmp", [
+    absolute ? new IRMemoryRef(reg("rip"), 2, undefined, 1, 32) : src,
+    limit,
+  ]);
+  cmp.flagResult = new BinaryOpExpression(
+    "-",
+    new MemoryExpression(src),
+    limit instanceof IRConstant
+      ? new ConstantExpression(limit)
+      : new RegisterExpression(limit),
+  );
+  const move = inst(
+    0x7004,
+    IROpcode.Assign,
+    "mov",
+    [],
+    new AssignExpression(
+      mode === "changed base"
+        ? new RegisterExpression(reg("rax"))
+        : new MemoryExpression(target),
+      new ConstantExpression(new IRConstant(1, 8)),
+    ),
+  );
+  if (mode === "barrier") move.unlifted = ["unknown"];
+  const branch = inst(
+    0x7008,
+    IROpcode.CJmp,
+    ordered ? "jbe" : "je",
+    [],
+    new ConditionalEffectExpression(
+      ordered
+        ? new BinaryOpExpression(
+          "|",
+          new RegisterExpression(new IRRegister("zf", 1)),
+          new RegisterExpression(new IRRegister("cf", 1)),
+        )
+        : new RegisterExpression(new IRRegister("zf", 1)),
+      [],
+    ),
+  );
+  const bb = new IRBasicBlock(cmp.addr);
+  for (const op of [cmp, move, branch]) bb.addInstruction(op);
+  const mapper = mapperFor(x86, bb.instructions);
+  const direct = mapper.recoverBranchCondition(branch);
+  const saved = mapper.captureMemoryBranch(bb, 0, new Set());
+  if (mode === "neighbor" || absolute) {
+    assert(
+      "reuse only a disjoint load " + mode,
+      direct instanceof BinaryExpr && direct.op === "==" && !saved,
+    );
+  } else if (mode === "ordered") {
+    assert(
+      "save the unsigned comparison at its original width",
+      saved?.initializer instanceof BinaryExpr &&
+        saved.initializer.op === "<=" &&
+        saved.initializer.integer?.bits === 32 &&
+        saved.initializer.integer?.signed === false,
+    );
+  } else if (
+    mode === "barrier" || mode === "width mismatch" || mode === "changed base"
+  ) {
+    assert(
+      "do not replay stale inputs " + mode,
+      !saved &&
+        (ordered
+          ? direct instanceof BinaryExpr && direct.op === "|"
+          : !(direct instanceof BinaryExpr)),
+    );
+  } else {
+    assert(
+      "capture before a possible overlap " + mode,
+      !!saved &&
+        (ordered
+          ? direct instanceof BinaryExpr && direct.op === "|"
+          : !(direct instanceof BinaryExpr)),
     );
   }
 }

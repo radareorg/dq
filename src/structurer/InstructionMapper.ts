@@ -32,6 +32,7 @@ import {
   isPlainValue,
   memoryBitWidth,
   MemoryExpression,
+  memoryReference,
   OpaqueValueExpression,
   operandLiteral,
   operandName,
@@ -100,6 +101,7 @@ import {
   ComparisonKind,
   conditionCodeFact,
   conditionCodeToOperator,
+  flagComparison,
   flagResultRegister,
   isConditionalCompare,
   selectComparison,
@@ -1414,11 +1416,15 @@ export class InstructionMapper {
     const result = cmp.flagResult;
     if (
       cmp.mnemonic !== "cmp" || !(cmp.operands[0] instanceof IRMemoryRef) ||
-      !(cmp.operands[1] instanceof IRConstant) ||
+      !(cmp.operands[1] instanceof IRConstant ||
+        cmp.operands[1] instanceof IRRegister) ||
       !(result instanceof BinaryOpExpression) || result.op !== "-" ||
       result.floating ||
       !(result.left instanceof MemoryExpression) ||
       result.left.memref.hardwareRegister ||
+      !(result.right instanceof ConstantExpression ||
+        result.right instanceof RegisterExpression) ||
+      use?.explicitPredicate ||
       use?.opcode !== IROpcode.CJmp || use.sourceCondition ||
       use.branchPredicate ||
       index >= ops.length - 2 || ops.length - index > 16
@@ -1440,6 +1446,21 @@ export class InstructionMapper {
         !preservesConditionFlags(i, this.arch)
       )
     ) return;
+    if (
+      result.right instanceof RegisterExpression &&
+      result.right.register.size !== bits
+    ) return;
+    const code = use.mnemonic ?? "";
+    if (/^j(?:a|ae|b|be|g|ge|l|le|s|ns)$/.test(code)) {
+      const predicate = integerComparison(
+        [cmp.addr, cmp.endAddr],
+        code,
+        read,
+        this.ctx.exprMapper.mapExpr(result.left),
+        this.ctx.exprMapper.mapExpr(result.right),
+      );
+      return predicate && this.savePredicate(cmp, use, predicate);
+    }
     return this.savedZeroTest(cmp, use, result, bits);
   }
 
@@ -1469,6 +1490,15 @@ export class InstructionMapper {
       cast(result.left),
       cast(result.right),
     );
+    return this.savePredicate(cmp, use, predicate);
+  }
+
+  private savePredicate(
+    cmp: IRInstruction,
+    use: IRInstruction,
+    predicate: BinaryExpr,
+  ) {
+    const range: AddrRange = [cmp.addr, cmp.endAddr];
     const name = "predicate_" + cmp.addr.toString(16);
     const type = TypeInfo.boolean();
     use.sourceCondition = new BinaryExpr(
@@ -2319,13 +2349,18 @@ export class InstructionMapper {
           fact.condition.right.value === 0;
       let condition: ExprNode = fact.condition;
       let producerEffect = -1;
-      const [memory, limit] = fact.cmp.operands;
-      const slot =
-        fact.cmp.mnemonic === "cmp" && memory instanceof IRMemoryRef &&
-          memory.base && arch.isStackBase(memory.base.name) && !memory.index &&
-          !memory.hardwareRegister && limit instanceof IRConstant
-          ? memory
-          : undefined;
+      // Compare the actual byte ranges. In particular two RIP-relative
+      // operands use different instruction ends as their address bases.
+      const [input, limit] = fact.cmp.mnemonic === "cmp"
+        ? flagComparison(fact.cmp) ?? []
+        : [];
+      const memory = input && memoryReference(input);
+      const slot = memory && limit instanceof IRConstant &&
+          !memory.index && !memory.hardwareRegister &&
+          memory.addressMask === undefined &&
+          (!memory.base || !arch.isProgramCounter(memory.base.name))
+        ? memory
+        : undefined;
       if (
         storedZeroTest && fact.cmp.expr instanceof AssignExpression &&
         fact.cmp.expr.dst instanceof RegisterExpression
