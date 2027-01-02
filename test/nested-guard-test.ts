@@ -2,11 +2,15 @@ import {
   AssignmentNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   ConstExpr,
+  ContinueNode,
   ExprStmtNode,
   FunctionNode,
   IfNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   UnaryExpr,
@@ -366,4 +370,102 @@ for (const mode of ["chain", "outer else", "inner else", "sibling"]) {
       outer.thenBlock !== inner.thenBlock
     ) throw Error(fn.toString());
   } else if (before !== fn.toString()) throw Error(mode);
+}
+
+{
+  const call = (name: string) => new CallExpr(r, name, []);
+  const block = (...body: BlockNode["statements"]) => new BlockNode(r, body);
+  const fn = (body: BlockNode) =>
+    new FunctionNode(r, "guards", {
+      name: "guards",
+      parameters: [],
+      returnType: int,
+    }, body);
+  const guard = (name: string, exit: BreakNode | ContinueNode | ReturnNode) =>
+    new IfNode(r, call(name), block(exit));
+  const stop = new BreakNode(r);
+  stop.loopLabel = "outer";
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    call("next"),
+    undefined,
+    block(
+      guard("empty", new BreakNode(r)),
+      guard("done", new BreakNode(r)),
+      guard("skip", new ContinueNode(r)),
+      guard("retry", new ContinueNode(r)),
+      guard("abort", stop),
+      new ExprStmtNode(r, call("work")),
+    ),
+  );
+  const outer = fn(block(loop));
+  recoverNestedGuards(outer);
+  const text = loop.toString();
+  if (
+    loop.body.statements.length !== 3 ||
+    !(loop.condition instanceof BinaryExpr &&
+      loop.condition.op === BinaryOperator.LogAnd) ||
+    !text.includes("empty() || done()") ||
+    !text.includes("skip() || retry()") ||
+    !text.includes("break outer;") ||
+    text.match(/\b\w+\(\)/g)?.join() !==
+      "next(),empty(),done(),skip(),retry(),abort(),work()"
+  ) {
+    throw Error(text);
+  }
+  const exit = () => new ReturnNode(r, new ConstExpr(r, 7));
+  const unknown = exit();
+  unknown.markUnknownValue();
+  const early = fn(
+    block(
+      guard("a", exit()),
+      guard("b", exit()),
+      guard("c", exit()),
+      guard("d", unknown),
+      guard("e", exit()),
+    ),
+  );
+  recoverNestedGuards(early);
+  if (
+    early.body.statements.length !== 3 ||
+    !early.toString().includes("a() || b()")
+  ) {
+    throw Error(early.toString());
+  }
+  for (const useOr of [false, true]) {
+    const store = (n: number) =>
+      block(new AssignmentNode(r, v("result"), new ConstExpr(r, n)));
+    const inner = new IfNode(r, call("second"), store(7), store(9));
+    const nested = new IfNode(
+      r,
+      call("first"),
+      useOr ? store(7) : block(inner),
+      useOr ? block(inner) : store(9),
+    );
+    recoverNestedGuards(fn(block(nested)));
+    if (
+      !nested.toString().includes(
+        useOr ? "first() || second()" : "first() && second()",
+      ) ||
+      nested.thenBlock.statements.length !== 1 ||
+      nested.elseBlock?.statements.length !== 1 ||
+      nested.toString().match(/result =/g)?.length !== 2
+    ) throw Error(nested.toString());
+  }
+  const late = new LoopNode(
+    r,
+    LoopType.DoWhile,
+    undefined,
+    call("end"),
+    undefined,
+    block(guard("early", new BreakNode(r))),
+  );
+  const different = fn(
+    block(guard("x", new ContinueNode(r)), guard("y", new BreakNode(r)), late),
+  );
+  const before = different.toString();
+  recoverNestedGuards(different);
+  if (before !== different.toString()) throw Error(different.toString());
 }

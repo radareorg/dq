@@ -4,14 +4,18 @@ import {
   type AstNode,
   BinaryExpr,
   BlockNode,
+  BreakNode,
   CallExpr,
   CastExpr,
   cloneAst,
   ConstExpr,
+  ContinueNode,
   ExprNode,
   ExprStmtNode,
   type FunctionNode,
   IfNode,
+  LoopNode,
+  LoopType,
   MemExpr,
   ReturnNode,
   VariableDeclNode,
@@ -31,16 +35,88 @@ import {
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { TestAssignment } from "./TestAssignment.ts";
 
-function sameFallback(a: IfNode, b: IfNode): boolean {
-  if (!a.elseBlock || !b.elseBlock) return !a.elseBlock && !b.elseBlock;
-  const x = a.elseBlock.statements, y = b.elseBlock.statements;
-  if (x.length !== 1 || y.length !== 1) return false;
-  const l = x[0], r = y[0];
-  return l instanceof AssignmentNode && r instanceof AssignmentNode &&
-    !l.indirectStore && !r.indirectStore &&
-    l.target instanceof VarRefExpr && r.target instanceof VarRefExpr &&
-    l.target.name === r.target.name && booleanValue(l.value) !== undefined &&
-    booleanValue(l.value) === booleanValue(r.value);
+function single(block?: BlockNode) {
+  if (block?.statements.length === 1) return block.statements[0];
+}
+
+// These exits have the same enclosing scope. Never equate a synthetic
+// return or an unresolved value with a concrete return.
+function sameExit(a: AstNode | undefined, b: AstNode | undefined) {
+  if (a instanceof ContinueNode) return b instanceof ContinueNode;
+  if (a instanceof BreakNode) {
+    return b instanceof BreakNode && a.loopLabel === b.loopLabel;
+  }
+  if (
+    !(a instanceof ReturnNode && b instanceof ReturnNode) ||
+    a.synthetic || b.synthetic || a.flowNull || b.flowNull ||
+    a.flowUnreachable || b.flowUnreachable || a.flowZero !== b.flowZero
+  ) return false;
+  if (!a.expr || !b.expr) return !a.expr && !b.expr;
+  return (a.expr instanceof ConstExpr || a.expr instanceof VarRefExpr) &&
+    sameAstValue(a.expr, b.expr, "storage");
+}
+
+function sameArm(a?: BlockNode, b?: BlockNode): boolean {
+  if (!a || !b) return !a && !b;
+  const l = single(a), r = single(b);
+  return sameExit(l, r) ||
+    l instanceof AssignmentNode && r instanceof AssignmentNode &&
+      !l.indirectStore && !r.indirectStore &&
+      l.target instanceof VarRefExpr && r.target instanceof VarRefExpr &&
+      sameAstValue(l.target, r.target, "storage") &&
+      (l.value instanceof ConstExpr || l.value instanceof VarRefExpr) &&
+      sameAstValue(l.value, r.value, "storage");
+}
+
+function guard(node?: AstNode): node is IfNode & { condition: ExprNode } {
+  return node instanceof IfNode && !node.swiftPattern &&
+    node.condition instanceof ExprNode;
+}
+
+// Adjacent tests can share an exit only if the first taken arm cannot
+// reach the second test. Keep calls and loads in their original order.
+function mergeExits(list: AstNode[]) {
+  let end = 0;
+  for (const next of list) {
+    const prev = list[end - 1];
+    if (
+      guard(prev) && !prev.elseBlock && guard(next) &&
+      sameExit(single(prev.thenBlock), single(next.thenBlock))
+    ) {
+      prev.addrRange = [
+        prev.addrRange[0],
+        Math.max(prev.addrRange[1], next.addrRange[1]),
+      ];
+      prev.condition = new BinaryExpr(
+        prev.addrRange,
+        BinaryOperator.LogOr,
+        prev.condition,
+        next.condition,
+      );
+      prev.elseBlock = next.elseBlock;
+    } else list[end++] = next;
+  }
+  list.length = end;
+}
+
+function foldLoopHeader(loop: LoopNode) {
+  if (
+    loop.loopType !== LoopType.While || !(loop.condition instanceof ExprNode)
+  ) return;
+  const first = loop.body.statements[0];
+  if (!guard(first) || first.elseBlock) return;
+  const exit = single(first.thenBlock);
+  if (!(exit instanceof BreakNode) || exit.loopLabel) return;
+  const keep = negateExpression(first.condition);
+  loop.condition = booleanValue(loop.condition) === true
+    ? keep
+    : new BinaryExpr(
+      loop.addrRange,
+      BinaryOperator.LogAnd,
+      loop.condition,
+      keep,
+    );
+  loop.body.statements.shift();
 }
 
 // if (a) { tmp = value; if (tmp op k) work; }
@@ -49,26 +125,31 @@ function sameFallback(a: IfNode, b: IfNode): boolean {
 export function recoverNestedGuards(fn: FunctionNode) {
   let facts: ReturnType<typeof localFacts> | undefined;
   walkAst(fn.body, (outer) => {
-    if (!(outer instanceof IfNode) || !(outer.condition instanceof ExprNode)) {
+    if (outer instanceof BlockNode) return mergeExits(outer.statements);
+    if (outer instanceof LoopNode) return foldLoopHeader(outer);
+    if (!guard(outer)) return;
+    const arm = outer.thenBlock.statements;
+    // Factoring the same alternative out of a diamond leaves exactly
+    // one short-circuit evaluation of the two conditions.
+    const yes = single(outer.thenBlock), no = single(outer.elseBlock);
+    if (guard(yes) && sameArm(outer.elseBlock, yes.elseBlock)) {
+      outer.condition = new BinaryExpr(
+        outer.addrRange,
+        BinaryOperator.LogAnd,
+        outer.condition,
+        yes.condition,
+      );
+      outer.thenBlock = yes.thenBlock;
       return;
     }
-    const arm = outer.thenBlock.statements;
-    // With no alternative arm or intervening statement, short circuiting
-    // executes each condition exactly once on its original path.
-    if (arm.length === 1 && !outer.elseBlock && !outer.swiftPattern) {
-      const nested = arm[0];
-      if (
-        nested instanceof IfNode && !nested.elseBlock && !nested.swiftPattern &&
-        nested.condition instanceof ExprNode
-      ) {
-        outer.condition = new BinaryExpr(
-          outer.addrRange,
-          BinaryOperator.LogAnd,
-          outer.condition,
-          nested.condition,
-        );
-        outer.thenBlock = nested.thenBlock;
-      }
+    if (guard(no) && sameArm(outer.thenBlock, no.thenBlock)) {
+      outer.condition = new BinaryExpr(
+        outer.addrRange,
+        BinaryOperator.LogOr,
+        outer.condition,
+        no.condition,
+      );
+      outer.elseBlock = no.elseBlock;
       return;
     }
     if (arm.length !== 2) return;
@@ -76,7 +157,7 @@ export function recoverNestedGuards(fn: FunctionNode) {
     if (
       !(set instanceof AssignmentNode) || set.indirectStore ||
       !(set.target instanceof VarRefExpr) || !(set.value instanceof ExprNode) ||
-      !(inner instanceof IfNode) || !sameFallback(outer, inner)
+      !guard(inner) || !sameArm(outer.elseBlock, inner.elseBlock)
     ) return;
     const test = inner.condition;
     if (
