@@ -43,6 +43,7 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
+import { sameRegisterRead } from "../ir/Storage.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { signedArmWord } from "../semantics/ArmPredicates.ts";
@@ -167,7 +168,7 @@ export interface BranchConditionFact {
   falseTarget?: number;
 }
 
-// A three-way comparison can branch twice on one CMP. The second branch
+// A three-way comparison can branch twice on one CMP or TEST. The second branch
 // consumes those flags only if the first branch is its sole incoming edge.
 export function predecessorCompare(
   current: IRBasicBlock,
@@ -182,19 +183,28 @@ export function predecessorCompare(
   const first = pred.instructions.at(-1), cmp = pred.instructions.at(-2);
   const flagBranch = (i: IRInstruction) =>
     i.opcode === IROpcode.CJmp &&
-    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs)|j(?:a|ae|b|be))$/
+    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs)|j(?:a|ae|b|be|s|ns))$/
       .test(i.mnemonic ?? "") &&
-    !i.setsFlags && !i.branchPredicate && !i.sourceCondition &&
+    !i.setsFlags && !i.explicitPredicate && !i.branchPredicate &&
+    !i.sourceCondition &&
     !i.sourceStatement && !i.unlifted?.length && !instructionHasStateBarrier(i);
   if (
     !first || !cmp || !flagBranch(first) || !flagBranch(branch) ||
     !pred.successors.has(current) ||
-    cmp.mnemonic !== "cmp" || cmp.opcode !== IROpcode.Cmp ||
-    cmp.endAddr !== first.addr || cmp.unlifted?.length ||
+    cmp.opcode !== IROpcode.Cmp ||
+    cmp.endAddr !== first.addr || cmp.sourceStatement || cmp.unlifted?.length ||
     instructionHasStateBarrier(cmp) ||
     cmp.operands.length !== 2 || !(cmp.operands[0] instanceof IRRegister) ||
     !(cmp.operands[1] instanceof IRRegister ||
       cmp.operands[1] instanceof IRConstant)
+  ) return;
+  if (cmp.mnemonic === "cmp") return cmp;
+  // TEST r,r clears carry and overflow and compares the selected bits
+  // with zero. A mask or a differently sized view needs its own AND.
+  const [lhs, rhs] = cmp.operands;
+  if (
+    cmp.mnemonic !== "test" || !(rhs instanceof IRRegister) ||
+    !sameRegisterRead(lhs, rhs)
   ) return;
   return cmp;
 }

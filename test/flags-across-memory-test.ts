@@ -298,6 +298,54 @@ for (const [first, second, op] of [["jbe", "jne", "!="], ["je", "ja", ">"]]) {
   assert("do not inherit " + first + " flags at a join", !recover());
 }
 
+for (
+  const [first, second, op] of [["js", "je", "=="], ["jg", "jne", "!="], [
+    "je",
+    "jle",
+    "<=",
+  ], ["jne", "jns", ">="]]
+) {
+  const view = new IRRegister("eax", 32);
+  const test = inst(0x6000, IROpcode.Cmp, "test", [view, view]);
+  const guard = inst(0x6004, IROpcode.CJmp, first, [
+    new IRConstant(0x6100, 64),
+  ]);
+  const branch = inst(0x6008, IROpcode.CJmp, second, [
+    new IRConstant(0x6200, 64),
+  ]);
+  const start = new IRBasicBlock(test.addr),
+    tail = new IRBasicBlock(branch.addr);
+  start.addInstruction(test);
+  start.addInstruction(guard);
+  start.addSuccessor(tail);
+  tail.addInstruction(branch);
+  const mapper = mapperFor(x86, [test, guard, branch], {
+    basicBlocks: new Map([[start.addr, start], [tail.addr, tail]]),
+    instructionBlocks: new Map([[test.addr, start.addr], [
+      guard.addr,
+      start.addr,
+    ], [branch.addr, tail.addr]]),
+  });
+  const recover = () => mapper.recoverBranchCondition(branch);
+  const condition = recover();
+  assert(
+    first + " then " + second + " tests the same low word",
+    condition?.toString() === "(eax " + op + " 0)" &&
+      condition.integer?.bits === 32 &&
+      condition.integer.signed === (op === "<=" || op === ">="),
+  );
+  test.operands[1] = reg("rax");
+  assert("different views do not form a self-test", !recover());
+  test.operands[1] = new IRConstant(7, 32);
+  assert("masked TEST cannot be reduced to a register comparison", !recover());
+  test.operands[1] = view;
+  guard.setsFlags = true;
+  assert("a flag write blocks inheritance", !recover());
+  guard.setsFlags = false;
+  new IRBasicBlock(0x6040).addSuccessor(tail);
+  assert("a shared successor cannot inherit a register test", !recover());
+}
+
 for (const mode of ["before", "after", "register", "store"]) {
   const dst = reg("rax");
   const source = new MemoryExpression(
