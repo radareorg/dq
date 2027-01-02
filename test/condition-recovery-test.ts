@@ -718,7 +718,7 @@ for (const mode of ["store", "clobbered", "consumed", "disjoint"]) {
     (op) => exprMapper.mapOperand(op),
   );
   plan.collect(bb, new Set(mode === "consumed" ? [4] : []));
-  const saved = plan.at(cmp);
+  const saved = plan.at(cmp)?.[0];
   assert(
     "sample comparison before intervening " + mode,
     mode === "store"

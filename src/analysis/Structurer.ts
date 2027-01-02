@@ -588,8 +588,8 @@ export class Structurer {
           }
           continue;
         }
-        const predicate = saved.at(inst);
-        if (predicate) fnNode.body.statements.push(predicate);
+        const predicates = saved.at(inst);
+        if (predicates) fnNode.body.statements.push(...predicates);
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
         const next = chains?.get(inst) ?? bb.instructions[i + 1];
         if (

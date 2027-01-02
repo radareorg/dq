@@ -482,7 +482,7 @@ for (
   for (const op of [cmp, move, branch]) bb.addInstruction(op);
   const mapper = mapperFor(x86, bb.instructions);
   const direct = mapper.recoverBranchCondition(branch);
-  const saved = comparisons(x86, bb).at(cmp);
+  const saved = comparisons(x86, bb).at(cmp)?.[0];
   if (mode === "neighbor" || absolute) {
     assert(
       "reuse only a disjoint load " + mode,
@@ -582,7 +582,7 @@ for (
       arch,
       bb,
       new Set(mode === "consumed" ? [gap.addr] : []),
-    ).at(test);
+    ).at(test)?.[0];
     if (["zero", "nonzero", "sign"].includes(mode)) {
       const stmt = mapper.mapInstruction(select);
       assert(
@@ -604,7 +604,7 @@ for (
 
 // w0 and x0 overlap. A comparison is evaluated before the write to x0,
 // while the selected values are still read at CSEL.
-for (const code of ["b.lt", "b.ge", "b.lo", "b.mi", "cbz"]) {
+for (const code of ["b.lt", "b.ge", "b.gt", "b.lo", "b.mi", "cbz"]) {
   const block = new IRBasicBlock(0x8000);
   const compare = inst(0x8000, IROpcode.Cmp, "cmp", [reg("w0"), reg("w1")]);
   const select = csel(0x8008);
@@ -613,23 +613,40 @@ for (const code of ["b.lt", "b.ge", "b.lo", "b.mi", "cbz"]) {
     block.addInstruction(op);
   }
   const plan = comparisons(arch, block);
-  const saved = plan.at(compare);
+  const saved = plan.at(compare)?.[0];
   assert(
     "preserve the signed W comparison for CSEL and " + code,
-    plan.declarations.length === 1 && saved?.value instanceof BinaryExpr &&
+    saved?.value instanceof BinaryExpr &&
       saved.value.integer?.bits === 32 && saved.value.integer.signed === true &&
       saved.value.op === "<" && select.sourceCondition instanceof BinaryExpr &&
       select.sourceCondition.op === "!=",
   );
   const test = branch.sourceCondition;
-  assert(
-    "only reuse the same relation or its inverse for " + code,
-    code === "b.lt" || code === "b.ge"
-      ? test instanceof BinaryExpr &&
+  const second = plan.at(compare)?.[1];
+  if (code === "b.lt" || code === "b.ge") {
+    assert(
+      "share the same signed ordering for " + code,
+      plan.declarations.length === 1 && test instanceof BinaryExpr &&
         test.left.toString() === saved?.target.toString() &&
-        test.op === (code === "b.ge" ? "==" : "!=")
-      : !test,
-  );
+        test.op === (code === "b.ge" ? "==" : "!="),
+    );
+  } else if (code === "cbz") {
+    assert(
+      "a direct branch reads no flags",
+      !test && plan.declarations.length === 1,
+    );
+  } else {
+    assert(
+      "keep distinct conditions for " + code,
+      plan.declarations.length === 2 && test instanceof BinaryExpr &&
+        !!second &&
+        test.left.toString() === second.target.toString() &&
+        second.target.toString() !== saved?.target.toString() &&
+        second.value instanceof BinaryExpr &&
+        second.value.op === (code === "b.gt" ? ">" : "<") &&
+        second.value.integer?.signed === (code !== "b.lo"),
+    );
+  }
   plan.restore();
   assert(
     "restore all uses after " + code,
@@ -644,7 +661,7 @@ for (const code of ["b.ne", "b.mi", "b.ge", "b.hi", "cbz"]) {
   for (const op of [test, load(0x8104, "x0", 16), branch]) {
     block.addInstruction(op);
   }
-  const predicate = comparisons(arch, block).at(test)?.value;
+  const predicate = comparisons(arch, block).at(test)?.[0].value;
   assert(
     "TST only supplies sign and zero for " + code,
     code === "b.ne" || code === "b.mi"
@@ -675,7 +692,7 @@ for (const code of ["b.ne", "b.mi", "b.ge", "b.hi", "cbz"]) {
   for (const op of [compare, load(0x8304, "rdx", 8), branch]) {
     block.addInstruction(op);
   }
-  const predicate = comparisons(x86, block).at(compare)?.value;
+  const predicate = comparisons(x86, block).at(compare)?.[0].value;
   assert(
     "an overwritten index invalidates a right-hand load",
     predicate instanceof BinaryExpr && predicate.op === ">" &&
@@ -719,13 +736,36 @@ for (
     [],
   );
   for (const op of [test, overwrite, use]) block.addInstruction(op);
-  const saved = comparisons(model, block).at(test)?.value;
+  const saved = comparisons(model, block).at(test)?.[0].value;
   assert(
     "preserve the lifted mask and input width for " + mnemonic,
     saved instanceof BinaryExpr && saved.op === "==" &&
       saved.integer?.bits === input.size &&
       saved.left instanceof BinaryExpr && saved.left.op === "&" &&
       saved.left.right.toString() === "5" && saved.right.toString() === "0",
+  );
+}
+
+// A second flag consumer may share the saved result, but must never
+// cause the original load to be evaluated twice.
+for (const code of ["b.ge", "b.gt"]) {
+  const block = new IRBasicBlock(0x8500);
+  const compare = inst(0x8500, IROpcode.Cmp, "cmp", [
+    slot(8).memref,
+    reg("x0"),
+  ]);
+  const select = csel(0x8508), branch = inst(0x850c, IROpcode.CJmp, code, []);
+  for (const op of [compare, store(0x8504, "x3", 8), select, branch]) {
+    block.addInstruction(op);
+  }
+  const plan = comparisons(arch, block);
+  assert(
+    "read the compared slot once for CSEL and " + code,
+    plan.at(compare)?.length === 1 && !!select.sourceCondition &&
+      (code === "b.ge"
+        ? branch.sourceCondition instanceof BinaryExpr &&
+          branch.sourceCondition.op === "=="
+        : !branch.sourceCondition),
   );
 }
 

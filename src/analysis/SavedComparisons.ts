@@ -67,10 +67,12 @@ interface PendingComparison {
   inputs: NonNullable<ReturnType<typeof comparisonInputs>>;
   unchecked: number;
   changed: boolean;
-  saved?: {
-    relation: FlagCondition;
-    name: string;
-  };
+}
+
+interface SavedPredicate {
+  relation: FlagCondition;
+  name: string;
+  assignment: AssignmentNode;
 }
 
 /** A comparison has two independent lifetimes. Its flags survive until
@@ -78,7 +80,7 @@ interface PendingComparison {
  * consumers in that interval need the comparison saved at its producer. */
 export class SavedComparisons {
   readonly declarations: VariableDeclNode[] = [];
-  private readonly assignments = new Map<IRInstruction, AssignmentNode>();
+  private readonly predicates = new Map<IRInstruction, SavedPredicate[]>();
   private readonly consumers: IRInstruction[] = [];
 
   constructor(
@@ -146,7 +148,17 @@ export class SavedComparisons {
     ) return;
     const range: [number, number] = [producer.addr, producer.endAddr];
     const type = TypeInfo.boolean();
-    if (!pending.saved) {
+    const predicates = this.predicates.get(producer) ?? [];
+    // The operator alone is ambiguous. Signed and unsigned ordering and
+    // the sign bit can all spell "<". Match the interpretation as well.
+    const inverse = invertComparisonOperator(relation.op);
+    let saved = predicates.find(({ relation: original }) =>
+      original.kind === relation.kind &&
+      (original.op === relation.op || original.op === inverse)
+    );
+    if (!saved) {
+      // Saving a second distinct predicate must not duplicate a load.
+      if (inputs.memory && predicates.length) return;
       const condition = integerComparison(
         range,
         relation.code,
@@ -157,39 +169,37 @@ export class SavedComparisons {
           : this.mapOperand(inputs.right, producer),
       );
       if (!condition) return;
-      const name = "predicate_" + producer.addr.toString(16);
-      pending.saved = { relation, name };
+      const suffix = predicates.length ? "_" + predicates.length : "";
+      const name = "predicate_" + producer.addr.toString(16) + suffix;
       // A do/while test can move outside the body. Only the declaration
       // belongs at function scope. Evaluate the comparison at its old site.
       this.declarations.push(new VariableDeclNode([0, 0], name, type));
-      this.assignments.set(
-        producer,
-        new AssignmentNode(range, new VarRefExpr(range, name, type), condition),
+      const assignment = new AssignmentNode(
+        range,
+        new VarRefExpr(range, name, type),
+        condition,
       );
+      saved = { relation, name, assignment };
+      predicates.push(saved);
+      this.predicates.set(producer, predicates);
     }
-    const { name, relation: original } = pending.saved;
-    // Signed ordering, unsigned ordering and the sign bit can all spell
-    // "<". Only a relation and its logical complement share a result.
-    if (original.kind !== relation.kind) return;
-    const same = original.op === relation.op;
-    if (!same && invertComparisonOperator(original.op) !== relation.op) return;
     consumer.sourceCondition = new BinaryExpr(
       range,
-      same ? BinaryOperator.Ne : BinaryOperator.Eq,
-      new VarRefExpr(range, name, type),
+      saved.relation.op === relation.op ? BinaryOperator.Ne : BinaryOperator.Eq,
+      new VarRefExpr(range, saved.name, type),
       new ConstExpr(range, 0),
     );
     this.consumers.push(consumer);
   }
 
   at(producer: IRInstruction) {
-    return this.assignments.get(producer);
+    return this.predicates.get(producer)?.map((p) => p.assignment);
   }
 
   restore() {
     for (const use of this.consumers) delete use.sourceCondition;
     this.consumers.length = 0;
-    this.assignments.clear();
+    this.predicates.clear();
     this.declarations.length = 0;
   }
 }
