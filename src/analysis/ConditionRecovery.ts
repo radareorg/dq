@@ -253,8 +253,6 @@ function operandBits(op: IROperand): number | undefined {
   ) return op.size;
 }
 
-/** The flag producer fixes the comparison width independently of the
- * selected values and the eventual source parameter declarations. */
 /** The sign of the wrapped difference, not the order of the operands. */
 function signTest(
   range: [number, number],
@@ -276,6 +274,8 @@ function signTest(
   return test;
 }
 
+/** The flag producer fixes the comparison width independently of the
+ * selected values and the eventual source parameter declarations. */
 export function integerComparison(
   range: [number, number],
   code: string,
@@ -292,21 +292,6 @@ export function integerComparison(
   const test = new BinaryExpr(range, op, left, right);
   if (!bits || ![8, 16, 32, 64].includes(bits)) return test;
   test.integer = integerSemantics(bits, signed);
-  // Preserve the strict-bound spelling only when the predecessor fits.
-  if (
-    op === BinaryOperator.Ge && signed && right instanceof ConstExpr &&
-    (typeof right.value === "bigint" ||
-      typeof right.value === "number" && Number.isSafeInteger(right.value))
-  ) {
-    const n = BigInt(right.value);
-    if (n === BigInt.asIntN(bits, n) && n > -(1n << BigInt(bits - 1))) {
-      test.op = BinaryOperator.Gt;
-      test.right = new ConstExpr(
-        range,
-        typeof right.value === "bigint" ? n - 1n : right.value - 1,
-      );
-    }
-  }
   return test;
 }
 

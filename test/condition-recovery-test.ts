@@ -868,3 +868,27 @@ for (
       generator.generateExpression(test, 0).includes("(uint16_t)key"),
   );
 }
+
+{
+  const cmp = new IRInstruction(4, 8, IROpcode.Cmp, [
+    reg("x0"),
+    new IRConstant(8, 64),
+  ]);
+  for (
+    const [opcode, code] of [[IROpcode.CJmp, "jge"], [
+      IROpcode.Cmov,
+      "ge",
+    ]] as const
+  ) {
+    const use = new IRInstruction(8, 12, opcode);
+    use.condCode = code;
+    const fact = new ConditionRecovery([cmp, use], mapOperand)
+      .conditionForConsumer(1);
+    assert(
+      "range facts preserve the original lower bound for " + code,
+      fact?.op === BinaryOperator.Ge && fact.right instanceof ConstExpr &&
+        fact.right.value === 8 &&
+        fact.integer?.signed === true,
+    );
+  }
+}
