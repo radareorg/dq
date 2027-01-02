@@ -285,6 +285,7 @@ export class Structurer {
       arch,
       (op, at) =>
         this.exprMapper.atInstruction(at, () => this.exprMapper.mapOperand(op)),
+      (name, at) => !!this.instMapper.comparisonParameter(name, at),
     );
     this.callArgRecovery.recompile = recompile;
     try {

@@ -193,7 +193,7 @@ export function predecessorCompare(
   // Only stable register reads and literals can be replayed across the
   // edge. Do not duplicate a load or an expression folded into a flag.
   if (
-    !pair || !(cmp.operands[0] instanceof IRRegister) ||
+    !pair || pair.mask || !(cmp.operands[0] instanceof IRRegister) ||
     !(cmp.operands[1] instanceof IRRegister ||
       cmp.operands[1] instanceof IRConstant) ||
     !(pair.left instanceof IRRegister) ||

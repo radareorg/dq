@@ -1126,7 +1126,7 @@ export class InstructionMapper {
     from: number,
     effectIdx: number,
     until: number,
-    inputs?: ReturnType<typeof comparisonInputs>,
+    slot?: IRMemoryRef,
   ): boolean {
     const arch = this.arch;
     let hardware = false, call = false, memory = false;
@@ -1139,10 +1139,10 @@ export class InstructionMapper {
         node instanceof VarRefExpr && !arch.isRegister(node.name)
       ) memory = true;
     }).filter((name) => arch.isRegister(name));
-    // Mapping a register to an ABI parameter can hide the original
-    // register read. Validate the machine inputs as well as the AST.
-    if (inputs) reads.push(...inputs.registers);
-    const slot = inputs?.memory;
+    // A mapped entry parameter survives writes to its physical register.
+    // A memory read still depends on the address used at the producer.
+    if (slot?.base) reads.push(slot.base.name);
+    if (slot?.index) reads.push(slot.index.name);
     return hardware ||
       inputsChanged(
         insts,
@@ -1516,7 +1516,7 @@ export class InstructionMapper {
           i,
           -1,
           idx,
-          comparisonInputs(prev, arch),
+          comparisonInputs(prev, arch)?.memory,
         )
       ) return;
       if (cmp.kind === ComparisonKind.Floating) {
@@ -1618,18 +1618,23 @@ export class InstructionMapper {
       : this.cmpOperandExpr(op, producer);
   }
 
-  private cmpOperandExpr(op: IROperand, producer?: IRInstruction): ExprNode {
-    const name = operandName(op);
-    // Only surface parameter names backed by function facts (afvj/afij).
+  /** A proven entry parameter remains available by name even after
+   * the argument register has been repurposed. */
+  comparisonParameter(name: string, producer: IRInstruction) {
     const parameter = functionParameterForRegister(
       this.ctx.currentFunctionParams,
       name,
       this.arch,
     );
-    if (
-      parameter &&
-      (!producer || (name && this.isOriginalParameter(name, producer)))
-    ) {
+    return parameter && this.isOriginalParameter(name, producer)
+      ? parameter
+      : undefined;
+  }
+
+  private cmpOperandExpr(op: IROperand, producer: IRInstruction): ExprNode {
+    const name = operandName(op);
+    const parameter = name && this.comparisonParameter(name, producer);
+    if (parameter) {
       const value = new VarRefExpr([0, 0], parameter.name, parameter.type);
       if (op instanceof IRRegister && op.size > 0 && op.size <= 128) {
         value.integer = integerSemantics(op.size);
@@ -2215,7 +2220,7 @@ export class InstructionMapper {
           producerStart,
           producerEffect,
           index,
-          comparisonInputs(fact.cmp, arch),
+          comparisonInputs(fact.cmp, arch)?.memory,
         )
       ) {
         return condition;

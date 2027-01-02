@@ -352,15 +352,28 @@ export function integerFlagInputs(inst: IRInstruction) {
     return { left, right, signAndZeroOnly: false };
   }
   if (
-    (kind === ComparisonKind.SignedZeroTest ||
-      kind === ComparisonKind.BitTest) &&
+    kind !== ComparisonKind.SignedZeroTest && kind !== ComparisonKind.BitTest
+  ) return;
+  const signAndZeroOnly = kind === ComparisonKind.BitTest;
+  if (
     left instanceof IRRegister && right instanceof IRRegister &&
     sameRegisterRead(left, right)
   ) {
+    return { left, right: new IRConstant(0, left.size), signAndZeroOnly };
+  }
+  // The lifted AND determines both the sampled bits and the address of
+  // a memory input. Preserve the mask when the two reads differ.
+  const [mask, zero] = flagComparison(inst) ?? [];
+  if (
+    mask instanceof BinaryOpExpression && mask.op === BinaryOperator.And &&
+    !mask.floating && zero instanceof IRConstant &&
+    exactInteger(zero.value) === 0n
+  ) {
     return {
-      left,
-      right: new IRConstant(0, left.size),
-      signAndZeroOnly: kind === ComparisonKind.BitTest,
+      left: comparisonValue(mask.left),
+      right: comparisonValue(mask.right),
+      mask,
+      signAndZeroOnly,
     };
   }
 }

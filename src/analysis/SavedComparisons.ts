@@ -84,6 +84,10 @@ export class SavedComparisons {
   constructor(
     private readonly arch: ArchModel,
     private readonly mapOperand: (op: IROperand, at: IRInstruction) => ExprNode,
+    private readonly isEntryParameter?: (
+      name: string,
+      at: IRInstruction,
+    ) => boolean,
   ) {}
 
   collect(block: IRBasicBlock, consumed: ReadonlySet<number>) {
@@ -135,6 +139,11 @@ export class SavedComparisons {
     relation: FlagCondition,
   ) {
     const { producer, inputs } = pending;
+    // Select recovery can replay proven arguments by their source names.
+    if (
+      consumer.opcode === IROpcode.Cmov && !inputs.memory &&
+      inputs.registers.every((name) => this.isEntryParameter?.(name, producer))
+    ) return;
     const range: [number, number] = [producer.addr, producer.endAddr];
     const type = TypeInfo.boolean();
     if (!pending.saved) {
@@ -142,8 +151,10 @@ export class SavedComparisons {
         range,
         relation.code,
         inputs.left,
-        this.mapOperand(inputs.left, producer),
-        this.mapOperand(inputs.right, producer),
+        this.mapOperand(inputs.mask ?? inputs.left, producer),
+        inputs.mask
+          ? new ConstExpr(range, 0)
+          : this.mapOperand(inputs.right, producer),
       );
       if (!condition) return;
       const name = "predicate_" + producer.addr.toString(16);

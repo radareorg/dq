@@ -684,4 +684,49 @@ for (const code of ["b.ne", "b.mi", "b.ge", "b.hi", "cbz"]) {
   );
 }
 
+for (
+  const [model, mnemonic, input] of [
+    [arch, "tst", reg("w0")],
+    [x86, "test", new IRRegister("al", 8)],
+  ] as const
+) {
+  const block = new IRBasicBlock(0x8400);
+  const mask = new IRConstant(5, input.size);
+  const test = inst(0x8400, IROpcode.Cmp, mnemonic, [input, mask]);
+  test.flagResult = new BinaryOpExpression(
+    "-",
+    new BinaryOpExpression(
+      "&",
+      new RegisterExpression(input),
+      new ConstantExpression(mask),
+    ),
+    new ConstantExpression(new IRConstant(0, input.size)),
+  );
+  const overwrite = inst(
+    0x8404,
+    IROpcode.Assign,
+    "mov",
+    [],
+    new AssignExpression(
+      new RegisterExpression(input),
+      new ConstantExpression(mask),
+    ),
+  );
+  const use = inst(
+    0x8408,
+    IROpcode.CJmp,
+    mnemonic === "tst" ? "b.eq" : "je",
+    [],
+  );
+  for (const op of [test, overwrite, use]) block.addInstruction(op);
+  const saved = comparisons(model, block).at(test)?.value;
+  assert(
+    "preserve the lifted mask and input width for " + mnemonic,
+    saved instanceof BinaryExpr && saved.op === "==" &&
+      saved.integer?.bits === input.size &&
+      saved.left instanceof BinaryExpr && saved.left.op === "&" &&
+      saved.left.right.toString() === "5" && saved.right.toString() === "0",
+  );
+}
+
 console.log("flags-across-memory: all assertions passed");
