@@ -2,6 +2,7 @@ import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
   BinaryOpExpression,
+  collectRegisterReads,
   ConditionalEffectExpression,
   ConstantExpression,
   ConversionExpression,
@@ -472,3 +473,22 @@ assert(
   "a separate implicit output prevents deleting an effect",
   eliminate([implicitInput, indirect]).length === 2,
 );
+
+{
+  const zero = instruction(4, [definition("wide", constant(0))]);
+  zero.opType = "xor";
+  zero.registerReads = ["low", "guard"];
+  zero.operands = [reg("low").register, reg("low").register];
+  const reads = new Set<string>();
+  collectRegisterReads(zero, reads);
+  assert(
+    "a proven zero cancels the data dependency but not the predicate",
+    !reads.has("low") && reads.has("guard"),
+  );
+  zero.operands[1] = reg("other").register;
+  collectRegisterReads(zero, reads);
+  assert(
+    "different operands keep their decoder dependencies",
+    reads.has("low"),
+  );
+}

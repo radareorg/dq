@@ -1039,6 +1039,31 @@ export function someRegisterRead(
   });
 }
 
+// A decoder reports physical reads even when both inputs cancel. Trust
+// a lifted zero only for equal, unmodified register operands of XOR or
+// subtraction. Other decoded inputs (e.g. a predicate) remain live.
+function cancelledInput(inst: IRInstruction) {
+  if (
+    inst.opcode !== IROpcode.Xor && inst.opcode !== IROpcode.Sub &&
+    inst.opType !== "xor" && inst.opType !== "sub"
+  ) return;
+  if (
+    !(inst.expr instanceof AssignExpression) ||
+    !(inst.expr.dst instanceof RegisterExpression) ||
+    !(inst.expr.src instanceof ConstantExpression) ||
+    Number(inst.expr.src.constant.value) !== 0 ||
+    instructionExprs(inst).length !== 1 ||
+    inst.opex?.operands?.some((o) =>
+      o.shift || "ext" in o || o.vector_index !== undefined
+    )
+  ) return;
+  const left = inst.operands.at(-2), right = inst.operands.at(-1);
+  if (
+    left instanceof IRRegister && right instanceof IRRegister &&
+    left.name === right.name && left.size === right.size
+  ) return left.name;
+}
+
 /** Inputs shared by loop recovery and dead code elimination. */
 export function collectRegisterReads(
   inst: IRInstruction,
@@ -1048,7 +1073,12 @@ export function collectRegisterReads(
     reads.add(reg.name);
     return false;
   };
-  for (const name of inst.registerReads ?? []) reads.add(name);
+  if (inst.registerReads?.length) {
+    const independent = cancelledInput(inst);
+    for (const name of inst.registerReads) {
+      if (name !== independent) reads.add(name);
+    }
+  }
   for (const effect of instructionExprs(inst)) someRegisterRead(effect, add);
   if (inst.conditionalCall) someRegisterRead(inst.conditionalCall, add);
   if (inst.flagResult) someRegisterRead(inst.flagResult, add);
