@@ -782,6 +782,23 @@ assert(
     selectedArg.whenFalse instanceof ConstExpr &&
     selectedArg.whenFalse.value === 3,
 );
+{
+  const selected = new IRInstruction(0x1004, 0x1008, IROpcode.Cmov, [
+    new IRRegister("x0", 64),
+    new IRRegister("x1", 64),
+    new IRRegister("x2", 64),
+  ]);
+  selected.sourceCondition = new VarRefExpr([0x1000, 0x1004], "saved_test");
+  const invoke = call(0x1008, "uses_selected");
+  const fact = analyzer([selected, invoke], undefined, arm64R2).analyze().get(
+    invoke.addr,
+  )!;
+  assert(
+    "a saved predicate keeps the selected argument at its definition",
+    fact.provenance.includes("conditional-move") &&
+      fact.args[0] instanceof VarRefExpr && fact.args[0].name === "x0",
+  );
+}
 
 {
   const branch = new IRInstruction(4, 8, IROpcode.CJmp);

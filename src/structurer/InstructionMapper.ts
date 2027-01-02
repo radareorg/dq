@@ -1362,6 +1362,60 @@ export class InstructionMapper {
     );
   }
 
+  // TEST often precedes the MOV or LEA that loads a default value into
+  // the tested register. Save the predicate before its input is lost.
+  captureSelectTest(
+    bb: IRBasicBlock,
+    index: number,
+    consumed: ReadonlySet<number>,
+  ) {
+    const ops = bb.instructions, test = ops[index];
+    if (
+      test.mnemonic !== "test" || test.opcode !== IROpcode.Cmp ||
+      test.operands.length !== 2 ||
+      test.unlifted?.length || test.sourceStatement !== undefined ||
+      test.foldedInto !== undefined || consumed.has(test.addr) ||
+      instructionHasStateBarrier(test)
+    ) return;
+    const cmp = selectComparison(test);
+    if (
+      cmp?.kind !== ComparisonKind.SignedZeroTest ||
+      !(cmp.left instanceof IRRegister) ||
+      ![8, 16, 32, 64].includes(cmp.left.size)
+    ) return;
+    let overwritten = false;
+    for (let i = index + 1; i < ops.length; i++) {
+      const inst = ops[i];
+      if (
+        inst.isCall() || inst.isJump() || inst.isReturn() ||
+        inst.sourceStatement !== undefined || inst.unlifted?.length ||
+        inst.foldedInto !== undefined || consumed.has(inst.addr) ||
+        instructionHasStateBarrier(inst)
+      ) return;
+      if (inst.opcode === IROpcode.Cmov) {
+        if (
+          !overwritten || inst.setsFlags || inst.sourceCondition ||
+          inst.branchPredicate ||
+          inst.explicitPredicate || !selectOperands(inst, true) ||
+          !/^cmov(?:e|z|ne|nz|g|l|ge|le|s|ns)$/.test(inst.mnemonic ?? "")
+        ) return;
+        const code = selectConditionCode(inst);
+        if (!code || code !== inst.mnemonic?.slice(4)) return;
+        const range: AddrRange = [test.addr, test.endAddr];
+        const predicate = integerComparison(
+          range,
+          code,
+          cmp.left,
+          this.ctx.exprMapper.mapOperand(cmp.left),
+          new ConstExpr(range, 0),
+        );
+        return predicate && this.savePredicate(test, inst, predicate);
+      }
+      if (!preservesConditionFlags(inst, this.arch)) return;
+      if (this.writesRegisterView(inst, cmp.left.name)) overwritten = true;
+    }
+  }
+
   // Keep the flag test at its producer when a spill or address calculation
   // separates a comparison from its consumer in the same loop block.
   captureLoopTest(

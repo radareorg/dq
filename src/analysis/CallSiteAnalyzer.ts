@@ -2524,7 +2524,14 @@ export class CallSiteAnalyzer {
       );
       if (select && argRegNames.includes(select.dst)) {
         if (!this.ctx.callArgRecovery.getFoundRegister(found, select.dst)) {
-          found.set(select.dst, select.expr);
+          // A saved predicate can outlive the registers holding either arm.
+          // Keep the selected value at its definition in that case.
+          found.set(
+            select.dst,
+            inst.sourceCondition
+              ? new VarRefExpr([inst.addr, inst.endAddr], select.dst)
+              : select.expr,
+          );
           provenance.push("conditional-move");
         }
         break;

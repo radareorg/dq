@@ -469,6 +469,23 @@ export class Structurer {
       this.exprMapper,
       this.instMapper,
     );
+    // Call argument recovery must see the same saved conditions as the
+    // statements, before it tries to expand a conditional move at a call.
+    const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
+    const selectTests = new Map<IRInstruction, VariableDeclNode>();
+    if (native) {
+      for (const block of sorted) {
+        block.instructions.forEach((inst, index) => {
+          if (inst.mnemonic !== "test") return;
+          const saved = this.instMapper.captureSelectTest(
+            block,
+            index,
+            ternaryConsumedAddrs,
+          );
+          if (saved) selectTests.set(inst, saved);
+        });
+      }
+    }
     const callSiteFacts = new CallSiteAnalyzer({
       ir: irf,
       sourceLanguage: this.settings.language,
@@ -494,7 +511,6 @@ export class Structurer {
       : sorted;
     // A side exit can sit inside the loop's address range and share its
     // epilogue with the normal exit. Follow the CFG to retain both paths.
-    const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
     const nativeRegions = native &&
       layout.length <= 64 &&
       loops?.some(
@@ -580,9 +596,14 @@ export class Structurer {
               l.condInst === use ||
               l.extraCondInsts?.some((t) => t.inst === use)
             );
-          let saved = inLoop && !controlsLoop(bb.instructions[i + 2])
-            ? this.instMapper.captureLoopTest(bb, i, ternaryConsumedAddrs)
-            : undefined;
+          let saved = selectTests.get(inst);
+          if (!saved && inLoop && !controlsLoop(bb.instructions[i + 2])) {
+            saved = this.instMapper.captureLoopTest(
+              bb,
+              i,
+              ternaryConsumedAddrs,
+            );
+          }
           // Keep the predicate in scope. A loop test may move into the
           // header while its defining comparison stays in the body.
           if (

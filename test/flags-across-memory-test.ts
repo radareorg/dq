@@ -498,4 +498,89 @@ for (
   }
 }
 
+{
+  const arch = ArchModel.fromRegisterProfile({
+    reg_info: [{ name: "rax", size: 64, offset: 0 }, {
+      name: "eax",
+      size: 32,
+      offset: 0,
+      parent: "rax",
+    }, { name: "rdx", size: 64, offset: 64 }].map((r) => ({
+      ...r,
+      type_str: "gpr",
+    })),
+  });
+  const input = new IRRegister("eax", 32);
+  for (
+    const mode of [
+      "zero",
+      "nonzero",
+      "sign",
+      "unrelated",
+      "flags",
+      "call",
+      "merge",
+      "consumed",
+      "mask",
+      "partial",
+      "other condition",
+    ]
+  ) {
+    const test = inst(0x7000, IROpcode.Cmp, "test", [
+      input,
+      mode === "mask" ? reg("rdx") : input,
+    ]);
+    const gap = inst(
+      0x7004,
+      mode === "call" ? IROpcode.Call : IROpcode.Assign,
+      mode === "call" ? "call" : "lea",
+      [],
+      new AssignExpression(
+        new RegisterExpression(reg(mode === "unrelated" ? "rdx" : "rax")),
+        new ConstantExpression(new IRConstant(12, 64)),
+      ),
+    );
+    if (mode === "flags") gap.setsFlags = true;
+    if (mode === "partial") gap.unlifted = ["unknown"];
+    const select = inst(
+      0x7008,
+      IROpcode.Cmov,
+      mode === "nonzero"
+        ? "cmovne"
+        : mode === "sign"
+        ? "cmovs"
+        : mode === "other condition"
+        ? "cmovo"
+        : "cmove",
+      [reg("rax"), reg("rdx")],
+    );
+    const bb = new IRBasicBlock(test.addr);
+    for (const i of [test, gap, select]) {
+      if (mode !== "merge" || i !== select) bb.addInstruction(i);
+    }
+    const mapper = mapperFor(arch, bb.instructions);
+    const saved = mapper.captureSelectTest(
+      bb,
+      0,
+      new Set(mode === "consumed" ? [gap.addr] : []),
+    );
+    if (["zero", "nonzero", "sign"].includes(mode)) {
+      const stmt = mapper.mapInstruction(select);
+      assert(
+        "capture the old low word for " + mode,
+        saved?.initializer instanceof BinaryExpr &&
+          saved.initializer.integer?.bits === 32 &&
+          saved.initializer.op ===
+            (mode === "sign" ? "<" : mode === "zero" ? "==" : "!=") &&
+          stmt instanceof AssignmentNode &&
+          stmt.value instanceof ConditionalExpr &&
+          stmt.value.condition.toString().includes(saved.name),
+      );
+    } else {assert(
+        "do not capture a select across " + mode,
+        !saved && !select.sourceCondition,
+      );}
+  }
+}
+
 console.log("flags-across-memory: all assertions passed");
