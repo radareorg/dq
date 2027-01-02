@@ -150,10 +150,12 @@ function assert(name: string, ok: boolean): void {
     reg_info: [{ name: "r4", size: 32, offset: 0 }],
   });
   for (
-    const [name, pointee, accessBits, expectArray] of [
+    const [name, pointee, accessBits, expectArray, op = BinaryOperator.Add] of [
       ["opaque class", new TypeInfo("Device", 0), 32, false],
       ["partial integer", TypeInfo.integer(32), 8, false],
       ["complete integer", TypeInfo.integer(32), 32, true],
+      ["subtraction", TypeInfo.integer(32), 32, false, BinaryOperator.Sub],
+      ["mask", TypeInfo.integer(32), 32, false, BinaryOperator.And],
     ] as const
   ) {
     const copy = new AssignmentNode(
@@ -167,7 +169,7 @@ function assert(name: string, ok: boolean): void {
         r,
         new BinaryExpr(
           r,
-          BinaryOperator.Add,
+          op,
           new VarRefExpr(r, "r4"),
           new ConstExpr(r, 4),
         ),

@@ -294,10 +294,10 @@ export class CPlusPlusCodeGenerator extends CCodeGenerator {
           : this.generateExpression(expr, indentLevel);
       return `(${operand(node.left)} ${node.op} ${operand(node.right)})`;
     }
-    if (node instanceof MemExpr && !node.hardwareRegister) {
-      const bits = node.typeInfo?.size;
-      const elementType = node.typeInfo?.name === "float" ||
-          node.typeInfo?.name === "double"
+    if (node instanceof MemExpr && !node.hardwareRegister && !node.symbol) {
+      const bits = node.integer?.bits ?? node.typeInfo?.size;
+      const elementType = node.typeInfo && node.typeInfo.size === bits &&
+          (node.typeInfo.name === "float" || node.typeInfo.name === "double")
         ? node.typeInfo.name
         : `uint${bits}_t`;
       if (node.expr instanceof VarRefExpr) {

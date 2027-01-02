@@ -51,54 +51,68 @@ export function indexedByteAddress(
     ? sum.right
     : undefined;
   if (!base) return;
-  let offset = base === sum.left ? sum.right : sum.left;
+  const scaled = scaledByteIndex(base === sum.left ? sum.right : sum.left);
+  if (!scaled || scaled.scale !== elementBytes) return;
+  return { base: stripAddress(base), index: scaled.index };
+}
+
+/** Recover a byte stride without discarding the machine view of the index.
+ * A narrowing of the product is distinct from a narrowing of its input. */
+export function scaledByteIndex(expression: ExprNode) {
+  let offset = expression;
   let truncatedBits: number | undefined;
   if (offset instanceof CastExpr && offset.registerTruncation) {
-    truncatedBits = offset.integer?.bits;
+    if (!offset.integer || offset.integer.signed) return;
+    truncatedBits = offset.integer.bits;
     offset = offset.expr;
   }
-  if (!(offset instanceof BinaryExpr)) return;
-  let index: ExprNode;
-  const constant = offset.right;
-  if (!(constant instanceof ConstExpr) || typeof constant.value !== "number") {
-    return;
+  if (!(offset instanceof BinaryExpr) || offset.floating) return;
+  let index = offset.left, constant = offset.right;
+  if (offset.op === BinaryOperator.Mul && index instanceof ConstExpr) {
+    [index, constant] = [constant, index];
   }
   if (
-    offset.op === BinaryOperator.Shl &&
-    Number.isInteger(constant.value) && constant.value >= 0 &&
-    constant.value <= 3 && 2 ** constant.value === elementBytes
-  ) index = offset.left;
-  else if (
-    offset.op === BinaryOperator.Mul && constant.value === elementBytes
-  ) index = offset.left;
-  else return;
+    !(constant instanceof ConstExpr) || typeof constant.value !== "number" ||
+    !Number.isSafeInteger(constant.value)
+  ) return;
+  const n = constant.value;
+  const scale = offset.op === BinaryOperator.Shl && n >= 0 && n < 53
+    ? 2 ** n
+    : offset.op === BinaryOperator.Mul
+    ? n
+    : undefined;
+  if (!scale || scale < 1) return;
   if (truncatedBits) {
     // A 32-bit write of (index << 2) discards the top two index bits.
     // Keep that modulo operation when recovering the element subscript.
-    const mask = (1n << BigInt(truncatedBits)) / BigInt(elementBytes) - 1n;
+    const modulus = 1n << BigInt(truncatedBits);
+    if (modulus % BigInt(scale)) return;
+    const mask = modulus / BigInt(scale) - 1n;
     const masked = new BinaryExpr(
       offset.addrRange,
       BinaryOperator.And,
       index,
       new ConstExpr(
         offset.addrRange,
-        (mask <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(mask) : mask) as any,
+        mask <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(mask) : mask,
       ),
     );
     masked.integer = integerSemantics(truncatedBits);
     index = masked;
-  } else if (
-    index instanceof VarRefExpr && index.integer && !index.integer.signed &&
-    !typeShape(index.typeInfo)?.scalar?.unsigned
-  ) {
-    // A signed source parameter may carry an unsigned machine register view.
-    index = new CastExpr(
-      index.addrRange,
-      TypeInfo.integer(index.integer.bits, false),
-      index,
-    );
+  } else if (index instanceof VarRefExpr && index.integer) {
+    const { bits, signed } = index.integer;
+    const scalar = typeShape(index.typeInfo)?.scalar;
+    if (scalar?.bits !== bits || !!scalar.unsigned === signed) {
+      const view = new CastExpr(
+        index.addrRange,
+        TypeInfo.integer(bits, signed),
+        index,
+      );
+      view.requiredInC = true;
+      index = view;
+    }
   }
-  return { base: stripAddress(base), index };
+  return { scale, index };
 }
 
 /** Recover a byte offset without guessing a pointee or struct layout. */

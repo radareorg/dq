@@ -6,6 +6,7 @@
 // carries its semantic pointer type (the IR-level base is only register-width
 // at structuring time). Track copies and scaled indices in statement order.
 
+import { scaledByteIndex } from "../semantics/MemoryAddress.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import { TypeInfo } from "../ir/IR.ts";
 import { scalarBytes, typeShape } from "../types/CTypeParser.ts";
@@ -18,7 +19,6 @@ import {
   BinaryExpr,
   BlockNode,
   CallExpr,
-  CastExpr,
   ConstExpr,
   type ExprNode,
   MemberAccessExpr,
@@ -156,23 +156,6 @@ export function structAccess(
   return sub === 0 ? member : undefined;
 }
 
-/** Peel value-preserving width conversions: casts and sign/zero extension. */
-function unwrapCast(expr: ExprNode): ExprNode {
-  let cur = expr;
-  for (let i = 0; i < 8 && cur; i++) {
-    if (cur instanceof CastExpr) {
-      cur = cur.expr;
-    } else if (
-      cur instanceof BinaryExpr && cur.op === BinaryOperator.SignExt
-    ) {
-      cur = cur.left;
-    } else {
-      break;
-    }
-  }
-  return cur;
-}
-
 /** Flatten a left/right `+` tree into its addends. */
 function addTerms(expr: ExprNode, out: ExprNode[]): void {
   if (
@@ -180,6 +163,12 @@ function addTerms(expr: ExprNode, out: ExprNode[]): void {
   ) {
     addTerms(expr.left, out);
     addTerms(expr.right, out);
+  } else if (
+    expr instanceof BinaryExpr && expr.op === BinaryOperator.Sub &&
+    expr.right instanceof ConstExpr && typeof expr.right.value === "number"
+  ) {
+    addTerms(expr.left, out);
+    out.push(new ConstExpr(expr.right.addrRange, -expr.right.value));
   } else {
     out.push(expr);
   }
@@ -189,28 +178,9 @@ type Definitions = Map<string, ExprNode>;
 const ARRAY_SCALES = new Set([1, 2, 4, 8, 16]);
 
 function resolve(expr: ExprNode, defs: Definitions): ExprNode {
-  const node = unwrapCast(expr);
-  return node instanceof VarRefExpr ? defs.get(node.name) ?? node : node;
-}
-
-function resolveName(expr: ExprNode, defs: Definitions) {
-  const value = resolve(expr, defs);
-  return value instanceof VarRefExpr ? value : unwrapCast(expr);
-}
-
-function resolveScaleIndex(expr: ExprNode, defs: Definitions) {
-  const node = resolve(expr, defs);
-  if (
-    !(node instanceof BinaryExpr && node.right instanceof ConstExpr &&
-      typeof node.right.value === "number")
-  ) return;
-  const k = node.right.value;
-  const scale = node.op === BinaryOperator.Shl
-    ? 2 ** k
-    : node.op === BinaryOperator.Mul
-    ? k
-    : undefined;
-  if (scale) return { scale, index: resolveName(node.left, defs) };
+  // A cast can narrow a scaled offset or sign extend its input. Never
+  // discard one while following register copies.
+  return expr instanceof VarRefExpr ? defs.get(expr.name) ?? expr : expr;
 }
 
 /** Keep only replayable address components. A reassigned input makes
@@ -264,6 +234,7 @@ function convertDeref(
   defs: Definitions,
   receivers?: ReadonlyMap<string, string>,
 ): ExprNode | undefined {
+  if (mem.hardwareRegister || mem.symbol) return;
   const terms: ExprNode[] = [];
   addTerms(mem.expr, terms);
   // A pointer's inferred pointee may describe a different access through
@@ -306,7 +277,7 @@ function convertDeref(
           address.operand instanceof VarRefExpr)
       ) continue;
       const stackVar = address.operand;
-      const scaled = resolveScaleIndex(terms[1 - k], defs);
+      const scaled = scaledByteIndex(resolve(terms[1 - k], defs));
       if (
         !scaled || !ARRAY_SCALES.has(scaled.scale) ||
         accessBytes && accessBytes !== scaled.scale
@@ -315,13 +286,14 @@ function convertDeref(
     }
   }
 
-  if (!base || !pointee || offset < 0 || rest.length > 1) return undefined;
+  if (!base || !pointee || !Number.isSafeInteger(offset) || rest.length > 1) {
+    return;
+  }
 
   const record = layouts.has(pointee);
   if (receivers?.has(base.name)) {
     if (
-      rest.length || !accessBytes || !Number.isSafeInteger(offset) ||
-      mem.hardwareRegister || mem.symbol
+      rest.length || !accessBytes
     ) return;
     const members = layouts.get(pointee)?.filter((f) =>
       f.offset < offset + accessBytes && f.offset + f.size > offset
@@ -346,12 +318,22 @@ function convertDeref(
     return undefined;
   }
   if (!record) {
-    if (pointer && (mem.hardwareRegister || !accessBytes)) return undefined;
+    if (pointer && !accessBytes) return undefined;
     if (type?.size && type.size !== eltBytes * 8) return undefined;
     if (accessBytes && accessBytes !== eltBytes) return undefined;
   }
   if (!rest.length) {
-    if ((!offset && !pointer) || offset % eltBytes) return undefined;
+    if (offset % eltBytes) return;
+    if (!offset && !pointer) {
+      // Only replace the raw zero-offset load with a typed subscript
+      // when the declared element also preserves the integer view.
+      const scalar = typeShape(type)?.scalar;
+      if (
+        !accessBytes || scalar?.category !== "integer" ||
+        !!scalar.unsigned ===
+          (mem.integer?.signed ?? mem.typeInfo?.signed ?? false)
+      ) return;
+    }
     return new ArrayAccessExpr(
       base.addrRange,
       base,
@@ -360,11 +342,11 @@ function convertDeref(
     );
   }
   if (!record && offset) return undefined;
-  const scaled = resolveScaleIndex(rest[0], defs);
+  const scaled = scaledByteIndex(resolve(rest[0], defs));
   if (!scaled || scaled.scale !== eltBytes) return undefined;
   const element = new ArrayAccessExpr(
     base.addrRange,
-    resolveName(base, defs),
+    base,
     scaled.index,
     type,
   );

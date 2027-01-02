@@ -819,14 +819,15 @@ ${pad}}`;
           return h.name;
         }
         const inner = this.generateExpression(n.expr, indentLevel);
-        const bits = n.typeInfo?.size ?? 0;
+        const bits = n.integer?.bits ?? n.typeInfo?.size ?? 0;
         if (![8, 16, 32, 64].includes(bits)) {
           return `*(${this.stripOuterParens(inner)})`;
         }
-        const elementType = n.typeInfo?.name === "float" ||
-            n.typeInfo?.name === "double"
-          ? n.typeInfo.name
-          : `uint${bits}_t`;
+        const elementType =
+          n.typeInfo?.size === bits && (n.typeInfo.name === "float" ||
+              n.typeInfo.name === "double")
+            ? n.typeInfo.name
+            : `uint${bits}_t`;
         const indexed = this.cArrayViews
           ? indexedByteAddress(n.expr, bits / 8)
           : undefined;

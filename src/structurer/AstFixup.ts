@@ -1048,14 +1048,23 @@ export class AstFixup {
         }
       }
       if (expression instanceof MemExpr) {
+        if (expression.hardwareRegister || expression.symbol) return expression;
+        const width = expression.integer?.bits ?? expression.typeInfo?.size;
         if (
           expression.expr instanceof UnaryExpr &&
           expression.expr.op === UnaryOperator.AddressOf &&
           // An absolute access can read only part of the named object.
           expression.expr.address?.absolute === undefined
-        ) return expression.expr.operand;
+        ) {
+          const object = expression.expr.operand;
+          if (
+            !width || !object.typeInfo?.size || width === object.typeInfo.size
+          ) return object;
+          return expression;
+        }
         if (expression.expr instanceof BinaryExpr) {
           const binary = expression.expr;
+          if (binary.op !== BinaryOperator.Add) return expression;
           const leftPointer = binary.left.typeInfo?.isPointer;
           const rightPointer = binary.right.typeInfo?.isPointer;
           const operands = leftPointer && !rightPointer
@@ -1065,7 +1074,6 @@ export class AstFixup {
             : undefined;
           if (operands) {
             const pointee = operands[0].typeInfo?.underlyingType;
-            const width = expression.typeInfo?.size;
             if (width && pointee?.size && width !== pointee.size) {
               return expression;
             }
@@ -1093,7 +1101,7 @@ export class AstFixup {
    * The element index a byte offset selects through a typed pointer:
    * `*(argv + 8)` is `argv[1]`, not `argv[8]`. A constant that is not a
    * whole number of elements is not an index (undefined keeps the deref);
-   * with an unknown element size only a constant offset is passed through.
+   * an unknown element size also leaves the address in bytes.
    */
   private elementIndex(
     pointer: TypeInfo | undefined,

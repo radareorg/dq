@@ -1,9 +1,11 @@
+import { integerSemantics } from "../src/ir/IntegerSemantics.ts";
 import {
   ArrayAccessExpr,
   AssignmentNode,
   BinaryExpr,
   BlockNode,
   CallExpr,
+  CastExpr,
   ConstExpr,
   ExprNode,
   FunctionNode,
@@ -326,5 +328,87 @@ for (const barrier of ["index", "call", "branch", "none"]) {
   check(
     "scaled index stays valid only until a clobber " + barrier,
     (ret.expr instanceof ArrayAccessExpr) === (barrier === "none"),
+  );
+}
+
+{
+  const pointer = TypeInfo.pointer(TypeInfo.integer(32, false), 64);
+  const items = new VarRefExpr(r, "items", pointer);
+  const sub = (n: number) =>
+    new BinaryExpr(r, BinaryOperator.Sub, items, new ConstExpr(r, n));
+  function read(expr: ExprNode, bits = 32) {
+    const load = new MemExpr(r, expr, TypeInfo.integer(32, false));
+    load.integer = integerSemantics(bits);
+    const ret = new ReturnNode(r, load);
+    rewriteTypedMemoryAccess(new BlockNode(r, [ret]), layouts);
+    return ret.expr!;
+  }
+  check("matching first element", read(items).toString() === "items[0]");
+  check(
+    "subtraction preserves the negative displacement",
+    read(sub(8)).toString() === "items[-2]",
+  );
+  check(
+    "unaligned displacement stays in bytes",
+    read(sub(3)) instanceof MemExpr,
+  );
+  const narrow = read(sub(4), 8);
+  check(
+    "a wider inferred type cannot change the instruction width",
+    narrow instanceof MemExpr &&
+      new CCodeGenerator().generateExpression(narrow, 0).includes(
+        "uint8_t *",
+      ) &&
+      new CPlusPlusCodeGenerator().generateExpression(narrow, 0).includes(
+        "uint8_t *",
+      ),
+  );
+
+  const word = new CastExpr(r, TypeInfo.integer(32, false), scaled);
+  word.registerTruncation = true;
+  word.integer = integerSemantics(32);
+  const narrowed = access(32, 32, word);
+  check(
+    "narrowing the scaled byte offset keeps the modulo in typed accesses",
+    narrowed instanceof ArrayAccessExpr &&
+      narrowed.index instanceof BinaryExpr &&
+      narrowed.index.op === BinaryOperator.And &&
+      (narrowed.index.right as ConstExpr).value === 0x3fffffff,
+  );
+  word.integer = integerSemantics(32, true);
+  check(
+    "a signed product cannot use an unsigned mask",
+    access(32, 32, word) instanceof MemExpr,
+  );
+  const index = new VarRefExpr(r, "pos", TypeInfo.integer(64, false));
+  index.integer = integerSemantics(32, true);
+  const stride = new BinaryExpr(
+    r,
+    BinaryOperator.Mul,
+    new ConstExpr(r, 16),
+    index,
+  );
+  const nodes = new VarRefExpr(
+    r,
+    "nodes",
+    TypeInfo.pointer(new TypeInfo("Node", 128), 64),
+  );
+  const address = new BinaryExpr(
+    r,
+    BinaryOperator.Add,
+    new BinaryExpr(r, BinaryOperator.Add, stride, nodes),
+    new ConstExpr(r, 12),
+  );
+  const field = read(address);
+  const gen = new CCodeGenerator();
+  gen.casts = false;
+  check(
+    "record subscript keeps the signed index and verified field width",
+    field instanceof MemberAccessExpr &&
+      gen.generateExpression(field, 0).includes("nodes[(int32_t)pos].pair.y"),
+  );
+  check(
+    "partial field reads stay byte-addressed",
+    read(address, 16) instanceof MemExpr,
   );
 }
