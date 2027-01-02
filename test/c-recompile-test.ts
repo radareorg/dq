@@ -1,9 +1,7 @@
 import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { EsilParser } from "../src/r2/esil.ts";
-import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { Structurer } from "../src/analysis/Structurer.ts";
 import { GlobalConfig } from "../src/utils/Config.ts";
@@ -195,15 +193,10 @@ function checkPair(
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => [],
   });
-  const instructions = new InstructionMapper({
-    currentInsts,
-    exprMapper,
-    callArgRecovery: new CallArgRecovery(undefined, arch),
-  });
   const before = save.exprs, after = take.exprs;
   const source = save.sourceStatement;
   const pass = new CRecompilePass(arch, new Set());
-  pass.apply([...fn.basicBlocks.values()], consumed, exprMapper, instructions);
+  pass.apply([...fn.basicBlocks.values()], consumed, exprMapper);
   const folded = save.sourceStatement === null && !save.expr && !save.exprs &&
     take.expr instanceof AssignExpression &&
     take.expr.src instanceof ConstantExpression &&

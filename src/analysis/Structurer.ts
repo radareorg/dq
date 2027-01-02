@@ -135,6 +135,7 @@ import {
   TernarySynthesizer,
 } from "../structurer/index.ts";
 import { CallSiteAnalyzer } from "./CallSiteAnalyzer.ts";
+import { SavedComparisons } from "./SavedComparisons.ts";
 import { CRecompilePass } from "./CRecompilePass.ts";
 import { buildFunctionFacts, type FunctionFacts } from "./FunctionFacts.ts";
 import { SimdLaneFold } from "../structurer/SimdLaneFold.ts";
@@ -280,10 +281,22 @@ export class Structurer {
         this.callArgRecovery.retainedStackEffects,
       )
       : undefined;
+    const saved = new SavedComparisons(
+      arch,
+      (op, at) =>
+        this.exprMapper.atInstruction(at, () => this.exprMapper.mapOperand(op)),
+    );
     this.callArgRecovery.recompile = recompile;
     try {
-      return this.buildFunction(irf, outputLanguage, argSnapshots, loops);
+      return this.buildFunction(
+        irf,
+        outputLanguage,
+        saved,
+        argSnapshots,
+        loops,
+      );
     } finally {
+      saved.restore();
       recompile?.restore();
       this.callArgRecovery.recompile = undefined;
     }
@@ -292,6 +305,7 @@ export class Structurer {
   private buildFunction(
     irf: IRFunction,
     outputLanguage: string,
+    saved: SavedComparisons,
     argSnapshots?: Map<number, Snapshot>,
     loops?: LoopInfo[],
   ): FunctionNode {
@@ -463,28 +477,12 @@ export class Structurer {
       : this.ternarySynthesizer.consumedInstructionAddrs();
 
     const recompile = this.callArgRecovery.recompile;
-    recompile?.apply(
-      sorted,
-      ternaryConsumedAddrs,
-      this.exprMapper,
-      this.instMapper,
-    );
+    recompile?.apply(sorted, ternaryConsumedAddrs, this.exprMapper);
     // Call argument recovery must see the same saved conditions as the
     // statements, before it tries to expand a conditional move at a call.
     const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
-    const selectTests = new Map<IRInstruction, VariableDeclNode>();
     if (native) {
-      for (const block of sorted) {
-        block.instructions.forEach((inst, index) => {
-          if (inst.mnemonic !== "test") return;
-          const saved = this.instMapper.captureSelectTest(
-            block,
-            index,
-            ternaryConsumedAddrs,
-          );
-          if (saved) selectTests.set(inst, saved);
-        });
-      }
+      for (const block of sorted) saved.collect(block, ternaryConsumedAddrs);
     }
     const callSiteFacts = new CallSiteAnalyzer({
       ir: irf,
@@ -589,35 +587,8 @@ export class Structurer {
           }
           continue;
         }
-        if (native && inst.opcode === IROpcode.Cmp) {
-          const inLoop = loops?.some((l) => l.blocks.has(bb.addr));
-          const controlsLoop = (use: IRInstruction | undefined) =>
-            !!use && loops?.some((l) =>
-              l.condInst === use ||
-              l.extraCondInsts?.some((t) => t.inst === use)
-            );
-          let saved = selectTests.get(inst);
-          if (!saved && inLoop && !controlsLoop(bb.instructions[i + 2])) {
-            saved = this.instMapper.captureLoopTest(
-              bb,
-              i,
-              ternaryConsumedAddrs,
-            );
-          }
-          // Keep the predicate in scope. A loop test may move into the
-          // header while its defining comparison stays in the body.
-          if (
-            !saved && !controlsLoop(bb.instructions.at(-1)) &&
-            !loops?.some((l) => l.header === bb.addr || l.tail === bb.addr)
-          ) {
-            saved = this.instMapper.captureMemoryBranch(
-              bb,
-              i,
-              ternaryConsumedAddrs,
-            );
-          }
-          if (saved) fnNode.body.statements.push(saved);
-        }
+        const predicate = saved.at(inst);
+        if (predicate) fnNode.body.statements.push(predicate);
         const stmts = this.instMapper.mapInstructionStmts(inst, bb, i);
         const next = chains?.get(inst) ?? bb.instructions[i + 1];
         if (
@@ -763,7 +734,7 @@ export class Structurer {
         irf.javascriptVm === "hermes",
       );
     }
-    if (recompile) fnNode.body.statements.unshift(...recompile.declarations);
+    fnNode.body.statements.unshift(...saved.declarations);
     const cPlusPlusExceptions = /^(?:cpp|c\+\+|cxx)$/i.test(
       this.settings.language,
     );

@@ -3,7 +3,6 @@ import {
   inputsChanged,
   localRegion,
   registerWriteIndex,
-  writesMemory,
 } from "../analysis/RegisterInputs.ts";
 import { isInlineSyscall, syscallArgumentVector } from "../arch/Syscalls.ts";
 // src/structurer/InstructionMapper.ts
@@ -32,7 +31,6 @@ import {
   isPlainValue,
   memoryBitWidth,
   MemoryExpression,
-  memoryReference,
   OpaqueValueExpression,
   operandLiteral,
   operandName,
@@ -72,7 +70,6 @@ import {
   ReturnNode,
   ThrowNode,
   UnaryExpr,
-  VariableDeclNode,
   VarRefExpr,
 } from "../ast/HighLevelAST.ts";
 import {
@@ -83,12 +80,7 @@ import {
 import { truncateInteger } from "../ast/Integer.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { sameIRValue } from "../ir/ValueEquality.ts";
-import {
-  fixedStorage,
-  sameMemoryAddress,
-  sameRegisterRead,
-  sameStorage,
-} from "../ir/Storage.ts";
+import { sameMemoryAddress, sameRegisterRead } from "../ir/Storage.ts";
 
 import { typeInfoFromCType, typeShape } from "../types/CTypeParser.ts";
 import { Logger } from "../utils/Logger.ts";
@@ -101,7 +93,6 @@ import {
   ComparisonKind,
   conditionCodeFact,
   conditionCodeToOperator,
-  flagComparison,
   flagResultRegister,
   isConditionalCompare,
   selectComparison,
@@ -119,9 +110,9 @@ import {
 } from "../ast/AstTraversal.ts";
 import { ExprMapper } from "./ExprMapper.ts";
 import { CallArgRecovery } from "./CallArgRecovery.ts";
+import { comparisonInputs } from "../analysis/SavedComparisons.ts";
 import { CallSiteFact } from "./CallSiteFact.ts";
 import {
-  type BranchConditionFact,
   ConditionRecovery,
   flagInput,
   floatComparison,
@@ -1135,7 +1126,7 @@ export class InstructionMapper {
     from: number,
     effectIdx: number,
     until: number,
-    slot?: IRMemoryRef,
+    inputs?: ReturnType<typeof comparisonInputs>,
   ): boolean {
     const arch = this.arch;
     let hardware = false, call = false, memory = false;
@@ -1148,7 +1139,10 @@ export class InstructionMapper {
         node instanceof VarRefExpr && !arch.isRegister(node.name)
       ) memory = true;
     }).filter((name) => arch.isRegister(name));
-    if (slot?.base) reads.push(slot.base.name);
+    // Mapping a register to an ABI parameter can hide the original
+    // register read. Validate the machine inputs as well as the AST.
+    if (inputs) reads.push(...inputs.registers);
+    const slot = inputs?.memory;
     return hardware ||
       inputsChanged(
         insts,
@@ -1362,252 +1356,6 @@ export class InstructionMapper {
     );
   }
 
-  // TEST often precedes the MOV or LEA that loads a default value into
-  // the tested register. Save the predicate before its input is lost.
-  captureSelectTest(
-    bb: IRBasicBlock,
-    index: number,
-    consumed: ReadonlySet<number>,
-  ) {
-    const ops = bb.instructions, test = ops[index];
-    if (
-      test.mnemonic !== "test" || test.opcode !== IROpcode.Cmp ||
-      test.operands.length !== 2 ||
-      test.unlifted?.length || test.sourceStatement !== undefined ||
-      test.foldedInto !== undefined || consumed.has(test.addr) ||
-      instructionHasStateBarrier(test)
-    ) return;
-    const cmp = selectComparison(test);
-    if (
-      cmp?.kind !== ComparisonKind.SignedZeroTest ||
-      !(cmp.left instanceof IRRegister) ||
-      ![8, 16, 32, 64].includes(cmp.left.size)
-    ) return;
-    let overwritten = false;
-    for (let i = index + 1; i < ops.length; i++) {
-      const inst = ops[i];
-      if (
-        inst.isCall() || inst.isJump() || inst.isReturn() ||
-        inst.sourceStatement !== undefined || inst.unlifted?.length ||
-        inst.foldedInto !== undefined || consumed.has(inst.addr) ||
-        instructionHasStateBarrier(inst)
-      ) return;
-      if (inst.opcode === IROpcode.Cmov) {
-        if (
-          !overwritten || inst.setsFlags || inst.sourceCondition ||
-          inst.branchPredicate ||
-          inst.explicitPredicate || !selectOperands(inst, true) ||
-          !/^cmov(?:e|z|ne|nz|g|l|ge|le|s|ns)$/.test(inst.mnemonic ?? "")
-        ) return;
-        const code = selectConditionCode(inst);
-        if (!code || code !== inst.mnemonic?.slice(4)) return;
-        const range: AddrRange = [test.addr, test.endAddr];
-        const predicate = integerComparison(
-          range,
-          code,
-          cmp.left,
-          this.ctx.exprMapper.mapOperand(cmp.left),
-          new ConstExpr(range, 0),
-        );
-        return predicate && this.savePredicate(test, inst, predicate);
-      }
-      if (!preservesConditionFlags(inst, this.arch)) return;
-      if (this.writesRegisterView(inst, cmp.left.name)) overwritten = true;
-    }
-  }
-
-  // Keep the flag test at its producer when a spill or address calculation
-  // separates a comparison from its consumer in the same loop block.
-  captureLoopTest(
-    bb: IRBasicBlock,
-    index: number,
-    consumed: ReadonlySet<number>,
-  ) {
-    const ops = bb.instructions,
-      cmp = ops[index],
-      gap = ops[index + 1],
-      use = ops[index + 2];
-    const result = cmp.flagResult;
-    if (
-      cmp.opcode !== IROpcode.Cmp || !(result instanceof BinaryOpExpression) ||
-      result.op !== "-" || result.floating || !use ||
-      ![IROpcode.Cmov, IROpcode.CJmp].includes(use.opcode) ||
-      use.sourceCondition || use.branchPredicate ||
-      [cmp, gap, use].some((i) =>
-        consumed.has(i.addr) || i.sourceStatement !== undefined ||
-        i.unlifted?.length || instructionHasStateBarrier(i)
-      ) ||
-      gap.opcode !== IROpcode.Assign ||
-      !preservesConditionFlags(gap, this.arch) ||
-      !(use.expr instanceof ConditionalEffectExpression)
-    ) return;
-    const [lhs, rhs] = cmp.operands;
-    if (
-      !(rhs instanceof IRConstant) ||
-      !(lhs instanceof IRRegister ||
-        lhs instanceof IRMemoryRef && lhs.base &&
-          this.arch.isStackBase(lhs.base.name))
-    ) return;
-    if (lhs instanceof IRMemoryRef) {
-      if (
-        !fixedStorage(lhs) || !(result.left instanceof MemoryExpression) ||
-        !sameStorage(lhs, result.left.memref, this.arch)
-      ) return;
-    } else if (!this.writesRegisterView(gap, lhs.name)) return;
-    const bits = lhs instanceof IRMemoryRef ? memoryBitWidth(lhs) : lhs.size;
-    if (!bits || ![8, 16, 32, 64].includes(bits)) return;
-    return this.savedZeroTest(cmp, use, result, bits);
-  }
-
-  // A store between a memory comparison and its branch can alias the
-  // compared byte. Capture the flag before the store instead of reloading.
-  captureMemoryBranch(
-    bb: IRBasicBlock,
-    index: number,
-    consumed: ReadonlySet<number>,
-  ) {
-    const ops = bb.instructions, cmp = ops[index], use = ops.at(-1);
-    const result = cmp.flagResult;
-    if (
-      cmp.mnemonic !== "cmp" || !(cmp.operands[0] instanceof IRMemoryRef) ||
-      !(cmp.operands[1] instanceof IRConstant ||
-        cmp.operands[1] instanceof IRRegister) ||
-      !(result instanceof BinaryOpExpression) || result.op !== "-" ||
-      result.floating ||
-      !(result.left instanceof MemoryExpression) ||
-      result.left.memref.hardwareRegister ||
-      !(result.right instanceof ConstantExpression ||
-        result.right instanceof RegisterExpression) ||
-      use?.explicitPredicate ||
-      use?.opcode !== IROpcode.CJmp || use.sourceCondition ||
-      use.branchPredicate ||
-      index >= ops.length - 2 || ops.length - index > 16
-    ) return;
-    const read = result.left.memref;
-    const bits = memoryBitWidth(read);
-    if (
-      !bits || ![8, 16, 32, 64].includes(bits) ||
-      ops.slice(index).some((i) =>
-        consumed.has(i.addr) || i.sourceStatement !== undefined ||
-        i.unlifted?.length || instructionHasStateBarrier(i)
-      )
-    ) return;
-    const gap = ops.slice(index + 1, -1);
-    if (
-      !gap.some((i) => writesMemory(i, 0, read, this.arch)) ||
-      gap.some((i) =>
-        i.isCall() || i.isJump() || i.isReturn() ||
-        !preservesConditionFlags(i, this.arch)
-      )
-    ) return;
-    if (
-      result.right instanceof RegisterExpression &&
-      result.right.register.size !== bits
-    ) return;
-    const code = use.mnemonic ?? "";
-    if (/^j(?:a|ae|b|be|g|ge|l|le|s|ns)$/.test(code)) {
-      const predicate = integerComparison(
-        [cmp.addr, cmp.endAddr],
-        code,
-        read,
-        this.ctx.exprMapper.mapExpr(result.left),
-        this.ctx.exprMapper.mapExpr(result.right),
-      );
-      return predicate && this.savePredicate(cmp, use, predicate);
-    }
-    return this.savedZeroTest(cmp, use, result, bits);
-  }
-
-  private savedZeroTest(
-    cmp: IRInstruction,
-    use: IRInstruction,
-    result: BinaryOpExpression,
-    bits: number,
-  ) {
-    if (!(use.expr instanceof ConditionalEffectExpression)) return;
-    const c = use.expr.condition;
-    const inverse = c instanceof UnaryOpExpression && c.op === "!";
-    const flag = inverse ? c.operand : c;
-    if (!(flag instanceof RegisterExpression) || flag.register.name !== "zf") {
-      return;
-    }
-    const range: AddrRange = [cmp.addr, cmp.endAddr];
-    const cast = (e: IRExpression) =>
-      new CastExpr(
-        range,
-        TypeInfo.integer(bits, false),
-        this.ctx.exprMapper.mapExpr(e),
-      );
-    const predicate = new BinaryExpr(
-      range,
-      inverse ? BinaryOperator.Ne : BinaryOperator.Eq,
-      cast(result.left),
-      cast(result.right),
-    );
-    return this.savePredicate(cmp, use, predicate);
-  }
-
-  private savePredicate(
-    cmp: IRInstruction,
-    use: IRInstruction,
-    predicate: BinaryExpr,
-  ) {
-    const range: AddrRange = [cmp.addr, cmp.endAddr];
-    const name = "predicate_" + cmp.addr.toString(16);
-    const type = TypeInfo.boolean();
-    use.sourceCondition = new BinaryExpr(
-      range,
-      BinaryOperator.Ne,
-      new VarRefExpr(range, name, type),
-      new ConstExpr(range, 0),
-    );
-    return new VariableDeclNode(range, name, type, predicate);
-  }
-
-  /** A loop can advance its counter after CMP but before the back edge.
-   * Capture the predicate where the machine read the previous value. */
-  overwrittenLoopComparison(bb: IRBasicBlock): BranchConditionFact | undefined {
-    const insts = bb.instructions;
-    const branch = insts.at(-1);
-    if (
-      branch?.opcode !== IROpcode.CJmp || branch.jump === undefined ||
-      branch.jump > bb.addr ||
-      branch.sourceCondition || branch.branchPredicate ||
-      branch.unlifted?.length
-    ) return;
-    const recovery = new ConditionRecovery(
-      insts,
-      (op) => this.ctx.exprMapper.mapOperand(op),
-      this.arch,
-    );
-    const fact = recovery.branchFactAt(insts.length - 1);
-    if (!fact) return;
-    const { cmp, cmpIdx } = fact;
-    const pair = selectComparison(cmp);
-    if (!pair || pair.kind !== ComparisonKind.Integer) return;
-    const inputs = [pair.left, pair.right];
-    if (
-      cmp.sourceStatement || cmp.unlifted?.length ||
-      instructionHasStateBarrier(cmp) ||
-      !inputs.every((op) =>
-        op instanceof IRRegister || op instanceof IRConstant
-      )
-    ) return;
-    const gap = insts.slice(cmpIdx + 1, -1);
-    if (
-      !gap.some((inst) =>
-        inputs.some((op) =>
-          op instanceof IRRegister && this.writesRegisterView(inst, op.name)
-        )
-      ) ||
-      gap.some((inst) =>
-        inst.unlifted?.length || instructionHasStateBarrier(inst) ||
-        !preservesConditionFlags(inst, this.arch)
-      )
-    ) return;
-    return fact;
-  }
-
   private writesRegisterView(inst: IRInstruction, name: string): boolean {
     const overlaps = this.arch.registerViews(
       name,
@@ -1761,7 +1509,16 @@ export class InstructionMapper {
           ? new ConstExpr([prev.addr, prev.endAddr], rightValue)
           : operand(cmp.right),
       ]);
-      if (this.readsRewrittenBefore([left, right], insts, i, -1, idx)) return;
+      if (
+        this.readsRewrittenBefore(
+          [left, right],
+          insts,
+          i,
+          -1,
+          idx,
+          comparisonInputs(prev, arch),
+        )
+      ) return;
       if (cmp.kind === ComparisonKind.Floating) {
         return floatComparison(
           [prev.addr, prev.endAddr],
@@ -2403,18 +2160,6 @@ export class InstructionMapper {
           fact.condition.right.value === 0;
       let condition: ExprNode = fact.condition;
       let producerEffect = -1;
-      // Compare the actual byte ranges. In particular two RIP-relative
-      // operands use different instruction ends as their address bases.
-      const [input, limit] = fact.cmp.mnemonic === "cmp"
-        ? flagComparison(fact.cmp) ?? []
-        : [];
-      const memory = input && memoryReference(input);
-      const slot = memory && limit instanceof IRConstant &&
-          !memory.index && !memory.hardwareRegister &&
-          memory.addressMask === undefined &&
-          (!memory.base || !arch.isProgramCounter(memory.base.name))
-        ? memory
-        : undefined;
       if (
         storedZeroTest && fact.cmp.expr instanceof AssignExpression &&
         fact.cmp.expr.dst instanceof RegisterExpression
@@ -2470,7 +2215,7 @@ export class InstructionMapper {
           producerStart,
           producerEffect,
           index,
-          slot,
+          comparisonInputs(fact.cmp, arch),
         )
       ) {
         return condition;

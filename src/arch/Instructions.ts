@@ -28,6 +28,7 @@ import {
   memoryReference,
   operandName,
   RegisterExpression,
+  UnaryOpExpression,
 } from "../ir/IR.ts";
 import type { ArchModel } from "./ArchUtils.ts";
 import { constantAdjustment, exactInteger } from "../ir/ConstantFolding.ts";
@@ -334,6 +335,34 @@ export function selectComparison(
     };
   }
   return undefined;
+}
+
+/** Reduce a plain integer comparison to the inputs that determine its
+ * flags. A self-test compares a single register view with zero. ARM TST
+ * leaves V unchanged, so only its sign and zero bits support that rewrite. */
+export function integerFlagInputs(inst: IRInstruction) {
+  if (
+    inst.opcode !== IROpcode.Cmp || inst.operands.length !== 2 ||
+    inst.opex?.operands?.[1]?.shift
+  ) return;
+  const pair = selectComparison(inst);
+  if (!pair) return;
+  const { left, right, kind } = pair;
+  if (kind === ComparisonKind.Integer) {
+    return { left, right, signAndZeroOnly: false };
+  }
+  if (
+    (kind === ComparisonKind.SignedZeroTest ||
+      kind === ComparisonKind.BitTest) &&
+    left instanceof IRRegister && right instanceof IRRegister &&
+    sameRegisterRead(left, right)
+  ) {
+    return {
+      left,
+      right: new IRConstant(0, left.size),
+      signAndZeroOnly: kind === ComparisonKind.BitTest,
+    };
+  }
 }
 
 /** Decode the operands actually compared by a flag-only instruction.
@@ -756,6 +785,60 @@ aliases(BinaryOperator.Lt, "unsigned", "lo cc jb blo b nae c");
 aliases(BinaryOperator.Le, "unsigned", "ls jbe bls be na");
 aliases(BinaryOperator.Lt, "sign", "s js mi");
 aliases(BinaryOperator.Ge, "sign", "ns jns pl");
+
+/** Canonical condition for an instruction, including direct branches
+ * whose operands supply a predicate independently of the flag register. */
+export function instructionConditionCode(
+  inst: IRInstruction,
+): string | undefined {
+  if (inst.explicitPredicate) return;
+  if (inst.opcode === IROpcode.Cmov) return selectConditionCode(inst);
+  const mnemonic = normalizeMnemonic(inst.mnemonic ?? "");
+  if (mnemonic.startsWith("b") && ARM_CONDITION_CODES.has(mnemonic.slice(1))) {
+    return mnemonic.slice(1);
+  }
+  if (isCompareBranchMnemonic(mnemonic) || conditionCodeFact(mnemonic)) {
+    return mnemonic;
+  }
+  return inst.condCode?.toLowerCase() || undefined;
+}
+
+// Some lifted transfers have an explicit flag read but no mnemonic.
+function liftedZeroTest(inst: IRInstruction) {
+  if (inst.mnemonic || !(inst.expr instanceof ConditionalEffectExpression)) {
+    return;
+  }
+  const c = inst.expr.condition;
+  const inverse = c instanceof UnaryOpExpression && c.op === "!";
+  const flag = inverse ? c.operand : c;
+  if (flag instanceof RegisterExpression && flag.register.name === "zf") {
+    return inverse ? "ne" : "eq";
+  }
+}
+
+/** A branch with its own inputs must never inherit earlier flags. */
+export function flagCondition(
+  inst: IRInstruction,
+  inputs: { signAndZeroOnly: boolean },
+) {
+  if (
+    inst.explicitPredicate || inst.branchPredicate || inst.sourceCondition ||
+    inst.setsFlags
+  ) return;
+  if (inst.opcode === IROpcode.CJmp) {
+    if (
+      inst.operands.length > 1 || isCompareBranchMnemonic(inst.mnemonic ?? "")
+    ) return;
+  } else if (!selectOperands(inst, true)) return;
+  const code = instructionConditionCode(inst) ?? liftedZeroTest(inst);
+  if (!code) return;
+  const fact = conditionCodeFact(code);
+  if (
+    !fact ||
+    inputs.signAndZeroOnly && fact.kind !== "zero" && fact.kind !== "sign"
+  ) return;
+  return { code, ...fact };
+}
 
 export function conditionCodeFact(code: string) {
   return conditions.get(normalizeMnemonic(code));

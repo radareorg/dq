@@ -22,12 +22,31 @@ import {
   MemoryExpression,
   RegisterExpression,
 } from "../src/ir/IR.ts";
+import { SavedComparisons } from "../src/analysis/SavedComparisons.ts";
+import { ExprMapper } from "../src/structurer/ExprMapper.ts";
+import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import { mapperFor } from "./fixtures/instruction-mapper.ts";
 
 function assert(name: string, ok: boolean): void {
   if (!ok) throw new Error(`FAIL ${name}`);
   console.log(`PASS ${name}`);
+}
+
+function comparisons(
+  arch: ArchModel,
+  block: IRBasicBlock,
+  consumed = new Set<number>(),
+) {
+  const exprMapper = new ExprMapper({
+    arch,
+    currentInsts: block.instructions,
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
+  });
+  const plan = new SavedComparisons(arch, (op) => exprMapper.mapOperand(op));
+  plan.collect(block, consumed);
+  return plan;
 }
 
 const profile = {
@@ -463,7 +482,7 @@ for (
   for (const op of [cmp, move, branch]) bb.addInstruction(op);
   const mapper = mapperFor(x86, bb.instructions);
   const direct = mapper.recoverBranchCondition(branch);
-  const saved = mapper.captureMemoryBranch(bb, 0, new Set());
+  const saved = comparisons(x86, bb).at(cmp);
   if (mode === "neighbor" || absolute) {
     assert(
       "reuse only a disjoint load " + mode,
@@ -472,13 +491,13 @@ for (
   } else if (mode === "ordered") {
     assert(
       "save the unsigned comparison at its original width",
-      saved?.initializer instanceof BinaryExpr &&
-        saved.initializer.op === "<=" &&
-        saved.initializer.integer?.bits === 32 &&
-        saved.initializer.integer?.signed === false,
+      saved?.value instanceof BinaryExpr &&
+        saved.value.op === "<=" &&
+        saved.value.integer?.bits === 32 &&
+        saved.value.integer?.signed === false,
     );
   } else if (
-    mode === "barrier" || mode === "width mismatch" || mode === "changed base"
+    mode === "barrier" || mode === "width mismatch"
   ) {
     assert(
       "do not replay stale inputs " + mode,
@@ -559,28 +578,110 @@ for (
       if (mode !== "merge" || i !== select) bb.addInstruction(i);
     }
     const mapper = mapperFor(arch, bb.instructions);
-    const saved = mapper.captureSelectTest(
+    const saved = comparisons(
+      arch,
       bb,
-      0,
       new Set(mode === "consumed" ? [gap.addr] : []),
-    );
+    ).at(test);
     if (["zero", "nonzero", "sign"].includes(mode)) {
       const stmt = mapper.mapInstruction(select);
       assert(
         "capture the old low word for " + mode,
-        saved?.initializer instanceof BinaryExpr &&
-          saved.initializer.integer?.bits === 32 &&
-          saved.initializer.op ===
+        saved?.value instanceof BinaryExpr &&
+          saved.value.integer?.bits === 32 &&
+          saved.value.op ===
             (mode === "sign" ? "<" : mode === "zero" ? "==" : "!=") &&
           stmt instanceof AssignmentNode &&
           stmt.value instanceof ConditionalExpr &&
-          stmt.value.condition.toString().includes(saved.name),
+          stmt.value.condition.toString().includes(saved.target.toString()),
       );
     } else {assert(
         "do not capture a select across " + mode,
         !saved && !select.sourceCondition,
       );}
   }
+}
+
+// w0 and x0 overlap. A comparison is evaluated before the write to x0,
+// while the selected values are still read at CSEL.
+for (const code of ["b.lt", "b.ge", "b.lo", "b.mi", "cbz"]) {
+  const block = new IRBasicBlock(0x8000);
+  const compare = inst(0x8000, IROpcode.Cmp, "cmp", [reg("w0"), reg("w1")]);
+  const select = csel(0x8008);
+  const branch = inst(0x800c, IROpcode.CJmp, code, []);
+  for (const op of [compare, load(0x8004, "x0", 8), select, branch]) {
+    block.addInstruction(op);
+  }
+  const plan = comparisons(arch, block);
+  const saved = plan.at(compare);
+  assert(
+    "preserve the signed W comparison for CSEL and " + code,
+    plan.declarations.length === 1 && saved?.value instanceof BinaryExpr &&
+      saved.value.integer?.bits === 32 && saved.value.integer.signed === true &&
+      saved.value.op === "<" && select.sourceCondition instanceof BinaryExpr &&
+      select.sourceCondition.op === "!=",
+  );
+  const test = branch.sourceCondition;
+  assert(
+    "only reuse the same relation or its inverse for " + code,
+    code === "b.lt" || code === "b.ge"
+      ? test instanceof BinaryExpr &&
+        test.left.toString() === saved?.target.toString() &&
+        test.op === (code === "b.ge" ? "==" : "!=")
+      : !test,
+  );
+  plan.restore();
+  assert(
+    "restore all uses after " + code,
+    !select.sourceCondition && !branch.sourceCondition && !plan.at(compare),
+  );
+}
+
+for (const code of ["b.ne", "b.mi", "b.ge", "b.hi", "cbz"]) {
+  const block = new IRBasicBlock(0x8100);
+  const test = inst(0x8100, IROpcode.Cmp, "tst", [reg("w0"), reg("w0")]);
+  const branch = inst(0x8108, IROpcode.CJmp, code, []);
+  for (const op of [test, load(0x8104, "x0", 16), branch]) {
+    block.addInstruction(op);
+  }
+  const predicate = comparisons(arch, block).at(test)?.value;
+  assert(
+    "TST only supplies sign and zero for " + code,
+    code === "b.ne" || code === "b.mi"
+      ? predicate instanceof BinaryExpr &&
+        predicate.op === (code === "b.mi" ? "<" : "!=") &&
+        predicate.integer?.bits === 32
+      : !predicate && !branch.sourceCondition,
+  );
+}
+
+{
+  const block = new IRBasicBlock(0x8200);
+  const compare = inst(0x8200, IROpcode.Cmp, "cmp", [reg("x9"), reg("x1")]);
+  const select = csel(0x8204), branch = inst(0x8208, IROpcode.CJmp, "b.lt", []);
+  for (const op of [compare, select, branch]) block.addInstruction(op);
+  const plan = comparisons(arch, block);
+  assert(
+    "a select writes its destination after it consumes the comparison",
+    !select.sourceCondition && !!branch.sourceCondition && !!plan.at(compare),
+  );
+}
+
+{
+  const block = new IRBasicBlock(0x8300);
+  const memory = new IRMemoryRef(reg("rax"), 8, reg("rdx"), 4, 64);
+  const compare = inst(0x8300, IROpcode.Cmp, "cmp", [reg("rcx"), memory]);
+  const branch = inst(0x8308, IROpcode.CJmp, "ja", []);
+  for (const op of [compare, load(0x8304, "rdx", 8), branch]) {
+    block.addInstruction(op);
+  }
+  const predicate = comparisons(x86, block).at(compare)?.value;
+  assert(
+    "an overwritten index invalidates a right-hand load",
+    predicate instanceof BinaryExpr && predicate.op === ">" &&
+      predicate.integer?.signed === false &&
+      predicate.right.toString().includes("rdx"),
+  );
 }
 
 console.log("flags-across-memory: all assertions passed");

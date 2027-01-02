@@ -43,7 +43,6 @@ import {
   TypeInfo,
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
-import { sameRegisterRead } from "../ir/Storage.ts";
 import { exactInteger } from "../ir/ConstantFolding.ts";
 import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { signedArmWord } from "../semantics/ArmPredicates.ts";
@@ -54,10 +53,11 @@ import {
   conditionCodeFact,
   conditionCodeToOperator,
   flagComparison,
-  isCompareBranchMnemonic,
+  flagCondition,
+  instructionConditionCode,
+  integerFlagInputs,
   isConditionalCompare,
   normalizeMnemonic,
-  selectConditionCode,
   zeroBranchOperator,
 } from "../arch/Instructions.ts";
 
@@ -181,31 +181,28 @@ export function predecessorCompare(
   ) return;
   const [pred] = current.predecessors;
   const first = pred.instructions.at(-1), cmp = pred.instructions.at(-2);
-  const flagBranch = (i: IRInstruction) =>
-    i.opcode === IROpcode.CJmp &&
-    /^(?:(?:b\.?|j)(?:eq|ne|ge|le|gt|lt|g|l|e|z|nz)|b\.?(?:hi|ls|lo|hs|cc|cs)|j(?:a|ae|b|be|s|ns))$/
-      .test(i.mnemonic ?? "") &&
-    !i.setsFlags && !i.explicitPredicate && !i.branchPredicate &&
-    !i.sourceCondition &&
-    !i.sourceStatement && !i.unlifted?.length && !instructionHasStateBarrier(i);
   if (
-    !first || !cmp || !flagBranch(first) || !flagBranch(branch) ||
-    !pred.successors.has(current) ||
-    cmp.opcode !== IROpcode.Cmp ||
-    cmp.endAddr !== first.addr || cmp.sourceStatement || cmp.unlifted?.length ||
-    instructionHasStateBarrier(cmp) ||
-    cmp.operands.length !== 2 || !(cmp.operands[0] instanceof IRRegister) ||
+    !first || !cmp || !pred.successors.has(current) ||
+    cmp.endAddr !== first.addr ||
+    [cmp, first, branch].some((i) =>
+      i.sourceStatement !== undefined || i.foldedInto !== undefined ||
+      i.unlifted?.length || instructionHasStateBarrier(i)
+    )
+  ) return;
+  const pair = integerFlagInputs(cmp);
+  // Only stable register reads and literals can be replayed across the
+  // edge. Do not duplicate a load or an expression folded into a flag.
+  if (
+    !pair || !(cmp.operands[0] instanceof IRRegister) ||
     !(cmp.operands[1] instanceof IRRegister ||
-      cmp.operands[1] instanceof IRConstant)
+      cmp.operands[1] instanceof IRConstant) ||
+    !(pair.left instanceof IRRegister) ||
+    !(pair.right instanceof IRRegister || pair.right instanceof IRConstant)
   ) return;
-  if (cmp.mnemonic === "cmp") return cmp;
-  // TEST r,r clears carry and overflow and compares the selected bits
-  // with zero. A mask or a differently sized view needs its own AND.
-  const [lhs, rhs] = cmp.operands;
-  if (
-    cmp.mnemonic !== "test" || !(rhs instanceof IRRegister) ||
-    !sameRegisterRead(lhs, rhs)
-  ) return;
+  for (const use of [first, branch]) {
+    if (use.opcode !== IROpcode.CJmp) return;
+    if (!flagCondition(use, pair)) return;
+  }
   return cmp;
 }
 
@@ -935,30 +932,11 @@ export class ConditionRecovery {
   }
 
   conditionCode(inst: IRInstruction): string | undefined {
-    if (inst.explicitPredicate) return undefined;
-    if (inst.opcode === IROpcode.Cmov) return selectConditionCode(inst);
-    const mnemonic = this.mnemonicCondition(inst.mnemonic);
-    if (mnemonic) {
-      return /^b(eq|ne|hi|ls|lo|hs|cc|cs|lt|le|gt|ge|mi|pl|vs|vc)$/.exec(
-        mnemonic,
-      )?.[1] ?? mnemonic;
-    }
-    const raw = inst.condCode;
-    return typeof raw === "string" && raw.length > 0
-      ? raw.toLowerCase()
-      : undefined;
+    return instructionConditionCode(inst);
   }
 
   conditionOperator(code: string): BinaryOperator | undefined {
     return conditionCodeToOperator(code);
-  }
-
-  private mnemonicCondition(mnemonic?: string): string | undefined {
-    if (!mnemonic) return undefined;
-    const normalized = normalizeMnemonic(mnemonic);
-    if (this.isDirectBranchCondition(normalized)) return normalized;
-    if (this.conditionOperator(normalized)) return normalized;
-    return undefined;
   }
 
   private directBranchCondition(branch: IRInstruction): BinaryExpr | undefined {
@@ -1168,9 +1146,5 @@ export class ConditionRecovery {
       return undefined;
     }
     return undefined;
-  }
-
-  private isDirectBranchCondition(code: string): boolean {
-    return isCompareBranchMnemonic(code);
   }
 }

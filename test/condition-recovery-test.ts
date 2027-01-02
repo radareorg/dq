@@ -8,6 +8,7 @@ import {
   flagInput,
   integerComparison,
 } from "../src/analysis/ConditionRecovery.ts";
+import { SavedComparisons } from "../src/analysis/SavedComparisons.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -707,25 +708,22 @@ for (const mode of ["store", "clobbered", "consumed", "disjoint"]) {
   );
   for (const i of [cmp, store, use]) bb.addInstruction(i);
   const currentInsts = bb.instructions;
-  const mapper = new InstructionMapper({
+  const exprMapper = new ExprMapper({
     currentInsts,
-    exprMapper: new ExprMapper({
-      currentInsts,
-      localVarMap: new StackSlotNameMap(),
-      getArgRegisters: () => [],
-    }),
-    callArgRecovery: new CallArgRecovery(),
+    localVarMap: new StackSlotNameMap(),
+    getArgRegisters: () => [],
   });
-  const saved = mapper.captureMemoryBranch(
-    bb,
-    0,
-    new Set(mode === "consumed" ? [4] : []),
+  const plan = new SavedComparisons(
+    ArchModel.fromRegisterProfile(),
+    (op) => exprMapper.mapOperand(op),
   );
+  plan.collect(bb, new Set(mode === "consumed" ? [4] : []));
+  const saved = plan.at(cmp);
   assert(
     "sample comparison before intervening " + mode,
     mode === "store"
       ? !!saved && saved.addrRange[0] === 0 &&
-        !!use.sourceCondition?.toString().includes(saved.name)
+        !!use.sourceCondition?.toString().includes(saved.target.toString())
       : !saved && !use.sourceCondition,
   );
 }

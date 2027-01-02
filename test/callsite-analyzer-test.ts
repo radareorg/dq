@@ -48,7 +48,6 @@ import type {
 import { CRecompilePass } from "../src/analysis/CRecompilePass.ts";
 import { CallArgRecovery } from "../src/structurer/CallArgRecovery.ts";
 import { ExprMapper } from "../src/structurer/ExprMapper.ts";
-import { InstructionMapper } from "../src/structurer/InstructionMapper.ts";
 import { StackSlotNameMap } from "../src/structurer/StackSlot.ts";
 
 import { Logger } from "../src/utils/Logger.ts";
@@ -183,16 +182,11 @@ function analyzer(
     localVarMap: new StackSlotNameMap(),
     getArgRegisters: () => recovery.getArgRegisters(),
   });
-  const instructions = new InstructionMapper({
-    currentInsts: block.instructions,
-    callArgRecovery: recovery,
-    exprMapper,
-  });
   recovery.recompile = new CRecompilePass(
     recovery.archModel(),
     recovery.retainedStackEffects,
   );
-  recovery.recompile.apply([block], new Set(), exprMapper, instructions);
+  recovery.recompile.apply([block], new Set(), exprMapper);
   assert(
     "byte copies accept literal sources and retain writable destination symbols",
     recovery.wantsStringLiteral(types, 1, copy) &&
