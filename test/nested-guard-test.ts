@@ -469,3 +469,51 @@ for (const mode of ["chain", "outer else", "inner else", "sibling"]) {
   recoverNestedGuards(different);
   if (before !== different.toString()) throw Error(different.toString());
 }
+
+for (const mode of ["count", "continue", "loads"]) {
+  const local = new VariableDeclNode(r, "i", int, new ConstExpr(r, 0));
+  const read = () => new MemExpr(r, v("p"), int);
+  const test = () =>
+    new BinaryExpr(
+      r,
+      BinaryOperator.Ge,
+      v("i"),
+      mode === "loads" ? read() : new CallExpr(r, "size", []),
+    );
+  const stop = new IfNode(r, test(), new BlockNode(r, [new BreakNode(r)]));
+  const step = new AssignmentNode(
+    r,
+    v("i"),
+    new BinaryExpr(r, BinaryOperator.Add, v("i"), new ConstExpr(r, 1)),
+  );
+  const body = new BlockNode(r, [
+    stop,
+    ...(mode === "continue" ? [new ContinueNode(r)] : []),
+    step,
+  ]);
+  const loop = new LoopNode(
+    r,
+    LoopType.While,
+    undefined,
+    mode === "loads" ? read() : new ConstExpr(r, 1),
+    undefined,
+    body,
+  );
+  const fn = new FunctionNode(r, "loop", {
+    name: "loop",
+    parameters: [],
+    returnType: int,
+  }, new BlockNode(r, [local, loop]));
+  recoverNestedGuards(fn);
+  if (mode === "count") {
+    if (
+      loop.loopType !== LoopType.For || loop.iter !== step ||
+      local.initializer ||
+      !(loop.init instanceof AssignmentNode) ||
+      fn.toString().split("size()").length !== 2
+    ) throw Error(fn.toString());
+  } else if (
+    loop.loopType !== LoopType.While || body.statements.at(-1) !== step ||
+    body.statements.includes(stop) !== (mode === "loads")
+  ) throw Error(fn.toString());
+}

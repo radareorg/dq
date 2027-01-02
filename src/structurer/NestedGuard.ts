@@ -1,5 +1,6 @@
 import { sameAstValue } from "../ast/ValueEquality.ts";
 import {
+  ArrayAccessExpr,
   AssignmentNode,
   type AstNode,
   BinaryExpr,
@@ -16,6 +17,7 @@ import {
   IfNode,
   LoopNode,
   LoopType,
+  MemberAccessExpr,
   MemExpr,
   ReturnNode,
   VariableDeclNode,
@@ -23,7 +25,9 @@ import {
 } from "../ast/HighLevelAST.ts";
 import {
   forEachStatementList,
+  hasLoopContinue,
   localFacts,
+  someAst,
   variableNames,
   walkAst,
 } from "../ast/AstTraversal.ts";
@@ -79,6 +83,7 @@ function mergeExits(list: AstNode[]) {
   let end = 0;
   for (const next of list) {
     const prev = list[end - 1];
+    if (next instanceof LoopNode) foldLoopHeader(next, prev);
     if (
       guard(prev) && !prev.elseBlock && guard(next) &&
       sameExit(single(prev.thenBlock), single(next.thenBlock))
@@ -99,7 +104,7 @@ function mergeExits(list: AstNode[]) {
   list.length = end;
 }
 
-function foldLoopHeader(loop: LoopNode) {
+function foldLoopHeader(loop: LoopNode, previous?: AstNode) {
   if (
     loop.loopType !== LoopType.While || !(loop.condition instanceof ExprNode)
   ) return;
@@ -107,6 +112,13 @@ function foldLoopHeader(loop: LoopNode) {
   if (!guard(first) || first.elseBlock) return;
   const exit = single(first.thenBlock);
   if (!(exit instanceof BreakNode) || exit.loopLabel) return;
+  // Keep independently sampled memory tests on separate lines. Combining
+  // both can make two reads look like a single range check of one value.
+  const loads = (test: ExprNode) =>
+    someAst(test, (n) =>
+      n instanceof MemExpr ||
+      n instanceof ArrayAccessExpr || n instanceof MemberAccessExpr);
+  if (loads(loop.condition) && loads(first.condition)) return;
   const keep = negateExpression(first.condition);
   loop.condition = booleanValue(loop.condition) === true
     ? keep
@@ -117,6 +129,45 @@ function foldLoopHeader(loop: LoopNode) {
       keep,
     );
   loop.body.statements.shift();
+
+  // A new header can expose a counted loop. Keep the declaration in
+  // its original scope. A continue would newly execute the moved step.
+  const step = loop.body.statements.at(-1);
+  if (
+    loop.init || loop.iter ||
+    !(previous instanceof VariableDeclNode) || previous.immutable ||
+    !(previous.initializer instanceof ConstExpr) ||
+    !/^(?:u?int(?:8|16|32|64)_t|int)$/.test(previous.typeInfo.name) ||
+    !(loop.condition instanceof BinaryExpr) ||
+    !isComparisonOperator(loop.condition.op) ||
+    !(loop.condition.left instanceof VarRefExpr) ||
+    loop.condition.left.name !== previous.name ||
+    !(step instanceof AssignmentNode) || step.indirectStore ||
+    !(step.target instanceof VarRefExpr) ||
+    step.target.name !== previous.name ||
+    !(step.value instanceof BinaryExpr) ||
+    step.value.op !== "+" && step.value.op !== "-" ||
+    !(step.value.left instanceof VarRefExpr) ||
+    step.value.left.name !== previous.name ||
+    !(step.value.right instanceof ConstExpr) ||
+    hasLoopContinue(loop.body) ||
+    someAst(
+      loop.body,
+      (n) =>
+        n instanceof VariableDeclNode && n.name === previous.name ||
+        n instanceof AssignmentNode && n !== step &&
+          n.target instanceof VarRefExpr &&
+          n.target.name === previous.name,
+    )
+  ) return;
+  loop.loopType = LoopType.For;
+  loop.init = new AssignmentNode(
+    previous.addrRange,
+    cloneAst(step.target),
+    previous.initializer,
+  );
+  previous.initializer = undefined;
+  loop.iter = loop.body.statements.pop();
 }
 
 // if (a) { tmp = value; if (tmp op k) work; }
@@ -126,7 +177,6 @@ export function recoverNestedGuards(fn: FunctionNode) {
   let facts: ReturnType<typeof localFacts> | undefined;
   walkAst(fn.body, (outer) => {
     if (outer instanceof BlockNode) return mergeExits(outer.statements);
-    if (outer instanceof LoopNode) return foldLoopHeader(outer);
     if (!guard(outer)) return;
     const arm = outer.thenBlock.statements;
     // Factoring the same alternative out of a diamond leaves exactly
