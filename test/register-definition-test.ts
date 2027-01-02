@@ -1,5 +1,8 @@
+import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
+import { visitEntryReads } from "../src/analysis/EntryRegisters.ts";
 import { flagInput } from "../src/analysis/ConditionRecovery.ts";
 import {
+  inputsChanged,
   registerDefinitionBefore,
   registerWriteBefore,
   registerWriteIndex,
@@ -10,6 +13,7 @@ import {
   ConditionalEffectExpression,
   ConstantExpression,
   IRConstant,
+  IRFunction,
   IRInstruction,
   IROpcode,
   IRRegister,
@@ -274,3 +278,27 @@ if (
   registerDefinitionBefore([raw, use], 1, "wide", arch) !== null ||
   registerDefinitionBefore([first, raw, use], 2, "wide", arch) !== null
 ) throw Error("operand-only alias must hide entry and earlier values");
+
+const decoded = new DisassemblyParser(arch).parseOp({
+  addr: 8,
+  size: 4,
+  disasm: "mov top, 7",
+  regs_read: ["cursor"],
+  regs_write: ["byte", "top"],
+});
+decoded.expr = write("top", 7);
+const seq = [first, decoded, use];
+if (
+  decoded.registerReads?.[0] !== "cursor" ||
+  registerDefinitionBefore(seq, 2, "wide", arch) !== null ||
+  !inputsChanged(seq, arch, 1, 2, ["wide"]) ||
+  registerDefinitionBefore(seq, 2, "top", arch)?.idx !== 1
+) {
+  throw Error("implicit partial write invalidates just the overlapping input");
+}
+const fn = new IRFunction("input", 8);
+fn.createBlock(8).instructions.push(decoded, use);
+const entries = visitEntryReads(fn, arch, ["wide", "cursor"]).get(use.addr);
+if (!entries?.has("cursor") || entries.has("wide")) {
+  throw Error("entry aliases survived a decoder-only write");
+}

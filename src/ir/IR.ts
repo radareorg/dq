@@ -487,6 +487,10 @@ export class IRInstruction {
   explicitCallArgs?: IRExpression[];
   operandSource?: "opex" | "text";
   opex?: DecodedOperandDetails;
+  /** Decoder access sets supplement lifted effects, including implicit operands.
+   * They describe the whole instruction, without order or a must-write guarantee. */
+  registerReads?: readonly string[];
+  registerWrites?: readonly string[];
   condCode?: string;
   opType?: string;
   ptr?: number;
@@ -995,6 +999,7 @@ export function someRegisterWrite(
   for (let i = start; i < effects.length; i++) {
     if (someExpressionRegisterWrite(effects[i], test)) return true;
   }
+  if (!start && inst.registerWrites?.some(test)) return true;
   const dst = !start && operandRegisterWrite(inst);
   return !!dst && test(dst.name);
 }
@@ -1034,7 +1039,7 @@ export function someRegisterRead(
   });
 }
 
-/** Explicit inputs shared by loop recovery and dead code elimination. */
+/** Inputs shared by loop recovery and dead code elimination. */
 export function collectRegisterReads(
   inst: IRInstruction,
   reads: Set<string>,
@@ -1043,6 +1048,7 @@ export function collectRegisterReads(
     reads.add(reg.name);
     return false;
   };
+  for (const name of inst.registerReads ?? []) reads.add(name);
   for (const effect of instructionExprs(inst)) someRegisterRead(effect, add);
   if (inst.conditionalCall) someRegisterRead(inst.conditionalCall, add);
   if (inst.flagResult) someRegisterRead(inst.flagResult, add);

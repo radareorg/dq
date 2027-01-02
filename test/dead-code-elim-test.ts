@@ -454,3 +454,21 @@ assert(
     eliminate([unrelated, hidden], arch).length === 2,
   );
 }
+
+const implicitInput = instruction(4, [definition("r3", constant(1))]);
+const indirect = instruction(8, [definition("r2", constant(2))]);
+indirect.registerReads = ["r3"];
+indirect.registerWrites = ["r2"];
+assert(
+  "a live instruction keeps its implicit inputs",
+  eliminate([implicitInput, indirect, explicitReturn]).includes(implicitInput),
+);
+assert(
+  "a dead chain with implicit reads is still removable",
+  eliminate([implicitInput, indirect]).length === 0,
+);
+indirect.registerWrites = ["r2", "r4"];
+assert(
+  "a separate implicit output prevents deleting an effect",
+  eliminate([implicitInput, indirect]).length === 2,
+);

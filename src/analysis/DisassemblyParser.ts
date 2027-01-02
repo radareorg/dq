@@ -31,6 +31,12 @@ import {
 import { parseRegisterList } from "../semantics/DalvikParser.ts";
 import { parseCSharpMethodSignature } from "../semantics/CSharpTypes.ts";
 
+function registerAccess(names: unknown): readonly string[] | undefined {
+  if (Array.isArray(names) && names.every((n) => typeof n === "string" && n)) {
+    return names;
+  }
+}
+
 const operandBytes: Record<string, number> = {
   byte: 1,
   word: 2,
@@ -154,6 +160,8 @@ export class DisassemblyParser {
     // Provenance: "opex" operands are structured facts from r2; "text"
     // operands came from the comma-split fallback and are low-confidence.
     inst.operandSource = useStructured ? "opex" : "text";
+    inst.registerReads = registerAccess(opJson.regs_read);
+    inst.registerWrites = registerAccess(opJson.regs_write);
     if (opJson.opex) {
       inst.opex = opJson.opex;
       if (!packet && !opJson.opex.simt) {

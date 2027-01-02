@@ -79,6 +79,7 @@ export function visitEntryReads(
         });
         if (rewrite && guarded) visit?.(effect, live, inst, false);
       }
+      for (const name of inst.registerWrites ?? []) kill(name, live, arch);
       if (inst.isCall()) {
         for (const name of live) {
           if (!arch.isPreservedByCall(inst, name)) live.delete(name);

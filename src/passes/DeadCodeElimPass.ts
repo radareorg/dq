@@ -193,6 +193,12 @@ export class DeadCodeElimPass implements OptimizationPass {
       ) return;
       writes.add(name);
     }
+    // A lifted value can be dead while an implicit output is still observed.
+    for (const reg of inst.registerWrites ?? []) {
+      if (
+        ![...writes].some((dst) => this.arch.registerWriteDefines(dst, reg))
+      ) return;
+    }
     return writes.size ? writes : undefined;
   }
 }

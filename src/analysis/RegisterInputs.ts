@@ -386,6 +386,8 @@ export function registerWriteBefore(
 ) {
   const local = localRegion(insts, before, options.blocks, options.fallthrough);
   const overlap = arch.registerViews(name);
+  const blocksReplay = (reg: string) =>
+    overlap.has(reg) || !!options.stopAtStackWrite && arch.isStackPointer(reg);
   for (let idx = before - 1; idx >= start; idx--) {
     const inst = insts[idx];
     if (!local(inst)) return null;
@@ -416,16 +418,14 @@ export function registerWriteBefore(
       if (arch.registerWriteDefines(target, name)) {
         return { idx, src: undefined, dst: undefined };
       }
-      if (overlap.has(target)) return null;
+      if (overlap.has(target) || inst.registerWrites?.some(blocksReplay)) {
+        return null;
+      }
       continue;
     }
     const effects = instructionExprs(inst);
     const operand = operandRegisterWrite(inst);
-    if (
-      operand &&
-      (overlap.has(operand.name) ||
-        options.stopAtStackWrite && arch.isStackPointer(operand.name))
-    ) return null;
+    if (operand && blocksReplay(operand.name)) return null;
     for (let i = effects.length - 1; i >= 0; i--) {
       const e = effects[i];
       if (e instanceof ConditionalEffectExpression) {
@@ -459,6 +459,8 @@ export function registerWriteBefore(
       }
       if (overlap.has(dst)) return null;
     }
+    // A decoder-only write has no expression we can safely replay.
+    if (inst.registerWrites?.some(blocksReplay)) return null;
   }
   return undefined;
 }
