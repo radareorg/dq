@@ -960,7 +960,19 @@ export class PrologueEpilogueFilter {
 
         // Moving the call past a write to one of its inputs would evaluate
         // the arguments with the new value.
-        if (targetName && this.writesAnyName(targetName, argumentReads)) break;
+        if (targetName && this.writesAnyName(targetName, argumentReads)) {
+          // A reload can restore a caller's input before it tests the
+          // result. Keep the call at its original site and bind the result
+          // there if it is read before the next write or control transfer.
+          if (
+            !this.managedCalls && !deferredAliasCopies.length &&
+            calls.get(call.addrRange[0]) === 1 &&
+            this.aliasReadCount(stmts, j + 1, aliases, false) > 0
+          ) {
+            this.anchorCallResult(stmts, i, call);
+          }
+          break;
+        }
 
         // A non-copy write kills that register's old call-result alias. Keep
         // other aliases alive: x8 may be overwritten while x0 still carries

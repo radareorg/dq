@@ -1112,6 +1112,37 @@ const primaryStatements = [
   primaryConsumer,
 ];
 const resultFilter = new PrologueEpilogueFilter(multiReturnArch);
+for (const mode of ["live", "overwritten", "interrupted", "unused"]) {
+  const reg = (name: string) => new VarRefExpr([0, 0], name);
+  const call = new CallExpr([0, 4], "produce", [reg("x8")]);
+  call.returnStorage = "x0";
+  const reload = new AssignmentNode(
+    [4, 8],
+    reg("x8"),
+    new MemExpr([4, 8], reg("x9")),
+  );
+  const list: AstNode[] = [new ExprStmtNode([0, 4], call), reload];
+  if (mode === "overwritten") {
+    list.push(
+      new AssignmentNode([8, 12], reg("w0"), new ConstExpr([8, 12], 0)),
+    );
+  }
+  if (mode === "interrupted") {
+    list.push(new ExprStmtNode([8, 12], new CallExpr([8, 12], "other", [])));
+  }
+  if (mode !== "unused") {
+    list.push(new AssignmentNode([12, 16], reg("saved"), reg("x0")));
+  }
+  resultFilter.foldCallResultsIntoAssignments(list);
+  assert(
+    "bind only a live result before its input is reloaded: " + mode,
+    list[1] === reload &&
+      (mode === "live"
+        ? list[0] instanceof AssignmentNode && list[0].value === call &&
+          list[0].target.toString() === "x0"
+        : list[0] instanceof ExprStmtNode && list[0].expr === call),
+  );
+}
 for (const indirect of [true, false]) {
   const count = () => new VarRefExpr([4, 8], "count");
   const call = new CallExpr([4, 8], "flush", [new MemExpr([4, 8], count())]);
