@@ -481,9 +481,9 @@ export class Structurer {
     // Call argument recovery must see the same saved conditions as the
     // statements, before it tries to expand a conditional move at a call.
     const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
-    if (native || swift) {
-      for (const block of sorted) saved.collect(block, ternaryConsumedAddrs);
-    }
+    const flagSources = native || swift
+      ? saved.collectGraph(sorted, irf.addr, ternaryConsumedAddrs)
+      : undefined;
     const callSiteFacts = new CallSiteAnalyzer({
       ir: irf,
       sourceLanguage: this.settings.language,
@@ -567,7 +567,7 @@ export class Structurer {
       ? new Map<IRBasicBlock, AstNode[]>()
       : undefined;
     const chains = native && !irf.exceptionHandlers.length
-      ? carryConsumers(layout, this.arch, ternaryConsumedAddrs)
+      ? carryConsumers(layout, this.arch, ternaryConsumedAddrs, flagSources)
       : undefined;
     const firstStatement = fnNode.body.statements.length;
     const offsets: number[] = [];

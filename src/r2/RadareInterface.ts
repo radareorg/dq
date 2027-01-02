@@ -216,6 +216,9 @@ export interface PacketSlot {
 }
 
 export interface DecodedOperandDetails {
+  flags_read?: string[];
+  flags_write?: string[];
+  flags_undefined?: string[];
   packet?: { version: number; modeled: boolean; slots: PacketSlot[] };
   simt?: {
     predicate: string;

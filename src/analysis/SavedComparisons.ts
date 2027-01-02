@@ -24,8 +24,10 @@ import { BinaryOperator } from "../ir/IRTypes.ts";
 import { storageBitWidth } from "../ir/Storage.ts";
 import {
   integerComparison,
+  predecessorCompare,
   preservesConditionFlags,
 } from "./ConditionRecovery.ts";
+import { reachingFlags } from "./FlagFlow.ts";
 import { inputsChanged } from "./RegisterInputs.ts";
 
 // Use the lifted address, including any resolved PC displacement. A raw
@@ -92,6 +94,35 @@ export class SavedComparisons {
     ) => boolean,
   ) {}
 
+  collectGraph(
+    blocks: readonly IRBasicBlock[],
+    entry: number,
+    consumed: ReadonlySet<number>,
+  ) {
+    for (const block of blocks) this.collect(block, consumed);
+    const sources = reachingFlags(blocks, entry, this.arch, consumed);
+    if (!sources.size || blocks.length < 2) return sources;
+    for (const block of blocks) {
+      const local = new Set(block.instructions);
+      for (const consumer of block.instructions) {
+        const producer = sources.get(consumer);
+        if (!producer || local.has(producer) || consumer.sourceCondition) {
+          continue;
+        }
+        const inputs = comparisonInputs(producer, this.arch);
+        if (!inputs || inputs.memory) continue;
+        const relation = flagCondition(consumer, inputs);
+        if (
+          !relation || predecessorCompare(block, consumer, entry) === producer
+        ) continue;
+        // An intervening path can change either operand. Capture the truth
+        // value where the comparison ran, even for entry parameters.
+        this.save(producer, inputs, consumer, relation, true);
+      }
+    }
+    return sources;
+  }
+
   collect(block: IRBasicBlock, consumed: ReadonlySet<number>) {
     const ops = block.instructions;
     let pending: PendingComparison | undefined;
@@ -127,7 +158,9 @@ export class SavedComparisons {
           inputs.memory,
         );
         pending.unchecked = index;
-        if (pending.changed) this.save(pending, inst, relation);
+        if (pending.changed) {
+          this.save(pending.producer, inputs, inst, relation);
+        }
       }
       if (inst.isJump() || !preservesConditionFlags(inst, this.arch)) {
         pending = undefined;
@@ -136,14 +169,15 @@ export class SavedComparisons {
   }
 
   private save(
-    pending: PendingComparison,
+    producer: IRInstruction,
+    inputs: PendingComparison["inputs"],
     consumer: IRInstruction,
     relation: FlagCondition,
+    acrossBlocks = false,
   ) {
-    const { producer, inputs } = pending;
     // Select recovery can replay proven arguments by their source names.
     if (
-      consumer.opcode === IROpcode.Cmov && !inputs.memory &&
+      !acrossBlocks && consumer.opcode === IROpcode.Cmov && !inputs.memory &&
       inputs.registers.every((name) => this.isEntryParameter?.(name, producer))
     ) return;
     const range: [number, number] = [producer.addr, producer.endAddr];

@@ -111,10 +111,12 @@ export function carryConsumers(
   blocks: readonly IRBasicBlock[],
   arch: ArchModel,
   consumed: ReadonlySet<number>,
+  sources?: ReadonlyMap<IRInstruction, IRInstruction>,
 ) {
   const exits = new Map<IRBasicBlock, IRInstruction>();
   const pairs = new Map<IRInstruction, IRInstruction>();
   const multiple = new Set<IRInstruction>();
+  const available = new Set<IRInstruction>();
   for (const block of blocks) {
     const incoming = [...block.predecessors];
     let flag = block === blocks[0] ? undefined : exits.get(incoming[0]);
@@ -131,20 +133,24 @@ export function carryConsumers(
         flag = undefined;
         continue;
       }
-      const read = flag && flagRead(inst);
+      const decoded = sources && inst.opex?.flags_read?.includes("cf");
+      const source = decoded ? sources.get(inst) : flag;
+      const read = (flag || source) && flagRead(inst);
       if (
         flag && read && !read.chain && flag.endAddr === inst.addr &&
         flagPolarity(arch, flag, read.flag) !== undefined
       ) {
         // Leave an existing adjacent flag capture intact.
+        available.delete(flag);
         flag = undefined;
       }
-      if (flag && read?.chain) {
-        if (pairs.has(flag)) multiple.add(flag);
-        pairs.set(flag, inst);
+      if (source && available.has(source) && read?.chain) {
+        if (pairs.has(source)) multiple.add(source);
+        pairs.set(source, inst);
       }
       if (inst.setsFlags) {
         flag = flagPolarity(arch, inst, "cf") === undefined ? undefined : inst;
+        if (flag) available.add(flag);
       } else if (flag) {
         const effect = inst.expr;
         const copy = !inst.flagResult && inst.opcode === IROpcode.Assign &&

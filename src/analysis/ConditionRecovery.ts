@@ -213,6 +213,7 @@ export function preservesConditionFlags(
 ): boolean {
   if (
     inst.opcode === IROpcode.Cmp || inst.setsFlags ||
+    inst.opex?.flags_write?.length || inst.opex?.flags_undefined?.length ||
     someRegisterWrite(
       inst,
       (name) => arch.isFlagRegister(name),

@@ -1,3 +1,4 @@
+import { reachingFlags } from "../src/analysis/FlagFlow.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignmentNode,
@@ -207,6 +208,23 @@ check(!saturation(Op.Add, 31, "b", true, 32, 16), "narrowed limit");
   branch.delaySlots = 1;
   check(!verify(), "delayed transfer");
   branch.delaySlots = undefined;
+  const arch = new ArchModel();
+  const graph = [entry, arm, join];
+  add.opex = { flags_write: ["cf", "zf"] };
+  copy.opex = { flags_write: ["zf"] };
+  copy.setsFlags = true;
+  use.opex = { flags_read: ["cf"] };
+  const reaches = () =>
+    carryConsumers(
+      graph,
+      arch,
+      new Set(),
+      reachingFlags(graph, entry.addr, arch, new Set()),
+    ).get(add);
+  check(reaches() === use, "carry survives a partial flag write on one path");
+  copy.opex.flags_undefined = ["cf"];
+  check(!reaches(), "undefined carry prevents chaining");
+  copy.setsFlags = false;
   join.addSuccessor(join);
   check(!verify(), "unproved loop input");
 }
