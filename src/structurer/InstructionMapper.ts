@@ -93,7 +93,9 @@ import {
   ComparisonKind,
   conditionCodeFact,
   conditionCodeToOperator,
+  flagCondition,
   flagResultRegister,
+  integerFlagInputs,
   isConditionalCompare,
   selectComparison,
   selectConditionCode,
@@ -1534,26 +1536,25 @@ export class InstructionMapper {
         cmp.kind === ComparisonKind.BitTest ||
         cmp.kind === ComparisonKind.SignedZeroTest
       ) {
-        // TEST r,r clears OF and tests the sign and zero bits of r.
-        // Therefore a signed cmovcc compares r against zero at its width.
+        const range: AddrRange = [prev.addr, prev.endAddr];
+        // Reading the same view twice is a test of that view against zero.
+        // Preserve the width even if a wider source parameter replaces it.
         if (
-          cmp.kind === ComparisonKind.SignedZeroTest &&
-          cmp.left instanceof IRRegister &&
-          /^(?:g|ge|l|le|s|ns)$/.test(code)
+          cmp.left instanceof IRRegister && cmp.right instanceof IRRegister &&
+          sameRegisterRead(cmp.left, cmp.right)
         ) {
-          const range: AddrRange = [prev.addr, prev.endAddr];
-          const test = new BinaryExpr(
+          const inputs = integerFlagInputs(prev);
+          if (!inputs || !flagCondition(inst, inputs)) return;
+          return integerComparison(
             range,
-            conditionCodeToOperator(code)!,
+            code,
+            cmp.left,
             left,
             new ConstExpr(range, 0),
           );
-          test.integer = integerSemantics(cmp.left.size, true);
-          return test;
         }
         const equal = ["e", "z", "eq"].includes(code);
         if (!equal && !["ne", "nz"].includes(code)) return undefined;
-        const range: AddrRange = [prev.addr, prev.endAddr];
         // An entry Bool's bit zero is its value. Preserve it independently of
         // later writes to the physical argument register (paired String csel).
         const input = operandName(cmp.left);
@@ -1583,10 +1584,7 @@ export class InstructionMapper {
         return new BinaryExpr(
           range,
           equal ? BinaryOperator.Eq : BinaryOperator.Ne,
-          cmp.left instanceof IRRegister && cmp.right instanceof IRRegister &&
-            sameRegisterRead(cmp.left, cmp.right)
-            ? left
-            : masked,
+          masked,
           new ConstExpr(range, 0),
         );
       }

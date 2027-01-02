@@ -40,7 +40,6 @@ import { isInlineSyscall } from "../arch/Syscalls.ts";
 // -----------------------------------------------------------------------------
 
 import {
-  captureArmComparisons,
   captureArmOrdering,
   captureArmOverflow,
 } from "../semantics/ArmPredicates.ts";
@@ -482,7 +481,7 @@ export class Structurer {
     // Call argument recovery must see the same saved conditions as the
     // statements, before it tries to expand a conditional move at a call.
     const native = ["c", "cpp", "c++", "cxx"].includes(outputLanguage);
-    if (native) {
+    if (native || swift) {
       for (const block of sorted) saved.collect(block, ternaryConsumedAddrs);
     }
     const callSiteFacts = new CallSiteAnalyzer({
@@ -574,7 +573,6 @@ export class Structurer {
     const offsets: number[] = [];
     for (let blockIndex = 0; blockIndex < layout.length; blockIndex++) {
       const bb = layout[blockIndex];
-      if (swift || native) captureArmComparisons(bb, ternaryConsumedAddrs);
       const start = fnNode.body.statements.length;
       if (swift && regionSwitches) offsets.push(start);
       for (let i = 0; i < bb.instructions.length; i++) {

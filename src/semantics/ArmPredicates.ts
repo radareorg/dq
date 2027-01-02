@@ -21,7 +21,6 @@ import {
 } from "../ir/IR.ts";
 import { BinaryOperator } from "../ir/IRTypes.ts";
 import { conditionCodeToOperator } from "../arch/Instructions.ts";
-import { integerSemantics } from "../ir/IntegerSemantics.ts";
 import { saveIntegerFlag } from "./IntegerPredicates.ts";
 
 // A W-register can be renamed to a full-width Swift argument later. Keep
@@ -179,95 +178,4 @@ export function captureArmOrdering(
   const saved = new VariableDeclNode(range, name, bool, test);
   producer.sourceStatement = new BlockNode(range, [saved, stmt]);
   return saved;
-}
-
-// ARM leaves NZCV intact during ordinary moves and loads. Sample a
-// comparison before such a write destroys an operand used by a select.
-// Operate within a block only and require a known non-flag-setting gap.
-export function captureArmComparisons(
-  block: IRBasicBlock,
-  consumed?: ReadonlySet<number>,
-): void {
-  const insts = block.instructions;
-  for (const [i, cmp] of insts.entries()) {
-    if (
-      !["cmp", "cmn", "tst"].includes(cmp.mnemonic ?? "") ||
-      cmp.sourceStatement ||
-      consumed?.has(cmp.addr) || cmp.unlifted?.length ||
-      instructionHasStateBarrier(cmp) || cmp.operands.length !== 2
-    ) continue;
-    const [reg, rhs] = cmp.operands;
-    if (
-      !(reg instanceof IRRegister) || !/^[wx]\d+$/.test(reg.name) ||
-      !(rhs instanceof IRConstant || rhs instanceof IRRegister &&
-          /^[wx]\d+$/.test(rhs.name) && rhs.name[0] === reg.name[0])
-    ) continue;
-    const bits = reg.name.startsWith("w") ? 32 : 64;
-    let overwritten = false;
-    for (const use of insts.slice(i + 1, i + 6)) {
-      if (
-        use.setsFlags || use.unlifted?.length || instructionHasStateBarrier(use)
-      ) break;
-      if (use.opcode === IROpcode.Cmov) {
-        if (!overwritten || use.sourceCondition || consumed?.has(use.addr)) {
-          break;
-        }
-        const code = use.condCode?.toLowerCase() ?? "";
-        const range: [number, number] = [cmp.addr, cmp.endAddr];
-        const right = rhs instanceof IRRegister
-          ? new VarRefExpr(range, rhs.name)
-          : new ConstExpr(range, rhs.value as any);
-        let op: BinaryOperator;
-        const unsigned = /^(lo|cc|hs|cs)$/.test(code);
-        if (cmp.mnemonic !== "cmn" && /^(eq|ne)$/.test(code)) {
-          op = code === "eq" ? BinaryOperator.Eq : BinaryOperator.Ne;
-        } else if (unsigned && cmp.mnemonic !== "tst") {
-          op = /^(lo|cc)$/.test(code) ? BinaryOperator.Lt : BinaryOperator.Ge;
-          if (cmp.mnemonic === "cmn") {
-            if (!(right instanceof ConstExpr)) break;
-            const value = Number(right.value);
-            if (
-              bits !== 32 || !Number.isSafeInteger(value) || value <= 0 ||
-              value >= 2 ** bits
-            ) break;
-            right.value = 2 ** bits - value;
-          }
-        } else break;
-        const view = (v: VarRefExpr) => {
-          if (!unsigned) return v;
-          const cast = new CastExpr(
-            range,
-            TypeInfo.integer(bits, false),
-            v,
-          );
-          cast.registerTruncation = true;
-          return cast;
-        };
-        const lhs = view(new VarRefExpr(range, reg.name));
-        const other = right instanceof VarRefExpr ? view(right) : right;
-        const test = new BinaryExpr(range, op, lhs, other);
-        if (cmp.mnemonic === "tst") {
-          test.left = new BinaryExpr(range, BinaryOperator.And, lhs, other);
-          test.left.integer = integerSemantics(bits);
-          test.right = new ConstExpr(range, 0);
-        }
-        const name = "predicate_" + cmp.addr.toString(16);
-        cmp.sourceStatement = new VariableDeclNode(
-          range,
-          name,
-          TypeInfo.boolean(),
-          test,
-        );
-        use.sourceCondition = new VarRefExpr(range, name, TypeInfo.boolean());
-        break;
-      }
-      if (!/^(mov|adrp|ldr)$/.test(use.mnemonic ?? "")) break;
-      const dst = use.operands[0];
-      if (
-        dst instanceof IRRegister && /^[wx]\d+$/.test(dst.name) &&
-        (dst.name.slice(1) === reg.name.slice(1) ||
-          rhs instanceof IRRegister && dst.name.slice(1) === rhs.name.slice(1))
-      ) overwritten = true;
-    }
-  }
 }

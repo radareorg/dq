@@ -226,6 +226,7 @@ export enum ComparisonKind {
   Integer,
   Floating,
   SignedThreshold,
+  CarryThreshold,
   BitTest,
   SignedZeroTest,
   Subtract,
@@ -270,6 +271,27 @@ export function flagResultRegister(
   return dst;
 }
 
+const carryCodes = new Set(["lo", "cc", "hs", "cs"]);
+
+// CMN with a positive constant sets carry at the unsigned wrap point.
+// Adding zero never carries and cannot use this transformation.
+function additionCarryInputs(inst: IRInstruction) {
+  const [left, addend] = inst.operands;
+  if (
+    !inst.setsFlags || inst.operands.length !== 2 ||
+    !(left instanceof IRRegister) || !(addend instanceof IRConstant) ||
+    left.size !== 32 && left.size !== 64 || inst.opex?.operands?.[1]?.shift
+  ) return;
+  const n = exactInteger(addend.value);
+  if (n === undefined || n <= 0n || n >= (1n << BigInt(left.size))) return;
+  const threshold = BigInt.asUintN(left.size, -n);
+  const right = new IRConstant(
+    left.size === 32 ? Number(threshold) : threshold,
+    left.size,
+  );
+  return { left, right, kind: ComparisonKind.CarryThreshold };
+}
+
 export function selectComparison(
   inst: IRInstruction,
   code = "eq",
@@ -287,6 +309,7 @@ export function selectComparison(
       };
     }
     if (mnemonic === "cmn") {
+      if (carryCodes.has(code)) return additionCarryInputs(inst);
       const right = cmnThreshold(inst, code);
       return right
         ? { left: operands[0], right, kind: ComparisonKind.SignedThreshold }
@@ -339,27 +362,43 @@ export function selectComparison(
 
 /** Reduce a plain integer comparison to the inputs that determine its
  * flags. A self-test compares a single register view with zero. ARM TST
- * leaves V unchanged, so only its sign and zero bits support that rewrite. */
-export function integerFlagInputs(inst: IRInstruction) {
+ * can leave V unchanged, so rely only on its sign and zero bits. */
+export function integerFlagInputs(inst: IRInstruction): {
+  left: IROperand;
+  right: IROperand;
+  kind: ComparisonKind;
+  mask?: BinaryOpExpression;
+} | undefined {
   if (
     inst.opcode !== IROpcode.Cmp || inst.operands.length !== 2 ||
     inst.opex?.operands?.[1]?.shift
   ) return;
+  if (inst.mnemonic?.toLowerCase() === "cmn") return additionCarryInputs(inst);
   const pair = selectComparison(inst);
   if (!pair) return;
   const { left, right, kind } = pair;
-  if (kind === ComparisonKind.Integer) {
-    return { left, right, signAndZeroOnly: false };
-  }
+  if (kind === ComparisonKind.Integer) return { left, right, kind };
   if (
     kind !== ComparisonKind.SignedZeroTest && kind !== ComparisonKind.BitTest
   ) return;
-  const signAndZeroOnly = kind === ComparisonKind.BitTest;
   if (
     left instanceof IRRegister && right instanceof IRRegister &&
     sameRegisterRead(left, right)
   ) {
-    return { left, right: new IRConstant(0, left.size), signAndZeroOnly };
+    return { left, right: new IRConstant(0, left.size), kind };
+  }
+  if (
+    !inst.flagResult && left instanceof IRRegister &&
+    (right instanceof IRConstant || right instanceof IRRegister)
+  ) {
+    const mask = new BinaryOpExpression(
+      BinaryOperator.And,
+      new RegisterExpression(left),
+      right instanceof IRConstant
+        ? new ConstantExpression(right)
+        : new RegisterExpression(right),
+    );
+    return { left, right, mask, kind };
   }
   // The lifted AND determines both the sampled bits and the address of
   // a memory input. Preserve the mask when the two reads differ.
@@ -373,7 +412,7 @@ export function integerFlagInputs(inst: IRInstruction) {
       left: comparisonValue(mask.left),
       right: comparisonValue(mask.right),
       mask,
-      signAndZeroOnly,
+      kind,
     };
   }
 }
@@ -832,7 +871,7 @@ function liftedZeroTest(inst: IRInstruction) {
 /** A branch with its own inputs must never inherit earlier flags. */
 export function flagCondition(
   inst: IRInstruction,
-  inputs: { signAndZeroOnly: boolean },
+  inputs: { kind: ComparisonKind },
 ) {
   if (
     inst.explicitPredicate || inst.branchPredicate || inst.sourceCondition ||
@@ -848,7 +887,10 @@ export function flagCondition(
   const fact = conditionCodeFact(code);
   if (
     !fact ||
-    inputs.signAndZeroOnly && fact.kind !== "zero" && fact.kind !== "sign"
+    inputs.kind === ComparisonKind.BitTest && fact.kind !== "zero" &&
+      fact.kind !== "sign" ||
+    inputs.kind === ComparisonKind.CarryThreshold &&
+      !carryCodes.has(code)
   ) return;
   return { code, ...fact };
 }

@@ -769,4 +769,22 @@ for (const code of ["b.ge", "b.gt"]) {
   );
 }
 
+{
+  const test = inst(0x8600, IROpcode.Cmp, "tst", [reg("w0"), reg("w0")]);
+  const select = selectZero(0x8608, "eq");
+  const mapper = mapperFor(arch, [test, load(0x8604, "x0", 8), select], {
+    currentFunctionParams: [{ name: "arg1", storage: "x0" }],
+  });
+  const stmt = mapper.mapInstruction(select);
+  assert(
+    "a select tests only the low word of a wider entry argument",
+    stmt instanceof AssignmentNode && stmt.value instanceof ConditionalExpr &&
+      stmt.value.condition instanceof BinaryExpr &&
+      stmt.value.condition.op === "==" &&
+      stmt.value.condition.integer?.bits === 32 &&
+      stmt.value.condition.left.toString() === "arg1" &&
+      stmt.value.condition.right.toString() === "0",
+  );
+}
+
 console.log("flags-across-memory: all assertions passed");
