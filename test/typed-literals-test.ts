@@ -124,3 +124,17 @@ check(c, TypeInfo.integer(32), select(0, 1), "(flag ? 0 : 1)");
 for (const value of [select(0, 0), select(1, 1), select(1, 2), select(-1, 0)]) {
   if (booleanSelection(value)) throw Error("unsafe ternary simplification");
 }
+
+for (const renderer of [c, cpp]) {
+  const high = new ConstExpr(r, (1n << 64n) - 900n);
+  const low = new ConstExpr(r, (1n << 63n) - 2n);
+  for (const casts of [false, true]) {
+    renderer.casts = casts;
+    if (
+      renderer.generateExpression(high, 0) !== "18446744073709550716ULL" ||
+      renderer.generateExpression(low, 0) !== "9223372036854775806"
+    ) {
+      throw Error("decimal literal out of range for its C type");
+    }
+  }
+}

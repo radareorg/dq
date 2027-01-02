@@ -1151,11 +1151,12 @@ ${pad}}`;
     if (
       !shape?.pointerDepth && !type?.isPointer && integerLimit(node, 64, true)
     ) return this.unsignedMax(64);
+    // Unsuffixed decimal literals have only signed candidates in C and
+    // C++. An unsigned comparison still needs a representable literal.
+    if (integer > 0x7fffffffffffffffn && integer <= 0xffffffffffffffffn) {
+      return `${integer}ULL`;
+    }
     return formatMemoryMappedInteger(node.value) ??
-      (this.recompile && integer > 0x7fffffffffffffffn &&
-          integer <= 0xffffffffffffffffn
-        ? `${integer}ULL`
-        : undefined) ??
       (integer === 0xffffffffn ? this.unsignedMax(32) : undefined);
   }
 
