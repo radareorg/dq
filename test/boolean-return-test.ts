@@ -7,6 +7,7 @@ import {
   ConditionalExpr,
   ConstExpr,
   FunctionNode,
+  GotoNode,
   IfNode,
   ReturnNode,
   UnaryExpr,
@@ -15,7 +16,10 @@ import {
 } from "../src/ast/HighLevelAST.ts";
 import { BinaryOperator, UnaryOperator } from "../src/ir/IRTypes.ts";
 import { TypeInfo } from "../src/ir/IR.ts";
-import { recoverBooleanReturns } from "../src/structurer/BooleanReturn.ts";
+import {
+  recoverBooleanReturns,
+  recoverPairedSelects,
+} from "../src/structurer/BooleanReturn.ts";
 const r: [number, number] = [4, 8];
 const v = (name = "x") => new VarRefExpr(r, name);
 const c = (n: number) => new ConstExpr(r, n);
@@ -280,6 +284,8 @@ for (
 for (
   const mode of [
     "bits",
+    "jump",
+    "unrelated",
     "values",
     "same",
     "other",
@@ -329,12 +335,16 @@ for (
     parameters: [],
     returnType: type,
   }, body);
+  if (mode === "jump" || mode === "unrelated") {
+    last.addrRange = [8, 12];
+    body.statements.unshift(new GotoNode(r, mode === "jump" ? 8 : 32));
+  }
   const before = body.toString();
-  recoverBooleanReturns(fn);
-  if (mode === "bits" || mode === "values") {
+  recoverPairedSelects(fn);
+  if (mode === "bits" || mode === "values" || mode === "unrelated") {
     if (
       body.statements.includes(last) ||
-      !(mode === "bits"
+      !(mode !== "values"
         ? first.value instanceof BinaryExpr
         : first.value instanceof ConditionalExpr &&
           first.value.toString().includes("? 7 : 9"))

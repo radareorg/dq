@@ -110,7 +110,10 @@ import {
   recoverSignalAction,
   recoverStackRecord,
 } from "../structurer/StackRecords.ts";
-import { recoverBooleanReturns } from "../structurer/BooleanReturn.ts";
+import {
+  recoverBooleanReturns,
+  recoverPairedSelects,
+} from "../structurer/BooleanReturn.ts";
 import { recoverSelectorCases } from "../structurer/SelectorCases.ts";
 import { recoverScaledCalls } from "../structurer/ScaledCall.ts";
 import { removeForwardedLoads } from "../structurer/ForwardedLoad.ts";
@@ -1180,6 +1183,9 @@ export class Structurer {
     }
 
     if (regions) simplifyRegionLoops(reduced);
+    if (simplifyNative && !irf.observableRegisters && outputLanguage === "c") {
+      recoverPairedSelects(fnNode);
+    }
     if (simplifyNative && !hasJumps(reduced) && !irf.observableRegisters) {
       recoverLoopLatch(reduced);
       recoverCountedLoops(fnNode);
