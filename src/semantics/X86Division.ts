@@ -1,3 +1,4 @@
+import { dividendExtension } from "../arch/Instructions.ts";
 import type { ArchModel } from "../arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -73,7 +74,7 @@ export function recoverX86Divisions(insts: IRInstruction[], arch: ArchModel) {
     const ext = insts[j];
     if (
       !ext || ext.endAddr !== insts[j + 1].addr || !plain(ext) ||
-      ext.mnemonic !== (bits === 32 ? "cdq" : "cqo")
+      dividendExtension(ext.mnemonic)?.bits !== bits
     ) continue;
     const [clear, sign, ...extra] = instructionExprs(ext);
     if (

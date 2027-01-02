@@ -542,6 +542,19 @@ export function opcodeFromOperationType(
   }
 }
 
+/** Sign extension into a double-width dividend reads the low word
+ * unchanged and fills only the high word with copies of its sign bit. */
+export function dividendExtension(mnemonic: string | undefined) {
+  switch (mnemonic) {
+    case "cwd":
+      return { bits: 16, low: "ax", high: "dx" };
+    case "cdq":
+      return { bits: 32, low: "eax", high: "edx" };
+    case "cqo":
+      return { bits: 64, low: "rax", high: "rdx" };
+  }
+}
+
 /** Map a mnemonic to a coarse IR opcode (Invalid when unknown). */
 export function mnemonicToIROpcode(mnemonic: string): IROpcode {
   const norm = normalizeMnemonic(mnemonic);

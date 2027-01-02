@@ -21,6 +21,7 @@ import type {
 import { ArchModel } from "../arch/ArchUtils.ts";
 import { decodePacked } from "../semantics/Packed.ts";
 import {
+  dividendExtension,
   implicitUnitStep,
   isAddressCalculation,
   isCompareBranchMnemonic,
@@ -162,6 +163,16 @@ export class DisassemblyParser {
     inst.operandSource = useStructured ? "opex" : "text";
     inst.registerReads = registerAccess(opJson.regs_read);
     inst.registerWrites = registerAccess(opJson.regs_write);
+    // Some decoders describe the whole dividend pair as an output.
+    const extension = dividendExtension(mnemonic);
+    if (
+      extension && inst.registerReads?.includes(extension.low) &&
+      inst.registerWrites?.includes(extension.high)
+    ) {
+      inst.registerWrites = inst.registerWrites.filter((r) =>
+        r !== extension.low
+      );
+    }
     if (opJson.opex) {
       inst.opex = opJson.opex;
       if (!packet && !opJson.opex.simt) {

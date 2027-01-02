@@ -1,3 +1,4 @@
+import { DisassemblyParser } from "../src/analysis/DisassemblyParser.ts";
 import { ArchModel } from "../src/arch/ArchUtils.ts";
 import {
   AssignExpression,
@@ -133,5 +134,39 @@ for (const bits of [32, 64]) {
       }
     } else if (JSON.stringify(insts) !== before) throw Error("changed " + mode);
     console.log("PASS IDIV", bits, mode);
+  }
+}
+
+const decoder = new DisassemblyParser(arch);
+for (
+  const [disasm, low, high] of [
+    ["cwd", "ax", "dx"],
+    ["cdq", "eax", "edx"],
+    ["cqo", "rax", "rdx"],
+  ]
+) {
+  const pair = [low, high];
+  const op = decoder.parseOp({
+    addr: 0,
+    size: 2,
+    disasm,
+    regs_read: [low],
+    regs_write: pair,
+  });
+  if (
+    op.registerReads?.[0] !== low || op.registerWrites?.join() !== high ||
+    pair.length !== 2
+  ) {
+    throw Error(disasm + " must preserve the low word");
+  }
+  const div = decoder.parseOp({
+    addr: 2,
+    size: 2,
+    disasm: "idiv ecx",
+    regs_read: pair,
+    regs_write: pair,
+  });
+  if (div.registerWrites?.length !== 2) {
+    throw Error("division replaces both halves");
   }
 }
